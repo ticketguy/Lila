@@ -10,6 +10,7 @@ Usage:
     python -m src.daemon.service --headless --port 8765
 """
 
+from datetime import datetime, timedelta, timezone
 import hmac
 import hashlib
 import json
@@ -19,6 +20,7 @@ import signal
 import sys
 import time
 import threading
+import uuid
 from pathlib import Path
 from typing import Optional
 
@@ -32,6 +34,256 @@ from src.core.utf8 import configure_standard_streams
 
 class DaemonAlreadyRunningError(RuntimeError):
     """Raised when another Lila daemon already owns the workspace lock."""
+
+
+def _parse_utc_timestamp(value: str | None) -> datetime:
+    """Parse an ISO-8601 timestamp string into a timezone-aware UTC datetime."""
+    if not value:
+        return datetime.now(timezone.utc)
+    raw = str(value).strip()
+    if raw.endswith("Z"):
+        raw = raw[:-1] + "+00:00"
+    dt = datetime.fromisoformat(raw)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+class BackgroundTaskScheduler:
+    """Persistent scheduler that runs due task graphs through BoundedTaskOrchestrator."""
+
+    def __init__(
+        self,
+        orchestrator,
+        event_stream,
+        storage_path: str | Path | None = None,
+        handler_factory=None,
+    ) -> None:
+        self._orchestrator = orchestrator
+        self._event_stream = event_stream
+        self._handler_factory = handler_factory
+        self._storage_path = Path(
+            storage_path
+            or os.path.join(os.path.expanduser("~"), ".local", "share", "lila", "scheduled_tasks.json")
+        )
+        self._lock = threading.RLock()
+        self._jobs: dict[str, dict] = {}
+        self._in_memory_handlers: dict[str, dict] = {}
+        self._workers: dict[str, threading.Thread] = {}
+        self._load()
+
+    def _load(self) -> None:
+        if not self._storage_path.exists():
+            return
+        try:
+            raw = json.loads(self._storage_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return
+        jobs = raw.get("jobs") if isinstance(raw, dict) else raw
+        if not isinstance(jobs, list):
+            return
+        with self._lock:
+            for item in jobs:
+                if not isinstance(item, dict):
+                    continue
+                rid = str(item.get("run_id") or "").strip()
+                if not rid:
+                    continue
+                # Recover any job left in 'running' state after an unclean shutdown.
+                if item.get("status") == "running" and item.get("next_run_utc"):
+                    item = dict(item)
+                    item["status"] = "scheduled"
+                self._jobs[rid] = dict(item)
+
+    def _save_locked(self) -> None:
+        self._storage_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = self._storage_path.with_suffix(".tmp")
+        payload = {"jobs": list(self._jobs.values())}
+        tmp_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        os.replace(tmp_path, self._storage_path)
+
+    def schedule_background_run(
+        self,
+        run_id: str,
+        nodes,
+        interval_seconds: float = 0,
+        run_at_utc: str | None = None,
+        handlers: dict | None = None,
+    ) -> dict:
+        """Persist a one-shot or recurring orchestrator run and mark when it is due."""
+        from src.harness.orchestration import TaskNode
+
+        rid = str(run_id or "").strip()
+        if not rid or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", rid):
+            raise ValueError("run_id must be a valid identifier.")
+        if not nodes:
+            raise ValueError("nodes must be a non-empty sequence.")
+
+        serialized_nodes: list[dict] = []
+        for raw_node in nodes:
+            if isinstance(raw_node, TaskNode):
+                serialized_nodes.append(raw_node.to_dict())
+            elif isinstance(raw_node, dict):
+                serialized_nodes.append(TaskNode.from_dict(raw_node).to_dict())
+            else:
+                raise ValueError("Each node must be a TaskNode or mapping.")
+
+        interval = max(0.0, float(interval_seconds or 0.0))
+        due_dt = _parse_utc_timestamp(run_at_utc)
+        now_iso = datetime.now(timezone.utc).isoformat()
+        due_iso = due_dt.isoformat()
+
+        job = {
+            "run_id": rid,
+            "nodes": serialized_nodes,
+            "interval_seconds": interval,
+            "run_at_utc": due_iso if run_at_utc else None,
+            "next_run_utc": due_iso,
+            "status": "scheduled",
+            "last_run_utc": None,
+            "last_error": None,
+            "run_count": 0,
+            "created_utc": now_iso,
+        }
+        with self._lock:
+            self._jobs[rid] = job
+            if handlers is not None:
+                self._in_memory_handlers[rid] = dict(handlers)
+            self._save_locked()
+            return dict(job)
+
+    def list_schedules(self) -> list[dict]:
+        with self._lock:
+            return [dict(job) for job in self._jobs.values()]
+
+    def get_schedule(self, run_id: str) -> dict | None:
+        with self._lock:
+            job = self._jobs.get(run_id)
+            return dict(job) if job is not None else None
+
+    def tick(self, now_utc: datetime | None = None) -> list[str]:
+        """Dispatch any due scheduled jobs on background worker threads."""
+        now = now_utc.astimezone(timezone.utc) if now_utc is not None else datetime.now(timezone.utc)
+        dispatched: list[str] = []
+        with self._lock:
+            for rid, job in list(self._jobs.items()):
+                if job.get("status") == "running":
+                    continue
+                next_raw = job.get("next_run_utc")
+                if not next_raw:
+                    continue
+                try:
+                    due_dt = _parse_utc_timestamp(next_raw)
+                except ValueError:
+                    continue
+                if due_dt > now:
+                    continue
+                job["status"] = "running"
+                job["next_run_utc"] = None
+                self._save_locked()
+                worker = threading.Thread(
+                    target=self._execute_job,
+                    args=(rid,),
+                    name=f"lila-bg-sched-{rid[:24]}",
+                    daemon=True,
+                )
+                self._workers[rid] = worker
+                worker.start()
+                dispatched.append(rid)
+        return dispatched
+
+    def _execute_job(self, run_id: str) -> None:
+        from src.harness.orchestration import TaskNode, TaskState
+
+        with self._lock:
+            job = self._jobs.get(run_id)
+            if job is None:
+                return
+            raw_nodes = [dict(n) for n in job.get("nodes", [])]
+            interval = float(job.get("interval_seconds") or 0.0)
+            handlers = self._in_memory_handlers.get(run_id)
+
+        task_nodes: list[TaskNode] = []
+        for raw_node in raw_nodes:
+            node = TaskNode.from_dict(raw_node)
+            node.state = TaskState.PENDING
+            node.attempts = 0
+            node.error = None
+            node.reason_code = None
+            node.result_summary = None
+            node.lila_failure_report = None
+            task_nodes.append(node)
+
+        if self._event_stream is not None:
+            self._event_stream.publish("task.started", {
+                "task_id": run_id,
+                "run_id": run_id,
+                "kind": "scheduled_orchestrator_run",
+                "status": "running",
+                "node_count": len(task_nodes),
+            })
+
+        err_msg: str | None = None
+        succeeded = False
+        try:
+            factory = self._handler_factory
+            if factory is None and handlers is None:
+                factory = lambda n: (lambda node: f"Completed {node.name}")
+            summary = self._orchestrator.run(
+                run_id,
+                nodes=task_nodes,
+                handlers=handlers,
+                handler_factory=factory,
+            )
+            succeeded = bool(summary.all_succeeded)
+            if not succeeded:
+                if summary.failure_reports:
+                    first = summary.failure_reports[0]
+                    err_msg = str(first.get("message") or first.get("error") or "Scheduled run failed.")
+                else:
+                    failed_nodes = [
+                        n.error or n.reason_code or n.state.value
+                        for n in summary.tasks.values()
+                        if n.state is not TaskState.COMPLETED
+                    ]
+                    err_msg = failed_nodes[0] if failed_nodes else "Scheduled run did not complete."
+        except Exception as exc:
+            succeeded = False
+            err_msg = f"{type(exc).__name__}: {exc}"
+
+        finished_at = datetime.now(timezone.utc)
+        with self._lock:
+            job = self._jobs.get(run_id)
+            if job is not None:
+                job["last_run_utc"] = finished_at.isoformat()
+                job["run_count"] = int(job.get("run_count") or 0) + 1
+                job["last_error"] = None if succeeded else err_msg
+                if interval > 0:
+                    job["status"] = "scheduled"
+                    job["next_run_utc"] = (finished_at + timedelta(seconds=interval)).isoformat()
+                else:
+                    job["status"] = "completed" if succeeded else "failed"
+                    job["next_run_utc"] = None
+                self._save_locked()
+            self._workers.pop(run_id, None)
+
+        if self._event_stream is not None:
+            if succeeded:
+                self._event_stream.publish("task.completed", {
+                    "task_id": run_id,
+                    "run_id": run_id,
+                    "kind": "scheduled_orchestrator_run",
+                    "status": "completed",
+                    "node_count": len(task_nodes),
+                })
+            else:
+                self._event_stream.publish("task.failed", {
+                    "task_id": run_id,
+                    "run_id": run_id,
+                    "kind": "scheduled_orchestrator_run",
+                    "status": "failed",
+                    "error": err_msg or "Scheduled run failed.",
+                })
 
 
 class LilaDaemon:
@@ -92,6 +344,12 @@ class LilaDaemon:
             os.path.join(os.path.expanduser("~"), ".local", "share", "lila", "harness_checkpoints.json")
         )
         self.orchestrator = BoundedTaskOrchestrator(checkpoint_store=self.checkpoint_store, max_workers=2)
+        self.background_scheduler = BackgroundTaskScheduler(
+            orchestrator=self.orchestrator,
+            event_stream=self.event_stream,
+            storage_path=os.path.join(os.path.expanduser("~"), ".local", "share", "lila", "scheduled_tasks.json"),
+            handler_factory=self._default_scheduled_task_handler,
+        )
         self.capability_learning = CapabilityPromotionService(
             storage_dir=os.path.join(os.path.expanduser("~"), ".local", "share", "lila", "capabilities")
         )
@@ -126,6 +384,13 @@ class LilaDaemon:
             if self.voice_enabled:
                 from src.core.voice import LilaVoice
                 self._voice = LilaVoice()
+                warm_up = getattr(self._voice._transcriber, "warm_up", None)
+                if callable(warm_up):
+                    threading.Thread(
+                        target=warm_up,
+                        name="lila-asr-warmup",
+                        daemon=True,
+                    ).start()
             if self.owner_authentication_service is not None:
                 self.owner_authentication_service.set_spoken_provider_available(
                     bool(self._voice and self._voice.private_asr_available)
@@ -161,7 +426,7 @@ class LilaDaemon:
             ) from exc
 
     def _create_lila_core(self):
-        """Route local GGUF files through the existing GGUF loader."""
+        """Route local .asi cartridges (and sibling .gguf paths) through the standalone ASI runtime."""
         from src.oia.cli import default_profile_path
         from src.oia.service import OwnerAuthenticationService, OwnerProfileStore
         from src.daemon.oia_harness import build_approval_service
@@ -181,9 +446,10 @@ class LilaDaemon:
             print("Owner profile absent; run `python -m src.oia.cli` in a trusted local terminal before approvals.")
         owner_service = OwnerAuthenticationService(owner_store)
         self.owner_authentication_service = owner_service
-        model_argument = {"model_path": self.model_path}
-        if self.model_path and Path(self.model_path).suffix.casefold() == ".gguf":
-            model_argument = {"gguf_path": self.model_path}
+        chosen_path = self.asi_path or self.model_path
+        model_argument = {"model_path": chosen_path}
+        if chosen_path and Path(chosen_path).suffix.casefold() in (".asi", ".gguf"):
+            model_argument = {"gguf_path": chosen_path}
         core_options = {
             **model_argument,
             "approval_callback": None,
@@ -196,9 +462,17 @@ class LilaDaemon:
                 lambda tool_registry: build_approval_service(owner_service, tool_registry)
             )
         core = LilaCore(**core_options)
+        if hasattr(core, "activity_callback"):
+            core.activity_callback = self._on_lila_activity
         if hasattr(core, "orchestrator"):
             core.orchestrator = self.orchestrator
         return core
+
+    def _on_lila_activity(self, message: str) -> None:
+        text = str(message or "").strip()
+        if not text:
+            return
+        self.event_stream.publish("lila.activity", {"hint": text})
 
     def _wire_approval_events(self) -> None:
         svc = (getattr(self.lila, "approval_continuation_service", None)
@@ -344,26 +618,198 @@ class LilaDaemon:
         text: str,
         images: list[str] | None = None,
         image_paths: list[str] | None = None,
+        stream_callback=None,
+        cancel_event: threading.Event | None = None,
     ):
         """Return the full backward-compatible LilaResponse for one input."""
         with self._interaction_lock:
             if not self.lila:
                 raise RuntimeError("Lila model is not ready.")
-            if images is None and image_paths is None:
+            kwargs = {}
+            if images is not None or image_paths is not None:
+                kwargs["images"] = images
+                kwargs["image_paths"] = image_paths
+            if stream_callback is not None:
+                kwargs["stream_callback"] = stream_callback
+            if cancel_event is not None:
+                kwargs["cancel_event"] = cancel_event
+            if not kwargs:
                 return self.lila.think(text)
-            return self.lila.think(text, images=images, image_paths=image_paths)
+            try:
+                return self.lila.think(text, **kwargs)
+            except TypeError:
+                kwargs.pop("stream_callback", None)
+                kwargs.pop("cancel_event", None)
+                if not kwargs:
+                    return self.lila.think(text)
+                return self.lila.think(text, **kwargs)
 
     def process_input(self, text: str) -> str:
         """Legacy text-only interface retained for terminal and callers."""
         return self.process_interaction(text).text
 
+    def read_traces(self, limit: int = 50) -> list[dict]:
+        """Read recent harness trace records from core log_dir and daemon user data dir."""
+        candidates: list[Path] = []
+        lila_log_dir = getattr(self.lila, "log_dir", None) if self.lila is not None else None
+        if lila_log_dir:
+            candidates.append(Path(lila_log_dir) / "harness" / "traces.jsonl")
+        candidates.append(Path(os.path.expanduser("~")) / ".local" / "share" / "lila" / "harness_traces.jsonl")
+
+        seen: set[Path] = set()
+        merged: list[tuple[str, int, dict]] = []
+        seq = 0
+        for trace_path in candidates:
+            try:
+                resolved = trace_path.resolve()
+            except OSError:
+                resolved = trace_path
+            if resolved in seen or not trace_path.is_file():
+                continue
+            seen.add(resolved)
+            with open(trace_path, "r", encoding="utf-8", errors="replace") as tf:
+                lines = [ln.strip() for ln in tf if ln.strip()][-limit:]
+            for ln in reversed(lines):
+                try:
+                    rec = json.loads(ln)
+                except Exception:
+                    continue
+                if isinstance(rec, dict):
+                    merged.append((str(rec.get("timestamp") or ""), seq, rec))
+                    seq += 1
+
+        if len(seen) > 1:
+            merged.sort(key=lambda item: (item[0], -item[1]), reverse=True)
+        return [item[2] for item in merged[:limit]]
+
+    def _checkpoint_stores(self) -> list:
+        stores = []
+        for candidate in (
+            getattr(getattr(self, "orchestrator", None), "_checkpoints", None),
+            getattr(self, "checkpoint_store", None),
+        ):
+            if candidate is not None and candidate not in stores:
+                stores.append(candidate)
+        return stores
+
+    def list_all_tasks(self) -> list[dict]:
+        """Return chat tasks unified with durable orchestrator runs."""
+        items = list(self.task_center.list_tasks())
+        seen_ids = {str(item.get("task_id") or "") for item in items}
+        for store in self._checkpoint_stores():
+            list_runs = getattr(store, "list_runs", None)
+            load_run = getattr(store, "load_run", None)
+            if callable(list_runs):
+                try:
+                    for run in list_runs():
+                        rid = str(run.get("run_id") or "") if isinstance(run, dict) else str(run or "")
+                        if not rid or rid in seen_ids:
+                            continue
+                        seen_ids.add(rid)
+                        nodes = load_run(rid) if callable(load_run) else {}
+                        node_list = list(nodes.values()) if isinstance(nodes, dict) else list(nodes or [])
+                        states = {getattr(n.state, "value", str(n.state)) for n in node_list}
+                        status = (
+                            "waiting_approval" if "waiting_approval" in states
+                            else "running" if "running" in states
+                            else "failed" if "failed" in states
+                            else "completed" if node_list and states == {"completed"}
+                            else "pending"
+                        )
+                        items.append({
+                            "task_id": rid,
+                            "kind": "orchestrator_run",
+                            "status": status,
+                            "node_count": len(node_list),
+                        })
+                except Exception:
+                    pass
+        return items
+
+    def get_task_or_run(self, task_id: str) -> dict | None:
+        """Look up a task in DaemonTaskCenter or DurableCheckpointStore."""
+        task = self.task_center.get_task(task_id)
+        if task is not None:
+            return task
+        for store in self._checkpoint_stores():
+            load_run = getattr(store, "load_run", None)
+            if callable(load_run):
+                try:
+                    nodes = load_run(task_id)
+                    if nodes:
+                        node_list = nodes.values() if isinstance(nodes, dict) else nodes
+                        return {
+                            "task_id": task_id,
+                            "kind": "orchestrator_run",
+                            "nodes": [n.to_dict() for n in node_list],
+                        }
+                except Exception:
+                    pass
+        return None
+
+    def get_environment_snapshot(self) -> dict:
+        """Return EnvironmentalWorldModel + WorkspaceEnvironment snapshot."""
+        world = getattr(self.lila, "world_model", None) if self.lila is not None else None
+        if world is None:
+            from src.harness.world_model import EnvironmentalWorldModel, default_local_environment_probe
+            world = EnvironmentalWorldModel()
+            world.register_probe("local_host", default_local_environment_probe)
+            world.refresh()
+        elif not getattr(self.lila, "_world_model_initialized", False):
+            world.refresh()
+            self.lila._world_model_initialized = True
+        ws_env = getattr(self.lila, "workspace_env", None) if self.lila is not None else None
+        payload = {"world_model": world.to_dict()}
+        if ws_env is not None:
+            payload["workspace"] = ws_env.environment_snapshot().to_dict()
+        return payload
+
+    def get_evaluation_summary(self) -> dict:
+        """Return HarnessEvaluator summary computed from correlated traces."""
+        if self.lila is not None and hasattr(self.lila, "get_runtime_evaluation"):
+            return self.lila.get_runtime_evaluation()
+        from dataclasses import asdict, is_dataclass
+        from src.harness.evaluation import HarnessEvaluator
+        ev = HarnessEvaluator()
+        summary = ev.summary()
+        if is_dataclass(summary) and not isinstance(summary, type):
+            summary = asdict(summary)
+        elif isinstance(summary, dict):
+            summary = {
+                k: (asdict(v) if is_dataclass(v) and not isinstance(v, type) else v)
+                for k, v in summary.items()
+            }
+        return {"summary": summary, "by_model": {}}
+
+    def get_experiences(self, query: str | None = None) -> list[dict]:
+        """Return verified ExperienceStore records."""
+        store = getattr(self.lila, "experience_store", None) if self.lila is not None else None
+        if store is None:
+            return []
+        records = store.retrieve(query=query or "")
+        return [r.to_dict() for r in records]
+
     def service_status(self) -> dict:
+        cap_svc = getattr(self, "capability_learning", None)
+        cap_status = None
+        if cap_svc is not None:
+            try:
+                candidates = cap_svc.list_candidates()
+                catalog = cap_svc.current_catalog.to_dict() if hasattr(cap_svc, "current_catalog") else {}
+                cap_status = {
+                    "catalog_version": catalog,
+                    "candidate_count": len(candidates),
+                }
+            except Exception:
+                cap_status = {"error": "unavailable"}
+
         return {
             "status": self._service_state,
             "ready": self._service_state == "running" and self.lila is not None,
             "voice_enabled": self.voice_enabled,
             "model": self.model_path or (self.lila.gguf_path if self.lila else "default"),
             "error": self._service_error,
+            "capability_learning": cap_status,
         }
 
     def start_voice_session(self) -> dict:
@@ -612,18 +1058,34 @@ class LilaDaemon:
         response = self.process_input(transcript)
         voice.speak(response)
     
+    def _default_scheduled_task_handler(self, node):
+        """Execute a scheduled TaskNode via LilaCore tools when available, else complete cleanly."""
+        def _run(target_node):
+            if target_node.tool_name and self.lila is not None:
+                executor = getattr(self.lila, "tool_registry", None)
+                if executor is not None and hasattr(executor, "execute"):
+                    return executor.execute(target_node.tool_name, **(target_node.tool_args or {}))
+            return f"Completed {target_node.name}"
+
+        return _run
+
     def _monitor_loop(self):
         """
-        Poll the schedule file and optional .asi path for change detection.
-
-        Schedule event handling and actual .asi hot-reload are not implemented;
-        this loop does not monitor general filesystem or network activity.
+        Poll the background task scheduler, schedule file, and optional .asi path.
         """
         schedule_file = os.path.expanduser("~/.lila/schedule.json")
         last_check = 0
         
         while self._running:
-            time.sleep(10)  # Check every 10 seconds
+            scheduler = getattr(self, "background_scheduler", None)
+            if scheduler is not None:
+                try:
+                    scheduler.tick()
+                except Exception:
+                    pass
+
+            if self._shutdown_event.wait(timeout=1.0):
+                break
             
             # Check schedule
             if os.path.exists(schedule_file):
@@ -653,6 +1115,8 @@ def _chat_payload(
     text: str,
     images: list[str] | None = None,
     image_paths: list[str] | None = None,
+    stream_callback=None,
+    cancel_event: threading.Event | None = None,
 ) -> dict:
     """Preserve the historical response string and add structured results."""
     task_center = getattr(daemon, "task_center", None)
@@ -660,10 +1124,26 @@ def _chat_payload(
     if rec is not None:
         task_center.update_task(rec.task_id, status="running", progress=0.25)
     try:
-        if images is None and image_paths is None:
+        kwargs = {}
+        if images is not None or image_paths is not None:
+            kwargs["images"] = images
+            kwargs["image_paths"] = image_paths
+        if stream_callback is not None:
+            kwargs["stream_callback"] = stream_callback
+        if cancel_event is not None:
+            kwargs["cancel_event"] = cancel_event
+        if not kwargs:
             response = daemon.process_interaction(text)
         else:
-            response = daemon.process_interaction(text, images=images, image_paths=image_paths)
+            try:
+                response = daemon.process_interaction(text, **kwargs)
+            except TypeError:
+                kwargs.pop("stream_callback", None)
+                kwargs.pop("cancel_event", None)
+                if not kwargs:
+                    response = daemon.process_interaction(text)
+                else:
+                    response = daemon.process_interaction(text, **kwargs)
         if rec is not None:
             task_center.update_task(
                 rec.task_id,
@@ -828,16 +1308,7 @@ def _make_api_handler(daemon: LilaDaemon, expected_token: str, *,
                 except ValueError:
                     self._send_json(400, {"error": "Invalid limit.", "code": "invalid_limit"})
                     return
-                trace_path = os.path.join(os.path.expanduser("~"), ".local", "share", "lila", "harness_traces.jsonl")
-                records = []
-                if os.path.exists(trace_path):
-                    with open(trace_path, "r", encoding="utf-8", errors="replace") as tf:
-                        lines = [ln.strip() for ln in tf if ln.strip()][-limit:]
-                    for ln in reversed(lines):
-                        try:
-                            records.append(json.loads(ln))
-                        except Exception:
-                            pass
+                records = daemon.read_traces(limit=limit)
                 self._send_json(200, {"traces": records})
                 return
             if path_only == "/capabilities/candidates":
@@ -847,15 +1318,28 @@ def _make_api_handler(daemon: LilaDaemon, expected_token: str, *,
                 })
                 return
             if path_only == "/tasks":
-                self._send_json(200, {"tasks": daemon.task_center.list_tasks()})
+                self._send_json(200, {"tasks": daemon.list_all_tasks()})
+                return
+            if path_only == "/tasks/schedules":
+                self._send_json(200, {"schedules": daemon.background_scheduler.list_schedules()})
                 return
             task_match = re.fullmatch(r"/tasks/([A-Za-z0-9][A-Za-z0-9._-]{0,127})", path_only)
             if task_match:
-                task = daemon.task_center.get_task(task_match.group(1))
+                task = daemon.get_task_or_run(task_match.group(1))
                 if task is None:
                     self._send_json(404, {"error": "Task not found.", "code": "task_not_found"})
                 else:
                     self._send_json(200, task)
+                return
+            if path_only in {"/environment", "/world"}:
+                self._send_json(200, daemon.get_environment_snapshot())
+                return
+            if path_only == "/eval":
+                self._send_json(200, daemon.get_evaluation_summary())
+                return
+            if path_only == "/experiences":
+                q = qs.get("q", [""])[0]
+                self._send_json(200, {"experiences": daemon.get_experiences(query=q)})
                 return
             if path_only == "/sentinel/triage":
                 sources_raw = qs.get("sources", ["system_resources,defender,firewall"])[0]
@@ -898,12 +1382,14 @@ def _make_api_handler(daemon: LilaDaemon, expected_token: str, *,
             task_cancel_match = re.fullmatch(r"/tasks/([A-Za-z0-9][A-Za-z0-9._-]{0,127})/cancel", self.path)
             cap_promote_match = re.fullmatch(r"/capabilities/candidates/([A-Za-z0-9][A-Za-z0-9._-]{0,127})/promote", self.path)
             if self.path not in {
-                "/chat", "/voice/start", "/voice/stop", "/voice/cancel",
+                "/chat", "/chat/stream", "/voice/start", "/voice/stop", "/voice/cancel",
+                "/owner/enroll",
                 "/sentinel/triage",
                 "/perception/gesture", "/perception/capture", "/perception/observe",
                 "/perception/ocr", "/perception/pause", "/perception/resume",
                 "/perception/discard", "/perception/stop",
                 "/capabilities/rollback",
+                "/tasks/schedule",
             } and approval_match is None and owner_decision_match is None and owner_voice_match is None and owner_spoken_enroll_match is None and task_cancel_match is None and cap_promote_match is None:
                 self._send_json(404, {"error": "Not found."})
                 return
@@ -1034,6 +1520,33 @@ def _make_api_handler(daemon: LilaDaemon, expected_token: str, *,
                     for index in range(len(raw_body)):
                         raw_body[index] = 0
                 return
+            if self.path == "/owner/enroll":
+                try:
+                    svc = daemon.owner_authentication_service
+                    if svc is None:
+                        raise RuntimeError("owner_authentication.unavailable")
+                    if svc.enrolled:
+                        self._send_json(409, {"code": "owner_authentication.already_enrolled", "error": "An owner is already enrolled."})
+                        return
+                    phrase = payload.get("phrase")
+                    confirmation = payload.get("confirmation")
+                    if not isinstance(phrase, str) or not isinstance(confirmation, str):
+                        raise ValueError("owner_authentication.request_invalid")
+                    result = svc.enroll(phrase, confirmation)
+                    self._send_json(200, {
+                        "enrolled": True,
+                        "owner_id": result.owner_id,
+                        "key_id": result.key_id,
+                    })
+                except Exception as exc:
+                    code = getattr(exc, "reason_code", "owner_authentication.enrollment_failed")
+                    status = 400 if isinstance(exc, ValueError) else 503
+                    self._send_json(status, {"code": code, "error": str(exc)})
+                finally:
+                    payload.clear()
+                    for index in range(len(raw_body)):
+                        raw_body[index] = 0
+                return
             if owner_spoken_enroll_match:
                 try:
                     action = owner_spoken_enroll_match.group(1)
@@ -1085,6 +1598,34 @@ def _make_api_handler(daemon: LilaDaemon, expected_token: str, *,
                     self._send_json(200, rec.to_dict())
                 except KeyError:
                     self._send_json(404, {"error": "Task not found.", "code": "task_not_found"})
+                return
+            if self.path == "/tasks/schedule":
+                run_id = str(payload.get("run_id") or f"sched-{uuid.uuid4().hex[:8]}").strip()
+                nodes = payload.get("nodes")
+                interval_raw = payload.get("interval_seconds", 0)
+                run_at_utc = payload.get("run_at_utc")
+                if not isinstance(nodes, list) or not nodes:
+                    self._send_json(400, {
+                        "error": "Field 'nodes' must be a non-empty list.",
+                        "code": "invalid_schedule_payload",
+                    })
+                    return
+                try:
+                    interval_seconds = float(interval_raw or 0)
+                    job = daemon.background_scheduler.schedule_background_run(
+                        run_id=run_id,
+                        nodes=nodes,
+                        interval_seconds=interval_seconds,
+                        run_at_utc=str(run_at_utc) if run_at_utc is not None else None,
+                    )
+                    if run_at_utc is None:
+                        daemon.background_scheduler.tick()
+                    self._send_json(200, job)
+                except (ValueError, TypeError, KeyError) as exc:
+                    self._send_json(400, {
+                        "error": str(exc),
+                        "code": "invalid_schedule_payload",
+                    })
                 return
             if self.path == "/sentinel/triage":
                 from src.sentinel.contracts import TelemetryFact
@@ -1189,7 +1730,7 @@ def _make_api_handler(daemon: LilaDaemon, expected_token: str, *,
                 except (KeyError, ValueError) as exc:
                     self._send_json(400, {"error": str(exc), "code": "rollback_failed"})
                 return
-            if self.path == "/chat":
+            if self.path in {"/chat", "/chat/stream"}:
                 if "text" not in payload:
                     self._send_json(400, {
                         "error": "Required field 'text' is missing.",
@@ -1208,6 +1749,12 @@ def _make_api_handler(daemon: LilaDaemon, expected_token: str, *,
                         "code": "empty_field_value",
                     })
                     return
+                if "stream" in payload and not isinstance(payload["stream"], bool):
+                    self._send_json(400, {
+                        "error": "Field 'stream' must be a boolean.",
+                        "code": "invalid_field_value",
+                    })
+                    return
                 images = payload.get("images")
                 image_paths = payload.get("image_paths")
                 if images is not None and (not isinstance(images, list) or not all(isinstance(x, str) for x in images)):
@@ -1222,6 +1769,77 @@ def _make_api_handler(daemon: LilaDaemon, expected_token: str, *,
                         "code": "invalid_field_value",
                     })
                     return
+                want_stream = (
+                    self.path == "/chat/stream"
+                    or payload.get("stream") is True
+                    or "text/event-stream" in self.headers.get("Accept", "").casefold()
+                )
+                if want_stream:
+                    if not getattr(daemon, "lila", None):
+                        self._send_json(503, {
+                            "error": "Lila service is not ready.",
+                            "code": "service_not_ready",
+                        })
+                        return
+                    self.connection.settimeout(180)
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                    self.send_header("Cache-Control", "no-cache")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    cancel_event = threading.Event()
+
+                    def _write_sse(event_payload: dict) -> bool:
+                        if cancel_event.is_set():
+                            return False
+                        frame = b"data: " + encode_json_utf8(event_payload) + b"\n\n"
+                        try:
+                            self.wfile.write(frame)
+                            self.wfile.flush()
+                            return True
+                        except (BrokenPipeError, ConnectionResetError, OSError):
+                            cancel_event.set()
+                            return False
+
+                    def _on_stream_event(ev: dict) -> None:
+                        if cancel_event.is_set():
+                            return
+                        if ev.get("type") in ("answer_delta", "answer_reset"):
+                            _write_sse(ev)
+
+                    try:
+                        stream_result = _chat_payload(
+                            daemon,
+                            payload["text"],
+                            images=images,
+                            image_paths=image_paths,
+                            stream_callback=_on_stream_event,
+                            cancel_event=cancel_event,
+                        )
+                    except RuntimeError as exc:
+                        if not cancel_event.is_set():
+                            detail = str(exc).casefold()
+                            code = "service_not_ready" if "not ready" in detail else "chat_failed"
+                            _write_sse({"type": "error", "error": str(exc), "code": code})
+                        return
+                    except Exception as exc:
+                        if not cancel_event.is_set():
+                            _write_sse({
+                                "type": "error",
+                                "error": f"Request failed ({type(exc).__name__}).",
+                                "code": "internal_error",
+                            })
+                        return
+
+                    if not cancel_event.is_set():
+                        done_event = {
+                            "type": "answer_done",
+                            "text": stream_result["response"],
+                            **stream_result,
+                        }
+                        _write_sse(done_event)
+                    return
+
                 operation = lambda: _chat_payload(daemon, payload["text"], images=images, image_paths=image_paths)
             elif self.path == "/voice/start":
                 if payload != {}:

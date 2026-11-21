@@ -1,0 +1,87 @@
+{
+  "event": "initial_research_record",
+  "note": "Recorded the chosen experiment, its inspiration and implementation, preserved baseline hashes, completed model parity, disproved numerical-debug hypotheses and corrected checkpoint policy. C++ core screening is complete; feature and lookup tuning continue before the final comparison.",
+  "recorded_at_host_utc": "2026-11-17T00:39:45.177873+00:00",
+  "timestamp_limit": "Host clock drift exists; native performance durations use steady_clock",
+  "source_git_commit": "bf85dbec492d59bb2a80c4a53e5116b358d566bb",
+  "working_fingerprints": {
+    "engine/asi/liblila_asi.so": "c3a468f080cbf6c594e46fa46edef09dc6578f900753ed70b2a627eb4e7e0c3d",
+    "engine/asi/asi_arch.c": "995717e12932f968d35e9c80bb8091bf0408fa1aac301d6287f98a4b254eb728",
+    "engine/runtime/q4k.h": "b077c81c4337472eb7c1a7dd4e83aedf9389ec29d8a2f1ea1c88146b990f4578"
+  },
+  "novelty_status": "unverified",
+  "progress": {
+    "tuning": {
+      "status": "running",
+      "completed_stages": [
+        "cores"
+      ],
+      "screened_configurations": 25,
+      "failed_configurations": 0,
+      "confirmation_measurements": 0,
+      "output_identity_failures": 0
+    }
+  },
+  "evidence": [
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/experiments/spec_verify/build/candidate_manifest.json",
+      "copy": "paper/research/2026-11-17/checkpoint_001_initial_research_record/evidence_00_candidate_manifest.json",
+      "sha256": "f5596ae48cc6104f20814c25098f0d49539b805aa6e823b73021a1f3e1f9cced",
+      "size_bytes": 5499
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/experiments/spec_verify/build/model_parity.json",
+      "copy": "paper/research/2026-11-17/checkpoint_001_initial_research_record/evidence_01_model_parity.json",
+      "sha256": "77d93ce292e20add29d41513d21831cd2c935674f330a4168145c5529f302f63",
+      "size_bytes": 48156
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/bench/build/native_build_manifest.json",
+      "copy": "paper/research/2026-11-17/checkpoint_001_initial_research_record/evidence_02_native_build_manifest.json",
+      "sha256": "62e0692e29c25d62b3db376ab8f8fc3fb7b1faac0ff02799d7b3cbe95571b9bb",
+      "size_bytes": 7731
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/native_build_manifest.json",
+      "copy": "paper/research/2026-11-17/checkpoint_001_initial_research_record/evidence_03_native_build_manifest.json",
+      "sha256": "deb6df74f65d40af9158a53cd41676ddc9bf51cff77b6901aa69ce1103862844",
+      "size_bytes": 9568
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/bench/build/lookup_checkpoint_reverify_diagnosis.json",
+      "copy": "paper/research/2026-11-17/checkpoint_001_initial_research_record/evidence_04_lookup_checkpoint_reverify_diagnosis.json",
+      "sha256": "a8c9afcf07936e1e67f534ada345d2c93e96157fe5bb6eb533a84fbc0fb80c41",
+      "size_bytes": 74220
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/bench/build/lookup_quantization_amplification.json",
+      "copy": "paper/research/2026-11-17/checkpoint_001_initial_research_record/evidence_05_lookup_quantization_amplification.json",
+      "sha256": "fbc37e59edeb9bcd32ef9f5ddbed210046026c348cfdde3538bc70228c25b2f5",
+      "size_bytes": 1028
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/bench/build/lookup_full_tensor_comparison.json",
+      "copy": "paper/research/2026-11-17/checkpoint_001_initial_research_record/evidence_06_lookup_full_tensor_comparison.json",
+      "sha256": "647170632ced880e6215253ad8b243ef6632e3c9d0fe4bac0a2550712e07981d",
+      "size_bytes": 122443
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/bench/build/upstream_speculative_simple_output_run2.txt",
+      "copy": "paper/research/2026-11-17/checkpoint_001_initial_research_record/evidence_07_upstream_speculative_simple_output_run2.txt",
+      "sha256": "bdedd274a2ff443d17b4d2dabb9353d57d1832ca60a52bd9d57f0d6ceed9be5d",
+      "size_bytes": 392
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/bench/build/upstream_speculative_simple_stderr_run2.log",
+      "copy": "paper/research/2026-11-17/checkpoint_001_initial_research_record/evidence_08_upstream_speculative_simple_stderr_run2.log",
+      "sha256": "1f05d93b9f7c182c0fc32388366eb28e37b6795d99d5512db7a4f7e0852ebb4d",
+      "size_bytes": 1453
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/bench/build/tuning/search.json",
+      "copy": "paper/research/2026-11-17/checkpoint_001_initial_research_record/evidence_09_search.json",
+      "sha256": "6d5afd93e8963f5b6b1283e8d4c7eeb2060609c2c0349e7d56ce22c8721ae743",
+      "size_bytes": 155801
+    }
+  ]
+}

@@ -1,0 +1,58 @@
+{
+  "event": "e02_fallback_checks_prepared",
+  "note": "We added nine deliberate checks for the second experiment: repeated guessed tokens, tied scores and returning to the original dictionary calculation when the helper cannot be used. These are prepared checks, not passing results yet. They will run when the timed comparison is finished. The first experiment and working ASI remain preserved.",
+  "recorded_at_host_utc": "2026-11-17T02:44:39.115410+00:00",
+  "timestamp_limit": "Host clock drift exists; native performance durations use steady_clock",
+  "source_git_commit": "bf85dbec492d59bb2a80c4a53e5116b358d566bb",
+  "working_fingerprints": {
+    "engine/asi/liblila_asi.so": "c3a468f080cbf6c594e46fa46edef09dc6578f900753ed70b2a627eb4e7e0c3d",
+    "engine/asi/asi_arch.c": "995717e12932f968d35e9c80bb8091bf0408fa1aac301d6287f98a4b254eb728",
+    "engine/runtime/q4k.h": "b077c81c4337472eb7c1a7dd4e83aedf9389ec29d8a2f1ea1c88146b990f4578"
+  },
+  "saved_model_parity_matches_current_libraries": true,
+  "novelty_status": "unverified",
+  "progress": {
+    "tuning": {
+      "status": "running",
+      "completed_stages": [
+        "cores",
+        "features",
+        "batches",
+        "lookup-modes",
+        "lookup-combinations",
+        "lookup-refinement",
+        "lookup-execution"
+      ],
+      "screened_configurations": 153,
+      "failed_configurations": 0,
+      "confirmation_measurements": 28,
+      "output_identity_failures": 0
+    }
+  },
+  "evidence": [
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/experiments/spec_verify_probes/tests/probe_edges.c",
+      "copy": "paper/research/2026-11-17/checkpoint_024_e02_fallback_checks_prepared/evidence_00_probe_edges.c",
+      "sha256": "445187a66cf4b819c24defce4b2859a3c6e15a91da3743c81412618e7a783ab5",
+      "size_bytes": 4082
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/experiments/spec_verify_probes/build_candidate.py",
+      "copy": "paper/research/2026-11-17/checkpoint_024_e02_fallback_checks_prepared/evidence_01_build_candidate.py",
+      "sha256": "20d14b39475a0b23fb955bfe57eb4b6eca814bb6d56514d8b968e52756df73fe",
+      "size_bytes": 5639
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/experiments/spec_verify_probes/README.md",
+      "copy": "paper/research/2026-11-17/checkpoint_024_e02_fallback_checks_prepared/evidence_02_README.md",
+      "sha256": "cf864afa16c48b84877ce6eb59f335fae49f4cd07bbd5c934bc07fbad72d33b5",
+      "size_bytes": 3872
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/bench/build/tuning/search.json",
+      "copy": "paper/research/2026-11-17/checkpoint_024_e02_fallback_checks_prepared/evidence_03_search.json",
+      "sha256": "b461a2f7e240de2840fc1752e26ce292f6610fb94196bf5ea00bc08e8be5be54",
+      "size_bytes": 869855
+    }
+  ]
+}

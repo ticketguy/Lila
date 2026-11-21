@@ -1,0 +1,56 @@
+{
+  "event": "continuation_recovered",
+  "note": "The C++ setting search is still running. We recovered its saved job and queued the final comparison behind it, so only one speed test runs at a time. Before measuring, the continuation will check that the saved answer tests and chosen C++ settings belong to the exact files being timed. Those added evidence checks have not yet run. The journal remains in plain English, and the exact restart details are saved separately.",
+  "recorded_at_host_utc": "2026-11-17T01:50:42.579524+00:00",
+  "timestamp_limit": "Host clock drift exists; native performance durations use steady_clock",
+  "source_git_commit": "bf85dbec492d59bb2a80c4a53e5116b358d566bb",
+  "working_fingerprints": {
+    "engine/asi/liblila_asi.so": "c3a468f080cbf6c594e46fa46edef09dc6578f900753ed70b2a627eb4e7e0c3d",
+    "engine/asi/asi_arch.c": "995717e12932f968d35e9c80bb8091bf0408fa1aac301d6287f98a4b254eb728",
+    "engine/runtime/q4k.h": "b077c81c4337472eb7c1a7dd4e83aedf9389ec29d8a2f1ea1c88146b990f4578"
+  },
+  "saved_model_parity_matches_current_libraries": true,
+  "novelty_status": "unverified",
+  "progress": {
+    "tuning": {
+      "status": "running",
+      "completed_stages": [
+        "cores",
+        "features",
+        "batches",
+        "lookup-modes",
+        "lookup-combinations"
+      ],
+      "screened_configurations": 114,
+      "failed_configurations": 0,
+      "confirmation_measurements": 0,
+      "output_identity_failures": 0
+    }
+  },
+  "evidence": [
+    {
+      "source": "/home/ticket/workspaces/lila/source/paper/research/continuation_state.json",
+      "copy": "paper/research/2026-11-17/checkpoint_015_continuation_recovered/evidence_00_continuation_state.json",
+      "sha256": "3e55ccefadf31c6b7e597194ec0da0a27ab14b5b725f566b2b5dbfaca8591a38",
+      "size_bytes": 2300
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/experiments/check_evidence.py",
+      "copy": "paper/research/2026-11-17/checkpoint_015_continuation_recovered/evidence_01_check_evidence.py",
+      "sha256": "7b35234dc3abe2f3e556d826925b3b217ff24969abe3d84ed5d3137f5c8999f2",
+      "size_bytes": 8042
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/tests/test_research_evidence.py",
+      "copy": "paper/research/2026-11-17/checkpoint_015_continuation_recovered/evidence_02_test_research_evidence.py",
+      "sha256": "7ae722e82690f1472a818d9ffb387f69ca9c5a0a73016d3b42e748e7da3f0fdb",
+      "size_bytes": 8281
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/bench/build/tuning/search.json",
+      "copy": "paper/research/2026-11-17/checkpoint_015_continuation_recovered/evidence_03_search.json",
+      "sha256": "864878cd500357b1033b9e6b6de9d457ad1c0d18b47a5ad3ac543449d0b7e1a3",
+      "size_bytes": 536808
+    }
+  ]
+}

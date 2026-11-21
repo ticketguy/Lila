@@ -1,0 +1,32 @@
+{
+  "purpose": "Upstream Q8_K activation quantization of traced layer18 FFN input; no speed claim",
+  "quantizer": "quantize_row_q8_K from verified upstream native library",
+  "input_elements": 3584,
+  "float_max_abs_diff": 7.152557373046875e-07,
+  "integer_byte_changes": [
+    [
+      970,
+      10,
+      9
+    ]
+  ],
+  "total_integer_byte_changes": 1,
+  "upstream_commit": "d998c676ff463b1b8ad94ad7c0b905e281422fad",
+  "quantizer_library": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libggml-cpu.so.1.0.0",
+  "quantizer_library_sha256": "f170bbbe5a686aebccfab7911d8d5add073250d162cb04459c0b6342dc829421",
+  "trace_evidence": "/home/ticket/workspaces/lila/source/engine/bench/build/lookup_full_tensor_diagnosis.json",
+  "trace_evidence_sha256": "29dbea49d11f435d5ead0b0d000debede7d25f21a91c68131928c1ad4bf554c4",
+  "layout": {
+    "block_elements": 256,
+    "bytes_per_block": 292,
+    "scale_bytes": 4,
+    "quantized_bytes": [
+      4,
+      260
+    ],
+    "bsums_bytes": [
+      260,
+      292
+    ]
+  }
+}

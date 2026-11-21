@@ -148,22 +148,16 @@ class Phase1CoreIntelligenceTests(unittest.TestCase):
         self.assertEqual(by_name["good_tool"].output, "sibling ok")
 
     def test_gguf_vlm_boot_fallback_and_model_router_lease(self) -> None:
-        gguf = self.root / "Qwen3.5-0.8B-heretic-Q4_K_M-imatrix.gguf"
+        asi_file = self.root / "Qwen3.5-0.8B-heretic-Q4_K_M-imatrix.asi"
         mmproj = self.root / "mmproj-Qwen3.5-0.8B-heretic-Q8_0.gguf"
-        gguf.write_bytes(b"gguf")
+        asi_file.write_bytes(b"ASI\x00" + b"\x00" * 1024)
         mmproj.write_bytes(b"mmproj")
 
         fake_llm_instance = object()
-        fake_llama_cls = Mock(return_value=fake_llm_instance)
-        fake_handler_cls = Mock(side_effect=RuntimeError("unsupported projector"))
-        fake_llama_cpp = SimpleNamespace(Llama=fake_llama_cls)
-        fake_chat_format = SimpleNamespace(Qwen25VLChatHandler=fake_handler_cls)
+        fake_asi_cls = Mock(return_value=fake_llm_instance)
 
-        core = LilaCore(gguf_path=str(gguf), mmproj_path=str(mmproj))
-        with patch.dict(
-            sys.modules,
-            {"llama_cpp": fake_llama_cpp, "llama_cpp.llama_chat_format": fake_chat_format},
-        ):
+        core = LilaCore(gguf_path=str(asi_file), mmproj_path=str(mmproj))
+        with patch("src.core.asi_backend.AsiRuntime", fake_asi_cls):
             core._boot_gguf()
 
         self.assertIs(core._llm, fake_llm_instance)

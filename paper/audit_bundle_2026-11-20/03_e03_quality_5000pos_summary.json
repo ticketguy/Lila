@@ -1,0 +1,161 @@
+{
+  "generated_at_utc": "2026-11-20T07:51:04.776164+00:00",
+  "model_gguf": "/home/ticket/workspaces/lila/models/Qwen3.5-0.8B-heretic-Q4_K_M-imatrix.gguf",
+  "model_asi": "/tmp/qwen35_0.8b.asi",
+  "lmhead_mode": "1bit1024",
+  "lmhead_k": 2048,
+  "n_threads": 2,
+  "total_positions": 5062,
+  "elapsed_sec": 3117.03,
+  "agreement": {
+    "e03_vs_asi_exact": {
+      "matches": 5060,
+      "misses": 2,
+      "rate": 0.9996048992493086,
+      "pct": 99.96048992493085,
+      "miss_rate": 0.0003951007506914263,
+      "miss_rate_wilson_95ci": [
+        0.0001083575643154814,
+        0.0014395508896769935
+      ]
+    },
+    "e03_vs_fp32_ref": {
+      "matches": 4876,
+      "misses": 186,
+      "rate": 0.9632556301856974,
+      "pct": 96.32556301856974,
+      "miss_rate": 0.036744369814302645,
+      "miss_rate_wilson_95ci": [
+        0.03190306271161717,
+        0.04228825611978352
+      ]
+    },
+    "e03_vs_llama_cpp": {
+      "matches": 4863,
+      "rate": 0.9606874753062031,
+      "pct": 96.06874753062031
+    },
+    "asi_exact_vs_fp32_ref": {
+      "matches": 4876,
+      "rate": 0.9632556301856974,
+      "pct": 96.32556301856974
+    },
+    "asi_exact_vs_llama_cpp": {
+      "matches": 4865,
+      "rate": 0.9610825760568945,
+      "pct": 96.10825760568945
+    },
+    "fp32_ref_vs_llama_cpp": {
+      "matches": 4888,
+      "rate": 0.9656262346898459,
+      "pct": 96.5626234689846
+    }
+  },
+  "stage1_recall": {
+    "asi_exact_top1_in_top_k": 5060,
+    "asi_exact_top1_recall_pct": 99.96048992493085,
+    "fp32_ref_top1_in_top_k": 5061,
+    "fp32_ref_top1_recall_pct": 99.98024496246543,
+    "worst_sketch_rank_exact_top1": 3049,
+    "worst_sketch_rank_row": {
+      "prompt_id": "p06_arabic_prose",
+      "language": "arabic",
+      "position": 296,
+      "asi_exact_top1": 220,
+      "sketch_rank": 3049,
+      "in_stage1_candidates": 0
+    },
+    "worst_sketch_rank_fp32_top1": 3049
+  },
+  "distribution_and_perplexity": {
+    "mean_kl_vs_asi_exact": 0.019982846324678415,
+    "max_kl_vs_asi_exact": 0.598291938,
+    "ppl_asi_exact": 12.842730678019711,
+    "ppl_fp32_ref": 12.784315022049586,
+    "target_token_retained_in_top_k": 4943,
+    "target_token_retained_pct": 97.64915053338602,
+    "ppl_e03_on_retained_targets": 10.372735840237707,
+    "ppl_exact_on_retained_targets": 10.56868507624859,
+    "ppl_ratio_e03_over_exact_on_retained": 0.9814594498182895
+  },
+  "per_language": {
+    "english_prose": {
+      "positions": 800,
+      "e03_vs_asi_exact_top1_pct": 100.0,
+      "e03_vs_fp32_ref_top1_pct": 97.125,
+      "e03_vs_llama_cpp_top1_pct": 96.5,
+      "stage1_recall_exact_top1_pct": 100.0,
+      "worst_sketch_rank": 242,
+      "mean_kl_vs_exact": 0.029589652139521264,
+      "ppl_asi_exact": 20.36231250951654,
+      "ppl_fp32_ref": 20.28524125786879
+    },
+    "code": {
+      "positions": 800,
+      "e03_vs_asi_exact_top1_pct": 100.0,
+      "e03_vs_fp32_ref_top1_pct": 99.25,
+      "e03_vs_llama_cpp_top1_pct": 98.625,
+      "stage1_recall_exact_top1_pct": 100.0,
+      "worst_sketch_rank": 391,
+      "mean_kl_vs_exact": 0.009139447173730468,
+      "ppl_asi_exact": 2.682047271043433,
+      "ppl_fp32_ref": 2.6808918023750827
+    },
+    "french": {
+      "positions": 777,
+      "e03_vs_asi_exact_top1_pct": 100.0,
+      "e03_vs_fp32_ref_top1_pct": 96.13899613899613,
+      "e03_vs_llama_cpp_top1_pct": 96.78249678249678,
+      "stage1_recall_exact_top1_pct": 100.0,
+      "worst_sketch_rank": 727,
+      "mean_kl_vs_exact": 0.015492349400053854,
+      "ppl_asi_exact": 10.611183358316921,
+      "ppl_fp32_ref": 10.64128377905237
+    },
+    "spanish": {
+      "positions": 704,
+      "e03_vs_asi_exact_top1_pct": 99.85795454545455,
+      "e03_vs_fp32_ref_top1_pct": 96.30681818181819,
+      "e03_vs_llama_cpp_top1_pct": 97.01704545454545,
+      "stage1_recall_exact_top1_pct": 99.85795454545455,
+      "worst_sketch_rank": 2894,
+      "mean_kl_vs_exact": 0.02161994379265292,
+      "ppl_asi_exact": 14.878843765333274,
+      "ppl_fp32_ref": 14.771191614323259
+    },
+    "yoruba": {
+      "positions": 800,
+      "e03_vs_asi_exact_top1_pct": 100.0,
+      "e03_vs_fp32_ref_top1_pct": 95.0,
+      "e03_vs_llama_cpp_top1_pct": 94.75,
+      "stage1_recall_exact_top1_pct": 100.0,
+      "worst_sketch_rank": 371,
+      "mean_kl_vs_exact": 0.014042598329521863,
+      "ppl_asi_exact": 12.904810966743236,
+      "ppl_fp32_ref": 12.815072311199026
+    },
+    "arabic": {
+      "positions": 667,
+      "e03_vs_asi_exact_top1_pct": 99.85007496251875,
+      "e03_vs_fp32_ref_top1_pct": 94.75262368815592,
+      "e03_vs_llama_cpp_top1_pct": 94.60269865067467,
+      "stage1_recall_exact_top1_pct": 99.85007496251875,
+      "worst_sketch_rank": 3049,
+      "mean_kl_vs_exact": 0.02512191569759055,
+      "ppl_asi_exact": 19.926821686543438,
+      "ppl_fp32_ref": 19.764876884543625
+    },
+    "chinese": {
+      "positions": 514,
+      "e03_vs_asi_exact_top1_pct": 100.0,
+      "e03_vs_fp32_ref_top1_pct": 94.94163424124514,
+      "e03_vs_llama_cpp_top1_pct": 92.99610894941634,
+      "stage1_recall_exact_top1_pct": 100.0,
+      "worst_sketch_rank": 715,
+      "mean_kl_vs_exact": 0.02903014843801712,
+      "ppl_asi_exact": 43.92525236321489,
+      "ppl_fp32_ref": 43.43557692846629
+    }
+  },
+  "limitations_note": "Evaluated on local quantized Qwen3.5-0.8B-heretic-Q4_K_M-imatrix.gguf / /tmp/qwen35_0.8b.asi using real repository docs, real C/Python source code, and real multilingual prose across 7 categories. Unquantized FP16/BF16 model weights and the standard WikiText-2 benchmark corpus are not present locally."
+}

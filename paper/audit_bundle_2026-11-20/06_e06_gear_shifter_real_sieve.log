@@ -1,0 +1,25 @@
+[E06-GS] Tokenizing Spanish/Arabic miss texts + 7 multilingual prompts...
+  p04_spanish_prose: 705 tokens (checking pos 8)
+  p06_arabic_prose:  668 tokens (checking pos 296)
+
+=== [1/3] Exact Q6_K Baseline (LILA_ASI_LMHEAD_MODE=off) ===
+  Exact Spanish pos 8:   top1=5066 margin=0.07425
+  Exact Arabic  pos 296: top1=220 margin=0.635584
+  Exact Q6_K 7-prompt avg: total=208.94 ms/tok, lm_head=61.37 ms/tok
+
+=== [2/3] Default Sieve (1bit1024 K=2048) on the 2 Real Miss Positions ===
+  Sieve (m=0) Spanish pos 8:   top1=87680 (exact=5066) sieve_margin=0.68138
+  Sieve (m=0) Arabic  pos 296: top1=160919 (exact=220) sieve_margin=0.40988
+
+=== [3/3] Adaptive Gear-Shifter Sweep on 1bit1024 K=2048 (thresholds=[0.0, 0.25, 0.42, 0.5, 0.691, 1.0, 1.5, 2.0, 3.0]) ===
+  margin=0.000 | sp8_rec=0 ar296_rec=0 (0/2) | 7-prompt fallback=  0.00% (0/217) | lm_head= 12.92 ms/tok | total=118.84 ms/tok
+  margin=0.250 | sp8_rec=0 ar296_rec=0 (0/2) | 7-prompt fallback= 11.98% (26/217) | lm_head= 34.97 ms/tok | total=249.54 ms/tok
+  margin=0.420 | sp8_rec=0 ar296_rec=1 (1/2) | 7-prompt fallback= 17.51% (38/217) | lm_head= 12.53 ms/tok | total= 64.03 ms/tok
+  margin=0.500 | sp8_rec=0 ar296_rec=1 (1/2) | 7-prompt fallback= 20.28% (44/217) | lm_head= 13.78 ms/tok | total= 73.77 ms/tok
+  margin=0.691 | sp8_rec=1 ar296_rec=1 (2/2) | 7-prompt fallback= 27.65% (60/217) | lm_head= 14.73 ms/tok | total= 66.98 ms/tok
+  margin=1.000 | sp8_rec=1 ar296_rec=1 (2/2) | 7-prompt fallback= 34.56% (75/217) | lm_head= 35.82 ms/tok | total=178.60 ms/tok
+  margin=1.500 | sp8_rec=1 ar296_rec=1 (2/2) | 7-prompt fallback= 44.70% (97/217) | lm_head= 19.26 ms/tok | total= 71.66 ms/tok
+  margin=2.000 | sp8_rec=1 ar296_rec=1 (2/2) | 7-prompt fallback= 53.92% (117/217) | lm_head= 34.25 ms/tok | total=121.14 ms/tok
+  margin=3.000 | sp8_rec=1 ar296_rec=1 (2/2) | 7-prompt fallback= 66.36% (144/217) | lm_head= 35.26 ms/tok | total=106.61 ms/tok
+
+[E06-GS] Wrote /home/ticket/workspaces/lila/source/paper/audit_bundle_2026-11-20/06_e06_gear_shifter_real_sieve.json

@@ -1,0 +1,17 @@
+
+
+<|im_start|>system
+You are Lila, a concise local AI assistant. Answer clearly and thoroughly.<|im_end|>
+<|im_start|>user
+Explain in detail how CPU L1, L2, and L3 caches affect local LLM token generation speed.<|im_end|>
+<|im_start|>assistant
+<think>
+
+</think>
+
+### **The CPU Cache Bottleneck in Local LLM Token Generation**
+
+In a local Large Language Model (LLM) deployment, the primary
+
+
+

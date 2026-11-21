@@ -1,0 +1,836 @@
+{
+  "config": {
+    "asi_path": "/tmp/qwen35_0.8b.asi",
+    "asi_sha256": "757731964e8a24950f3ae743be9df81ca5671f15b014aa45c31868131679e9f0",
+    "gguf_path": "/home/ticket/workspaces/lila/models/Qwen3.5-0.8B-heretic-Q4_K_M-imatrix.gguf",
+    "gguf_sha256": "d9662c91079317aee661a1475d61412787696e0dcc5636c39648fb27d49e1edf",
+    "lib_path": "/home/ticket/workspaces/lila/source/engine/asi/liblila_asi.so",
+    "n_ctx": 2048,
+    "n_threads": 2,
+    "n_threads_batch": 2,
+    "n_batch": 512,
+    "n_gen": 4,
+    "n_pairs": 1,
+    "prepopulate": true,
+    "llama_flash_attn": "off",
+    "use_mmap": true,
+    "n_gpu_layers": 0,
+    "sampling": "greedy",
+    "decode_steps_per_turn": 4,
+    "generated_tokens_per_turn": 5,
+    "trial_order": "alternating:asi,llama;llama,asi",
+    "started_at_utc": "2026-11-16T21:16:04.685023+00:00",
+    "completed_at_utc": "2026-11-16T21:17:38.113021+00:00",
+    "tokens_sha256": "f7c139540855efe2ea63792313dbc49c289fa0ca56e9ad5a63d292a25e068146",
+    "token_counts": {
+      "t1": 53,
+      "t2": 27,
+      "long": 939
+    },
+    "hardware_passport": {
+      "arch": "x86_64",
+      "os": "Linux",
+      "release": "6.18.58.1-microsoft-standard-WSL2",
+      "hostname": "ticketlab",
+      "vendor_id": "GenuineIntel",
+      "cpu_model": "Intel(R) Core(TM) i5-5300U CPU @ 2.30GHz",
+      "physical_cores": 2,
+      "logical_cpus": 4,
+      "bench_threads": 2,
+      "isa_tier": "AVX2 + FMA",
+      "simd_flags": [
+        "avx2",
+        "fma",
+        "f16c"
+      ],
+      "hypervisor": true,
+      "ram_total_gib": 5.727,
+      "ram_avail_gib": 4.233
+    },
+    "lila_asi_env": {},
+    "baseline_kind": "llama.cpp-cpp",
+    "native_worker": "/home/ticket/workspaces/lila/source/engine/bench/build/bin/lila-bench-worker",
+    "native_worker_sha256": "1a49c4849ed56b64410a0377d16e1e28bde09f11f40a7b8b37eeaadd418f85de",
+    "asi_runtime_path": "/home/ticket/workspaces/lila/source/engine/asi/liblila_asi.so",
+    "asi_runtime_sha256": "c3a468f080cbf6c594e46fa46edef09dc6578f900753ed70b2a627eb4e7e0c3d",
+    "native_build": {
+      "abi_version": 1,
+      "baseline_kind": "llama.cpp-cpp",
+      "build_type": "Release",
+      "compiler": "13.3.0",
+      "ggml_cpu_repack": true,
+      "ggml_native": true,
+      "gpu_offload": false,
+      "library_paths": [
+        {
+          "component": "native_bench",
+          "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/liblila_native_bench.so"
+        },
+        {
+          "component": "llama",
+          "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libllama.so.1.0.0"
+        },
+        {
+          "component": "ggml_base",
+          "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libggml-base.so.1.0.0"
+        },
+        {
+          "component": "ggml_backend",
+          "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libggml.so.1.0.0"
+        },
+        {
+          "component": "ggml_cpu",
+          "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libggml-cpu.so.1.0.0"
+        }
+      ],
+      "native": true,
+      "system_info": "CPU : SSE3 = 1 | SSSE3 = 1 | AVX = 1 | AVX2 = 1 | F16C = 1 | FMA = 1 | BMI2 = 1 | LLAMAFILE = 1 | OPENMP = 1 | REPACK = 1 | ",
+      "trial_loops": "native C++ for both engines",
+      "upstream_commit": "d998c676ff463b1b8ad94ad7c0b905e281422fad",
+      "upstream_repository": "https://github.com/ggml-org/llama.cpp"
+    },
+    "native_libraries": [
+      {
+        "component": "native_bench",
+        "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/liblila_native_bench.so",
+        "sha256": "6e431fa05e0a8e4caef42025f513d9b49dd226cab1c73571acdcd86c6af867c1"
+      },
+      {
+        "component": "llama",
+        "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libllama.so.1.0.0",
+        "sha256": "a40d2959a6f03a8546a5fb97a36065eb7847354d6db2128c5b469c105f47d42a"
+      },
+      {
+        "component": "ggml_base",
+        "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libggml-base.so.1.0.0",
+        "sha256": "55ee7af6e5dcaf4f3b5ddca27d89e5177ac3eb4d43b83be70bdd0054e347ffef"
+      },
+      {
+        "component": "ggml_backend",
+        "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libggml.so.1.0.0",
+        "sha256": "607cc9b4b0d80d910750ba764a08961ad055a8aa6de0b7e3f934ec19f6e84982"
+      },
+      {
+        "component": "ggml_cpu",
+        "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libggml-cpu.so.1.0.0",
+        "sha256": "f170bbbe5a686aebccfab7911d8d5add073250d162cb04459c0b6342dc829421"
+      }
+    ],
+    "upstream_manifest_verified": true,
+    "source_git": {
+      "commit": "bf85dbec492d59bb2a80c4a53e5116b358d566bb",
+      "dirty": true,
+      "status": [
+        " M .gitignore",
+        " M README.md",
+        " M docs/LILA_CODEBASE_GUIDE.md",
+        " M docs/LILA_SERVICE_OPERATIONS.md",
+        " M docs/LILA_SYSTEM_DESIGN.md",
+        " M docs/LILA_VOICE_ARCHITECTURE.md",
+        " M docs/WINDOWS_CLIENT_INTEGRATION.md",
+        " M docs/voice-input/installation.md",
+        " M engine/Makefile",
+        " M engine/tests/bench_strict_bar.py",
+        " M engine/tests/colab_asi_benchmark.ipynb",
+        " M engine/tests/qualify_asi_backend.py",
+        " M src/core/lilacore.py",
+        " M src/daemon/service.py",
+        " M src/vtalks/asr.py",
+        " M src/vtalks/contracts.py",
+        " M src/vtalks/session.py",
+        " M tests/test_voice_input.py",
+        " M windows/Lila.Desktop.Core/Api/LilaApiClient.cs",
+        " M windows/Lila.Desktop/Island/LilaScreenOverlayForm.cs",
+        " M windows/Lila.Desktop/MainForm.cs",
+        " M windows/README.md",
+        "?? docs/ASI_V2_PLAN.md",
+        "?? docs/CORE_INTELLIGENCE_EXPLAINED.md",
+        "?? docs/HARNESS_VNEXT_ARCHITECTURE.md",
+        "?? docs/LILA_ISLAND_SPEC.md",
+        "?? docs/OIA.md",
+        "?? docs/VTALKS.md",
+        "?? docs/architecture/",
+        "?? docs/design/",
+        "?? docs/project/",
+        "?? engine/bench/",
+        "?? engine/tests/bench_roofline",
+        "?? paper/ROADMAP.md",
+        "?? tests/test_native_benchmark_build.py",
+        "?? tests/test_native_benchmark_harness.py",
+        "?? tests/test_native_benchmark_worker.py"
+      ]
+    },
+    "runner": "native-cpp-both-engines",
+    "tokenizer": "llama.cpp-cpp:add_bos=false,special=true",
+    "cpu_execution_env": {},
+    "native_build_manifest": {
+      "path": "/home/ticket/workspaces/lila/source/engine/bench/build/native_build_manifest.json",
+      "sha256": "cab14285fab779dba03eb212a40393c5cf2f30ab20d6b5ddb109d4861abae9b5",
+      "data": {
+        "schema_version": 1,
+        "built_at_utc": "2026-11-16T21:14:22.377966+00:00",
+        "baseline_kind": "llama.cpp-cpp",
+        "llama_cpp": {
+          "repository": "https://github.com/ggml-org/llama.cpp.git",
+          "source_path": "/tmp/lila-llama-cpp-native",
+          "revision": "d998c676ff463b1b8ad94ad7c0b905e281422fad",
+          "clean": true
+        },
+        "build_dir": "/home/ticket/workspaces/lila/source/engine/bench/build",
+        "cmake_version": "cmake version 3.28.3",
+        "compiler": {
+          "C": {
+            "path": "/usr/bin/cc",
+            "version": "cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0"
+          },
+          "CXX": {
+            "path": "/usr/bin/c++",
+            "version": "c++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0"
+          }
+        },
+        "cmake_settings": {
+          "CMAKE_BUILD_TYPE": "Release",
+          "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+          "GGML_NATIVE": "ON",
+          "GGML_CPU_REPACK": "ON",
+          "GGML_BLAS": "OFF",
+          "GGML_CUDA": "OFF",
+          "GGML_HIP": "OFF",
+          "GGML_METAL": "OFF",
+          "GGML_VULKAN": "OFF",
+          "GGML_SYCL": "OFF",
+          "GGML_OPENCL": "OFF",
+          "LLAMA_BUILD_SERVER": "OFF",
+          "LLAMA_BUILD_APP": "OFF",
+          "LLAMA_OPENSSL": "OFF"
+        },
+        "artifacts": [
+          {
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/bin/lila-bench-worker",
+            "relative_path": "bin/lila-bench-worker",
+            "size_bytes": 17528,
+            "sha256": "1a49c4849ed56b64410a0377d16e1e28bde09f11f40a7b8b37eeaadd418f85de"
+          },
+          {
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/bin/llama-bench",
+            "relative_path": "bin/llama-bench",
+            "size_bytes": 17888,
+            "sha256": "37d3d8fe963da4a5c07c387c1bbbcc5a573a7e5b298001134f83fa747dadf1f4"
+          },
+          {
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libggml-base.so",
+            "relative_path": "lib/libggml-base.so",
+            "size_bytes": 966040,
+            "sha256": "55ee7af6e5dcaf4f3b5ddca27d89e5177ac3eb4d43b83be70bdd0054e347ffef"
+          },
+          {
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libggml-base.so.1",
+            "relative_path": "lib/libggml-base.so.1",
+            "size_bytes": 966040,
+            "sha256": "55ee7af6e5dcaf4f3b5ddca27d89e5177ac3eb4d43b83be70bdd0054e347ffef"
+          },
+          {
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libggml-base.so.1.0.0",
+            "relative_path": "lib/libggml-base.so.1.0.0",
+            "size_bytes": 966040,
+            "sha256": "55ee7af6e5dcaf4f3b5ddca27d89e5177ac3eb4d43b83be70bdd0054e347ffef"
+          },
+          {
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libggml-cpu.so",
+            "relative_path": "lib/libggml-cpu.so",
+            "size_bytes": 1432968,
+            "sha256": "f170bbbe5a686aebccfab7911d8d5add073250d162cb04459c0b6342dc829421"
+          },
+          {
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libggml-cpu.so.1",
+            "relative_path": "lib/libggml-cpu.so.1",
+            "size_bytes": 1432968,
+            "sha256": "f170bbbe5a686aebccfab7911d8d5add073250d162cb04459c0b6342dc829421"
+          },
+          {
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libggml-cpu.so.1.0.0",
+            "relative_path": "lib/libggml-cpu.so.1.0.0",
+            "size_bytes": 1432968,
+            "sha256": "f170bbbe5a686aebccfab7911d8d5add073250d162cb04459c0b6342dc829421"
+          },
+          {
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libggml.so",
+            "relative_path": "lib/libggml.so",
+            "size_bytes": 60648,
+            "sha256": "607cc9b4b0d80d910750ba764a08961ad055a8aa6de0b7e3f934ec19f6e84982"
+          },
+          {
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libggml.so.1",
+            "relative_path": "lib/libggml.so.1",
+            "size_bytes": 60648,
+            "sha256": "607cc9b4b0d80d910750ba764a08961ad055a8aa6de0b7e3f934ec19f6e84982"
+          },
+          {
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libggml.so.1.0.0",
+            "relative_path": "lib/libggml.so.1.0.0",
+            "size_bytes": 60648,
+            "sha256": "607cc9b4b0d80d910750ba764a08961ad055a8aa6de0b7e3f934ec19f6e84982"
+          },
+          {
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/liblila_native_bench.so",
+            "relative_path": "lib/liblila_native_bench.so",
+            "size_bytes": 269584,
+            "sha256": "6e431fa05e0a8e4caef42025f513d9b49dd226cab1c73571acdcd86c6af867c1"
+          },
+          {
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libllama-bench-impl.so",
+            "relative_path": "lib/libllama-bench-impl.so",
+            "size_bytes": 490016,
+            "sha256": "dfb4ec18d420f7199c95c2683a8bde30f0f91b5b3bd07761084561fd5b32c652"
+          },
+          {
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libllama-common-base.a",
+            "relative_path": "lib/libllama-common-base.a",
+            "size_bytes": 10080,
+            "sha256": "ab2e5ad69944e7d022d7a05d9c612c1360a5c704e852369b3cd8fae6fdf41556"
+          },
+          {
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libllama-common.so",
+            "relative_path": "lib/libllama-common.so",
+            "size_bytes": 6705904,
+            "sha256": "fe2125bd2511c126820f831b9dc982d8bc81648e015fd3e2f0b502a8ec89b0a2"
+          },
+          {
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libllama-common.so.1",
+            "relative_path": "lib/libllama-common.so.1",
+            "size_bytes": 6705904,
+            "sha256": "fe2125bd2511c126820f831b9dc982d8bc81648e015fd3e2f0b502a8ec89b0a2"
+          },
+          {
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libllama-common.so.1.0.0",
+            "relative_path": "lib/libllama-common.so.1.0.0",
+            "size_bytes": 6705904,
+            "sha256": "fe2125bd2511c126820f831b9dc982d8bc81648e015fd3e2f0b502a8ec89b0a2"
+          },
+          {
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libllama.so",
+            "relative_path": "lib/libllama.so",
+            "size_bytes": 5657440,
+            "sha256": "a40d2959a6f03a8546a5fb97a36065eb7847354d6db2128c5b469c105f47d42a"
+          },
+          {
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libllama.so.1",
+            "relative_path": "lib/libllama.so.1",
+            "size_bytes": 5657440,
+            "sha256": "a40d2959a6f03a8546a5fb97a36065eb7847354d6db2128c5b469c105f47d42a"
+          },
+          {
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libllama.so.1.0.0",
+            "relative_path": "lib/libllama.so.1.0.0",
+            "size_bytes": 5657440,
+            "sha256": "a40d2959a6f03a8546a5fb97a36065eb7847354d6db2128c5b469c105f47d42a"
+          }
+        ],
+        "benchmark_sources": {
+          "CMakeLists.txt": "7db3c87af2c2bc6c3b172b5d65aad9ab90c3ed99c20f21fe367ff7aee5441678",
+          "build_native.py": "cc98e0d55936d7727d81bb5303cd63c8cbedae8130dc1bc602c3af3960e31ccf",
+          "llama_cpp.lock.json": "41e48cf7e266cd3392660a1ee129e9d40f15c01bd39d836b7b9baf5afeb410f9",
+          "native_bench.cpp": "63956904324c349c3a6bd085ac9aab7c5b302e112c7adaffcd056687a710a0c6",
+          "native_bench.h": "757bc9e88b62788002e3cdf224a7070897e19c742efd5b28e51831d81af30bb9",
+          "native_worker.cpp": "86c13c3d16e4fbad433ebc0ac1055d3f6decc718ba631c6d45912c64305d0f65"
+        }
+      }
+    }
+  },
+  "pairs": [
+    {
+      "pair": 1,
+      "order": [
+        "asi",
+        "llama"
+      ],
+      "asi": {
+        "decode_steps_per_turn": 4,
+        "engine": "asi",
+        "eos_policy": "fixed_steps",
+        "flash_attn": "off",
+        "load_mode": "mmap",
+        "load_open_s": 0.027624946,
+        "load_s": 0.047738042,
+        "long_prefill_s": 22.260584594,
+        "long_prefill_tps": 42.18218061771356,
+        "native": true,
+        "populate_s": 0.020113096,
+        "rss_mb": 606.37109375,
+        "ru_majflt": 0,
+        "ru_minflt": 39831,
+        "ru_nivcsw": 373,
+        "ru_nvcsw": 54,
+        "sampler": "greedy",
+        "t1_dec": 13.987560687436154,
+        "t1_dec_s": 0.285968375,
+        "t1_first_tok": 248068,
+        "t1_generated_ids": [
+          248068,
+          271,
+          248069,
+          271,
+          13962
+        ],
+        "t1_ttft": 0.896827725,
+        "t2_dec": 12.202110524014358,
+        "t2_dec_s": 0.327812143,
+        "t2_eval_tokens": 27,
+        "t2_first_tok": 248068,
+        "t2_generated_ids": [
+          248068,
+          271,
+          248069,
+          271,
+          13962
+        ],
+        "t2_pos_before": 57,
+        "t2_ttft": 0.555632562,
+        "upstream_repack": false,
+        "vm_hwm_mb": 629.75390625,
+        "steal_jiffies": 0,
+        "iowait_jiffies": 12,
+        "user_jiffies": 4858,
+        "system_jiffies": 136,
+        "total_jiffies": 9667
+      },
+      "llama": {
+        "context_policy": {
+          "n_outputs_max": 1,
+          "n_outputs_max_per_seq": 1,
+          "n_rs_seq": 0,
+          "n_seq_max": 1,
+          "n_ubatch": 512,
+          "no_perf": true
+        },
+        "decode_steps_per_turn": 4,
+        "engine": "llama",
+        "eos_policy": "fixed_steps",
+        "flash_attn": "off",
+        "load_mode": "mmap",
+        "load_open_s": 1.427971129,
+        "load_s": 1.4455126999999999,
+        "long_prefill_s": 20.617555935,
+        "long_prefill_tps": 45.54371056202497,
+        "native": true,
+        "populate_s": 0.017541571,
+        "rss_mb": 881.41796875,
+        "ru_majflt": 0,
+        "ru_minflt": 108431,
+        "ru_nivcsw": 241,
+        "ru_nvcsw": 166,
+        "sampler": "greedy",
+        "t1_dec": 12.452625310099167,
+        "t1_dec_s": 0.321217406,
+        "t1_first_tok": 248068,
+        "t1_generated_ids": [
+          248068,
+          271,
+          248069,
+          271,
+          13962
+        ],
+        "t1_ttft": 1.13713821,
+        "t2_dec": 11.048747255194247,
+        "t2_dec_s": 0.362031994,
+        "t2_eval_tokens": 27,
+        "t2_first_tok": 248068,
+        "t2_generated_ids": [
+          248068,
+          271,
+          248069,
+          271,
+          13962
+        ],
+        "t2_pos_before": 57,
+        "t2_ttft": 0.620069428,
+        "upstream_repack": true,
+        "vm_hwm_mb": 1339.62890625,
+        "steal_jiffies": 0,
+        "iowait_jiffies": 22,
+        "user_jiffies": 4809,
+        "system_jiffies": 86,
+        "total_jiffies": 9875
+      }
+    }
+  ],
+  "telemetry": {
+    "asi": {
+      "steal_jiffies_total": 0,
+      "steal_jiffies_max": 0,
+      "steal_trials": 0,
+      "iowait_jiffies_total": 12,
+      "iowait_jiffies_max": 12,
+      "ru_majflt_total": 0,
+      "ru_majflt_max": 0,
+      "ru_nivcsw_median": 373,
+      "ru_nivcsw_max": 373
+    },
+    "llama": {
+      "steal_jiffies_total": 0,
+      "steal_jiffies_max": 0,
+      "steal_trials": 0,
+      "iowait_jiffies_total": 22,
+      "iowait_jiffies_max": 22,
+      "ru_majflt_total": 0,
+      "ru_majflt_max": 0,
+      "ru_nivcsw_median": 241,
+      "ru_nivcsw_max": 241
+    }
+  },
+  "summary": {
+    "t1_ttft": {
+      "unit": "s",
+      "direction": "lower",
+      "primary": true,
+      "role": "primary",
+      "asi": {
+        "median": 0.896827725,
+        "min": 0.896827725,
+        "max": 0.896827725,
+        "p5": 0.896827725,
+        "p95": 0.896827725,
+        "ci95_lo": 0.896827725,
+        "ci95_hi": 0.896827725
+      },
+      "llama": {
+        "median": 1.13713821,
+        "min": 1.13713821,
+        "max": 1.13713821,
+        "p5": 1.13713821,
+        "p95": 1.13713821,
+        "ci95_lo": 1.13713821,
+        "ci95_hi": 1.13713821
+      },
+      "mwu_p": 1.0,
+      "rel_diff_pct": -21.13291795902277,
+      "improvement_pct": 21.13291795902277,
+      "asi_vs_llama_ratio": 0.7886708204097723,
+      "tail_ratio": 0.7886708204097723,
+      "p95_ratio": 0.7886708204097723,
+      "tail_degradation_pct": -21.13291795902277,
+      "tail_ok": true,
+      "non_overlap_asi": true,
+      "g1_verdict": "PARITY",
+      "bar_verdict": "PARITY (p=1)"
+    },
+    "t1_dec": {
+      "unit": "tok/s",
+      "direction": "higher",
+      "primary": true,
+      "role": "primary",
+      "asi": {
+        "median": 13.987560687436154,
+        "min": 13.987560687436154,
+        "max": 13.987560687436154,
+        "p5": 13.987560687436154,
+        "p95": 13.987560687436154,
+        "ci95_lo": 13.987560687436154,
+        "ci95_hi": 13.987560687436154
+      },
+      "llama": {
+        "median": 12.452625310099167,
+        "min": 12.452625310099167,
+        "max": 12.452625310099167,
+        "p5": 12.452625310099167,
+        "p95": 12.452625310099167,
+        "ci95_lo": 12.452625310099167,
+        "ci95_hi": 12.452625310099167
+      },
+      "mwu_p": 1.0,
+      "rel_diff_pct": 12.326199007145457,
+      "improvement_pct": 12.326199007145457,
+      "asi_vs_llama_ratio": 1.1232619900714547,
+      "tail_ratio": 1.1232619900714547,
+      "p95_ratio": 1.1232619900714547,
+      "tail_degradation_pct": -12.326199007145457,
+      "tail_ok": true,
+      "non_overlap_asi": true,
+      "g1_verdict": "PARITY",
+      "bar_verdict": "PARITY (p=1)"
+    },
+    "t2_ttft": {
+      "unit": "s",
+      "direction": "lower",
+      "primary": true,
+      "role": "primary",
+      "asi": {
+        "median": 0.555632562,
+        "min": 0.555632562,
+        "max": 0.555632562,
+        "p5": 0.555632562,
+        "p95": 0.555632562,
+        "ci95_lo": 0.555632562,
+        "ci95_hi": 0.555632562
+      },
+      "llama": {
+        "median": 0.620069428,
+        "min": 0.620069428,
+        "max": 0.620069428,
+        "p5": 0.620069428,
+        "p95": 0.620069428,
+        "ci95_lo": 0.620069428,
+        "ci95_hi": 0.620069428
+      },
+      "mwu_p": 1.0,
+      "rel_diff_pct": -10.391879213886995,
+      "improvement_pct": 10.391879213886995,
+      "asi_vs_llama_ratio": 0.8960812078611301,
+      "tail_ratio": 0.8960812078611301,
+      "p95_ratio": 0.8960812078611301,
+      "tail_degradation_pct": -10.391879213886995,
+      "tail_ok": true,
+      "non_overlap_asi": true,
+      "g1_verdict": "PARITY",
+      "bar_verdict": "PARITY (p=1)"
+    },
+    "t2_dec": {
+      "unit": "tok/s",
+      "direction": "higher",
+      "primary": true,
+      "role": "primary",
+      "asi": {
+        "median": 12.202110524014358,
+        "min": 12.202110524014358,
+        "max": 12.202110524014358,
+        "p5": 12.202110524014358,
+        "p95": 12.202110524014358,
+        "ci95_lo": 12.202110524014358,
+        "ci95_hi": 12.202110524014358
+      },
+      "llama": {
+        "median": 11.048747255194247,
+        "min": 11.048747255194247,
+        "max": 11.048747255194247,
+        "p5": 11.048747255194247,
+        "p95": 11.048747255194247,
+        "ci95_lo": 11.048747255194247,
+        "ci95_hi": 11.048747255194247
+      },
+      "mwu_p": 1.0,
+      "rel_diff_pct": 10.438860100432576,
+      "improvement_pct": 10.438860100432576,
+      "asi_vs_llama_ratio": 1.1043886010043258,
+      "tail_ratio": 1.1043886010043258,
+      "p95_ratio": 1.1043886010043258,
+      "tail_degradation_pct": -10.438860100432576,
+      "tail_ok": true,
+      "non_overlap_asi": true,
+      "g1_verdict": "PARITY",
+      "bar_verdict": "PARITY (p=1)"
+    },
+    "long_prefill_tps": {
+      "unit": "tok/s",
+      "direction": "higher",
+      "primary": true,
+      "role": "primary",
+      "asi": {
+        "median": 42.18218061771356,
+        "min": 42.18218061771356,
+        "max": 42.18218061771356,
+        "p5": 42.18218061771356,
+        "p95": 42.18218061771356,
+        "ci95_lo": 42.18218061771356,
+        "ci95_hi": 42.18218061771356
+      },
+      "llama": {
+        "median": 45.54371056202497,
+        "min": 45.54371056202497,
+        "max": 45.54371056202497,
+        "p5": 45.54371056202497,
+        "p95": 45.54371056202497,
+        "ci95_lo": 45.54371056202497,
+        "ci95_hi": 45.54371056202497
+      },
+      "mwu_p": 1.0,
+      "rel_diff_pct": -7.380887290097748,
+      "improvement_pct": -7.380887290097748,
+      "asi_vs_llama_ratio": 0.9261911270990225,
+      "tail_ratio": 0.9261911270990225,
+      "p95_ratio": 0.9261911270990225,
+      "tail_degradation_pct": 7.380887290097748,
+      "tail_ok": true,
+      "non_overlap_asi": false,
+      "g1_verdict": "LOSS",
+      "bar_verdict": "PARITY (p=1)"
+    },
+    "rss_mb": {
+      "unit": "MiB",
+      "direction": "lower",
+      "primary": true,
+      "role": "memory",
+      "asi": {
+        "median": 606.37109375,
+        "min": 606.37109375,
+        "max": 606.37109375,
+        "p5": 606.37109375,
+        "p95": 606.37109375,
+        "ci95_lo": 606.37109375,
+        "ci95_hi": 606.37109375
+      },
+      "llama": {
+        "median": 881.41796875,
+        "min": 881.41796875,
+        "max": 881.41796875,
+        "p5": 881.41796875,
+        "p95": 881.41796875,
+        "ci95_lo": 881.41796875,
+        "ci95_hi": 881.41796875
+      },
+      "mwu_p": 1.0,
+      "rel_diff_pct": -31.205045137673228,
+      "improvement_pct": 31.205045137673228,
+      "asi_vs_llama_ratio": 0.6879495486232677,
+      "tail_ratio": 0.6879495486232677,
+      "p95_ratio": 0.6879495486232677,
+      "tail_degradation_pct": -31.205045137673228,
+      "tail_ok": true,
+      "non_overlap_asi": true,
+      "g1_verdict": "PARITY",
+      "bar_verdict": "PARITY (p=1)"
+    },
+    "vm_hwm_mb": {
+      "unit": "MiB",
+      "direction": "lower",
+      "primary": false,
+      "role": "secondary",
+      "asi": {
+        "median": 629.75390625,
+        "min": 629.75390625,
+        "max": 629.75390625,
+        "p5": 629.75390625,
+        "p95": 629.75390625,
+        "ci95_lo": 629.75390625,
+        "ci95_hi": 629.75390625
+      },
+      "llama": {
+        "median": 1339.62890625,
+        "min": 1339.62890625,
+        "max": 1339.62890625,
+        "p5": 1339.62890625,
+        "p95": 1339.62890625,
+        "ci95_lo": 1339.62890625,
+        "ci95_hi": 1339.62890625
+      },
+      "mwu_p": 1.0,
+      "rel_diff_pct": -52.99042120456633,
+      "improvement_pct": 52.99042120456633,
+      "asi_vs_llama_ratio": 0.4700957879543367,
+      "tail_ratio": 0.4700957879543367,
+      "p95_ratio": 0.4700957879543367,
+      "tail_degradation_pct": -52.99042120456633,
+      "tail_ok": true,
+      "non_overlap_asi": true,
+      "g1_verdict": "PARITY",
+      "bar_verdict": "PARITY (p=1)"
+    },
+    "load_s": {
+      "unit": "s",
+      "direction": "lower",
+      "primary": false,
+      "role": "secondary",
+      "asi": {
+        "median": 0.047738042,
+        "min": 0.047738042,
+        "max": 0.047738042,
+        "p5": 0.047738042,
+        "p95": 0.047738042,
+        "ci95_lo": 0.047738042,
+        "ci95_hi": 0.047738042
+      },
+      "llama": {
+        "median": 1.4455126999999999,
+        "min": 1.4455126999999999,
+        "max": 1.4455126999999999,
+        "p5": 1.4455126999999999,
+        "p95": 1.4455126999999999,
+        "ci95_lo": 1.4455126999999999,
+        "ci95_hi": 1.4455126999999999
+      },
+      "mwu_p": 1.0,
+      "rel_diff_pct": -96.69750103198679,
+      "improvement_pct": 96.69750103198679,
+      "asi_vs_llama_ratio": 0.033024989680132184,
+      "tail_ratio": 0.033024989680132184,
+      "p95_ratio": 0.033024989680132184,
+      "tail_degradation_pct": -96.69750103198679,
+      "tail_ok": true,
+      "non_overlap_asi": true,
+      "g1_verdict": "PARITY",
+      "bar_verdict": "PARITY (p=1)"
+    },
+    "load_open_s": {
+      "unit": "s",
+      "direction": "lower",
+      "primary": false,
+      "role": "secondary",
+      "asi": {
+        "median": 0.027624946,
+        "min": 0.027624946,
+        "max": 0.027624946,
+        "p5": 0.027624946,
+        "p95": 0.027624946,
+        "ci95_lo": 0.027624946,
+        "ci95_hi": 0.027624946
+      },
+      "llama": {
+        "median": 1.427971129,
+        "min": 1.427971129,
+        "max": 1.427971129,
+        "p5": 1.427971129,
+        "p95": 1.427971129,
+        "ci95_lo": 1.427971129,
+        "ci95_hi": 1.427971129
+      },
+      "mwu_p": 1.0,
+      "rel_diff_pct": -98.06544085948393,
+      "improvement_pct": 98.06544085948393,
+      "asi_vs_llama_ratio": 0.01934559140516069,
+      "tail_ratio": 0.01934559140516069,
+      "p95_ratio": 0.01934559140516069,
+      "tail_degradation_pct": -98.06544085948393,
+      "tail_ok": true,
+      "non_overlap_asi": true,
+      "g1_verdict": "PARITY",
+      "bar_verdict": "PARITY (p=1)"
+    }
+  },
+  "claim_verdict": {
+    "status": "DOES_NOT_BEAT",
+    "allowed_claim": "Does not beat llama.cpp on Intel(R) Core(TM) i5-5300U CPU @ 2.30GHz (2 threads) (N=1 < 15 required for G1; long_prefill_tps=LOSS (-7.4%); rss_mb=PARITY; only 0/5 primary WIN/STRONG WIN)",
+    "n_pairs": 1,
+    "g1_sample_size_met": false,
+    "primary_metrics": [
+      "t1_ttft",
+      "t1_dec",
+      "t2_ttft",
+      "t2_dec",
+      "long_prefill_tps"
+    ],
+    "memory_metric": "rss_mb",
+    "primary_strong_wins": 0,
+    "primary_wins_or_strong": 0,
+    "primary_parities": 4,
+    "primary_losses": 1,
+    "rss_verdict": "PARITY",
+    "decode_not_loss": true,
+    "verdicts": {
+      "t1_ttft": "PARITY",
+      "t1_dec": "PARITY",
+      "t2_ttft": "PARITY",
+      "t2_dec": "PARITY",
+      "long_prefill_tps": "LOSS",
+      "rss_mb": "PARITY",
+      "vm_hwm_mb": "PARITY",
+      "load_s": "PARITY",
+      "load_open_s": "PARITY"
+    },
+    "reasons": [
+      "N=1 < 15 required for G1",
+      "long_prefill_tps=LOSS (-7.4%)",
+      "rss_mb=PARITY",
+      "only 0/5 primary WIN/STRONG WIN"
+    ]
+  },
+  "overall_primary_bar": "FAIL"
+}

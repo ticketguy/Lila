@@ -1,0 +1,2669 @@
+{
+  "recorded_at_host_utc": "2026-11-17T03:24:04.733478+00:00",
+  "source_commit": "bf85dbec492d59bb2a80c4a53e5116b358d566bb",
+  "purpose": "Source, research records and selected evidence for agent handoff; not a complete installed model runtime",
+  "benchmark_snapshot": {
+    "status": "running",
+    "complete_rounds": 7,
+    "required_rounds": 15
+  },
+  "limits": [
+    "The live benchmark continues on the original machine; this archived capture is a snapshot.",
+    "Model weights, credentials, private runtime data, external dependency checkouts and full downloaded research papers are excluded.",
+    "Included ASI binaries are from the original AVX2 laptop. Check compatibility before executing; builds and timing on another chip require fresh evidence.",
+    "Research novelty and a final speed win are not established.",
+    "Streaming investigation has started, but its implementation is not written."
+  ],
+  "files": [
+    {
+      "path": ".gitignore",
+      "size_bytes": 687,
+      "sha256": "688d56ff76468f3f6fc2f4824be1588ce01ca1a74d8975ceb5dcfeaf9a81c2ff"
+    },
+    {
+      "path": "README.md",
+      "size_bytes": 5602,
+      "sha256": "06039766ffdbfbcd9ae5b9c13791bf0f34e7bdffd8c7f3338af199346de594b7"
+    },
+    {
+      "path": "docs/ASI_V2_PLAN.md",
+      "size_bytes": 6381,
+      "sha256": "72186ce981e36e8c770eaad3d1b62152ecb196bdd4a597f2d178e357b1ffea2f"
+    },
+    {
+      "path": "docs/CORE_INTELLIGENCE_EXPLAINED.md",
+      "size_bytes": 5544,
+      "sha256": "0722bffb17ba089e8347fe296713e2820dc3995282d081f58753ae831148225b"
+    },
+    {
+      "path": "docs/HARNESS_VNEXT_ARCHITECTURE.md",
+      "size_bytes": 85455,
+      "sha256": "e8c970e97fb65d39ab873b0ba3d8d59188d44151f8647247395a92332e85b859"
+    },
+    {
+      "path": "docs/LILA_ARCHITECTURE.md",
+      "size_bytes": 8424,
+      "sha256": "788939e03ce3e6519d622b29802fe79d98cbb0b009c2d19e79740a4c587b7e10"
+    },
+    {
+      "path": "docs/LILA_CODEBASE_GUIDE.md",
+      "size_bytes": 8304,
+      "sha256": "e1fe7d589ff222b8f4729c5b3ce386dcbafc34bdd3fa813bda333399baa3965e"
+    },
+    {
+      "path": "docs/LILA_ISLAND_SPEC.md",
+      "size_bytes": 17255,
+      "sha256": "48706d48eee0e53286e03c4912c0e2f6b5a02f962e1646d4dfc915421bad617c"
+    },
+    {
+      "path": "docs/LILA_SERVICE_OPERATIONS.md",
+      "size_bytes": 5810,
+      "sha256": "25205c527f1b328ab0fdd45e133c73e8153d56713d54f1c45535ee329720543a"
+    },
+    {
+      "path": "docs/LILA_SYSTEM_DESIGN.md",
+      "size_bytes": 4193,
+      "sha256": "b748112025c32d1a761eee8270d976cfec38229728f00a1086e0504df955184f"
+    },
+    {
+      "path": "docs/LILA_VOICE_ARCHITECTURE.md",
+      "size_bytes": 9006,
+      "sha256": "baa4a91d370b42393e64fc73a8615833299aa4370dd10757c2d7a0d4354b4e74"
+    },
+    {
+      "path": "docs/LILA_VOICE_RESEARCH_ROADMAP.md",
+      "size_bytes": 3626,
+      "sha256": "8bf9b1f5790cc68a60405e7a1c4be5fbc86d3e70f518ab4684af0d7b066675d0"
+    },
+    {
+      "path": "docs/OIA.md",
+      "size_bytes": 10031,
+      "sha256": "010b8f1a1e4e5561eb7cb1e57d236b600a945520134256049561b0fc02b6ea10"
+    },
+    {
+      "path": "docs/VTALKS.md",
+      "size_bytes": 4110,
+      "sha256": "0c44356418a83f7757a6d24b2914d68a97f9d7f2f7461fefe7566be67268025f"
+    },
+    {
+      "path": "docs/WINDOWS_CLIENT_INTEGRATION.md",
+      "size_bytes": 3927,
+      "sha256": "0d6c5bc3f6487a722051fa82d6a793e3d5df976695e5dc8770cad12f03533727"
+    },
+    {
+      "path": "docs/architecture/ISLAND_REUSABLE_GUIDE.md",
+      "size_bytes": 4266,
+      "sha256": "161992c6a4096e245aa96e2b454097187d3a0bfea0de5615a1e55274b8cc15bb"
+    },
+    {
+      "path": "docs/design/island-reference/NATIVE_UI_CHECKPOINT.md",
+      "size_bytes": 5281,
+      "sha256": "b2dc29ee9d34bc2ac2c0451f21fbf86488d7ad01942a67cc49c8bfce49ffd803"
+    },
+    {
+      "path": "docs/design/island-reference/checkpoint-2026-11-12/icons.png",
+      "size_bytes": 8257,
+      "sha256": "6dd94d6422f7522b70b2d8d4f9fc5a79cb9e9594c8b99251aad9ca59fb528be1"
+    },
+    {
+      "path": "docs/design/island-reference/checkpoint-2026-11-12/island-layout.png",
+      "size_bytes": 40862,
+      "sha256": "e07b18866d4861de07ba834daf5ba54b0433fc10a7035425d88097231e1ce282"
+    },
+    {
+      "path": "docs/design/island-reference/checkpoint-2026-11-12/settings-layout.png",
+      "size_bytes": 29870,
+      "sha256": "30f17946a2e3e054fe04441f7ba541cc26a05c5af12d19b2397fdadc64c9d036"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/ISLAND_UI_SPEC.md",
+      "size_bytes": 5178,
+      "sha256": "91d877afaa46d93858efd406ec8a0e605125e1a504777d26c1933f91fcc91310"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/LIVE_CAPTIONS_SPEC.md",
+      "size_bytes": 4799,
+      "sha256": "3e8ff47025227edac89ebc5326b4fd9bf47783f66c6219b7dc487fb6d7a4d69d"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/design-tokens.json",
+      "size_bytes": 2573,
+      "sha256": "a46f2be5a53270e67a84902362c86f1817d22a9c1b89343c4f6315169e543cb8"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/golden/00-contact-sheet.png",
+      "size_bytes": 542021,
+      "sha256": "de6146bab10f9e62b6b46b16e749ba9f97ce49cbb8ef2c45300b25dabbd4f34e"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/golden/01-collapsed-idle.png",
+      "size_bytes": 35464,
+      "sha256": "8b198c715a4957f123f0ed788c1f8b98def7b46b69e77ecfa815045e892fba6c"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/golden/02-panel-idle.png",
+      "size_bytes": 188692,
+      "sha256": "77f92ee19da0bf93110be0d89c36cb74c26c47f8669fbe12cf38e422f3e92e9b"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/golden/03-panel-approval.png",
+      "size_bytes": 260825,
+      "sha256": "6a385b41ffc71da480800a1cc2c104cacdfd5860d401f5f47007418992568994"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/golden/04-collapsed-listening.png",
+      "size_bytes": 42780,
+      "sha256": "4e534bf340d4e1b08ee09762e5cacf0a9f6ded91a53f028a2c3fd5bc50c5234b"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/golden/05-collapsed-thinking.png",
+      "size_bytes": 40411,
+      "sha256": "772a989b574d1c1243bc2023a799c57527b16101941d38d69f5018460a8bc31d"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/golden/06-collapsed-speaking.png",
+      "size_bytes": 42383,
+      "sha256": "015fc44cbaa5741f5961d75d27cb45b2cd2b9e040a43117537178d2d162c73df"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/golden/07-panel-listening.png",
+      "size_bytes": 347617,
+      "sha256": "97098c36ae7633e95c25505f3c207b2ca9fca24426d1939b155db598266e5138"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/golden/08-panel-muted.png",
+      "size_bytes": 214850,
+      "sha256": "8c884ed83a5f326088655589ef968ea333a81234e3d46fa0ec9b75952d636f44"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/golden/09-tucked-tab.png",
+      "size_bytes": 17140,
+      "sha256": "86cd84edb15c89be317219c9a5192d9766fcdaccc3ca415c240d1d49d3ecdcec"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/golden/10-tucked-approval-notification.png",
+      "size_bytes": 108016,
+      "sha256": "4f42a1901290e76382d671cd64d153489f1132aceedb6fbcec3e6554dfa182ef"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/live/L00-contact-sheet.png",
+      "size_bytes": 777677,
+      "sha256": "ddcb37a74942f5c7ae3d85ee3b4056c8bb081593ddc8589ea452869f109f32c7"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/live/L01-listening-partial-words.png",
+      "size_bytes": 327834,
+      "sha256": "1e5c46476557165d2bddea59a5e12be5b3b0ff109dfa4914907b70d27fdfe052"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/live/L02-thinking.png",
+      "size_bytes": 346714,
+      "sha256": "504604505592eb965c72f260efed1bc03ffd446c6e151c6639c3a8c2e0720c83"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/live/L03-speaking-reply-streaming.png",
+      "size_bytes": 390098,
+      "sha256": "743e15d45f156e9152e9f4b84c984a4f6fd979763bb8c756399863d28cec3079"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/live/L04-approval-no-details.png",
+      "size_bytes": 284093,
+      "sha256": "0f3229e9a0b7f63724b38571461bdd825057bc6d8b5befea89123ecea33013df"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/live/L05-muted-key-blocked.png",
+      "size_bytes": 231412,
+      "sha256": "5363758abbdc1e81443ba2a75c3c9397f1f9b543a151145f080f60163fa3991e"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/live/L06-captions-off.png",
+      "size_bytes": 284721,
+      "sha256": "88be318e3be7b0773ea8949d985f93f27cf619eb0e4fe1cec9d0ba37ea7fb465"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/live/L07-voice-mode-listening.png",
+      "size_bytes": 310332,
+      "sha256": "109f94b6ad32f28205ff928df62763e7c561390ef30729affb66b95450f07382"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/live/L08-placement-full-screen.png",
+      "size_bytes": 883354,
+      "sha256": "5aef8f6b03fc4610a2fd59c0c8ab61bc844bcb48a78b4fb4d0ee8c78e76934bb"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/png/avatar-192.png",
+      "size_bytes": 22629,
+      "sha256": "485db809604840d4f9f2b46927d800de03f7cccd0cfcda715bd4e0d94960d581"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/png/icon-back.png",
+      "size_bytes": 6256,
+      "sha256": "d54225938accac33c765ac2d98343b81a45ae9be213be6f1f76ace2330128247"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/png/icon-chevron-left.png",
+      "size_bytes": 6219,
+      "sha256": "987c9d30f172be039bac27b4b6ed3b63f32b4f8f73488df6d0db6ac322cb418d"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/png/icon-chevron-right.png",
+      "size_bytes": 6225,
+      "sha256": "4990a0666669e02abb86ff944105d2727f01056c32f62183ae5b4aa02202277f"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/png/icon-keyboard.png",
+      "size_bytes": 6920,
+      "sha256": "6a6d1e1cedd7e27928b67260862800c998049322138c6785b092b9601711c3be"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/png/icon-mic-off.png",
+      "size_bytes": 7732,
+      "sha256": "f7f2d45668a16a28bee25af835e55a2b14541e669b9118ddecf59c7866824291"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/png/icon-mic.png",
+      "size_bytes": 7440,
+      "sha256": "c885146b9c99ef0341762017cdf10c0f9514da146e303c761cd3d9f9eabf7ef4"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/png/icon-more.png",
+      "size_bytes": 6152,
+      "sha256": "1226b7165508007cf80168e09ff4f775d7f39ca7cb183f3740f9e3b657254059"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/png/icon-retry.png",
+      "size_bytes": 7642,
+      "sha256": "da2faab8ac2b642321d417bfa75b652b7b26d6182be0593ad7c3f4c44ddf5ec9"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/png/icon-send.png",
+      "size_bytes": 6435,
+      "sha256": "d0023af258e7653afaf98aecdaca72590030196078aa66fd88b7542e75c2bfce"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/png/icon-settings.png",
+      "size_bytes": 7803,
+      "sha256": "03e23e13f34a1cbf87511716683274161cbb0bed9866344bfdc6ddd88b194002"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/png/icon-stop.png",
+      "size_bytes": 6696,
+      "sha256": "cbb15175839434d566ce1b8cfb629c4e6f15b92cd935fd4cb5cb306c3e94b9e2"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/sprites/glow-attn.png",
+      "size_bytes": 46981,
+      "sha256": "f39ee425b08847a9a6a91a2981c953d1acec01082fa0af5baa62d3dbf7ed2d4e"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/sprites/glow-listen.png",
+      "size_bytes": 49235,
+      "sha256": "25b9bfd2889cebcbb620aea8a07deeac620513ec3db632092fe300b14890c143"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/sprites/glow-speak.png",
+      "size_bytes": 47391,
+      "sha256": "fdcc828090d3243789493a520f18cae9d77a252cf1480fb7c59438ea07bcd8c6"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/sprites/ring-think.png",
+      "size_bytes": 24211,
+      "sha256": "0da9caeec54bc0ee9f82de758e57e881936297cbac9460588a015d1d3da80de7"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/svg/avatar.svg",
+      "size_bytes": 9283,
+      "sha256": "90bcf4cd44b1ec04ec749b95315b4801405379a774dd214b3c2b40b91b8e0696"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/svg/glow-attn.svg",
+      "size_bytes": 8176,
+      "sha256": "46776602a7c3f2f3a79485524fcd5bd277007789b5a96cc02db7367fc9f5818f"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/svg/glow-listen.svg",
+      "size_bytes": 8176,
+      "sha256": "192d2628204c9aaf6ae8a6e33c6c0b63415454279cc823b35b82d837519545c5"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/svg/glow-speak.svg",
+      "size_bytes": 8176,
+      "sha256": "22ba8ed414ceef3048ada661ce148b1955260cc582377a6a973c10849a45baa9"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/svg/icon-back.svg",
+      "size_bytes": 7966,
+      "sha256": "365ede62ceef2d87ab0f4e782eff28d6cab8a0efeb1075d2c4f8ce528253f693"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/svg/icon-chevron-left.svg",
+      "size_bytes": 7958,
+      "sha256": "7eaa37219d156f9784db2856ea9f31a7ce90a32a10cf052f80cdf30095b4e7f2"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/svg/icon-chevron-right.svg",
+      "size_bytes": 7956,
+      "sha256": "126078a3b201469d9056b649824f9851f85438b6ed200f780f85da40ccc85812"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/svg/icon-keyboard.svg",
+      "size_bytes": 8043,
+      "sha256": "2c27304e5a932bd282a1e0e9cd7bbe0729a0549987cb9e32514aa291eb7e4290"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/svg/icon-mic-off.svg",
+      "size_bytes": 8049,
+      "sha256": "79925798005cad98a2346ecf14c6b01e4a38c40b561f468cc35e1d2ac016a1b3"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/svg/icon-mic.svg",
+      "size_bytes": 8027,
+      "sha256": "1503c37954e302539915f2fac8ef9fe12ecce88883401852a88e43a7e5ed7768"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/svg/icon-more.svg",
+      "size_bytes": 8063,
+      "sha256": "b9a69757e2687bdb897c7569dd384ee384d1760b1f5b367450934f202bc518fa"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/svg/icon-retry.svg",
+      "size_bytes": 7978,
+      "sha256": "63853da8f57907561ed9587cf8623f967a3f50a1d1827cb265b17199a89a4d14"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/svg/icon-send.svg",
+      "size_bytes": 7965,
+      "sha256": "6ac9ea3b6a96d46d46d6c135b975071970826401cab166a9872cd148af618a20"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/svg/icon-settings.svg",
+      "size_bytes": 8338,
+      "sha256": "843a602922957d05f9938da7012ac7d9bc0c12fb43cf7845aca501187fd9ef53"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-design-pack/design-pack/svg/icon-stop.svg",
+      "size_bytes": 7983,
+      "sha256": "6566515c914ad4ee83f6d54910d199465b8135af033c1a82b70ba3e130138040"
+    },
+    {
+      "path": "docs/design/island-reference/lila-island-preview.png",
+      "size_bytes": 105551,
+      "sha256": "f7cc90faf4ccf74f9520ec0be712154f365757f65d116e02268276c83403ccbf"
+    },
+    {
+      "path": "docs/project/AGENT_ENGINEERING_RECORD.md",
+      "size_bytes": 8879,
+      "sha256": "fed132d236fe320e00e3953717dc6a5b9ec7eab38c1421536a73d34583787ded"
+    },
+    {
+      "path": "docs/project/ARCHITECTURE.md",
+      "size_bytes": 14714,
+      "sha256": "d3a08143dd47fcdb47afa306fa2dbcbf18c878801584ffe747ccddf7189b90c8"
+    },
+    {
+      "path": "docs/project/FEATURES.md",
+      "size_bytes": 14719,
+      "sha256": "8809edd8b2270dc39fbd7fe01ea2a0e350709e3a62405909eb5c89c6990b24b2"
+    },
+    {
+      "path": "docs/project/IMPLEMENTATION_NOTES.md",
+      "size_bytes": 73298,
+      "sha256": "60d5f178e66199524e3f621f3646ae3f772d58ea07792c9e2194d5f2230af653"
+    },
+    {
+      "path": "docs/project/PROJECT_OVERVIEW.md",
+      "size_bytes": 10468,
+      "sha256": "475b2c33292e9199a92ebec3f0354c2a67964bf6e4628dd4d7f365a9dd770af7"
+    },
+    {
+      "path": "docs/project/REQUIREMENTS.md",
+      "size_bytes": 13562,
+      "sha256": "428566fec99b1e705bf58540223e15bd651eb814e0adb499617e7bf1662b125e"
+    },
+    {
+      "path": "docs/project/ROADMAP.md",
+      "size_bytes": 21203,
+      "sha256": "bfa94fcdf8735c32709433ec6a95301b472b19e1505ddd8540dc0a0b800716fe"
+    },
+    {
+      "path": "docs/project/SESSION_SUMMARY.md",
+      "size_bytes": 3870,
+      "sha256": "b708be26ce7c0971fd1157fb90c410093309f9518d9f756e6f859c44e4cb2f57"
+    },
+    {
+      "path": "docs/project/WORKSTREAMS.md",
+      "size_bytes": 10411,
+      "sha256": "b5262b7867d4ac14ca180838de3af7ec7a22f1a4629f1db7dc05e7f544eda151"
+    },
+    {
+      "path": "docs/voice-input/README.md",
+      "size_bytes": 1084,
+      "sha256": "2efcf1b5b2656ec5bc52360a074c761668e537bf493a1f87da64b0f3b8e37ef0"
+    },
+    {
+      "path": "docs/voice-input/acceptance.md",
+      "size_bytes": 2474,
+      "sha256": "3292d634e39bd2f8609b87eb71c4f48aea3f34320b9f2ab5b559ef62ab3515ca"
+    },
+    {
+      "path": "docs/voice-input/architecture.md",
+      "size_bytes": 3615,
+      "sha256": "a0ceebcf6113e0734e48f264c5043a781285eb99d035916358b2b7ea92cb06cc"
+    },
+    {
+      "path": "docs/voice-input/build.md",
+      "size_bytes": 7374,
+      "sha256": "3327ccd8bd3c983201a9c5c770aa875d88d011f071c3bd7861b1b816067cc272"
+    },
+    {
+      "path": "docs/voice-input/discovery.md",
+      "size_bytes": 2746,
+      "sha256": "2b19bcc5665a03cc47278aadb8e5929c3664d8f5190ca3336d926cc8e178253e"
+    },
+    {
+      "path": "docs/voice-input/installation.md",
+      "size_bytes": 5695,
+      "sha256": "e3dcd9ab593ab46426c675f26c4c2462b4e6d41007bae03c55f82c83ae9f971f"
+    },
+    {
+      "path": "docs/voice-input/portability.md",
+      "size_bytes": 4008,
+      "sha256": "817e80b52e8752aa7f8bfdc633a356ac537b0b1dec66d2c10865df487d815065"
+    },
+    {
+      "path": "docs/voice-input/shortcuts.md",
+      "size_bytes": 1928,
+      "sha256": "c7295b4f20bbe18f7dbbf071682697eedc1c25d1174a6f663b2c2c0d10388260"
+    },
+    {
+      "path": "docs/voice-input/troubleshooting.md",
+      "size_bytes": 2759,
+      "sha256": "9b40858a7719f467a4b0ae4437d06bf8f5ae8588dfde476902f56c5c46f265bd"
+    },
+    {
+      "path": "engine/Makefile",
+      "size_bytes": 3699,
+      "sha256": "22bdc92fddc5f4f3d66494b3111c5c32abe39a6ae9ecaf7e894682780f87ba79"
+    },
+    {
+      "path": "engine/README.md",
+      "size_bytes": 5709,
+      "sha256": "0007354dd3cb2f4753e93e0f71777d01407df1337ec185fc8a6b93d80fc63ee3"
+    },
+    {
+      "path": "engine/asi/ASI_FORMAT.md",
+      "size_bytes": 11175,
+      "sha256": "580a701742f7f88e5fd1cabb3149f0fc8e48b1bb824e54899107a6267d78aad8"
+    },
+    {
+      "path": "engine/asi/asi.h",
+      "size_bytes": 13420,
+      "sha256": "26e6ef4592c343c267b555183b4323dc66a5c5e9e55e68312c3e1e5445852e73"
+    },
+    {
+      "path": "engine/asi/asi_arch.c",
+      "size_bytes": 159255,
+      "sha256": "995717e12932f968d35e9c80bb8091bf0408fa1aac301d6287f98a4b254eb728"
+    },
+    {
+      "path": "engine/asi/asi_arch.h",
+      "size_bytes": 2774,
+      "sha256": "06e722f88abad04f1746dab7f5334c72f062ab0322de1eacb38eedb306569602"
+    },
+    {
+      "path": "engine/asi/asi_cli.c",
+      "size_bytes": 9028,
+      "sha256": "6fa09b54c61f8108fe2018afc16225f60fab7c92c76eb6209ce71f6f796324f8"
+    },
+    {
+      "path": "engine/asi/asi_pool.h",
+      "size_bytes": 7918,
+      "sha256": "b6876fa2f6d611d3a17b498a0a91d6771ae540ae7e1f9223d14139eef3a9d6d2"
+    },
+    {
+      "path": "engine/asi/asi_runtime.c",
+      "size_bytes": 30778,
+      "sha256": "b12b490629b42aefc39dbfd9a8483e4cdd84c62cadab72b810282129eec8d368"
+    },
+    {
+      "path": "engine/asi/asi_train.py",
+      "size_bytes": 18747,
+      "sha256": "ce9cce292f3458c0973fa2f01e72bc24de2e485f3333ad1d338dddd073d7cecf"
+    },
+    {
+      "path": "engine/asi/asi_v2.c",
+      "size_bytes": 10622,
+      "sha256": "9d9bbd8c0f061cf925c369008fb752d18b12e15a40f7d0fbb28ee26c417256d1"
+    },
+    {
+      "path": "engine/asi/asi_v2.h",
+      "size_bytes": 5007,
+      "sha256": "88ea5b8134de93ad4660cfc51530eb8b2c0a3c2dbab830a009a7251f9c0f714a"
+    },
+    {
+      "path": "engine/asi/asi_v2.py",
+      "size_bytes": 5491,
+      "sha256": "84fcdb51c1dd6250aad387f7978e127da491149b059e7d749b06d21b00a16415"
+    },
+    {
+      "path": "engine/asi/gguf_reader.py",
+      "size_bytes": 5835,
+      "sha256": "76f2598c35e85a54a6a90ee714e1a6a2c763c388e43ab42cbaafa645b99c8d57"
+    },
+    {
+      "path": "engine/asi/gguf_to_asi.py",
+      "size_bytes": 14756,
+      "sha256": "1b7b6b67db443214533509521913ae9718662ff821217ada399f2b6c6f69521a"
+    },
+    {
+      "path": "engine/asi/gguf_to_asi_v2.py",
+      "size_bytes": 7412,
+      "sha256": "ea09799ec2ab6be41eb499e8f00b79fd6cc0c94a1c367f882af752f868362518"
+    },
+    {
+      "path": "engine/asi/liblila_asi.so",
+      "size_bytes": 273592,
+      "sha256": "c3a468f080cbf6c594e46fa46edef09dc6578f900753ed70b2a627eb4e7e0c3d"
+    },
+    {
+      "path": "engine/asi/lila_asi.c",
+      "size_bytes": 9696,
+      "sha256": "50224c942c53c1d39309ce42ad447b3798d770c520360b887fb13ccb8821799d"
+    },
+    {
+      "path": "engine/asi/lila_asi.h",
+      "size_bytes": 2614,
+      "sha256": "b54200f2135d9de5cdb5b693bb3dc6ba6f85345595450d2d9c60025c91a78fe9"
+    },
+    {
+      "path": "engine/asi/lilavm.c",
+      "size_bytes": 36697,
+      "sha256": "a6f46f7b40f6f5598ec0b50e81e94948a68a8e13e59d6ef65995a6a030f7818c"
+    },
+    {
+      "path": "engine/asi/lilavm.h",
+      "size_bytes": 10976,
+      "sha256": "cb075d0df6a2ff4f69d3be3179d46a32f1de931ca2573c90bfa1d68609cefbd5"
+    },
+    {
+      "path": "engine/asi/pack_asi.py",
+      "size_bytes": 31546,
+      "sha256": "dd970b5d2260b01178540c0d237504fc0e9bc62697f508c1a9f5d6bf8bc07fd1"
+    },
+    {
+      "path": "engine/bench/LOOKUP_VALIDATION.md",
+      "size_bytes": 4730,
+      "sha256": "7bc2a73ce7a2990aed4c677dcbb0bf01ca2dffa3bb4d04980cab8b8a04ce830f"
+    },
+    {
+      "path": "engine/bench/README.md",
+      "size_bytes": 12492,
+      "sha256": "483cf450b3f908577b57d6fce68d292585370ebaf0c80db92f8daf8aada2e780"
+    },
+    {
+      "path": "engine/bench/build/blas/native_build_manifest.json",
+      "size_bytes": 9568,
+      "sha256": "deb6df74f65d40af9158a53cd41676ddc9bf51cff77b6901aa69ce1103862844"
+    },
+    {
+      "path": "engine/bench/build/native_build_manifest.json",
+      "size_bytes": 7731,
+      "sha256": "62e0692e29c25d62b3db376ab8f8fc3fb7b1faac0ff02799d7b3cbe95571b9bb"
+    },
+    {
+      "path": "engine/bench/build/tuning/search.json",
+      "size_bytes": 958006,
+      "sha256": "df759323c199ec4f63743f1c9cf80f34656fd10728b34fd42ed539306f1df499"
+    },
+    {
+      "path": "engine/bench/build/tuning/selected/best_decode.json",
+      "size_bytes": 1877,
+      "sha256": "cf7a8257269facbc0bd7e17a6987cc401742c160bd61a7faf5f95666578b2db3"
+    },
+    {
+      "path": "engine/bench/build/tuning/selected/best_exact_decode.json",
+      "size_bytes": 1883,
+      "sha256": "55d98d561c0cfda2048a8c24a8ed0640cf8c037cba511e993bbbb1ae95f38c2a"
+    },
+    {
+      "path": "engine/bench/build/tuning/selected/best_lookup.json",
+      "size_bytes": 1877,
+      "sha256": "5ce0094cb54301d40c2b357e165b7de35efb2f7387cd2e7ceec2300213d4c0e1"
+    },
+    {
+      "path": "engine/bench/build/tuning/selected/best_prefill.json",
+      "size_bytes": 1638,
+      "sha256": "355f3738b0c9c3fd86ae37d3bd0c2703c7e9ec3ffb34db3b0d70b02b02970f48"
+    },
+    {
+      "path": "engine/bench/build/tuning/selected/best_total.json",
+      "size_bytes": 1636,
+      "sha256": "c02c8fa60915bfc324c3064c984d23ef4a5a6ba0622b824a24d080dfbbb2e703"
+    },
+    {
+      "path": "engine/bench/build_native.py",
+      "size_bytes": 11271,
+      "sha256": "768f10ce1922a29ba6d3f4d84f501b0ea2aab5dbd0334ee4a4e36e3e7f3dc2ed"
+    },
+    {
+      "path": "engine/bench/build_openblas.py",
+      "size_bytes": 4511,
+      "sha256": "fe827a57bd6fc80784f2ada743ce96505d64202bb1d06a54fdffd8b00b568e70"
+    },
+    {
+      "path": "engine/bench/diagnose_lookup.py",
+      "size_bytes": 6958,
+      "sha256": "d8892ebd0493168f743fbf2b81a5ae54d18b3951287dd4c32a81199164891239"
+    },
+    {
+      "path": "engine/bench/llama_cpp.lock.json",
+      "size_bytes": 270,
+      "sha256": "41e48cf7e266cd3392660a1ee129e9d40f15c01bd39d836b7b9baf5afeb410f9"
+    },
+    {
+      "path": "engine/bench/native_bench.cpp",
+      "size_bytes": 46767,
+      "sha256": "98f4eb5ee9e26eb4fda234d368d98c292f7f06941d6cccc626d060228cb0b1a8"
+    },
+    {
+      "path": "engine/bench/native_bench.h",
+      "size_bytes": 1113,
+      "sha256": "757bc9e88b62788002e3cdf224a7070897e19c742efd5b28e51831d81af30bb9"
+    },
+    {
+      "path": "engine/bench/native_worker.cpp",
+      "size_bytes": 1342,
+      "sha256": "86c13c3d16e4fbad433ebc0ac1055d3f6decc718ba631c6d45912c64305d0f65"
+    },
+    {
+      "path": "engine/bench/tune_native.py",
+      "size_bytes": 21067,
+      "sha256": "0d5bff0a7c8787015fd68ec1df1d51572ea2c211a206e4f10c90a86c0b119e5a"
+    },
+    {
+      "path": "engine/bench/validate_lookup.py",
+      "size_bytes": 5200,
+      "sha256": "2e92f55f59552544be113f9e71b2c2802365df0b13cd0985b61ce0bcbe17aa2a"
+    },
+    {
+      "path": "engine/experiments/check_evidence.py",
+      "size_bytes": 8042,
+      "sha256": "7b35234dc3abe2f3e556d826925b3b217ff24969abe3d84ed5d3137f5c8999f2"
+    },
+    {
+      "path": "engine/experiments/compare_native.py",
+      "size_bytes": 22064,
+      "sha256": "dcbc82680f1ac0b037ba806587c0453ea8760f191aae82aa056cb6cff5fb1273"
+    },
+    {
+      "path": "engine/experiments/finish_spec_verify.py",
+      "size_bytes": 5315,
+      "sha256": "dcc18df903602f5ebad1c8b7d094798313270be171e8a32780b028678817b6c6"
+    },
+    {
+      "path": "engine/experiments/research_checkpoint.py",
+      "size_bytes": 9058,
+      "sha256": "545dd5ae803e4bd0c35a8f73fe22331d306b1cc12184ac9db34bf1feb3c58406"
+    },
+    {
+      "path": "engine/experiments/spec_verify/PRIOR_ART.md",
+      "size_bytes": 10505,
+      "sha256": "f5735b452a820d129bd7481e6c1734926c099a47de78ad76d4435c9f45b64408"
+    },
+    {
+      "path": "engine/experiments/spec_verify/README.md",
+      "size_bytes": 5437,
+      "sha256": "52d309c1a92e81c43c0f84a061ab0819006d7478d3bcc1b6fe5148cebe2c9e31"
+    },
+    {
+      "path": "engine/experiments/spec_verify/RUNTIME_REVIEW.md",
+      "size_bytes": 3709,
+      "sha256": "705989c2d9ce08b95a7dcaa080d00423f194273546cd298f1fd0ca1de96c02a9"
+    },
+    {
+      "path": "engine/experiments/spec_verify/build/candidate_build.log",
+      "size_bytes": 972,
+      "sha256": "adb55d1fd6e7a4785c5e816feb825fb65928ff38a17a0810f62ae90321d782ea"
+    },
+    {
+      "path": "engine/experiments/spec_verify/build/candidate_manifest.json",
+      "size_bytes": 5499,
+      "sha256": "f5596ae48cc6104f20814c25098f0d49539b805aa6e823b73021a1f3e1f9cced"
+    },
+    {
+      "path": "engine/experiments/spec_verify/build/liblila_asi_candidate.so",
+      "size_bytes": 302536,
+      "sha256": "170ad85b59d44c6561988ed9f96bd21d9a17922fbe10231e57a0e50156f106d3"
+    },
+    {
+      "path": "engine/experiments/spec_verify/build/liblila_asi_working.so",
+      "size_bytes": 273592,
+      "sha256": "c3a468f080cbf6c594e46fa46edef09dc6578f900753ed70b2a627eb4e7e0c3d"
+    },
+    {
+      "path": "engine/experiments/spec_verify/build/liblila_spec_verify.a",
+      "size_bytes": 2846,
+      "sha256": "b9fd349b66bbbe18e050d7d501f7537555f1bffe4fa0cf09f09c26b5fa0e3785"
+    },
+    {
+      "path": "engine/experiments/spec_verify/build/liblila_spec_verify.so",
+      "size_bytes": 15784,
+      "sha256": "200d0469541bad5e3b8e0cb5fa46598d85c851b1496fa9d1548a3caa6c4b4470"
+    },
+    {
+      "path": "engine/experiments/spec_verify/build/model_parity",
+      "size_bytes": 244040,
+      "sha256": "113ae1f72e99b02ac44a5ea311ff30a8b3cc7bbd3a4708a93ec9af11905dc56d"
+    },
+    {
+      "path": "engine/experiments/spec_verify/build/model_parity.json",
+      "size_bytes": 48156,
+      "sha256": "77d93ce292e20add29d41513d21831cd2c935674f330a4168145c5529f302f63"
+    },
+    {
+      "path": "engine/experiments/spec_verify/build/model_parity_1t.stderr.log",
+      "size_bytes": 6768,
+      "sha256": "dead6f69b414bafea1c6ecaabe615c13204322b9dd56a069faa0f08073d765ae"
+    },
+    {
+      "path": "engine/experiments/spec_verify/build/model_parity_2t.stderr.log",
+      "size_bytes": 6768,
+      "sha256": "162774bcb4e98e4083e38f753ce5d523e6a259d54382b479d5a75f643c8e5d05"
+    },
+    {
+      "path": "engine/experiments/spec_verify/build/selected_cpp_e01_n15_2026-11-17.json",
+      "size_bytes": 377489,
+      "sha256": "1b24f6aa48f75997f608c4a5d8c3410ff4a5fc747aac82b2ae4e04f9d11c9221"
+    },
+    {
+      "path": "engine/experiments/spec_verify/build/selected_cpp_e01_n15_2026-11-17.run.log",
+      "size_bytes": 3430,
+      "sha256": "6ebae1f140f184b1334b0829c5ffa666224333981fc982056be4b4a435a5153d"
+    },
+    {
+      "path": "engine/experiments/spec_verify/build/selected_cpp_e01_n15_2026-11-17_preflight.json",
+      "size_bytes": 2946,
+      "sha256": "881d9e0b778d063db1b1b5e5ec7641094fe044d52d1029a64a491ea2f64416ba"
+    },
+    {
+      "path": "engine/experiments/spec_verify/build/selected_cpp_e01_n15_2026-11-17_sanitizers.log",
+      "size_bytes": 92,
+      "sha256": "025eeb3b6ca8dc3fd25e0e28f69a506e68004b30a194b448b63376c7afce345e"
+    },
+    {
+      "path": "engine/experiments/spec_verify/build/test_build.log",
+      "size_bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "engine/experiments/spec_verify/build/test_spec_verify",
+      "size_bytes": 1484768,
+      "sha256": "dd8b95ebf76d0e2808047deeffd59119faee8a87582008a73ef104ca64cfc20e"
+    },
+    {
+      "path": "engine/experiments/spec_verify/build_candidate.py",
+      "size_bytes": 8456,
+      "sha256": "afa66418af1c7e3397a677a067a696f6d5f08d8380f132c3d7d38262588b212d"
+    },
+    {
+      "path": "engine/experiments/spec_verify/include/lila_spec_verify.h",
+      "size_bytes": 1316,
+      "sha256": "e7ba5dbacfbcc6e4ad98cea1b3f6317aa5803f116410dcb1a04e3462f67c674f"
+    },
+    {
+      "path": "engine/experiments/spec_verify/probe_current.py",
+      "size_bytes": 3487,
+      "sha256": "16353c7a481c2abd37220ca93d2544bf8397fc32fad8f7e93796724819b57f82"
+    },
+    {
+      "path": "engine/experiments/spec_verify/src/q6_head_verify_internal.h",
+      "size_bytes": 3932,
+      "sha256": "58f140e885a60817baf43dca15fe4aac4a767198aac1aa7f2424f21d1ecea452"
+    },
+    {
+      "path": "engine/experiments/spec_verify/src/spec_verify.c",
+      "size_bytes": 1255,
+      "sha256": "326c04cfbace8aa92ac427350aa49939e54caf5940d652df075fbe2d6a42286c"
+    },
+    {
+      "path": "engine/experiments/spec_verify/src/spec_verify_internal.h",
+      "size_bytes": 1293,
+      "sha256": "d9e299ea77206ff80e5d85ca92ec44fbe6b27beae3148cbd50be9c24fc87e688"
+    },
+    {
+      "path": "engine/experiments/spec_verify/tests/model_parity.cpp",
+      "size_bytes": 7290,
+      "sha256": "7f79c11e50becb5c8c0c4428402081c0e382ab73ebf89f9c926b563ee25be453"
+    },
+    {
+      "path": "engine/experiments/spec_verify/tests/test_spec_verify.c",
+      "size_bytes": 7157,
+      "sha256": "5fc65882065ff9b8c2bbcd38e629d0941e80123af6c2b927f76f387a58060af5"
+    },
+    {
+      "path": "engine/experiments/spec_verify/validate_model.py",
+      "size_bytes": 5589,
+      "sha256": "fff5015140b5e956710e10b2d56de287b401ddd05ee626f641c3615b1819ee16"
+    },
+    {
+      "path": "engine/experiments/spec_verify_probes/README.md",
+      "size_bytes": 4170,
+      "sha256": "1c15a1afd0abe4027bb9d49b27642e25b894fdad73a2a2692e050987795b34c9"
+    },
+    {
+      "path": "engine/experiments/spec_verify_probes/build_candidate.py",
+      "size_bytes": 5639,
+      "sha256": "20d14b39475a0b23fb955bfe57eb4b6eca814bb6d56514d8b968e52756df73fe"
+    },
+    {
+      "path": "engine/experiments/spec_verify_probes/src/q6_head_probe_internal.h",
+      "size_bytes": 7846,
+      "sha256": "1dccb25413d66171fac387a294da156e99b0511bc0c4873d53711f7ea17ac9e6"
+    },
+    {
+      "path": "engine/experiments/spec_verify_probes/tests/probe_edges.c",
+      "size_bytes": 4082,
+      "sha256": "445187a66cf4b819c24defce4b2859a3c6e15a91da3743c81412618e7a783ab5"
+    },
+    {
+      "path": "engine/experiments/tool_prefix/APP_PATH_REVIEW.md",
+      "size_bytes": 3712,
+      "sha256": "b624f5fd4cfca0d9cb4cb00affd7705b1f906b738c1b981c2843eeca505a95bc"
+    },
+    {
+      "path": "engine/experiments/tool_prefix/REVIEW.md",
+      "size_bytes": 4923,
+      "sha256": "69254ce3d11a6d57c6e39877596ff7f1dd53099d03017625f842606c79057dac"
+    },
+    {
+      "path": "engine/experiments/watch_research.py",
+      "size_bytes": 3608,
+      "sha256": "6c2fa0d4a3b436ad2a97eaf71d0d9e13da75a7ecea6faca600f0b9b13a8722d9"
+    },
+    {
+      "path": "engine/format/convert.py",
+      "size_bytes": 10853,
+      "sha256": "b337129d3997b7ad4f51bfe073d4ea8aba8577fdc0f3c2ae2662a1cf24d6dcba"
+    },
+    {
+      "path": "engine/interface/cli.c",
+      "size_bytes": 4428,
+      "sha256": "52362bcaeaa8dd4caf7a07c9c001497a189c11125276c259d7109386a6568023"
+    },
+    {
+      "path": "engine/requirements.txt",
+      "size_bytes": 83,
+      "sha256": "cc3c8ce75640b1777f3436e4fcdc5501789491f7d6bbfb53c0871c65d69a2551"
+    },
+    {
+      "path": "engine/runtime/attention.c",
+      "size_bytes": 10278,
+      "sha256": "38bc0de9ce382c93e699ecd3933dcfa5e1551db76f2508a447185ba03c09960b"
+    },
+    {
+      "path": "engine/runtime/attention.h",
+      "size_bytes": 560,
+      "sha256": "00e7213f1e146d9464a60752af198ba0cf7d6e205d756c9d3b4dd66a0b7b839a"
+    },
+    {
+      "path": "engine/runtime/detect.c",
+      "size_bytes": 5278,
+      "sha256": "16769f81d44eb5eb1f1deca18a2f1f2d1cbddf4f02da61f94ef8345be18d7058"
+    },
+    {
+      "path": "engine/runtime/detect.h",
+      "size_bytes": 95,
+      "sha256": "83883c5016d15d1769de974497d5242821cdcf6200acc19ae1c2e7e164a8eb07"
+    },
+    {
+      "path": "engine/runtime/dispatch.c",
+      "size_bytes": 3885,
+      "sha256": "7ae9e8dd2e083a0b4282359817c7e4104cb788853d60edbe08f5bc55995f3d6e"
+    },
+    {
+      "path": "engine/runtime/dispatch.h",
+      "size_bytes": 516,
+      "sha256": "4b49e4eb3e39bc6daebec5099cde389326504138ecfcfe824706dca7c196adc1"
+    },
+    {
+      "path": "engine/runtime/inference.c",
+      "size_bytes": 6472,
+      "sha256": "0b24962ae8890f038d7ef95fb2e46258b648b1933b91a119de6929b6b26086ee"
+    },
+    {
+      "path": "engine/runtime/model.c",
+      "size_bytes": 4223,
+      "sha256": "8e740984d7447a91b0fffbe2bd097b5a10561dc4b3518ac1cdf768dd6664ff6c"
+    },
+    {
+      "path": "engine/runtime/model.h",
+      "size_bytes": 5136,
+      "sha256": "9e6f8f5bac122344f432edf4fb4e1075b620114c56d7f19debd45bb668b0f2bf"
+    },
+    {
+      "path": "engine/runtime/q4k.h",
+      "size_bytes": 129848,
+      "sha256": "b077c81c4337472eb7c1a7dd4e83aedf9389ec29d8a2f1ea1c88146b990f4578"
+    },
+    {
+      "path": "engine/runtime/tokenizer.c",
+      "size_bytes": 6161,
+      "sha256": "5f9049115349235f65c3fba18dd4ee071d56ad170f5b39dae77afd1c7c3c256d"
+    },
+    {
+      "path": "engine/runtime/tokenizer.h",
+      "size_bytes": 813,
+      "sha256": "a6bdef046aa19e5f4df4be33f1edbc84e9d1a868c2de8c2f9f051bdfecb4df07"
+    },
+    {
+      "path": "engine/runtime/transformer.c",
+      "size_bytes": 10956,
+      "sha256": "24088248dd62dfc723c1e9e3176212c2ea7964c1b166257c8fdc56fab510ea4c"
+    },
+    {
+      "path": "engine/runtime/transformer.h",
+      "size_bytes": 374,
+      "sha256": "ab0892ace59da3454725faa0e4a14752d1bac478b762040bc3dceddc63af2931"
+    },
+    {
+      "path": "engine/tests/bench_compare.py",
+      "size_bytes": 8623,
+      "sha256": "f1ee646b5e3256d5bc520ffd4453afe5816af7c2e3b225128b195ce71b6e3489"
+    },
+    {
+      "path": "engine/tests/bench_roofline.c",
+      "size_bytes": 52810,
+      "sha256": "1b2440ca38ce2d0226a4e40df57f4b67c3318322bd6ed9f6a3ada5eb894e2037"
+    },
+    {
+      "path": "engine/tests/bench_strict_bar.py",
+      "size_bytes": 59945,
+      "sha256": "41f94dafb53a0f9cb4474b7f850902e35ff879d88f4a03fce8b6c1f270da0edd"
+    },
+    {
+      "path": "engine/tests/benchmark_asi_vs_llama.py",
+      "size_bytes": 2606,
+      "sha256": "fd1e4089f6036520afff067033441c1fb90f3b76f2eec4f672f4b407212919b0"
+    },
+    {
+      "path": "engine/tests/claim_check.py",
+      "size_bytes": 33208,
+      "sha256": "342198ee1730146e20d56e0a3738f428d3982745e444233a57e81aab6a06b66a"
+    },
+    {
+      "path": "engine/tests/kernel_stubs.c",
+      "size_bytes": 1573,
+      "sha256": "479d1b993731d7d6fa760c126772c5a2a262d62123c9ee5c5584faec4538e3ca"
+    },
+    {
+      "path": "engine/tests/qualify_asi_backend.py",
+      "size_bytes": 24387,
+      "sha256": "5acb514df3c4254f8a104e0efa00c10710e394bd756f0b3e79ff509911f8629e"
+    },
+    {
+      "path": "engine/tests/qwen35_llama_ref.py",
+      "size_bytes": 871,
+      "sha256": "51ab81d96a73f12ea9f63e9a85812a5b63ccc5fc300eabcc634c581dfe3bf590"
+    },
+    {
+      "path": "engine/tests/qwen35_ref_check.py",
+      "size_bytes": 1072,
+      "sha256": "cc34166f612072f1031f89ef5e431918b038f8b15728228bce6b89968c313b8b"
+    },
+    {
+      "path": "engine/tests/test_asi_arch.c",
+      "size_bytes": 4146,
+      "sha256": "f481e718bda5feb7d049d581f7002d78c65cfab4fc3a56b2e4cc1355e2dd72ea"
+    },
+    {
+      "path": "engine/tests/test_asi_v2.c",
+      "size_bytes": 33962,
+      "sha256": "1ef987476be29bbc0f03dfba096f260a84ef2462242dd5233d714fe5e7ab5280"
+    },
+    {
+      "path": "engine/tests/test_asi_v2.py",
+      "size_bytes": 2202,
+      "sha256": "37176078def6ac4111677fd535c81c25a146d0a9d2910397c003941c56511d93"
+    },
+    {
+      "path": "engine/tests/test_correctness_gate.py",
+      "size_bytes": 60402,
+      "sha256": "98a2b061fe12f4595308c68e0d4c7e491d4e64a892cb7d8f238aa7f2807eb9ea"
+    },
+    {
+      "path": "engine/tests/test_liblila_asi.py",
+      "size_bytes": 7307,
+      "sha256": "223229d4ae0f97ab1d98e4a4e1f2bb760d31b13b33f2bbe5ba70a07a6949f2e4"
+    },
+    {
+      "path": "engine/tests/test_pack_asi.py",
+      "size_bytes": 7925,
+      "sha256": "9d464e79e06ed7252f334e360a348cdf26b38772a9ac26ed2b0c9f6457f2246e"
+    },
+    {
+      "path": "engine/tests/test_quant_kernels.c",
+      "size_bytes": 8949,
+      "sha256": "f5c49df179531142c5b6cb57ee678e292740dc334806a4e116844c109532bb92"
+    },
+    {
+      "path": "engine/tests/test_vm.c",
+      "size_bytes": 8109,
+      "sha256": "e2ef331f3ae1c312b7715a6a8e6721182b238bf2f6ef9bb09e54d15ee1438494"
+    },
+    {
+      "path": "paper/ASI_AGENT_HANDOFF.md",
+      "size_bytes": 12872,
+      "sha256": "db79d467e2cae6065733694cf63a2aba60dda81175e41824ee41c8c871af64c8"
+    },
+    {
+      "path": "paper/ASI_Lila_CPU_Runtime.md",
+      "size_bytes": 48343,
+      "sha256": "c7699ef7b287830c7bd21beb2e921904de71f0960214236c172bcc960821bb8f"
+    },
+    {
+      "path": "paper/ASI_RESEARCH_JOURNAL.md",
+      "size_bytes": 39404,
+      "sha256": "49faf9ff714d4f0e5a72854330afb09fe1db00696ccec47fe43cb2c445051495"
+    },
+    {
+      "path": "paper/ASI_RESEARCH_STATUS.md",
+      "size_bytes": 1460,
+      "sha256": "2ee8431073130a74e670b11688e3f59eaea34ba6b322eef531b5e2aa9d69a826"
+    },
+    {
+      "path": "paper/EXPERIMENTS.md",
+      "size_bytes": 53591,
+      "sha256": "3fb13b12562b14463b5cbe3e3a3edb41f28a9b9c7d483129be07b34535b0c6cb"
+    },
+    {
+      "path": "paper/ROADMAP.md",
+      "size_bytes": 7042,
+      "sha256": "02dd5d71928cf9ede48993228be261454e8261319f9da5d828e1e10054d6aa09"
+    },
+    {
+      "path": "paper/baselines/README.md",
+      "size_bytes": 4435,
+      "sha256": "f46df5c80d062f029d48d134928ddcbe00ff6bab894ecae32a7376a5448b2ec9"
+    },
+    {
+      "path": "paper/baselines/broadwell_native_cpp_default_n15_2026-11-16.json",
+      "size_bytes": 97627,
+      "sha256": "a00c48ed5805e039f3bf704a480afbcfd1b55dc63f9c9defc38c6abaabcc47b7"
+    },
+    {
+      "path": "paper/baselines/native_baseline_audit_2026-11-16.json",
+      "size_bytes": 1805,
+      "sha256": "a093065d3fad376e5bae4fda59dcbc24323245c5fc6760b1a04588d60d2a51c7"
+    },
+    {
+      "path": "paper/baselines/native_integration_smoke_2026-11-16.json",
+      "size_bytes": 28733,
+      "sha256": "625034d53cc87cd81fe77ee168812dba8d9d07afd79a478c919c6a7e08e36322"
+    },
+    {
+      "path": "paper/baselines/native_model_validation_2026-11-16.json",
+      "size_bytes": 2818,
+      "sha256": "835c2e11bee541f95212b877532f5713b1737f68b6d6a185e3fb2cf853051034"
+    },
+    {
+      "path": "paper/baselines/original_llama_bench_clock_audit_2026-11-16.json",
+      "size_bytes": 2430,
+      "sha256": "0d8b9fb6e0c35cde132e2865a9e3187828086168a097914182c2cb5f69f0f2f0"
+    },
+    {
+      "path": "paper/baselines/original_llama_bench_smoke_2026-11-16.json",
+      "size_bytes": 3546,
+      "sha256": "07e5bc09b1b72aa670b0f51c76f7e98f5a299e5f55b204412e6168ffec7f611b"
+    },
+    {
+      "path": "paper/claim_verdict_broadwell.json",
+      "size_bytes": 20105,
+      "sha256": "0db82afc94c59f8b4bbfdd1ad36ec21646378115f59439be505bac33e030dc0d"
+    },
+    {
+      "path": "paper/correctness_broadwell_n64.json",
+      "size_bytes": 23368,
+      "sha256": "d353ca19c40be00849aeffe942fbe90a986fe6bfa659ff2fc0258438003ae0ac"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_001_initial_research_record/engineering_notes_initial.md",
+      "size_bytes": 14025,
+      "sha256": "2141c2885ba0aae10876b6586066904937fa5c6df90099b2c4445fd4c853aadf"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_001_initial_research_record/evidence_00_candidate_manifest.json",
+      "size_bytes": 5499,
+      "sha256": "f5596ae48cc6104f20814c25098f0d49539b805aa6e823b73021a1f3e1f9cced"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_001_initial_research_record/evidence_01_model_parity.json",
+      "size_bytes": 48156,
+      "sha256": "77d93ce292e20add29d41513d21831cd2c935674f330a4168145c5529f302f63"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_001_initial_research_record/evidence_02_native_build_manifest.json",
+      "size_bytes": 7731,
+      "sha256": "62e0692e29c25d62b3db376ab8f8fc3fb7b1faac0ff02799d7b3cbe95571b9bb"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_001_initial_research_record/evidence_03_native_build_manifest.json",
+      "size_bytes": 9568,
+      "sha256": "deb6df74f65d40af9158a53cd41676ddc9bf51cff77b6901aa69ce1103862844"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_001_initial_research_record/evidence_04_lookup_checkpoint_reverify_diagnosis.json",
+      "size_bytes": 74220,
+      "sha256": "a8c9afcf07936e1e67f534ada345d2c93e96157fe5bb6eb533a84fbc0fb80c41"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_001_initial_research_record/evidence_05_lookup_quantization_amplification.json",
+      "size_bytes": 1028,
+      "sha256": "fbc37e59edeb9bcd32ef9f5ddbed210046026c348cfdde3538bc70228c25b2f5"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_001_initial_research_record/evidence_06_lookup_full_tensor_comparison.json",
+      "size_bytes": 122443,
+      "sha256": "647170632ced880e6215253ad8b243ef6632e3c9d0fe4bac0a2550712e07981d"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_001_initial_research_record/evidence_09_search.json",
+      "size_bytes": 155801,
+      "sha256": "6d5afd93e8963f5b6b1283e8d4c7eeb2060609c2c0349e7d56ce22c8721ae743"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_001_initial_research_record/metadata.json",
+      "size_bytes": 4788,
+      "sha256": "9e221967357909af548c6564725ee2a732f34e8c78db5c4c948a0d3aa83e3276"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_002_plain_english_journal/evidence_00_metadata.json",
+      "size_bytes": 4788,
+      "sha256": "9e221967357909af548c6564725ee2a732f34e8c78db5c4c948a0d3aa83e3276"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_002_plain_english_journal/evidence_01_search.json",
+      "size_bytes": 180575,
+      "sha256": "9ffd2705eaf063815c222b0b5d075190183a6ab42300a78c2d9532458dfa253e"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_002_plain_english_journal/metadata.json",
+      "size_bytes": 1870,
+      "sha256": "1c225e5d2f936d9c239a7635947a7b2395e13cae993f3f8d524a15a6fdd981ee"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_003_cpp_search_progress/evidence_00_search.json",
+      "size_bytes": 237662,
+      "sha256": "bf7550c8800f77a9f1d77a55ddca681858db74942cb0b77a8b1b62aecb5502bd"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_003_cpp_search_progress/metadata.json",
+      "size_bytes": 1565,
+      "sha256": "f9857a85df85cb1f0be8f7c1e6600981484797e4fc4f73d69fa49a4268767243"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_004_prefix_cache_code_finding/evidence_00_REVIEW.md",
+      "size_bytes": 4362,
+      "sha256": "75d6893ab41e5694b2d46e27d6d697ee14c703e471a0d3599a7e7428b2d281ea"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_004_prefix_cache_code_finding/evidence_01_search.json",
+      "size_bytes": 258219,
+      "sha256": "1db64ce9b4338327eeae5aef40be492bd65957acd4d789a7200680121f070a3f"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_004_prefix_cache_code_finding/metadata.json",
+      "size_bytes": 2136,
+      "sha256": "b5f3288f5feec43034d6d55d82183118d1f9cbb4a854b4cdb18a494561827be3"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_005_cpp_search_progress/evidence_00_search.json",
+      "size_bytes": 274721,
+      "sha256": "4c30135a2bc228cccfb30196f7b9f953a4a0a16c3dbd5b424c76fcaf57e8a71d"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_005_cpp_search_progress/metadata.json",
+      "size_bytes": 1584,
+      "sha256": "aa1ba444f1436cb987dff9b06773ea75f58066564ff11c13a7e2c05fca06d903"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_006_dictionary_work_cancellation_observed/evidence_00_candidate_work_saved.json",
+      "size_bytes": 1060,
+      "sha256": "8770b214fedd84c73a7655fe0d1870bd8684c10cfa1d4ea6ac28495203a7b2b4"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_006_dictionary_work_cancellation_observed/evidence_01_verification_sources.json",
+      "size_bytes": 73234,
+      "sha256": "00a1014fbf73381c5e2958169f1fa5929301dc0fecfca2424a95c2ce3512342d"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_006_dictionary_work_cancellation_observed/evidence_04_search.json",
+      "size_bytes": 331411,
+      "sha256": "be46b27ee8815a1cfb567f96cdb1202b3b7f0a9ad0f7cde89c5eceb85f28dd41"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_006_dictionary_work_cancellation_observed/metadata.json",
+      "size_bytes": 3342,
+      "sha256": "2a7ac165ca93769acfa0cceb1373f4d04ba10329ee8728918f2ebc4a96240c29"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_007_quality_reference_scope_checked/evidence_00_quality_reference_code_audit.json",
+      "size_bytes": 898,
+      "sha256": "3aa18f9fa198154884a54f47fbc7330e6088aee7cc217832344486e57724e490"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_007_quality_reference_scope_checked/evidence_01_ROADMAP.md",
+      "size_bytes": 6791,
+      "sha256": "119e97cc5e4efb8decee96443e5b01085ffb92ce23946b715f540a80b12944bc"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_007_quality_reference_scope_checked/evidence_02_search.json",
+      "size_bytes": 340093,
+      "sha256": "60cf8a96545384078cc8cecd010558bfbfefae1ea6dd2e0ae68600d31cb7645a"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_007_quality_reference_scope_checked/metadata.json",
+      "size_bytes": 2407,
+      "sha256": "54a21d87b83e529b77fcd37080a952c1792d5722ece76276d9eedd8494406417"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_008_cpp_search_progress/evidence_00_search.json",
+      "size_bytes": 344386,
+      "sha256": "c161bb2c6ec07ad12f72d7bee4d9858ddf93ca670ec8b6d6f60b3d15d08dfa59"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_008_cpp_search_progress/metadata.json",
+      "size_bytes": 1584,
+      "sha256": "09df3e25e5743f37e0a053702cb363610a6bc130e1bbaf6300bf2014d7d8963f"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_009_second_variant_prepared/evidence_00_README.md",
+      "size_bytes": 2833,
+      "sha256": "877c652fb349c1d1bcf1fd3430969eb174e752fde1accb635d1df6a102c80d71"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_009_second_variant_prepared/evidence_01_q6_head_probe_internal.h",
+      "size_bytes": 3550,
+      "sha256": "9cd3b4675b4a998c7b95caae90d77e837bdc15dfa67ca35b9fcdd05ba0d6db0b"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_009_second_variant_prepared/evidence_02_build_candidate.py",
+      "size_bytes": 5303,
+      "sha256": "f7810830376e79b61208def23ad4c9b0b4478ecaa41acb91c6fc8e9392bd9712"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_009_second_variant_prepared/evidence_03_search.json",
+      "size_bytes": 405585,
+      "sha256": "9beb7407ecca70a6ad0d51bfcd762d335e04ae041d93a2fa2c23e6b358d5ca4c"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_009_second_variant_prepared/metadata.json",
+      "size_bytes": 2878,
+      "sha256": "b3cabf52ae3c334e85e979cc4c30d4b3d4eb0acc120c29c017f491f8878dc840"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_010_cpp_search_progress/evidence_00_search.json",
+      "size_bytes": 418655,
+      "sha256": "1bff61d45c15a8fa3470e4cf97648404a8a855b05ddc2dd521f4904dd6aee638"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_010_cpp_search_progress/metadata.json",
+      "size_bytes": 1584,
+      "sha256": "11d5be4a7f4213b4c404588d6c5c3645c50200296040544b123cb4b6db6c632b"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_011_paper_evidence_scope_corrected/evidence_00_ASI_Lila_CPU_Runtime.md",
+      "size_bytes": 48343,
+      "sha256": "c7699ef7b287830c7bd21beb2e921904de71f0960214236c172bcc960821bb8f"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_011_paper_evidence_scope_corrected/evidence_02_PRIOR_ART.md",
+      "size_bytes": 7849,
+      "sha256": "1fc8333989d0f8c27a4578550086ce6d094349d7faec842e270580955f59aaa3"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_011_paper_evidence_scope_corrected/evidence_03_REVIEW.md",
+      "size_bytes": 4923,
+      "sha256": "69254ce3d11a6d57c6e39877596ff7f1dd53099d03017625f842606c79057dac"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_011_paper_evidence_scope_corrected/evidence_04_ROADMAP.md",
+      "size_bytes": 7042,
+      "sha256": "02dd5d71928cf9ede48993228be261454e8261319f9da5d828e1e10054d6aa09"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_011_paper_evidence_scope_corrected/evidence_05_search.json",
+      "size_bytes": 431513,
+      "sha256": "4c1c269492c4aa8168309c5f37060a3e8c598430bc034123ba4f32b1790a0679"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_011_paper_evidence_scope_corrected/metadata.json",
+      "size_bytes": 3398,
+      "sha256": "ac83929eb0060f9f1e2f8b965383261467903ca6a8317fc6732cf34f55617ed6"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_012_cpp_search_progress/evidence_00_search.json",
+      "size_bytes": 448615,
+      "sha256": "fa598e4e70cea8b2898b645e22452e01b258f93fd95c263c4e3fa4226c02a2b3"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_012_cpp_search_progress/metadata.json",
+      "size_bytes": 1608,
+      "sha256": "57063343b6d4f2f818f13dfb2823a15b0eeb76f7b4276cf0a6ce6ef44c0a0edc"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_013_cpp_search_progress/evidence_00_search.json",
+      "size_bytes": 510696,
+      "sha256": "2bb4b433db6e6ae0617a0ff3330525a69bd4563aaf6b29bfa2fd10cbf21c6bec"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_013_cpp_search_progress/metadata.json",
+      "size_bytes": 1609,
+      "sha256": "53bcdc622ec250661f8909b9f16b2a629bfa5439e7b73b84ccfefd2bbfd7e211"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_014_cpp_search_progress/evidence_00_search.json",
+      "size_bytes": 528086,
+      "sha256": "862bcece46b0e9d57ff75a80826665b104df6e46673f22ef677260c6bb959778"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_014_cpp_search_progress/metadata.json",
+      "size_bytes": 1640,
+      "sha256": "83f8e6530856b836e66b7aa7a96f3811de98cde8dddbb21f456db04545448e43"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_015_continuation_recovered/evidence_00_continuation_state.json",
+      "size_bytes": 2300,
+      "sha256": "3e55ccefadf31c6b7e597194ec0da0a27ab14b5b725f566b2b5dbfaca8591a38"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_015_continuation_recovered/evidence_01_check_evidence.py",
+      "size_bytes": 8042,
+      "sha256": "7b35234dc3abe2f3e556d826925b3b217ff24969abe3d84ed5d3137f5c8999f2"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_015_continuation_recovered/evidence_02_test_research_evidence.py",
+      "size_bytes": 8281,
+      "sha256": "7ae722e82690f1472a818d9ffb387f69ca9c5a0a73016d3b42e748e7da3f0fdb"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_015_continuation_recovered/evidence_03_search.json",
+      "size_bytes": 536808,
+      "sha256": "864878cd500357b1033b9e6b6de9d457ad1c0d18b47a5ad3ac543449d0b7e1a3"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_015_continuation_recovered/metadata.json",
+      "size_bytes": 2807,
+      "sha256": "3326bc6ad6b50b487e9b38878b4afafa528deb1dd6c045215e762a269bf5400a"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_016_cpp_search_progress/evidence_00_search.json",
+      "size_bytes": 584949,
+      "sha256": "f77cac1ec43ec15e30d4dc8256b0bba5a38ebee1ca247d7846d17568ec5be591"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_016_cpp_search_progress/metadata.json",
+      "size_bytes": 1640,
+      "sha256": "97131d24431b058cf6ffcbfc95db4b4cb91c771ec0f57faa4876ecad495106de"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_017_three_more_method_checks/evidence_00_PRIOR_ART.md",
+      "size_bytes": 10505,
+      "sha256": "f5735b452a820d129bd7481e6c1734926c099a47de78ad76d4435c9f45b64408"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_017_three_more_method_checks/evidence_01_early_rejection_metadata.json",
+      "size_bytes": 31892,
+      "sha256": "a00d1e5af10f37b083708b1466c7da03d43b63d94b929c211c690945bf7c3a86"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_017_three_more_method_checks/evidence_02_exact_rejection_methods.json",
+      "size_bytes": 1198,
+      "sha256": "c7d0967b5120df02b7cd7876af724f5444f894e92c0a2601143283dc52072b82"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_017_three_more_method_checks/evidence_03_search.json",
+      "size_bytes": 602503,
+      "sha256": "53a91ae1858e6157b3cace5be6dc690838d76a6d279d7e25d7b6e76befc7f300"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_017_three_more_method_checks/metadata.json",
+      "size_bytes": 2980,
+      "sha256": "b21c8dc7be253abf8d45b719f3c4a9314106ecc5c7d6a6e627337e29c18ee33a"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_018_cpp_search_progress/evidence_00_search.json",
+      "size_bytes": 620197,
+      "sha256": "3192cc5235ff9e29bd3ccd8b3a4ec9b648c65fe9b0fdc178811d5abecd0e9176"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_018_cpp_search_progress/metadata.json",
+      "size_bytes": 1669,
+      "sha256": "4b63c0ea5490bf66ee516e37c45ba5ca9c97972c333d57910880c069bc1c2267"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_019_second_variant_refined_and_app_wait_reviewed/evidence_00_README.md",
+      "size_bytes": 3604,
+      "sha256": "f54db1e7d440fdbeff1ac398508ec756c9080278dcb9fd4ff1a8cb31537da687"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_019_second_variant_refined_and_app_wait_reviewed/evidence_01_q6_head_probe_internal.h",
+      "size_bytes": 5294,
+      "sha256": "ff1c6874bb6c1ebfe94d68f11d7bec2de5a8b6d3930c7b144aa03137632e8d04"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_019_second_variant_refined_and_app_wait_reviewed/evidence_02_build_candidate.py",
+      "size_bytes": 5450,
+      "sha256": "45759e516df75d435e6e7a9ae5a1e21b9399423f5abfcdb0deaa39918c02cbe1"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_019_second_variant_refined_and_app_wait_reviewed/evidence_03_APP_PATH_REVIEW.md",
+      "size_bytes": 3712,
+      "sha256": "b624f5fd4cfca0d9cb4cb00affd7705b1f906b738c1b981c2843eeca505a95bc"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_019_second_variant_refined_and_app_wait_reviewed/evidence_04_search.json",
+      "size_bytes": 677623,
+      "sha256": "a1a62ae9341235e74c0b35879f55c66d6fdda12353d4dd34ffea8f53ddddd214"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_019_second_variant_refined_and_app_wait_reviewed/metadata.json",
+      "size_bytes": 3505,
+      "sha256": "1c57d94c6438d1555308e395f77f64cd87b188ff1d36f1cb6a87c195a30a8f61"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_020_cpp_search_progress/evidence_00_search.json",
+      "size_bytes": 686380,
+      "sha256": "509c8c8d2d96aad6976c5ead0c747a79fc8c0bcef976541ebc3156d27a694f45"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_020_cpp_search_progress/metadata.json",
+      "size_bytes": 1669,
+      "sha256": "346402b7cddc909ea26e04ac1d8da79d071b6fa4a674ffdb698e8bfeac5b53b2"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_021_cpp_search_progress/evidence_00_search.json",
+      "size_bytes": 715087,
+      "sha256": "c21f1730e95daf9345cccf4c139b67226de09ee9613c4452ca9d4c176ef4cb45"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_021_cpp_search_progress/metadata.json",
+      "size_bytes": 1697,
+      "sha256": "f5e71f7c8ea61ae38328b93c442bc35ed06ddc75dbd18d16b82013b4976aea04"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_022_cpp_search_progress/evidence_00_search.json",
+      "size_bytes": 755454,
+      "sha256": "db3ae96f35afc35f0ce6be3a65cfcc87c874652a38ea564b4966b23eb0b18c0b"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_022_cpp_search_progress/metadata.json",
+      "size_bytes": 1697,
+      "sha256": "d2080ba7237c8bbd2a400077e2906fae78e20bec1c06dbf152a684c5f10f32d5"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_023_cpp_search_progress/evidence_00_search.json",
+      "size_bytes": 811074,
+      "sha256": "3a3908ba4a3f8e35121652646d913b39ea873f9c9abce544a2b8397be5c89fd1"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_023_cpp_search_progress/metadata.json",
+      "size_bytes": 1698,
+      "sha256": "a807a42e364cb877cca8ba303dadf627343eec9a1ccc3ec42e6807522e26d292"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_024_e02_fallback_checks_prepared/evidence_00_probe_edges.c",
+      "size_bytes": 4082,
+      "sha256": "445187a66cf4b819c24defce4b2859a3c6e15a91da3743c81412618e7a783ab5"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_024_e02_fallback_checks_prepared/evidence_01_build_candidate.py",
+      "size_bytes": 5639,
+      "sha256": "20d14b39475a0b23fb955bfe57eb4b6eca814bb6d56514d8b968e52756df73fe"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_024_e02_fallback_checks_prepared/evidence_02_README.md",
+      "size_bytes": 3872,
+      "sha256": "cf864afa16c48b84877ce6eb59f335fae49f4cd07bbd5c934bc07fbad72d33b5"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_024_e02_fallback_checks_prepared/evidence_03_search.json",
+      "size_bytes": 869855,
+      "sha256": "b461a2f7e240de2840fc1752e26ce292f6610fb94196bf5ea00bc08e8be5be54"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_024_e02_fallback_checks_prepared/metadata.json",
+      "size_bytes": 2843,
+      "sha256": "5292a0fbcf1857fa26097cba8e23f10b1594ab4a94f8b9fda8bc1ebbe7cf1777"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_025_cpp_search_progress/evidence_00_search.json",
+      "size_bytes": 869855,
+      "sha256": "b461a2f7e240de2840fc1752e26ce292f6610fb94196bf5ea00bc08e8be5be54"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_025_cpp_search_progress/metadata.json",
+      "size_bytes": 1698,
+      "sha256": "4c8312e79b1922e88a6362f1b3e3712e6910f80d6c5c4fe1d2d43ca3565efb61"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_026_runtime_explanations_checked/evidence_00_RUNTIME_REVIEW.md",
+      "size_bytes": 3709,
+      "sha256": "705989c2d9ce08b95a7dcaa080d00423f194273546cd298f1fd0ca1de96c02a9"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_026_runtime_explanations_checked/evidence_01_asi_arch.c",
+      "size_bytes": 159255,
+      "sha256": "995717e12932f968d35e9c80bb8091bf0408fa1aac301d6287f98a4b254eb728"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_026_runtime_explanations_checked/evidence_02_roofline_broadwell.json",
+      "size_bytes": 6252,
+      "sha256": "2fd136ae9ef6e9187501eeb7b95aa61a149f5a482524ae3a11d447a8f0c0e7a4"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_026_runtime_explanations_checked/evidence_03_search.json",
+      "size_bytes": 898067,
+      "sha256": "fc9efe6307db5721927e4593d9e2c947b976ce142d7a11594fd3a17496afc6e7"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_026_runtime_explanations_checked/metadata.json",
+      "size_bytes": 2912,
+      "sha256": "09c01b27df26949b3e719551cee20af8d920dbc6478bdb192a036b53d1365624"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_027_cpp_search_progress/evidence_00_search.json",
+      "size_bytes": 923806,
+      "sha256": "c69f77de5165918607f7dcec307cb92cd854a97439952ecb19459e12b7c3f3d8"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_027_cpp_search_progress/metadata.json",
+      "size_bytes": 1698,
+      "sha256": "06f0d9656ba804f32ab0de9aff08cf3de7de3ea398ef8416fe05a4823c8bc76c"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_028_cpp_settings_selected/evidence_00_search.json",
+      "size_bytes": 958006,
+      "sha256": "df759323c199ec4f63743f1c9cf80f34656fd10728b34fd42ed539306f1df499"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_028_cpp_settings_selected/metadata.json",
+      "size_bytes": 1746,
+      "sha256": "f8795ccce648e576d5f4e0583cc79995b6361029d9d71d5dd7fe703e0ef9f8cd"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_029_candidate_memory_check_recorded/evidence_01_selected_cpp_e01_n15_2026-11-17_preflight.json",
+      "size_bytes": 2946,
+      "sha256": "881d9e0b778d063db1b1b5e5ec7641094fe044d52d1029a64a491ea2f64416ba"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_029_candidate_memory_check_recorded/evidence_02_candidate_manifest.json",
+      "size_bytes": 5499,
+      "sha256": "f5596ae48cc6104f20814c25098f0d49539b805aa6e823b73021a1f3e1f9cced"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_029_candidate_memory_check_recorded/evidence_03_best_decode.json",
+      "size_bytes": 1877,
+      "sha256": "cf7a8257269facbc0bd7e17a6987cc401742c160bd61a7faf5f95666578b2db3"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_029_candidate_memory_check_recorded/evidence_04_best_lookup.json",
+      "size_bytes": 1877,
+      "sha256": "5ce0094cb54301d40c2b357e165b7de35efb2f7387cd2e7ceec2300213d4c0e1"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_029_candidate_memory_check_recorded/evidence_05_best_prefill.json",
+      "size_bytes": 1638,
+      "sha256": "355f3738b0c9c3fd86ae37d3bd0c2703c7e9ec3ffb34db3b0d70b02b02970f48"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_029_candidate_memory_check_recorded/evidence_06_best_total.json",
+      "size_bytes": 1636,
+      "sha256": "c02c8fa60915bfc324c3064c984d23ef4a5a6ba0622b824a24d080dfbbb2e703"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_029_candidate_memory_check_recorded/evidence_07_best_exact_decode.json",
+      "size_bytes": 1883,
+      "sha256": "55d98d561c0cfda2048a8c24a8ed0640cf8c037cba511e993bbbb1ae95f38c2a"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_029_candidate_memory_check_recorded/evidence_08_search.json",
+      "size_bytes": 958006,
+      "sha256": "df759323c199ec4f63743f1c9cf80f34656fd10728b34fd42ed539306f1df499"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_029_candidate_memory_check_recorded/metadata.json",
+      "size_bytes": 4729,
+      "sha256": "f234ca7fa75c452683f76e79f191264b779adb8340f72f359b60965888e8b8a7"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_030_final_comparison_started/evidence_00_best_decode.json",
+      "size_bytes": 1877,
+      "sha256": "cf7a8257269facbc0bd7e17a6987cc401742c160bd61a7faf5f95666578b2db3"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_030_final_comparison_started/evidence_01_best_lookup.json",
+      "size_bytes": 1877,
+      "sha256": "5ce0094cb54301d40c2b357e165b7de35efb2f7387cd2e7ceec2300213d4c0e1"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_030_final_comparison_started/evidence_02_best_prefill.json",
+      "size_bytes": 1638,
+      "sha256": "355f3738b0c9c3fd86ae37d3bd0c2703c7e9ec3ffb34db3b0d70b02b02970f48"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_030_final_comparison_started/evidence_03_best_total.json",
+      "size_bytes": 1636,
+      "sha256": "c02c8fa60915bfc324c3064c984d23ef4a5a6ba0622b824a24d080dfbbb2e703"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_030_final_comparison_started/evidence_04_best_exact_decode.json",
+      "size_bytes": 1883,
+      "sha256": "55d98d561c0cfda2048a8c24a8ed0640cf8c037cba511e993bbbb1ae95f38c2a"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_030_final_comparison_started/evidence_05_selected_cpp_e01_n15_2026-11-17.json",
+      "size_bytes": 136996,
+      "sha256": "eca158a502ee4630139d25040e0c5cee6e81f76ca18ac2dbaf18a121ec852cd4"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_030_final_comparison_started/metadata.json",
+      "size_bytes": 3216,
+      "sha256": "f5b9b1d1bf72f067631384d78c9d08d2b95aa59f90ea528b8b1e7718f1aadae7"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_031_e02_redundant_rejection_checks_removed/evidence_00_q6_head_probe_internal.h",
+      "size_bytes": 7846,
+      "sha256": "1dccb25413d66171fac387a294da156e99b0511bc0c4873d53711f7ea17ac9e6"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_031_e02_redundant_rejection_checks_removed/evidence_01_probe_edges.c",
+      "size_bytes": 4082,
+      "sha256": "445187a66cf4b819c24defce4b2859a3c6e15a91da3743c81412618e7a783ab5"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_031_e02_redundant_rejection_checks_removed/evidence_02_README.md",
+      "size_bytes": 4170,
+      "sha256": "1c15a1afd0abe4027bb9d49b27642e25b894fdad73a2a2692e050987795b34c9"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_031_e02_redundant_rejection_checks_removed/evidence_03_search.json",
+      "size_bytes": 958006,
+      "sha256": "df759323c199ec4f63743f1c9cf80f34656fd10728b34fd42ed539306f1df499"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_031_e02_redundant_rejection_checks_removed/evidence_04_selected_cpp_e01_n15_2026-11-17.json",
+      "size_bytes": 145161,
+      "sha256": "5da9a4bb99b8d436f877dfdcef68c132ceae68a5441b6ee2abc2c7eab418daaf"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_031_e02_redundant_rejection_checks_removed/metadata.json",
+      "size_bytes": 3567,
+      "sha256": "a3182a615a02db42f0a14dd9421aca279394e52418b3d8654d000f0ce4661d11"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_032_findings_after_cpp_selection/evidence_00_REVIEW.md",
+      "size_bytes": 4923,
+      "sha256": "69254ce3d11a6d57c6e39877596ff7f1dd53099d03017625f842606c79057dac"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_032_findings_after_cpp_selection/evidence_01_APP_PATH_REVIEW.md",
+      "size_bytes": 3712,
+      "sha256": "b624f5fd4cfca0d9cb4cb00affd7705b1f906b738c1b981c2843eeca505a95bc"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_032_findings_after_cpp_selection/evidence_02_search.json",
+      "size_bytes": 958006,
+      "sha256": "df759323c199ec4f63743f1c9cf80f34656fd10728b34fd42ed539306f1df499"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_032_findings_after_cpp_selection/evidence_03_selected_cpp_e01_n15_2026-11-17.json",
+      "size_bytes": 213244,
+      "sha256": "7f5a0d05a5cdbf491f3d8cfa13841e5e1d12555fcaec09a0d3cec123c95c9a3a"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_032_findings_after_cpp_selection/metadata.json",
+      "size_bytes": 3340,
+      "sha256": "597cd6041354cb7a919a86b43f0db8075ddd142f07be4fac0c08b6208632ff98"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_033_comparison_round_3/evidence_00_best_decode.json",
+      "size_bytes": 1877,
+      "sha256": "cf7a8257269facbc0bd7e17a6987cc401742c160bd61a7faf5f95666578b2db3"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_033_comparison_round_3/evidence_01_best_lookup.json",
+      "size_bytes": 1877,
+      "sha256": "5ce0094cb54301d40c2b357e165b7de35efb2f7387cd2e7ceec2300213d4c0e1"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_033_comparison_round_3/evidence_02_best_prefill.json",
+      "size_bytes": 1638,
+      "sha256": "355f3738b0c9c3fd86ae37d3bd0c2703c7e9ec3ffb34db3b0d70b02b02970f48"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_033_comparison_round_3/evidence_03_best_total.json",
+      "size_bytes": 1636,
+      "sha256": "c02c8fa60915bfc324c3064c984d23ef4a5a6ba0622b824a24d080dfbbb2e703"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_033_comparison_round_3/evidence_04_best_exact_decode.json",
+      "size_bytes": 1883,
+      "sha256": "55d98d561c0cfda2048a8c24a8ed0640cf8c037cba511e993bbbb1ae95f38c2a"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_033_comparison_round_3/evidence_05_selected_cpp_e01_n15_2026-11-17.json",
+      "size_bytes": 244452,
+      "sha256": "f48bfd851b59f060a7ee83fa150c9c05930745247f258b6105610c7f0a39aa5e"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_033_comparison_round_3/metadata.json",
+      "size_bytes": 3161,
+      "sha256": "619733050e9ff283559a93f8f979c25d8f20cf9495c7a23bbb8f8cf9cee49d67"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_034_comparison_round_6/evidence_00_best_decode.json",
+      "size_bytes": 1877,
+      "sha256": "cf7a8257269facbc0bd7e17a6987cc401742c160bd61a7faf5f95666578b2db3"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_034_comparison_round_6/evidence_01_best_lookup.json",
+      "size_bytes": 1877,
+      "sha256": "5ce0094cb54301d40c2b357e165b7de35efb2f7387cd2e7ceec2300213d4c0e1"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_034_comparison_round_6/evidence_02_best_prefill.json",
+      "size_bytes": 1638,
+      "sha256": "355f3738b0c9c3fd86ae37d3bd0c2703c7e9ec3ffb34db3b0d70b02b02970f48"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_034_comparison_round_6/evidence_03_best_total.json",
+      "size_bytes": 1636,
+      "sha256": "c02c8fa60915bfc324c3064c984d23ef4a5a6ba0622b824a24d080dfbbb2e703"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_034_comparison_round_6/evidence_04_best_exact_decode.json",
+      "size_bytes": 1883,
+      "sha256": "55d98d561c0cfda2048a8c24a8ed0640cf8c037cba511e993bbbb1ae95f38c2a"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_034_comparison_round_6/evidence_05_selected_cpp_e01_n15_2026-11-17.json",
+      "size_bytes": 338159,
+      "sha256": "a6e186cd44d963154d07ad05e2c0233eecc3af278c534851ad55b1fdd8ee744f"
+    },
+    {
+      "path": "paper/research/2026-11-17/checkpoint_034_comparison_round_6/metadata.json",
+      "size_bytes": 3161,
+      "sha256": "3589cf2b6b8f2794799bb2780c88c3f3eb887e236abdc7e77b64c3b184c18980"
+    },
+    {
+      "path": "paper/research/continuation_state.json",
+      "size_bytes": 3475,
+      "sha256": "6bf3353e9c4907786d019ea859fe54fdda8379b35d1089935db43fa9856b4e9c"
+    },
+    {
+      "path": "paper/research/source_reviews/2026-11-17/candidate_work_saved.json",
+      "size_bytes": 1060,
+      "sha256": "8770b214fedd84c73a7655fe0d1870bd8684c10cfa1d4ea6ac28495203a7b2b4"
+    },
+    {
+      "path": "paper/research/source_reviews/2026-11-17/early_rejection_metadata.json",
+      "size_bytes": 31892,
+      "sha256": "a00d1e5af10f37b083708b1466c7da03d43b63d94b929c211c690945bf7c3a86"
+    },
+    {
+      "path": "paper/research/source_reviews/2026-11-17/exact_rejection_methods.json",
+      "size_bytes": 1198,
+      "sha256": "c7d0967b5120df02b7cd7876af724f5444f894e92c0a2601143283dc52072b82"
+    },
+    {
+      "path": "paper/research/source_reviews/2026-11-17/quality_reference_code_audit.json",
+      "size_bytes": 898,
+      "sha256": "3aa18f9fa198154884a54f47fbc7330e6088aee7cc217832344486e57724e490"
+    },
+    {
+      "path": "paper/research/source_reviews/2026-11-17/verification_sources.json",
+      "size_bytes": 73234,
+      "sha256": "00a1014fbf73381c5e2958169f1fa5929301dc0fecfca2424a95c2ce3512342d"
+    },
+    {
+      "path": "paper/results_broadwell_n15.json",
+      "size_bytes": 24376,
+      "sha256": "30fe24950b90d96bd5ff761f543c54f07edc4e650cda4bba045cdb9be58932dd"
+    },
+    {
+      "path": "paper/roofline_broadwell.json",
+      "size_bytes": 6252,
+      "sha256": "2fd136ae9ef6e9187501eeb7b95aa61a149f5a482524ae3a11d447a8f0c0e7a4"
+    },
+    {
+      "path": "requirements.txt",
+      "size_bytes": 422,
+      "sha256": "21c40c1da1878d13c19a44068223a37d36577f4e66abed232c8c45a17da31159"
+    },
+    {
+      "path": "src/__init__.py",
+      "size_bytes": 399,
+      "sha256": "95aa8cd8dd6ce4c364c89e6aa668956188f2b1d7cd08cf8645241b1765d00ed5"
+    },
+    {
+      "path": "src/cognitive/__init__.py",
+      "size_bytes": 63,
+      "sha256": "416ba9760d915127ba2fdc55c50fb2327bb2e8f3268ae2194a2da9f62fcf3f8b"
+    },
+    {
+      "path": "src/cognitive/consolidation.py",
+      "size_bytes": 1472,
+      "sha256": "fcca94729a5ad8848d6ff213a322a1f618c095ac7ec8e2fe986dda5b6042cd6f"
+    },
+    {
+      "path": "src/cognitive/emergence.py",
+      "size_bytes": 1389,
+      "sha256": "eda0f159629e839f8fbe0351c35bd274d63ff468eb0b1482538bfeac841f0d7b"
+    },
+    {
+      "path": "src/cognitive/fast_loop.py",
+      "size_bytes": 626,
+      "sha256": "482367a2efb3fb4549c917143dff79dcc26f1ca76331ec0e8d8eba0f2be60785"
+    },
+    {
+      "path": "src/core/__init__.py",
+      "size_bytes": 76,
+      "sha256": "2c14e2d3b12d7f756f0b725a43fdc6b07a1c535ee30dabce07e32c2eb472cec7"
+    },
+    {
+      "path": "src/core/asi_backend.py",
+      "size_bytes": 28282,
+      "sha256": "f30838c720afda61618c542901d1919c485465eb3a518c3c799b339c9a656923"
+    },
+    {
+      "path": "src/core/lilacore.py",
+      "size_bytes": 56889,
+      "sha256": "a9e3c00ed10815de47464caab6d21cfcc5d519d0d2831217989868c3bff697a2"
+    },
+    {
+      "path": "src/core/model_router.py",
+      "size_bytes": 2785,
+      "sha256": "e45264d9cfdcf491ece395ce1e4e444de7266708a0826989a316723b8c53c325"
+    },
+    {
+      "path": "src/core/personality.py",
+      "size_bytes": 5441,
+      "sha256": "baac36eca4d2ae6bc65079ff813d768a8afdb431ff2c6dd8846e22888ee59d74"
+    },
+    {
+      "path": "src/core/private_storage.py",
+      "size_bytes": 2805,
+      "sha256": "0f5ee3f5750b5459a6faafb1722476ffea33d77bef581cd7116da59f7df1c1ea"
+    },
+    {
+      "path": "src/core/runtime_lock.py",
+      "size_bytes": 1217,
+      "sha256": "a0d82f65dbdcc79744ead95d060e14412040724b6e9aef807a4ff3b36c36e739"
+    },
+    {
+      "path": "src/core/utf8.py",
+      "size_bytes": 772,
+      "sha256": "8f05373b5e9df3c44cdca1112cedfd929ffeb708d69eff06e20fdfbc07a57000"
+    },
+    {
+      "path": "src/core/voice.py",
+      "size_bytes": 1427,
+      "sha256": "030371810c021da146c2a88f7537e7ffe6d0f6656f5fc6feea398dd6f8f9ae62"
+    },
+    {
+      "path": "src/daemon/__init__.py",
+      "size_bytes": 288,
+      "sha256": "ce89d391660b310dd036ccf26fa219ddffe03ecbf409778262e756ca3ef465e2"
+    },
+    {
+      "path": "src/daemon/approvals.py",
+      "size_bytes": 14179,
+      "sha256": "87de0866217f5ed359bd14e94d20f04a275ed5c18619c8612be6739d635ef59d"
+    },
+    {
+      "path": "src/daemon/events.py",
+      "size_bytes": 8539,
+      "sha256": "1188e60608ffab93927b3137f1fa8cc2344437be16e5e96390e438ccd94a5087"
+    },
+    {
+      "path": "src/daemon/oia_harness.py",
+      "size_bytes": 11192,
+      "sha256": "70237ff24e6f3e4e2a6a71bf379cc41f3008d482807486236870e7ec3c52c711"
+    },
+    {
+      "path": "src/daemon/service.py",
+      "size_bytes": 69090,
+      "sha256": "238c078a68f983dffce5b1a721be73f05731182fb4ebc3d820cdd0f5e0b081e9"
+    },
+    {
+      "path": "src/daemon/transport.py",
+      "size_bytes": 2292,
+      "sha256": "64b1c4f62602c76bf26ed69aa39e705a58b04e2878ceaa2bc032b16a8d4938bc"
+    },
+    {
+      "path": "src/harness/__init__.py",
+      "size_bytes": 1298,
+      "sha256": "d838838dbe049f8199df30a14d3d6971797cea6767c15ff693951103345109ad"
+    },
+    {
+      "path": "src/harness/approval_authentication.py",
+      "size_bytes": 16378,
+      "sha256": "7a56b2d6d6be51da20af87a7e79915e152b8117434fe2136b5c7428685f1a233"
+    },
+    {
+      "path": "src/harness/approval_continuation.py",
+      "size_bytes": 28628,
+      "sha256": "450e1e44551832b6c6c080aab9df2c1cc5a4d1e75fd1c9d93b65744e9637eaa2"
+    },
+    {
+      "path": "src/harness/approval_grants.py",
+      "size_bytes": 15133,
+      "sha256": "235a9350d8ef4173bda7631407d65733f2d20d8f8d8acce859c85c184f86f209"
+    },
+    {
+      "path": "src/harness/capabilities.py",
+      "size_bytes": 39508,
+      "sha256": "cd05fe0638e52beb4639fe2fb3f1348f264e96c2ab10e632debc4aff23b722b0"
+    },
+    {
+      "path": "src/harness/capability_learning.py",
+      "size_bytes": 12582,
+      "sha256": "975f6c4c9bedcef90c5c4eeeb2ce650d2999c46a67e7a9ce409c3a3e4e724d76"
+    },
+    {
+      "path": "src/harness/execution_context.py",
+      "size_bytes": 19951,
+      "sha256": "067b425016a6c4596ab3f29c193c6b6e3e95294f3efef1de3fcc15339e460251"
+    },
+    {
+      "path": "src/harness/executor.py",
+      "size_bytes": 33943,
+      "sha256": "9c38d0e771be148a5684510671d1bb54933659bcd2cc4b5150a0158df10817bf"
+    },
+    {
+      "path": "src/harness/extended_tools.py",
+      "size_bytes": 29208,
+      "sha256": "199d16cc21f675894f27f2228d1727ebd07de209e486fea0e93e9f55b33de54f"
+    },
+    {
+      "path": "src/harness/file_targets.py",
+      "size_bytes": 10812,
+      "sha256": "93f56b18ff799d88aea04adc06de5e11b9c17ae9578ccc696062e2281f6af579"
+    },
+    {
+      "path": "src/harness/isolation.py",
+      "size_bytes": 39038,
+      "sha256": "b80d4e22d8c78b8557001a56f693e2632982d5e78924df8bcaa5dade964de916"
+    },
+    {
+      "path": "src/harness/legacy_adapter.py",
+      "size_bytes": 7421,
+      "sha256": "f8bc2aafba6e80f9b9a6f80db7c2e899d1499c2653626bdba4fa019a4fcd88fc"
+    },
+    {
+      "path": "src/harness/orchestration.py",
+      "size_bytes": 13911,
+      "sha256": "822d38e385ddbae9d0d22bd996411fea1ad5a1498708312097f06165970f3fd5"
+    },
+    {
+      "path": "src/harness/pending_invocations.py",
+      "size_bytes": 36133,
+      "sha256": "ce22a9da3935555626af91c59e888fca97f94227e29d558560f33687a46b6073"
+    },
+    {
+      "path": "src/harness/permission_decisions.py",
+      "size_bytes": 15772,
+      "sha256": "63971ab8fe7f65fc1248ed6762b6e87fc8a437e3cc825fed743c3e574e1472ef"
+    },
+    {
+      "path": "src/harness/permissions.py",
+      "size_bytes": 26139,
+      "sha256": "f737540670a202261b845fb517052930bc258afc3535f84250f60d0c9aa4d235"
+    },
+    {
+      "path": "src/harness/system_tools.py",
+      "size_bytes": 19211,
+      "sha256": "2fb268f3c3b0f8ed789a4aad6c2397e3f2062ea34d1a389c05233085db12771f"
+    },
+    {
+      "path": "src/harness/tools.py",
+      "size_bytes": 11258,
+      "sha256": "f721f1e301afee4b26aac6e912c17aef905ba099e883a8d0860c8ca7e45f86d9"
+    },
+    {
+      "path": "src/harness/verification.py",
+      "size_bytes": 14328,
+      "sha256": "4ab421df210c13e25d0b32d07105efc448b793d015ad0498e2b9d06047ace603"
+    },
+    {
+      "path": "src/harness/visual_perception.py",
+      "size_bytes": 9890,
+      "sha256": "d3fc7b5524ebfe85fa433fb9ab48f67807f6df1d92101b495b2fef8be8086f56"
+    },
+    {
+      "path": "src/memory/__init__.py",
+      "size_bytes": 297,
+      "sha256": "3f0af8a9726c9a253d1be374bf1162f21d2b9ca3ab1508a00c1560a00b41a1ca"
+    },
+    {
+      "path": "src/memory/ember_adapter.py",
+      "size_bytes": 3055,
+      "sha256": "11f2c6a4bdc2036a8ae830055d21525b7b8c3ac833342730b3e72ae5317ec891"
+    },
+    {
+      "path": "src/oia/__init__.py",
+      "size_bytes": 1174,
+      "sha256": "250e5d6c0cdf928b3ebc84fe9d5594e14ceee17cddf19c52aa009a2b6811e7bb"
+    },
+    {
+      "path": "src/oia/cli.py",
+      "size_bytes": 3444,
+      "sha256": "ca50201aa9ef7dfef0281bd1fef3dd0abf5c6911d8bb249137816bb8896697af"
+    },
+    {
+      "path": "src/oia/contracts.py",
+      "size_bytes": 4950,
+      "sha256": "f896eee5c602a07f4dbab1944643f448dccb1f0868fbf8940e78d88ea961b80a"
+    },
+    {
+      "path": "src/oia/credentials.py",
+      "size_bytes": 9919,
+      "sha256": "37bcbccfc980e162d34242a312212033a9784ea3eb78d2252dc37b56f5373413"
+    },
+    {
+      "path": "src/oia/harness_adapter.py",
+      "size_bytes": 475,
+      "sha256": "567ec93704b39c8834c71333c08cda65aa79e6824f366afba6e0f0d3e5095a03"
+    },
+    {
+      "path": "src/oia/providers.py",
+      "size_bytes": 2415,
+      "sha256": "f2cfaee5a45f013c24efe979a41decc763c8822bfd2e6b221901674b5ab6fdc6"
+    },
+    {
+      "path": "src/oia/service.py",
+      "size_bytes": 15214,
+      "sha256": "24bace749a8227d542d485ca76b9f4faf2f7091916011b7b757d89bf3b7a523a"
+    },
+    {
+      "path": "src/perception/__init__.py",
+      "size_bytes": 71,
+      "sha256": "97c76df3fe74f71d1bb2a2cf6d810da283786936d07ae4e6dcf3681065a78902"
+    },
+    {
+      "path": "src/sentinel/__init__.py",
+      "size_bytes": 509,
+      "sha256": "d6c5cb576365e68b04102c1349a54bbbc184e3f574b824a1154f3f56d1b55a4f"
+    },
+    {
+      "path": "src/sentinel/contracts.py",
+      "size_bytes": 3229,
+      "sha256": "1e3a145372deb19dbbbd3d668d1fda40d59b23d3e4b2d3e206d40b2d79f1f267"
+    },
+    {
+      "path": "src/sentinel/triage.py",
+      "size_bytes": 5650,
+      "sha256": "3c0d2f7a5c55613668668d931e3d5b435bf5231a808a515aa9b1670c2a685c36"
+    },
+    {
+      "path": "src/training/__init__.py",
+      "size_bytes": 70,
+      "sha256": "9d870052c52959e9d507fda63c18032ba8c04c79e6b9f80bbfb2c4859e77b412"
+    },
+    {
+      "path": "src/training/machine_lang.py",
+      "size_bytes": 3536,
+      "sha256": "422e9dd5e6597c5bda5e7b72afe8953a763578780d6e715814f77a4dc52f8cd8"
+    },
+    {
+      "path": "src/training/system_control.py",
+      "size_bytes": 18160,
+      "sha256": "bcb20579f31a5e219035687f657144018d407920aa05416450d642ce38cbd688"
+    },
+    {
+      "path": "src/vtalks/__init__.py",
+      "size_bytes": 650,
+      "sha256": "83d61390250152c1171b71253c738479ec6160be72f9384134429d3096795a01"
+    },
+    {
+      "path": "src/vtalks/asr.py",
+      "size_bytes": 17615,
+      "sha256": "40eb8c7ee2ce75ff1bafc0cda7b1b21ea2b73cd962bbaef3b05a47d446075356"
+    },
+    {
+      "path": "src/vtalks/capture.py",
+      "size_bytes": 2907,
+      "sha256": "f9e254910fffabe1d03f96d6878ea863e8421b16cc87812fb6b8765ecf158c1c"
+    },
+    {
+      "path": "src/vtalks/contracts.py",
+      "size_bytes": 4603,
+      "sha256": "950484ef604140c241d04e349e1c937faedd3e76a8c91725828caa9511802eb6"
+    },
+    {
+      "path": "src/vtalks/session.py",
+      "size_bytes": 41024,
+      "sha256": "2315005cb6d0a1493eb5a5ebcd713d83f1cdb0c32cf1e6f9e7a6b7aa331b17d3"
+    },
+    {
+      "path": "src/vtalks/storage.py",
+      "size_bytes": 553,
+      "sha256": "1ff02f860dddf5dd754289a392f2393115da47a687c23194763d07dc7e85d2fb"
+    },
+    {
+      "path": "src/workstation/__init__.py",
+      "size_bytes": 964,
+      "sha256": "2d62525e4d22988dc84837f941c8e8cd6046c3c34e86462e55796999cd524929"
+    },
+    {
+      "path": "src/workstation/models.py",
+      "size_bytes": 5141,
+      "sha256": "3a128fe5f1b4d12f0d5b0c7046162e000ac5cc1d3e820dad98eada34d61fb5d4"
+    },
+    {
+      "path": "src/workstation/registry.py",
+      "size_bytes": 24035,
+      "sha256": "e426c449a211a1ec8044e1f694378c100f70572edfc102157e0ecc182fdea63a"
+    },
+    {
+      "path": "src/workstation/tools.py",
+      "size_bytes": 11571,
+      "sha256": "326ab425f6e6cf4bf7b0d40eaa513e0b5c62375fd861b67c2869200724a63cbc"
+    },
+    {
+      "path": "tests/run_m2_live_evidence.py",
+      "size_bytes": 15009,
+      "sha256": "176b2e5e33cb0d1405e2250c7b7d2ea51fa1b7c49ff5f63f188bcbab91c4ef0c"
+    },
+    {
+      "path": "tests/test_approval_authentication.py",
+      "size_bytes": 14798,
+      "sha256": "54513a3d837deb44ffff0c5324b44bc47a2bd967060d00079512d56d86a79163"
+    },
+    {
+      "path": "tests/test_approval_continuation.py",
+      "size_bytes": 20143,
+      "sha256": "31d070a61c08d9033acff111d7ee35ecc6a65017a375e57a5bdbbd9146b5ae77"
+    },
+    {
+      "path": "tests/test_approval_grants.py",
+      "size_bytes": 13450,
+      "sha256": "00250091ba07aa3c3e40e5d965d62952ae6ea7044184646c3f21aff67ca38d2a"
+    },
+    {
+      "path": "tests/test_capability_manifests.py",
+      "size_bytes": 19929,
+      "sha256": "4a1fc174337e13ac5dda5679071d02cf0d01140003953128f6de4649c9a81008"
+    },
+    {
+      "path": "tests/test_capability_registry.py",
+      "size_bytes": 2465,
+      "sha256": "3f5537fb135e62c1d34039c97c267b82b16322fc128a6de89799f67759a9e05f"
+    },
+    {
+      "path": "tests/test_capability_shadow_mode.py",
+      "size_bytes": 10483,
+      "sha256": "f16471d82f8ff55452beeac205d1fd088c1ea2f4e67b3f7408984423e82f57f3"
+    },
+    {
+      "path": "tests/test_conversation_reliability.py",
+      "size_bytes": 15212,
+      "sha256": "efd00cc3e50e87072603f0690071a15800df6dc707002682f4cee14a06386dab"
+    },
+    {
+      "path": "tests/test_daemon_approvals.py",
+      "size_bytes": 15903,
+      "sha256": "947e5c9389ee6ad1677e09e7f2919ebfba0fb5da8852502a50a6e1916bcaff0d"
+    },
+    {
+      "path": "tests/test_daemon_m6_m8_http.py",
+      "size_bytes": 12815,
+      "sha256": "0f4c354636998fc1dc03afba7feafa43f8e07c4f01690590c4bc54f2ceb7def9"
+    },
+    {
+      "path": "tests/test_daemon_target_presentation.py",
+      "size_bytes": 3683,
+      "sha256": "98ac28aecd22793ccca5516142f42a5597ebe66d423c0fecd644f4d45f42f495"
+    },
+    {
+      "path": "tests/test_daemon_transport.py",
+      "size_bytes": 17111,
+      "sha256": "a31a0b1c1b3873a0f1c57b4620d83d1a07dd27c8583b9573a088c62e562f0c12"
+    },
+    {
+      "path": "tests/test_execution_authority.py",
+      "size_bytes": 16851,
+      "sha256": "27bdf926717a327f53bc319daba804261134eee6e66439a393df80b2ddcd6774"
+    },
+    {
+      "path": "tests/test_execution_context.py",
+      "size_bytes": 7617,
+      "sha256": "7a321daaf1daabf2cfb89226cfa5c0b3c12cbb04b3fc08863ed9e8413b5beea8"
+    },
+    {
+      "path": "tests/test_file_targets.py",
+      "size_bytes": 6961,
+      "sha256": "3c3d0f57668bf1d3fc69e94612652bfed1f91e3df308334fc58e3b6576c28586"
+    },
+    {
+      "path": "tests/test_harness_security_milestone1.py",
+      "size_bytes": 5599,
+      "sha256": "d1e2442e638c6f39b67f934367aa34d6b2b7a3af9f92f6cff91d657428981569"
+    },
+    {
+      "path": "tests/test_legacy_adapter.py",
+      "size_bytes": 6718,
+      "sha256": "42144cfee5aac65a8958bacf4f992f9781274b9d51467e629ce932a17f71a40e"
+    },
+    {
+      "path": "tests/test_m10_capability_learning.py",
+      "size_bytes": 5345,
+      "sha256": "477f8681e81a1ecc59e9e6430bbfa1b722a753fab09fff2fb8274f9697e73430"
+    },
+    {
+      "path": "tests/test_m2_end_to_end_security.py",
+      "size_bytes": 15752,
+      "sha256": "bb899a717f5b85ebc5b3c05d3b28d399fabcdf3b5b427ef6785d65558754884b"
+    },
+    {
+      "path": "tests/test_m3_execution_isolation.py",
+      "size_bytes": 18613,
+      "sha256": "5786a9eed338919d1f901273c8a335a58b16a63cfd9c393d8bea1b3bc6c87027"
+    },
+    {
+      "path": "tests/test_m4_verification_and_failure_reporting.py",
+      "size_bytes": 4879,
+      "sha256": "0d0abeda372af677a8425822d2141b7e02318d6079cbecebc3d3e922d2c1beaf"
+    },
+    {
+      "path": "tests/test_m5_durable_orchestration.py",
+      "size_bytes": 10325,
+      "sha256": "a6f4a23a14b8e63e070a1a4215b068f3f658779ea93ac637d77b22c6d2d08233"
+    },
+    {
+      "path": "tests/test_m6_events_and_tasks.py",
+      "size_bytes": 2694,
+      "sha256": "9869a2dfbebc282545b2128b4320dcc7e94000f75195a4c7edc30130a36b3054"
+    },
+    {
+      "path": "tests/test_m7_visual_perception.py",
+      "size_bytes": 4132,
+      "sha256": "db40a2b9731a23a70b2ed7d5035e6a50af7717ff86bcac35796f73bfd65ea984"
+    },
+    {
+      "path": "tests/test_m8_sentinel_triage.py",
+      "size_bytes": 1886,
+      "sha256": "51d362f99cf0c6c666ee18d36c13c651186be6e281948c2069e9b90e7d595d78"
+    },
+    {
+      "path": "tests/test_m9_ember_and_router.py",
+      "size_bytes": 2713,
+      "sha256": "c93c48ae1b29fa4c013978b64b0c5db359964c267119bc6260e5faf9c1bfed50"
+    },
+    {
+      "path": "tests/test_model_loading_security.py",
+      "size_bytes": 10658,
+      "sha256": "d6280398470b67527c63f98cf531a1a4280900f251f19cf37368dc22a7c180cc"
+    },
+    {
+      "path": "tests/test_mtls_provisioning.py",
+      "size_bytes": 8445,
+      "sha256": "daa7a20aebe68e7248ecd97ea26b9c819ff1ece62d01a01c600a528e063c488a"
+    },
+    {
+      "path": "tests/test_native_benchmark_build.py",
+      "size_bytes": 12839,
+      "sha256": "1cb3885be4567ce048cd7493b08dbafc0891b798ef13874f8a15bd1a591fd37f"
+    },
+    {
+      "path": "tests/test_native_benchmark_harness.py",
+      "size_bytes": 21296,
+      "sha256": "55c491df1a78f8d2c5e3828c7e62e63a1d80d8e29103c5ff4c590266e3db7876"
+    },
+    {
+      "path": "tests/test_native_benchmark_worker.py",
+      "size_bytes": 5649,
+      "sha256": "7615a14028df4850f64979a6cf67a71d48a0faee493d6ad03b4d902168be2cbc"
+    },
+    {
+      "path": "tests/test_native_experiment_comparison.py",
+      "size_bytes": 3048,
+      "sha256": "1da526a4fe8d7d73ceb6a5ab6f13817cdbc019727e9bdc9b37ea0b27224ed8e2"
+    },
+    {
+      "path": "tests/test_native_tuning.py",
+      "size_bytes": 1828,
+      "sha256": "e1e6221ed2048047a4bd921e04c8f5853ef0fec2076818d819843f766dba4707"
+    },
+    {
+      "path": "tests/test_oia_approval_integration.py",
+      "size_bytes": 4490,
+      "sha256": "66ebd8283e55e82252f81883e5eeae3a1fa128f530b32e0baaa265fefd02c03e"
+    },
+    {
+      "path": "tests/test_oia_credentials.py",
+      "size_bytes": 7255,
+      "sha256": "51c2deaf9470452500aba0108d92143265c58374a16cd0e199f9a5fabd9bdb67"
+    },
+    {
+      "path": "tests/test_oia_public_api.py",
+      "size_bytes": 3410,
+      "sha256": "d65837bd14b676a74b4ba959cf54c8bb9ec5da120c1f63dcd3aeff1331632473"
+    },
+    {
+      "path": "tests/test_pending_invocations.py",
+      "size_bytes": 21310,
+      "sha256": "cb1919269750ea5232f9ec6d0bbc14693042e43457d33f917eab981a032da2df"
+    },
+    {
+      "path": "tests/test_permission_decisions.py",
+      "size_bytes": 11745,
+      "sha256": "eeafa6714a6ea47d39a63af233ab6adbdac914b0b46a8b64357a1a7088073056"
+    },
+    {
+      "path": "tests/test_permission_decisions_runtime.py",
+      "size_bytes": 15516,
+      "sha256": "f338cc8a46af5aad356d056a1a5c0e99d26722618216f47ca7eff649280f6f24"
+    },
+    {
+      "path": "tests/test_phase1_core_intelligence.py",
+      "size_bytes": 9318,
+      "sha256": "8d806ebcf816dd913042cec7d097727c41939546c3353c527572bf9143d2d02d"
+    },
+    {
+      "path": "tests/test_policy_evaluation.py",
+      "size_bytes": 9305,
+      "sha256": "0a15f019688a832b2b1fde2a2ec9f7980f1f2fcf155756d35848ff2dddd4fa5b"
+    },
+    {
+      "path": "tests/test_private_storage.py",
+      "size_bytes": 6229,
+      "sha256": "090101e493a658fb51884c79605f9605f2098c06d26a75a6ac04f82d294ca9df"
+    },
+    {
+      "path": "tests/test_research_evidence.py",
+      "size_bytes": 8281,
+      "sha256": "7ae722e82690f1472a818d9ffb387f69ca9c5a0a73016d3b42e748e7da3f0fdb"
+    },
+    {
+      "path": "tests/test_service_voice_api.py",
+      "size_bytes": 12099,
+      "sha256": "f781a0707485c687d56c3706427475d639938a4b723c8210ab5cfeea4ffe82bc"
+    },
+    {
+      "path": "tests/test_voice_activation_script.py",
+      "size_bytes": 4889,
+      "sha256": "fe531a635e4057a1f6d308df2ea49949d4aa13c98d217b1ae31aed1a1ee546cc"
+    },
+    {
+      "path": "tests/test_voice_input.py",
+      "size_bytes": 26351,
+      "sha256": "2652aa2e2ac67bbe7a1d3cf4d7a5d61b2ccd570a5ee93f7256380bf442de39fe"
+    },
+    {
+      "path": "tests/test_vtalks_public_api.py",
+      "size_bytes": 1236,
+      "sha256": "43d6d017127cb644519d410224c44d221fcdfc47a0b74392eebee040c2a6906b"
+    },
+    {
+      "path": "tests/test_workstation_registry.py",
+      "size_bytes": 15428,
+      "sha256": "9276e086a3c5e721facc8167d3ba33fd4c7888d2a2dd2bcea1829676758043c1"
+    },
+    {
+      "path": "tests/test_workstation_tools.py",
+      "size_bytes": 15465,
+      "sha256": "ea19aab147e85ef49ffa7e8a4ec0f3107a6d96453808c3c42a533631e22a30c8"
+    },
+    {
+      "path": "windows/Lila.Desktop/Island/IslandAvatarControl.cs",
+      "size_bytes": 13275,
+      "sha256": "76ac6fba10adb2ea070a4f23b16ef0f787a2c6a5b0a190dcaa926dadaf221cda"
+    },
+    {
+      "path": "windows/Lila.Desktop/Island/IslandEqualizerControl.cs",
+      "size_bytes": 3176,
+      "sha256": "1c97efa7cc3366476634b8c90f9b02191e3f3d10d10a6f830a41f6b50cc75dbf"
+    },
+    {
+      "path": "windows/Lila.Desktop/Island/IslandIconButton.cs",
+      "size_bytes": 17455,
+      "sha256": "430224c0bfe27f0637f74ca1b679d0709bcb00fdeb3d5682320d1943e44f8513"
+    },
+    {
+      "path": "windows/Lila.Desktop/Island/IslandNativeWindow.cs",
+      "size_bytes": 9818,
+      "sha256": "b98ecff6836f6e5485036b791684dc58281082b6832fa0ef8bc91c44d8c242ca"
+    },
+    {
+      "path": "windows/Lila.Desktop/Island/IslandPopupForm.cs",
+      "size_bytes": 17096,
+      "sha256": "e198158c5c445fa9900fb8c0859668c9829c22f59b001cc17ea3d641c7e81e45"
+    },
+    {
+      "path": "windows/Lila.Desktop/Island/LilaScreenOverlayForm.cs",
+      "size_bytes": 31101,
+      "sha256": "aedccefd92a53566b2ca6b5a5c9e3562ca1838af96cc11a7bc67b5ff3c09b67a"
+    },
+    {
+      "path": "windows/Lila.Desktop/Island/LilaWorkDrawerForm.cs",
+      "size_bytes": 30760,
+      "sha256": "e8d449d410cf1d7a9d26a191da0c2521aef5072078e583ee940f55b4c74c141b"
+    },
+    {
+      "path": "windows/Lila.Desktop/Island/ScreenHighlightOverlayForm.cs",
+      "size_bytes": 22551,
+      "sha256": "afbafe3622e03b68c3a352421ddfd50d65572778713388e823c8087347694e62"
+    },
+    {
+      "path": "windows/Lila.Desktop/Keyboard/InteractionDiagnostics.cs",
+      "size_bytes": 2743,
+      "sha256": "91e6eac140bbd92b02a03a55a3b1d5319ea18e6d0f930313a7b37d3b9d6d4434"
+    },
+    {
+      "path": "windows/Lila.Desktop/Keyboard/KeyboardDiagnosticForm.cs",
+      "size_bytes": 13545,
+      "sha256": "c4430ffc2a71477d65ea3813f672b7e6cf7c84a6f5e9b1d335c8d2bc45dbb472"
+    },
+    {
+      "path": "windows/Lila.Desktop/Keyboard/RawKeyboardListener.cs",
+      "size_bytes": 5975,
+      "sha256": "2466faea061ae6f964b9f94a2b595060483b2337e3b7b7ce714a69d9d21a6085"
+    },
+    {
+      "path": "windows/Lila.Desktop/Lila.Desktop.csproj",
+      "size_bytes": 587,
+      "sha256": "eb9dee64bfd3d1d1c21f1febb08a6c402b80e0ca8cb6537faac7eea74b8a7cab"
+    },
+    {
+      "path": "windows/Lila.Desktop/MainForm.cs",
+      "size_bytes": 154065,
+      "sha256": "599dea1827c06793a7195acceaaf0e1f0f9c1dd537fa4f6a86d021faeea8a899"
+    },
+    {
+      "path": "windows/Lila.Desktop/Program.cs",
+      "size_bytes": 1251,
+      "sha256": "313f8d88cdcc917b0e53d047727bf623c4693f2085a75038d8b345a31f8c995a"
+    },
+    {
+      "path": "windows/Lila.Desktop/Security/WindowsCredentialStore.cs",
+      "size_bytes": 4019,
+      "sha256": "0afe132c2f7bdc893b5543abf4f3894c6b0bde5be0200396a549cf634940f4b2"
+    },
+    {
+      "path": "windows/Lila.Desktop/Settings/AppSettings.cs",
+      "size_bytes": 3453,
+      "sha256": "1acefd5e7112bbb6829167aba91d92305ccb89f7082614a41e16619c357e6625"
+    },
+    {
+      "path": "windows/Lila.Desktop/Settings/SettingsForm.cs",
+      "size_bytes": 22549,
+      "sha256": "bbe3e2d5fd4c8430c2a14232b0210cc916ffb184a3910d681727a26a23d74f74"
+    },
+    {
+      "path": "windows/Lila.Desktop/Settings/SettingsSheetControl.cs",
+      "size_bytes": 20353,
+      "sha256": "f001ecff6a1f2f6b99eb2e08ae1f88ba8ab7747c47a77bca5107d249e171e9c2"
+    },
+    {
+      "path": "windows/Lila.Desktop/Startup/StartupRegistration.cs",
+      "size_bytes": 824,
+      "sha256": "1fb6d021db7fa13aea64772d6ef467289b56e3f47851792606929f615a47f0aa"
+    },
+    {
+      "path": "windows/Lila.Desktop/Wsl/ManagedWslKeepAlive.cs",
+      "size_bytes": 4433,
+      "sha256": "79f13319b0f7bd4ff5537cd7e415befdf4df2e64e089a06c1ee3b05a4666facc"
+    },
+    {
+      "path": "windows/Lila.Desktop/app.manifest",
+      "size_bytes": 606,
+      "sha256": "a9f4cc0d50b6951511be1f021063c1e80cfd5fdfa02d64bedaf66ec18a731abc"
+    },
+    {
+      "path": "windows/Lila.Desktop.Core/Api/DaemonEventStreamClient.cs",
+      "size_bytes": 2553,
+      "sha256": "bae65ea96fa8f3b3863f99a8cda7f434ae628686b3b057025416d657d3d4fc4f"
+    },
+    {
+      "path": "windows/Lila.Desktop.Core/Api/LilaApiClient.cs",
+      "size_bytes": 26564,
+      "sha256": "eadfaf687b48c033d4c5017f3330022eef5cfbb1eaccc6fa3f7129449b2654a2"
+    },
+    {
+      "path": "windows/Lila.Desktop.Core/Api/LilaApiModels.cs",
+      "size_bytes": 4589,
+      "sha256": "67a71364fccddd2ec68efd4fd4f09bf672aa0b3ba0434d499c1528371b45ad4f"
+    },
+    {
+      "path": "windows/Lila.Desktop.Core/Api/LilaMutualTlsHandler.cs",
+      "size_bytes": 2884,
+      "sha256": "0d7f4b5799c6dabea7691e4215eca9136ea2a3194c10c5310e7f2cc40b66fc85"
+    },
+    {
+      "path": "windows/Lila.Desktop.Core/Island/IslandPlacement.cs",
+      "size_bytes": 2092,
+      "sha256": "384814d07360d02c66a9dc5d7fccb964dbe43a57012df1c82240b8cd4e5b486b"
+    },
+    {
+      "path": "windows/Lila.Desktop.Core/Island/LilaScreenModels.cs",
+      "size_bytes": 4542,
+      "sha256": "e03d9f05aef712df01b5dc84c03ff2d00bec547c44e143047c1e9b5d08330401"
+    },
+    {
+      "path": "windows/Lila.Desktop.Core/Keyboard/GlobalVoiceShortcutController.cs",
+      "size_bytes": 10837,
+      "sha256": "dfc736e81d1f99b01cf10652a3e25f2e43c47791398f1483d563e5edbb42dad3"
+    },
+    {
+      "path": "windows/Lila.Desktop.Core/Keyboard/KeyEventInterpreter.cs",
+      "size_bytes": 5567,
+      "sha256": "2f86fd9cfc3afc96f426fa6cfc1ce2cdc9cbc703cd01d320994e4bd776761106"
+    },
+    {
+      "path": "windows/Lila.Desktop.Core/Keyboard/RawKeyEvent.cs",
+      "size_bytes": 1163,
+      "sha256": "d51ca5028a2d43a08fb07c863257eadf03a09d4c61c64f50e4c2e3b9738d4bd0"
+    },
+    {
+      "path": "windows/Lila.Desktop.Core/Keyboard/ShortcutBinding.cs",
+      "size_bytes": 2816,
+      "sha256": "8b9dea5e2188e48ea3324afc3cc5b8e1229ca0e2e93ad11eb14744ba3ebf5c52"
+    },
+    {
+      "path": "windows/Lila.Desktop.Core/Lifecycle/SingleInstanceGuard.cs",
+      "size_bytes": 1217,
+      "sha256": "8a3d285084af9bf1dea40452e7cc3cec0f33df2d75377baebdbb736dc94738b9"
+    },
+    {
+      "path": "windows/Lila.Desktop.Core/Lila.Desktop.Core.csproj",
+      "size_bytes": 205,
+      "sha256": "3472fccce5613343d3b55f6c2bbc48cbfd3de01f9cf32fd8607b8ac3a7e26395"
+    },
+    {
+      "path": "windows/Lila.Desktop.Core/Security/ICredentialStore.cs",
+      "size_bytes": 161,
+      "sha256": "54fa90db208c4a881e7d6ed29e84b220c5d0438f50777042daf3a1ac11e3a829"
+    },
+    {
+      "path": "windows/Lila.Desktop.Core/Sentinel/WindowsSentinelCollector.cs",
+      "size_bytes": 5879,
+      "sha256": "997d7eb7c5b44c6f8e6fddf0fd4bbc99b31af289d4b1c64e0728cdfa9b99efcc"
+    },
+    {
+      "path": "windows/Lila.Desktop.Core/Voice/VoiceSessionController.cs",
+      "size_bytes": 17680,
+      "sha256": "d8a187b6ee66a647f1f99f2a6fc39bb951205885a2b46fd0ca237bb8a59813e3"
+    },
+    {
+      "path": "windows/Lila.Desktop.Core/Wsl/CommandRunner.cs",
+      "size_bytes": 3193,
+      "sha256": "599c78ee63ba1439b40edc92fc4ab41b800326c113ca8875d253e559ba66fb97"
+    },
+    {
+      "path": "windows/Lila.Desktop.Core/Wsl/WslClient.cs",
+      "size_bytes": 7092,
+      "sha256": "a0171e1fc7ed06ff905611fa596e1693d822dd3403db04d5d2dd433ed2a2cd15"
+    },
+    {
+      "path": "windows/Lila.Desktop.Core/Wsl/WslLifecycleSupervisor.cs",
+      "size_bytes": 3053,
+      "sha256": "2f535a168f1b78cee290ae8ba60713b2a94115734351bbd568fa479de249f1c2"
+    },
+    {
+      "path": "windows/Lila.Desktop.Tests/ApiAndWslTests.cs",
+      "size_bytes": 19113,
+      "sha256": "6d05eabdb293f66b35c380075fec809e54c42fb1bb4a3db5312a6b40ddb756b5"
+    },
+    {
+      "path": "windows/Lila.Desktop.Tests/IslandPlacementTests.cs",
+      "size_bytes": 1674,
+      "sha256": "fdd4d6ca5c6a50b7f8a3479c3e53d183579060b610885c289108f20a8a066690"
+    },
+    {
+      "path": "windows/Lila.Desktop.Tests/KeyboardAndVoiceTests.cs",
+      "size_bytes": 14859,
+      "sha256": "e2f09e06124726abac504c98589d75c2e772dc7e26d01164530ae990022b3eb9"
+    },
+    {
+      "path": "windows/Lila.Desktop.Tests/Lila.Desktop.Tests.csproj",
+      "size_bytes": 917,
+      "sha256": "87be236de5f2d6adb873ce84a02f163079446ab0fcb913b3b45ce4037329b585"
+    },
+    {
+      "path": "windows/Lila.Desktop.Tests/LilaScreenStoreTests.cs",
+      "size_bytes": 2396,
+      "sha256": "9849d56121d2529caf2faecd26891b58d17b39f55c945a468c8b6a76ae2db3f4"
+    },
+    {
+      "path": "windows/Lila.Desktop.Tests/LiveMutualTlsTests.cs",
+      "size_bytes": 11960,
+      "sha256": "927b923c536aeb9ed918ce8611ee57e4a83580c8ead7cf4fe05fdda2f2f3e9cc"
+    },
+    {
+      "path": "windows/Lila.Desktop.Tests/M6AndM8ClientTests.cs",
+      "size_bytes": 23923,
+      "sha256": "05f74f48eb56a2e80606b5f542a5f547566de059a3c8665a48eb680ab91fc22a"
+    },
+    {
+      "path": "windows/Lila.Desktop.Tests/ShortcutAndLifecycleTests.cs",
+      "size_bytes": 18721,
+      "sha256": "e434dfe73db5ccfa906246edde20d336e7c3d8da1ba6748ff1640220f07fdb4a"
+    },
+    {
+      "path": "windows/Lila.Desktop.Tests/ShortcutSafetyTests.cs",
+      "size_bytes": 1686,
+      "sha256": "9492d67d14fc4da97aee6a19ee869573417486dfdf72621e48d4e7e7afc65924"
+    },
+    {
+      "path": "windows/README.md",
+      "size_bytes": 3811,
+      "sha256": "ef5d1e25e01b27fe96564d53f33a584311e055d52b78a839c5209fa38ff2da97"
+    }
+  ],
+  "archive": {
+    "path": "paper/research/handoff/ASI_HANDOFF_2026-11-17.zip",
+    "size_bytes": 34631475,
+    "sha256": "ecfa355a9049adbe48c87d753bd8a28417d6d7174b597bbca863026b04fd3ef0"
+  }
+}

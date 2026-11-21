@@ -1,0 +1,104 @@
+Checking full logits: arabic threads=1
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SV head] positions=4 live=1 row_lanes=248962 full=993280
+[ASI SV head] positions=4 live=2 row_lanes=981784 full=993280
+[ASI SV head] positions=4 live=2 row_lanes=497040 full=993280
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SPEC STATS] eval_calls=72 cache_hits=8 batches=5 drafted=15 accepted=8 misses=3
+[ASI SPEC STATS] eval_calls=72 cache_hits=8 batches=5 drafted=15 accepted=8 misses=3
+Checking full logits: chinese threads=1
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SV head] positions=4 live=2 row_lanes=688188 full=993280
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SV head] positions=4 live=1 row_lanes=249322 full=993280
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SV head] positions=4 live=2 row_lanes=688188 full=993280
+[ASI SPEC STATS] eval_calls=72 cache_hits=11 batches=6 drafted=18 accepted=11 misses=3
+[ASI SPEC STATS] eval_calls=72 cache_hits=11 batches=6 drafted=18 accepted=11 misses=3
+Checking full logits: code threads=1
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SV head] positions=4 live=1 row_lanes=248836 full=993280
+[ASI SV head] positions=4 live=1 row_lanes=248398 full=993280
+[ASI SV head] positions=4 live=1 row_lanes=248356 full=993280
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SPEC STATS] eval_calls=72 cache_hits=12 batches=7 drafted=21 accepted=12 misses=3
+[ASI SPEC STATS] eval_calls=72 cache_hits=12 batches=7 drafted=21 accepted=12 misses=3
+Checking full logits: english_general threads=1
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SPEC STATS] eval_calls=72 cache_hits=6 batches=2 drafted=6 accepted=6 misses=0
+[ASI SPEC STATS] eval_calls=72 cache_hits=6 batches=2 drafted=6 accepted=6 misses=0
+Checking full logits: french threads=1
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SV head] positions=4 live=1 row_lanes=248670 full=993280
+[ASI SV head] positions=4 live=1 row_lanes=255398 full=993280
+[ASI SV head] positions=4 live=1 row_lanes=248578 full=993280
+[ASI SV head] positions=4 live=1 row_lanes=248336 full=993280
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SPEC STATS] eval_calls=72 cache_hits=16 batches=10 drafted=30 accepted=18 misses=4
+[ASI SPEC STATS] eval_calls=72 cache_hits=16 batches=10 drafted=30 accepted=18 misses=4
+Checking full logits: spanish threads=1
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SV head] positions=4 live=2 row_lanes=496664 full=993280
+[ASI SV head] positions=4 live=3 row_lanes=744972 full=993280
+[ASI SV head] positions=4 live=1 row_lanes=248416 full=993280
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SV head] positions=4 live=2 row_lanes=496664 full=993280
+[ASI SPEC STATS] eval_calls=72 cache_hits=10 batches=6 drafted=18 accepted=10 misses=4
+[ASI SPEC STATS] eval_calls=72 cache_hits=10 batches=6 drafted=18 accepted=10 misses=4
+Checking full logits: strict_t1 threads=1
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SV head] positions=4 live=1 row_lanes=248398 full=993280
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SV head] positions=4 live=1 row_lanes=248326 full=993280
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SPEC STATS] eval_calls=72 cache_hits=12 batches=6 drafted=18 accepted=12 misses=2
+[ASI SPEC STATS] eval_calls=72 cache_hits=12 batches=6 drafted=18 accepted=12 misses=2
+Checking full logits: strict_t2 threads=1
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SV head] positions=4 live=1 row_lanes=248362 full=993280
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SPEC STATS] eval_calls=72 cache_hits=6 batches=3 drafted=9 accepted=6 misses=1
+[ASI SPEC STATS] eval_calls=72 cache_hits=6 batches=3 drafted=9 accepted=6 misses=1
+Checking full logits: yoruba threads=1
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SV head] positions=4 live=2 row_lanes=497184 full=993280
+[ASI SV head] positions=4 live=1 row_lanes=248326 full=993280
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SV head] positions=4 live=1 row_lanes=248566 full=993280
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SPEC STATS] eval_calls=72 cache_hits=34 batches=16 drafted=48 accepted=40 misses=3
+[ASI SPEC STATS] eval_calls=72 cache_hits=34 batches=16 drafted=48 accepted=40 misses=3
+Checking full logits: sampled_english threads=1
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SV head] positions=4 live=1 row_lanes=266670 full=993280
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SPEC STATS] eval_calls=72 cache_hits=6 batches=3 drafted=9 accepted=6 misses=1
+[ASI SPEC STATS] eval_calls=72 cache_hits=6 batches=3 drafted=9 accepted=6 misses=1
+Checking full logits: forced_cache_divergence threads=1
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SV head] positions=4 live=1 row_lanes=248398 full=993280
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SV head] positions=4 live=1 row_lanes=248326 full=993280
+[ASI SV head] positions=4 live=3 row_lanes=745160 full=993280
+[ASI SV head] positions=4 live=4 row_lanes=993280 full=993280
+[ASI SPEC STATS] eval_calls=72 cache_hits=14 batches=7 drafted=21 accepted=14 misses=3
+[ASI SPEC STATS] eval_calls=72 cache_hits=14 batches=7 drafted=21 accepted=14 misses=3

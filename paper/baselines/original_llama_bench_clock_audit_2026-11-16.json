@@ -1,0 +1,101 @@
+{
+  "purpose": "Diagnose clock discrepancy; not a performance claim",
+  "captured_at_utc": "2026-11-16T21:41:30.639544+00:00",
+  "command": [
+    "/home/ticket/workspaces/lila/source/engine/bench/build/bin/llama-bench",
+    "-m",
+    "/home/ticket/workspaces/lila/models/Qwen3.5-0.8B-heretic-Q4_K_M-imatrix.gguf",
+    "-p",
+    "0",
+    "-n",
+    "32",
+    "-t",
+    "2",
+    "-b",
+    "512",
+    "-ub",
+    "512",
+    "-ngl",
+    "0",
+    "-fa",
+    "off",
+    "--repack",
+    "1",
+    "-lm",
+    "mmap",
+    "-r",
+    "3",
+    "-o",
+    "json"
+  ],
+  "clock_types": {
+    "high_resolution_is_steady": false,
+    "high_resolution_is_system_clock": true,
+    "steady_clock_is_steady": true
+  },
+  "process_monotonic_elapsed_s": 9.83145583300211,
+  "process_wall_elapsed_s": 8.000429630279541,
+  "net_wall_minus_monotonic_s": -1.831026202722569,
+  "clock_adjustments": [
+    {
+      "since_start_s": 6.459063342001173,
+      "wall_step_relative_to_monotonic_s": -1.8310261932056164
+    }
+  ],
+  "raw_results": [
+    {
+      "build_commit": "d998c67",
+      "build_number": 1,
+      "cpu_info": "Intel(R) Core(TM) i5-5300U CPU @ 2.30GHz",
+      "gpu_info": "",
+      "backends": "CPU",
+      "model_filename": "/home/ticket/workspaces/lila/models/Qwen3.5-0.8B-heretic-Q4_K_M-imatrix.gguf",
+      "model_type": "qwen35 0.8B Q4_K - Medium",
+      "model_size": 518335744,
+      "model_n_params": 752393024,
+      "n_batch": 512,
+      "n_ubatch": 512,
+      "n_threads": 2,
+      "cpu_mask": "0x0",
+      "cpu_strict": false,
+      "poll": 50,
+      "type_k": "f16",
+      "type_v": "f16",
+      "n_gpu_layers": 0,
+      "n_cpu_moe": 0,
+      "split_mode": "layer",
+      "main_gpu": 0,
+      "no_kv_offload": false,
+      "flash_attn": 0,
+      "devices": "auto",
+      "tensor_split": "0.00",
+      "tensor_buft_overrides": "none",
+      "load_mode": "mmap",
+      "lazy_mode": "auto",
+      "embeddings": false,
+      "no_op_offload": 0,
+      "no_host": false,
+      "repack": true,
+      "fit_target": 0,
+      "fit_min_ctx": 0,
+      "n_prompt": 0,
+      "n_gen": 32,
+      "n_depth": 0,
+      "test_time": "2026-11-16T21:41:23Z",
+      "avg_ns": 2134583059,
+      "stddev_ns": 1123864442,
+      "avg_ts": 20.312485,
+      "stddev_ts": 15.207205,
+      "samples_ns": [
+        2652183618,
+        845181729,
+        2906383832
+      ],
+      "samples_ts": [
+        12.0655,
+        37.8617,
+        11.0102
+      ]
+    }
+  ]
+}

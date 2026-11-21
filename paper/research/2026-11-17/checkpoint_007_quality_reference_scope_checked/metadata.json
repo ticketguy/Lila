@@ -1,0 +1,48 @@
+{
+  "event": "quality_reference_scope_checked",
+  "note": "We checked what the older high-precision reference actually loads. It uses the same compressed model weights and avoids one extra compression step in the calculations. That is useful for checking runtime math, but it does not establish quality against the original full-precision model. The stronger dataset and task-quality checks stay on the roadmap.",
+  "recorded_at_host_utc": "2026-11-17T01:07:59.636942+00:00",
+  "timestamp_limit": "Host clock drift exists; native performance durations use steady_clock",
+  "source_git_commit": "bf85dbec492d59bb2a80c4a53e5116b358d566bb",
+  "working_fingerprints": {
+    "engine/asi/liblila_asi.so": "c3a468f080cbf6c594e46fa46edef09dc6578f900753ed70b2a627eb4e7e0c3d",
+    "engine/asi/asi_arch.c": "995717e12932f968d35e9c80bb8091bf0408fa1aac301d6287f98a4b254eb728",
+    "engine/runtime/q4k.h": "b077c81c4337472eb7c1a7dd4e83aedf9389ec29d8a2f1ea1c88146b990f4578"
+  },
+  "saved_model_parity_matches_current_libraries": true,
+  "novelty_status": "unverified",
+  "progress": {
+    "tuning": {
+      "status": "running",
+      "completed_stages": [
+        "cores",
+        "features",
+        "batches"
+      ],
+      "screened_configurations": 69,
+      "failed_configurations": 0,
+      "confirmation_measurements": 0,
+      "output_identity_failures": 0
+    }
+  },
+  "evidence": [
+    {
+      "source": "/home/ticket/workspaces/lila/source/paper/research/source_reviews/2026-11-17/quality_reference_code_audit.json",
+      "copy": "paper/research/2026-11-17/checkpoint_007_quality_reference_scope_checked/evidence_00_quality_reference_code_audit.json",
+      "sha256": "3aa18f9fa198154884a54f47fbc7330e6088aee7cc217832344486e57724e490",
+      "size_bytes": 898
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/paper/ROADMAP.md",
+      "copy": "paper/research/2026-11-17/checkpoint_007_quality_reference_scope_checked/evidence_01_ROADMAP.md",
+      "sha256": "119e97cc5e4efb8decee96443e5b01085ffb92ce23946b715f540a80b12944bc",
+      "size_bytes": 6791
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/bench/build/tuning/search.json",
+      "copy": "paper/research/2026-11-17/checkpoint_007_quality_reference_scope_checked/evidence_02_search.json",
+      "sha256": "60cf8a96545384078cc8cecd010558bfbfefae1ea6dd2e0ae68600d31cb7645a",
+      "size_bytes": 340093
+    }
+  ]
+}

@@ -1,0 +1,66 @@
+{
+  "event": "paper_evidence_scope_corrected",
+  "note": "We corrected the paper to label its older speed tables as Python-binding comparisons. The newer C++ result and stronger-control search must stand on their own evidence. We also clarified that the high-precision math check retains compressed weights, and that the old 1.4-second chat timer starts after boot. The new source review records what four related papers already do; neither ASI variant is being claimed as new or faster yet.",
+  "recorded_at_host_utc": "2026-11-17T01:19:39.950336+00:00",
+  "timestamp_limit": "Host clock drift exists; native performance durations use steady_clock",
+  "source_git_commit": "bf85dbec492d59bb2a80c4a53e5116b358d566bb",
+  "working_fingerprints": {
+    "engine/asi/liblila_asi.so": "c3a468f080cbf6c594e46fa46edef09dc6578f900753ed70b2a627eb4e7e0c3d",
+    "engine/asi/asi_arch.c": "995717e12932f968d35e9c80bb8091bf0408fa1aac301d6287f98a4b254eb728",
+    "engine/runtime/q4k.h": "b077c81c4337472eb7c1a7dd4e83aedf9389ec29d8a2f1ea1c88146b990f4578"
+  },
+  "saved_model_parity_matches_current_libraries": true,
+  "novelty_status": "unverified",
+  "progress": {
+    "tuning": {
+      "status": "running",
+      "completed_stages": [
+        "cores",
+        "features",
+        "batches"
+      ],
+      "screened_configurations": 90,
+      "failed_configurations": 0,
+      "confirmation_measurements": 0,
+      "output_identity_failures": 0
+    }
+  },
+  "evidence": [
+    {
+      "source": "/home/ticket/workspaces/lila/source/paper/ASI_Lila_CPU_Runtime.md",
+      "copy": "paper/research/2026-11-17/checkpoint_011_paper_evidence_scope_corrected/evidence_00_ASI_Lila_CPU_Runtime.md",
+      "sha256": "c7699ef7b287830c7bd21beb2e921904de71f0960214236c172bcc960821bb8f",
+      "size_bytes": 48343
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/paper/main.tex",
+      "copy": "paper/research/2026-11-17/checkpoint_011_paper_evidence_scope_corrected/evidence_01_main.tex",
+      "sha256": "1fc36e3e78f73d86418c5e22c82050ebbd4652e8c78ea1b0e16670d283c903dc",
+      "size_bytes": 55967
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/experiments/spec_verify/PRIOR_ART.md",
+      "copy": "paper/research/2026-11-17/checkpoint_011_paper_evidence_scope_corrected/evidence_02_PRIOR_ART.md",
+      "sha256": "1fc8333989d0f8c27a4578550086ce6d094349d7faec842e270580955f59aaa3",
+      "size_bytes": 7849
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/experiments/tool_prefix/REVIEW.md",
+      "copy": "paper/research/2026-11-17/checkpoint_011_paper_evidence_scope_corrected/evidence_03_REVIEW.md",
+      "sha256": "69254ce3d11a6d57c6e39877596ff7f1dd53099d03017625f842606c79057dac",
+      "size_bytes": 4923
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/paper/ROADMAP.md",
+      "copy": "paper/research/2026-11-17/checkpoint_011_paper_evidence_scope_corrected/evidence_04_ROADMAP.md",
+      "sha256": "02dd5d71928cf9ede48993228be261454e8261319f9da5d828e1e10054d6aa09",
+      "size_bytes": 7042
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/bench/build/tuning/search.json",
+      "copy": "paper/research/2026-11-17/checkpoint_011_paper_evidence_scope_corrected/evidence_05_search.json",
+      "sha256": "4c1c269492c4aa8168309c5f37060a3e8c598430bc034123ba4f32b1790a0679",
+      "size_bytes": 431513
+    }
+  ]
+}

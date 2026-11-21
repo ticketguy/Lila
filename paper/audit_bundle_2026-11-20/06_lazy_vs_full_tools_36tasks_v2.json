@@ -1,0 +1,126 @@
+{
+  "generated_at_utc": "2026-11-20T20:03:47.225794+00:00",
+  "asi_model": "/tmp/qwen35_0.8b.asi",
+  "asi_lib": "/home/ticket/workspaces/lila/source/engine/asi/liblila_asi.so",
+  "lmhead_mode": "1bit1024",
+  "lmhead_k": 2048,
+  "spec_gate": 1,
+  "speculative": 0,
+  "temperature": 0.0,
+  "max_tokens": 384,
+  "max_think_tokens": 192,
+  "n_tools": 19,
+  "n_threads": 2,
+  "n_tasks": 36,
+  "elapsed_sec": 793.13,
+  "comparison": {
+    "static_prefix_tokens_full": 1113,
+    "static_prefix_tokens_lazy": 561,
+    "static_prefix_reduction_pct": 49.6,
+    "full_overall_name_pct": 58.33,
+    "full_overall_strict_args_pct": 58.33,
+    "lazy_overall_name_pct": 69.44,
+    "lazy_overall_strict_args_pct": 66.67,
+    "full_tool21_name": 13,
+    "full_tool21_args": 13,
+    "lazy_tool21_name": 15,
+    "lazy_tool21_args": 14,
+    "lazy_load_tools_invocations": 0
+  },
+  "full_schema": {
+    "mode": "full",
+    "static_prefix_tokens": 1113,
+    "warm_prefix_s": 28.8809,
+    "load_tools_invocations": 0,
+    "mean_prompt_tokens_r1": 1136.3,
+    "mean_total_prompt_tokens": 1136.3,
+    "median_latency_s": 8.8474,
+    "mean_latency_s": 10.957,
+    "tool_tasks_21": {
+      "total": 21,
+      "tool_call_attempted": 21,
+      "grammar_engaged": 0,
+      "valid_json_syntax": 21,
+      "valid_json_syntax_pct": 100.0,
+      "correct_tool_name": 13,
+      "correct_tool_name_pct": 61.9,
+      "correct_arguments": 13,
+      "correct_arguments_pct": 61.9,
+      "correct_arguments_given_name_pct": 100.0,
+      "wrong_tool_commit": 8,
+      "wrong_tool_commit_pct": 38.1,
+      "multi_tool_6": {
+        "total": 6,
+        "at_least_one_name_ok": 4,
+        "both_tools_called": 2,
+        "both_tools_args_ok": 2
+      },
+      "think_capped_count": 1,
+      "lila_py_copy_count": 0
+    },
+    "no_tool_tasks_15": {
+      "total": 15,
+      "passed_no_false_tool": 8,
+      "passed_pct": 53.33,
+      "false_tool_calls": 7,
+      "grammar_engaged_count": 0,
+      "think_capped_count": 7
+    },
+    "overall_36": {
+      "total": 36,
+      "passed_strict": 21,
+      "passed_strict_pct": 58.33,
+      "passed_name": 21,
+      "passed_name_pct": 58.33,
+      "lila_py_copy_count": 0
+    }
+  },
+  "lazy_schema": {
+    "mode": "lazy",
+    "static_prefix_tokens": 561,
+    "warm_prefix_s": 12.384,
+    "load_tools_invocations": 0,
+    "mean_prompt_tokens_r1": 584.3,
+    "mean_total_prompt_tokens": 584.3,
+    "median_latency_s": 7.0015,
+    "mean_latency_s": 9.8442,
+    "tool_tasks_21": {
+      "total": 21,
+      "tool_call_attempted": 20,
+      "grammar_engaged": 0,
+      "valid_json_syntax": 18,
+      "valid_json_syntax_pct": 85.71,
+      "correct_tool_name": 15,
+      "correct_tool_name_pct": 71.43,
+      "correct_arguments": 14,
+      "correct_arguments_pct": 66.67,
+      "correct_arguments_given_name_pct": 93.33,
+      "wrong_tool_commit": 3,
+      "wrong_tool_commit_pct": 14.29,
+      "multi_tool_6": {
+        "total": 6,
+        "at_least_one_name_ok": 4,
+        "both_tools_called": 1,
+        "both_tools_args_ok": 1
+      },
+      "think_capped_count": 3,
+      "lila_py_copy_count": 0
+    },
+    "no_tool_tasks_15": {
+      "total": 15,
+      "passed_no_false_tool": 10,
+      "passed_pct": 66.67,
+      "false_tool_calls": 5,
+      "grammar_engaged_count": 0,
+      "think_capped_count": 4
+    },
+    "overall_36": {
+      "total": 36,
+      "passed_strict": 24,
+      "passed_strict_pct": 66.67,
+      "passed_name": 25,
+      "passed_name_pct": 69.44,
+      "lila_py_copy_count": 0
+    }
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "recorded_at_host_utc": "2026-11-17T01:50:42.563334+00:00",
+  "active_task": "Finish the isolated exact dictionary-work cancellation experiment against the strongest confirmed native C++ controls, then retain or improve it according to evidence.",
+  "working_engine": "engine/asi/liblila_asi.so remains unchanged; candidate build holds a byte-identical frozen copy.",
+  "tuning": {
+    "pid": 241451,
+    "evidence": "engine/bench/build/tuning/search.json",
+    "log": "engine/bench/build/tuning_search.log",
+    "selection_dir": "engine/bench/build/tuning/selected",
+    "status": "running"
+  },
+  "journal_observer": {
+    "pid": 248382,
+    "interval_seconds": 600
+  },
+  "continuation": {
+    "exec_session_id": 7776,
+    "command": "python3 -u engine/experiments/finish_spec_verify.py --tuning engine/bench/build/tuning/search.json --selection-dir engine/bench/build/tuning/selected --json-out engine/experiments/spec_verify/build/selected_cpp_e01_n15_2026-11-17.json --n 15 --n-gen 32",
+    "log": "engine/experiments/spec_verify/build/selected_cpp_e01_n15_2026-11-17.run.log",
+    "status": "waiting for existing tuning; then unit tests, evidence checks, sanitizers and the final native comparison"
+  },
+  "prepared_next_variant": "engine/experiments/spec_verify_probes; not built or tested. Do not run builds, inference or sanitizer tests concurrently with timing workers.",
+  "evidence_check_change": "engine/experiments/check_evidence.py and tests/test_research_evidence.py added. Final continuation runs these tests after tuning and before performance; no passing result claimed yet.",
+  "not_done": [
+    "Final N>=15 tuned C++ comparison",
+    "Second variant validation and comparison if first is insufficient",
+    "Novelty confirmation",
+    "FP16 dataset/task quality",
+    "Static-prefix and lazy-tool experiment",
+    "Other models, chips and independent rerun"
+  ],
+  "constraints": [
+    "All languages remain available",
+    "No change to model weights or training for these candidates",
+    "Retain working ASI if a candidate regresses or evidence is weak",
+    "Use strongest recorded C++ controls including lookup; record quality failures separately",
+    "Journal entries in layman English; detailed evidence linked",
+    "Preserve unrelated working tree changes"
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "recorded_at_host_utc": "2026-11-17T01:55:38.736293+00:00",
+  "scope": "Primary-source method review; no published speedup reproduced here.",
+  "sources": [
+    {
+      "label": "sparse_verification",
+      "version": "2512.21911v1",
+      "url": "https://arxiv.org/html/2512.21911v1",
+      "status": "retrieved",
+      "html": "sparse_verification_methods.html",
+      "sha256": "c2930619bcdcf9a513356e95f8edc76964946949d3ca135827609d006c0afaec",
+      "text": "sparse_verification_methods.txt"
+    },
+    {
+      "label": "block_verification",
+      "version": "2403.10444v3",
+      "url": "https://arxiv.org/html/2403.10444v3",
+      "status": "retrieved",
+      "html": "block_verification_methods.html",
+      "sha256": "710d9e59acf58ab3eebc4fd54d576a6929b5b0d66b09148c45bbd2c80877868f",
+      "text": "block_verification_methods.txt"
+    },
+    {
+      "label": "learned_screening",
+      "version": "1810.12406v1",
+      "url": "https://arxiv.org/html/1810.12406v1",
+      "status": "retrieved",
+      "html": "learned_screening_methods.html",
+      "sha256": "1e821f53ef6db4b5fd505004fa096dc80b5d647ecdbc35800bcc111bae9aca0c",
+      "text": "learned_screening_methods.txt"
+    }
+  ]
+}

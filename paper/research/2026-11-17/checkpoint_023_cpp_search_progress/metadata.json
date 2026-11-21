@@ -1,0 +1,40 @@
+{
+  "event": "cpp_search_progress",
+  "note": "The original C++ engine is still being tested to find strong settings for this laptop and model, including its own guess-ahead methods. Each completed measurement is saved. The working ASI engine and its separate experiment have not been replaced.",
+  "recorded_at_host_utc": "2026-11-17T02:35:11.275633+00:00",
+  "timestamp_limit": "Host clock drift exists; native performance durations use steady_clock",
+  "source_git_commit": "bf85dbec492d59bb2a80c4a53e5116b358d566bb",
+  "working_fingerprints": {
+    "engine/asi/liblila_asi.so": "c3a468f080cbf6c594e46fa46edef09dc6578f900753ed70b2a627eb4e7e0c3d",
+    "engine/asi/asi_arch.c": "995717e12932f968d35e9c80bb8091bf0408fa1aac301d6287f98a4b254eb728",
+    "engine/runtime/q4k.h": "b077c81c4337472eb7c1a7dd4e83aedf9389ec29d8a2f1ea1c88146b990f4578"
+  },
+  "saved_model_parity_matches_current_libraries": true,
+  "novelty_status": "unverified",
+  "progress": {
+    "tuning": {
+      "status": "running",
+      "completed_stages": [
+        "cores",
+        "features",
+        "batches",
+        "lookup-modes",
+        "lookup-combinations",
+        "lookup-refinement",
+        "lookup-execution"
+      ],
+      "screened_configurations": 153,
+      "failed_configurations": 0,
+      "confirmation_measurements": 13,
+      "output_identity_failures": 0
+    }
+  },
+  "evidence": [
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/bench/build/tuning/search.json",
+      "copy": "paper/research/2026-11-17/checkpoint_023_cpp_search_progress/evidence_00_search.json",
+      "sha256": "3a3908ba4a3f8e35121652646d913b39ea873f9c9abce544a2b8397be5c89fd1",
+      "size_bytes": 811074
+    }
+  ]
+}

@@ -31,11 +31,10 @@ class ModelLoadingSecurityTests(unittest.TestCase):
         fallback = Mock()
         core._boot_transformers = fallback
 
-        with patch.dict(sys.modules, {"llama_cpp": None}):
-            with self.assertRaisesRegex(
-                RuntimeError, "requires llama-cpp-python"
-            ):
-                core._boot_gguf()
+        with self.assertRaisesRegex(
+            RuntimeError, "standalone ASI C11 runtime"
+        ):
+            core._boot_gguf()
 
         fallback.assert_not_called()
         self.assertIsNone(core._llm)
@@ -265,14 +264,15 @@ class ModelLoadingSecurityTests(unittest.TestCase):
             imports.append(name)
             return real_import(name, *args, **kwargs)
 
-        with patch.dict(sys.modules, {"llama_cpp": None}):
+        with patch.dict(sys.modules, {"LILA_ASI_PATH": ""}):
             with patch("builtins.__import__", side_effect=track_import):
                 with self.assertRaisesRegex(
-                    RuntimeError, "requires llama-cpp-python"
+                    RuntimeError, "standalone ASI C11 runtime"
                 ):
                     core.boot()
 
         self.assertNotIn("transformers", imports)
+        self.assertNotIn("llama_cpp", imports)
         self.assertFalse(any(name.startswith("huggingface_hub") for name in imports))
         self.assertIsNone(core._llm)
 

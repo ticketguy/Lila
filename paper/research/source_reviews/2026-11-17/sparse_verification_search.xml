@@ -1,0 +1,159 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<feed xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns="http://www.w3.org/2005/Atom">
+  <id>https://arxiv.org/api/1kHu7z41T8x+7iMkZkluieoNJ2s</id>
+  <title>arXiv Query: search_query=id:2512.21911 OR id:2403.10444 OR id:2602.01274 OR id:2601.15498&amp;id_list=&amp;start=0&amp;max_results=40</title>
+  <updated>2026-11-17T01:52:59Z</updated>
+  <link href="https://arxiv.org/api/query?search_query=id:2512.21911+OR+(id:2403.10444+OR+(id:2602.01274+OR+id:2601.15498))&amp;start=0&amp;max_results=40&amp;id_list=" type="application/atom+xml"/>
+  <opensearch:itemsPerPage>40</opensearch:itemsPerPage>
+  <opensearch:totalResults>4</opensearch:totalResults>
+  <opensearch:startIndex>0</opensearch:startIndex>
+  <entry>
+    <id>http://arxiv.org/abs/2512.21911v1</id>
+    <title>Accelerate Speculative Decoding with Sparse Computation in Verification</title>
+    <updated>2025-12-26T07:53:41Z</updated>
+    <link href="https://arxiv.org/abs/2512.21911v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2512.21911v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Speculative decoding accelerates autoregressive language model inference by verifying multiple draft tokens in parallel. However, the verification stage often becomes the dominant computational bottleneck, especially for long-context inputs and mixture-of-experts (MoE) models. Existing sparsification methods are designed primarily for standard token-by-token autoregressive decoding to remove substantial computational redundancy in LLMs. This work systematically adopts different sparse methods on the verification stage of the speculative decoding and identifies structured redundancy across multiple dimensions. Based on these observations, we propose a sparse verification framework that jointly sparsifies attention, FFN, and MoE components during the verification stage to reduce the dominant computation cost. The framework further incorporates an inter-draft token and inter-layer retrieval reuse strategy to further reduce redundant computation without introducing additional training. Extensive experiments across summarization, question answering, and mathematical reasoning datasets demonstrate that the proposed methods achieve favorable efficiency-accuracy trade-offs, while maintaining stable acceptance length.</summary>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2025-12-26T07:53:41Z</published>
+    <arxiv:comment>Pre-print</arxiv:comment>
+    <arxiv:primary_category term="cs.CL"/>
+    <author>
+      <name>Jikai Wang</name>
+    </author>
+    <author>
+      <name>Jianchao Tan</name>
+    </author>
+    <author>
+      <name>Yuxuan Hu</name>
+    </author>
+    <author>
+      <name>Jiayu Qin</name>
+    </author>
+    <author>
+      <name>Yerui Sun</name>
+    </author>
+    <author>
+      <name>Yuchen Xie</name>
+    </author>
+    <author>
+      <name>Xunliang Cai</name>
+    </author>
+    <author>
+      <name>Juntao Li</name>
+    </author>
+    <author>
+      <name>Min Zhang</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2403.10444v3</id>
+    <title>Block Verification Accelerates Speculative Decoding</title>
+    <updated>2025-04-10T18:06:39Z</updated>
+    <link href="https://arxiv.org/abs/2403.10444v3" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2403.10444v3" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Speculative decoding is an effective method for lossless acceleration of large language models during inference. It uses a fast model to draft a block of tokens which are then verified in parallel by the target model, and provides a guarantee that the output is distributed identically to a sample from the target model. In prior works, draft verification is performed independently token-by-token. Surprisingly, we show that this approach is not optimal. We propose Block Verification, a simple draft verification algorithm that verifies the entire block jointly and provides additional wall-clock speedup. We prove that the proposed mechanism is optimal in the expected number of tokens produced each iteration and specifically is never worse than the standard token-level verification. Empirically, block verification provides modest but consistent wall-clock speedups over the standard token verification algorithm of 5%-8% in a range of tasks and datasets. Given that block verification does not increase code complexity, maintains the strong lossless guarantee of the standard speculative decoding verification algorithm, cannot deteriorate performance, and, in fact, consistently improves it, it can be used as a good default in speculative decoding implementations.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.DS" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.IT" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2024-03-15T16:28:22Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Ziteng Sun</name>
+    </author>
+    <author>
+      <name>Uri Mendlovic</name>
+    </author>
+    <author>
+      <name>Yaniv Leviathan</name>
+    </author>
+    <author>
+      <name>Asaf Aharoni</name>
+    </author>
+    <author>
+      <name>Jae Hun Ro</name>
+    </author>
+    <author>
+      <name>Ahmad Beirami</name>
+    </author>
+    <author>
+      <name>Ananda Theertha Suresh</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2601.15498v2</id>
+    <title>MARS: Unleashing the Power of Speculative Decoding via Margin-Aware Verification</title>
+    <updated>2026-04-11T20:55:13Z</updated>
+    <link href="https://arxiv.org/abs/2601.15498v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2601.15498v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Speculative Decoding (SD) accelerates autoregressive large language model (LLM) inference by decoupling generation and verification. While recent methods improve draft quality by tightly coupling the drafter with the target model, the verification mechanism itself remains largely unchanged, relying on strict token-level rejection sampling. In practice, modern LLMs frequently operate in low-margin regimes where the target model exhibits weak preference among top candidates. In such cases, rejecting plausible runner-up tokens yields negligible information gain while incurring substantial rollback cost, leading to a fundamental inefficiency in verification. We propose Margin-Aware Speculative Verification, a training-free and domain-agnostic verification strategy that adapts to the target model's local decisiveness. Our method conditions verification on decision stability measured directly from the target logits and relaxes rejection only when strict verification provides minimal benefit. Importantly, the approach modifies only the verification rule and is fully compatible with existing target-coupled speculative decoding frameworks. Extensive experiments across model scales ranging from 8B to 235B demonstrate that our method delivers consistent and significant inference speedups over state-of-the-art baselines while preserving generation quality across diverse benchmarks. The code is available at https://github.com/5SSjw/MARS.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-01-21T22:03:06Z</published>
+    <arxiv:comment>12 pages, 4 figures, 7 tables</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Jingwei Song</name>
+    </author>
+    <author>
+      <name>Xinyu Wang</name>
+    </author>
+    <author>
+      <name>Hanbin Wang</name>
+    </author>
+    <author>
+      <name>Xiaoxuan Lei</name>
+    </author>
+    <author>
+      <name>Bill Shi</name>
+    </author>
+    <author>
+      <name>Shixin Han</name>
+    </author>
+    <author>
+      <name>Eric Yang</name>
+    </author>
+    <author>
+      <name>Xiao-Wen Chang</name>
+    </author>
+    <author>
+      <name>Lynn Ai</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2602.01274v1</id>
+    <title>PACER: Blockwise Pre-verification for Speculative Decoding with Adaptive Length</title>
+    <updated>2026-02-01T15:12:38Z</updated>
+    <link href="https://arxiv.org/abs/2602.01274v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2602.01274v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Speculative decoding (SD) is a powerful technique for accelerating the inference process of large language models (LLMs) without sacrificing accuracy. Typically, SD employs a small draft model to generate a fixed number of draft tokens, which are then verified in parallel by the target model. However, our experiments reveal that the optimal draft length varies significantly across different decoding steps. This variation suggests that using a fixed draft length limits the potential for further improvements in decoding speed. To address this challenge, we propose Pacer, a novel approach that dynamically controls draft length using a lightweight, trainable pre-verification layer. This layer pre-verifies draft tokens blockwise before they are sent to the target model, allowing the draft model to stop token generation if the blockwise pre-verification fails. We implement Pacer on multiple SD model pairs and evaluate its performance across various benchmarks. Our results demonstrate that Pacer achieves up to 2.66x Speedup over autoregressive decoding and consistently outperforms standard speculative decoding. Furthermore, when integrated with Ouroboros, Pacer attains up to 3.09x Speedup.</summary>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-02-01T15:12:38Z</published>
+    <arxiv:primary_category term="cs.CL"/>
+    <author>
+      <name>Situo Zhang</name>
+    </author>
+    <author>
+      <name>Yifan Zhang</name>
+    </author>
+    <author>
+      <name>Zichen Zhu</name>
+    </author>
+    <author>
+      <name>Hankun Wang</name>
+    </author>
+    <author>
+      <name>Da Ma</name>
+    </author>
+    <author>
+      <name>Danyang Zhang</name>
+    </author>
+    <author>
+      <name>Lu Chen</name>
+    </author>
+    <author>
+      <name>Kai Yu</name>
+    </author>
+  </entry>
+</feed>

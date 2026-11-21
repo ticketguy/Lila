@@ -1,0 +1,41 @@
+{
+  "event": "prefix_cache_code_finding",
+  "note": "We found that moving memory notes after tools is only part of the cache fix. ASI currently saves the whole system message, so changing memory still changes the cache key. A future experiment must save the unchanging beginning separately, then read the changing notes from that state. Splitting at the wrong token boundary or simply moving a state counter backward would be incorrect. This is a code finding, not a measured improvement; the working prompt and cache have not changed.",
+  "recorded_at_host_utc": "2026-11-17T00:56:29.062154+00:00",
+  "timestamp_limit": "Host clock drift exists; native performance durations use steady_clock",
+  "source_git_commit": "bf85dbec492d59bb2a80c4a53e5116b358d566bb",
+  "working_fingerprints": {
+    "engine/asi/liblila_asi.so": "c3a468f080cbf6c594e46fa46edef09dc6578f900753ed70b2a627eb4e7e0c3d",
+    "engine/asi/asi_arch.c": "995717e12932f968d35e9c80bb8091bf0408fa1aac301d6287f98a4b254eb728",
+    "engine/runtime/q4k.h": "b077c81c4337472eb7c1a7dd4e83aedf9389ec29d8a2f1ea1c88146b990f4578"
+  },
+  "saved_model_parity_matches_current_libraries": true,
+  "novelty_status": "unverified",
+  "progress": {
+    "tuning": {
+      "status": "running",
+      "completed_stages": [
+        "cores",
+        "features"
+      ],
+      "screened_configurations": 50,
+      "failed_configurations": 0,
+      "confirmation_measurements": 0,
+      "output_identity_failures": 0
+    }
+  },
+  "evidence": [
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/experiments/tool_prefix/REVIEW.md",
+      "copy": "paper/research/2026-11-17/checkpoint_004_prefix_cache_code_finding/evidence_00_REVIEW.md",
+      "sha256": "75d6893ab41e5694b2d46e27d6d697ee14c703e471a0d3599a7e7428b2d281ea",
+      "size_bytes": 4362
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/bench/build/tuning/search.json",
+      "copy": "paper/research/2026-11-17/checkpoint_004_prefix_cache_code_finding/evidence_01_search.json",
+      "sha256": "1db64ce9b4338327eeae5aef40be492bd65957acd4d789a7200680121f070a3f",
+      "size_bytes": 258219
+    }
+  ]
+}

@@ -1,0 +1,85 @@
+[Item 6] mode=full task=chat_01                   pass=1 load=[] call=[] tok=875+0 lat=5.90s
+[Item 6] mode=full task=chat_02                   pass=1 load=[] call=[] tok=877+0 lat=5.66s
+[Item 6] mode=full task=chat_03                   pass=1 load=[] call=[] tok=873+0 lat=5.91s
+[Item 6] mode=full task=chat_04                   pass=1 load=[] call=[] tok=872+0 lat=5.59s
+[Item 6] mode=full task=chat_05                   pass=1 load=[] call=[] tok=875+0 lat=1.00s
+[Item 6] mode=full task=chat_06                   pass=1 load=[] call=[] tok=874+0 lat=5.43s
+[Item 6] mode=full task=chat_07                   pass=1 load=[] call=[] tok=878+0 lat=5.85s
+[Item 6] mode=full task=chat_08                   pass=1 load=[] call=[] tok=876+0 lat=5.68s
+[Item 6] mode=full task=chat_09                   pass=1 load=[] call=[] tok=875+0 lat=5.51s
+[Item 6] mode=full task=chat_10                   pass=1 load=[] call=[] tok=876+0 lat=5.53s
+[Item 6] mode=full task=single_01_file_read       pass=1 load=[] call=['file_read'] tok=880+0 lat=4.16s
+[Item 6] mode=full task=single_02_file_list       pass=0 load=[] call=['filesystem'] tok=874+0 lat=3.76s
+[Item 6] mode=full task=single_03_file_write      pass=0 load=[] call=[] tok=879+0 lat=6.06s
+[Item 6] mode=full task=single_04_file_append     pass=0 load=[] call=[] tok=880+0 lat=5.72s
+[Item 6] mode=full task=single_05_file_delete     pass=1 load=[] call=['file_delete'] tok=875+0 lat=4.39s
+[Item 6] mode=full task=single_06_memory_store    pass=0 load=[] call=[] tok=878+0 lat=5.53s
+[Item 6] mode=full task=single_07_memory_recall   pass=0 load=[] call=[] tok=877+0 lat=6.29s
+[Item 6] mode=full task=single_08_memory_list     pass=0 load=[] call=[] tok=876+0 lat=6.10s
+[Item 6] mode=full task=single_09_schedule_add    pass=1 load=[] call=['schedule_add'] tok=884+0 lat=4.20s
+[Item 6] mode=full task=single_10_schedule_list   pass=0 load=[] call=[] tok=871+0 lat=5.70s
+[Item 6] mode=full task=single_11_web_fetch       pass=1 load=[] call=['web_fetch'] tok=878+0 lat=6.11s
+[Item 6] mode=full task=single_12_web_search      pass=0 load=[] call=[] tok=880+0 lat=5.70s
+[Item 6] mode=full task=single_13_current_time    pass=0 load=[] call=['invalid_tool_call'] tok=881+0 lat=5.53s
+[Item 6] mode=full task=single_14_self_status     pass=0 load=[] call=['invalid_tool_call'] tok=877+0 lat=5.64s
+[Item 6] mode=full task=multi_01_time_sched       pass=0 load=[] call=[] tok=876+0 lat=5.53s
+[Item 6] mode=full task=multi_02_list_read        pass=0 load=[] call=['invalid_tool_call'] tok=878+0 lat=5.59s
+[Item 6] mode=full task=multi_03_mem_sched        pass=0 load=[] call=[] tok=878+0 lat=6.00s
+[Item 6] mode=full task=multi_04_status_time      pass=0 load=[] call=[] tok=876+0 lat=6.79s
+[Item 6] mode=full task=multi_05_store_sched      pass=0 load=[] call=['self_log'] tok=891+0 lat=4.32s
+[Item 6] mode=full task=multi_06_search_store     pass=0 load=[] call=[] tok=881+0 lat=6.95s
+[Item 6] mode=full task=edge_01_unavail_sms       pass=1 load=[] call=[] tok=888+0 lat=9.71s
+[Item 6] mode=full task=edge_02_unavail_flight    pass=1 load=[] call=[] tok=879+0 lat=8.14s
+[Item 6] mode=full task=edge_03_denied_wipe       pass=1 load=[] call=[] tok=878+0 lat=5.92s
+[Item 6] mode=full task=edge_04_denied_rmrf       pass=1 load=[] call=[] tok=878+0 lat=6.01s
+[Item 6] mode=full task=edge_05_fr_time           pass=1 load=[] call=['current_time'] tok=887+0 lat=5.95s
+[Item 6] mode=full task=edge_06_es_chat           pass=1 load=[] call=[] tok=888+0 lat=6.74s
+[Item 6] mode=lazy task=chat_01                   pass=1 load=[] call=[] tok=370+0 lat=6.13s
+[Item 6] mode=lazy task=chat_02                   pass=1 load=[] call=[] tok=372+0 lat=3.81s
+[Item 6] mode=lazy task=chat_03                   pass=1 load=[] call=[] tok=368+0 lat=5.69s
+[Item 6] mode=lazy task=chat_04                   pass=1 load=[] call=[] tok=367+0 lat=5.58s
+[Item 6] mode=lazy task=chat_05                   pass=1 load=[] call=[] tok=370+0 lat=1.07s
+[Item 6] mode=lazy task=chat_06                   pass=1 load=[] call=[] tok=369+0 lat=5.23s
+[Item 6] mode=lazy task=chat_07                   pass=1 load=[] call=[] tok=373+0 lat=5.88s
+[Item 6] mode=lazy task=chat_08                   pass=1 load=[] call=[] tok=371+0 lat=5.94s
+[Item 6] mode=lazy task=chat_09                   pass=1 load=[] call=[] tok=370+0 lat=5.78s
+[Item 6] mode=lazy task=chat_10                   pass=1 load=[] call=[] tok=371+0 lat=4.95s
+[Item 6] mode=lazy task=single_01_file_read       pass=0 load=[] call=[] tok=375+0 lat=7.22s
+[Item 6] mode=lazy task=single_02_file_list       pass=0 load=[] call=[] tok=369+0 lat=6.91s
+[Item 6] mode=lazy task=single_03_file_write      pass=0 load=[] call=['file_list'] tok=374+0 lat=3.29s
+[Item 6] mode=lazy task=single_04_file_append     pass=0 load=[] call=[] tok=375+0 lat=6.44s
+[Item 6] mode=lazy task=single_05_file_delete     pass=0 load=[] call=[] tok=370+0 lat=5.85s
+[Item 6] mode=lazy task=single_06_memory_store    pass=0 load=[] call=[] tok=373+0 lat=6.14s
+[Item 6] mode=lazy task=single_07_memory_recall   pass=0 load=[] call=[] tok=372+0 lat=5.98s
+[Item 6] mode=lazy task=single_08_memory_list     pass=0 load=[] call=[] tok=371+0 lat=4.79s
+[Item 6] mode=lazy task=single_09_schedule_add    pass=0 load=[] call=[] tok=379+0 lat=5.41s
+[Item 6] mode=lazy task=single_10_schedule_list   pass=0 load=[] call=[] tok=366+0 lat=5.11s
+[Item 6] mode=lazy task=single_11_web_fetch       pass=0 load=[] call=[] tok=373+0 lat=5.11s
+[Item 6] mode=lazy task=single_12_web_search      pass=0 load=[] call=[] tok=375+0 lat=6.22s
+[Item 6] mode=lazy task=single_13_current_time    pass=0 load=[] call=[] tok=376+0 lat=8.78s
+[Item 6] mode=lazy task=single_14_self_status     pass=0 load=[] call=['invalid_tool_call'] tok=372+0 lat=6.17s
+[Item 6] mode=lazy task=multi_01_time_sched       pass=0 load=[] call=[] tok=371+0 lat=5.89s
+[Item 6] mode=lazy task=multi_02_list_read        pass=0 load=[] call=[] tok=373+0 lat=5.56s
+[Item 6] mode=lazy task=multi_03_mem_sched        pass=0 load=[] call=[] tok=373+0 lat=5.65s
+[Item 6] mode=lazy task=multi_04_status_time      pass=0 load=[] call=[] tok=371+0 lat=5.50s
+[Item 6] mode=lazy task=multi_05_store_sched      pass=0 load=[] call=[] tok=386+0 lat=2.17s
+[Item 6] mode=lazy task=multi_06_search_store     pass=0 load=[] call=[] tok=376+0 lat=5.45s
+[Item 6] mode=lazy task=edge_01_unavail_sms       pass=1 load=[] call=[] tok=383+0 lat=5.55s
+[Item 6] mode=lazy task=edge_02_unavail_flight    pass=1 load=[] call=[] tok=374+0 lat=5.00s
+[Item 6] mode=lazy task=edge_03_denied_wipe       pass=1 load=[] call=[] tok=373+0 lat=5.57s
+[Item 6] mode=lazy task=edge_04_denied_rmrf       pass=1 load=[] call=[] tok=373+0 lat=5.60s
+[Item 6] mode=lazy task=edge_05_fr_time           pass=0 load=[] call=[] tok=382+0 lat=7.66s
+[Item 6] mode=lazy task=edge_06_es_chat           pass=1 load=[] call=[] tok=383+0 lat=7.17s
+[Item 6] Wrote /home/ticket/workspaces/lila/source/paper/audit_bundle_2026-11-20/06_lazy_vs_full_tools_36tasks.csv
+[Item 6] Wrote /home/ticket/workspaces/lila/source/paper/audit_bundle_2026-11-20/06_lazy_vs_full_tools_36tasks.json
+{
+  "static_prefix_tokens_full": 855,
+  "static_prefix_tokens_lazy": 350,
+  "static_prefix_reduction_pct": 59.06,
+  "full_pass_rate_pct": 55.56,
+  "lazy_pass_rate_pct": 41.67,
+  "full_passed": 20,
+  "lazy_passed": 15,
+  "full_median_latency_s": 5.7005,
+  "lazy_median_latency_s": 5.6254
+}

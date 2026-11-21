@@ -1,0 +1,63 @@
+{
+  "event": "second_variant_refined_and_app_wait_reviewed",
+  "note": "The second variant now shares repeated guessed-token rows across its checks and reuses their scores. It also stops repeatedly checking the cancellation signal once only the real answer remains, including with one CPU worker. The code is prepared, but it has not been built or timed. A separate app review found that Lila collects the full reply before returning it, so a fast first model token does not establish a fast first visible word. We also recorded a multilingual character-boundary check to perform later. These app findings are not novelty or speed-win claims.",
+  "recorded_at_host_utc": "2026-11-17T02:12:00.381769+00:00",
+  "timestamp_limit": "Host clock drift exists; native performance durations use steady_clock",
+  "source_git_commit": "bf85dbec492d59bb2a80c4a53e5116b358d566bb",
+  "working_fingerprints": {
+    "engine/asi/liblila_asi.so": "c3a468f080cbf6c594e46fa46edef09dc6578f900753ed70b2a627eb4e7e0c3d",
+    "engine/asi/asi_arch.c": "995717e12932f968d35e9c80bb8091bf0408fa1aac301d6287f98a4b254eb728",
+    "engine/runtime/q4k.h": "b077c81c4337472eb7c1a7dd4e83aedf9389ec29d8a2f1ea1c88146b990f4578"
+  },
+  "saved_model_parity_matches_current_libraries": true,
+  "novelty_status": "unverified",
+  "progress": {
+    "tuning": {
+      "status": "running",
+      "completed_stages": [
+        "cores",
+        "features",
+        "batches",
+        "lookup-modes",
+        "lookup-combinations",
+        "lookup-refinement"
+      ],
+      "screened_configurations": 146,
+      "failed_configurations": 0,
+      "confirmation_measurements": 0,
+      "output_identity_failures": 0
+    }
+  },
+  "evidence": [
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/experiments/spec_verify_probes/README.md",
+      "copy": "paper/research/2026-11-17/checkpoint_019_second_variant_refined_and_app_wait_reviewed/evidence_00_README.md",
+      "sha256": "f54db1e7d440fdbeff1ac398508ec756c9080278dcb9fd4ff1a8cb31537da687",
+      "size_bytes": 3604
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/experiments/spec_verify_probes/src/q6_head_probe_internal.h",
+      "copy": "paper/research/2026-11-17/checkpoint_019_second_variant_refined_and_app_wait_reviewed/evidence_01_q6_head_probe_internal.h",
+      "sha256": "ff1c6874bb6c1ebfe94d68f11d7bec2de5a8b6d3930c7b144aa03137632e8d04",
+      "size_bytes": 5294
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/experiments/spec_verify_probes/build_candidate.py",
+      "copy": "paper/research/2026-11-17/checkpoint_019_second_variant_refined_and_app_wait_reviewed/evidence_02_build_candidate.py",
+      "sha256": "45759e516df75d435e6e7a9ae5a1e21b9399423f5abfcdb0deaa39918c02cbe1",
+      "size_bytes": 5450
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/experiments/tool_prefix/APP_PATH_REVIEW.md",
+      "copy": "paper/research/2026-11-17/checkpoint_019_second_variant_refined_and_app_wait_reviewed/evidence_03_APP_PATH_REVIEW.md",
+      "sha256": "b624f5fd4cfca0d9cb4cb00affd7705b1f906b738c1b981c2843eeca505a95bc",
+      "size_bytes": 3712
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/bench/build/tuning/search.json",
+      "copy": "paper/research/2026-11-17/checkpoint_019_second_variant_refined_and_app_wait_reviewed/evidence_04_search.json",
+      "sha256": "a1a62ae9341235e74c0b35879f55c66d6fdda12353d4dd34ffea8f53ddddd214",
+      "size_bytes": 677623
+    }
+  ]
+}

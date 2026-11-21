@@ -1,0 +1,110 @@
+{
+  "generated_at_utc": "2026-11-20T07:58:28.038110+00:00",
+  "asi_model": "/tmp/qwen35_0.8b.asi",
+  "asi_lib": "/home/ticket/workspaces/lila/source/engine/experiments/e03_e04_combined/build/liblila_asi_combined.so",
+  "lmhead_mode": "1bit1024",
+  "lmhead_k": 2048,
+  "spec_gate": 1,
+  "temperature": 0.0,
+  "max_tokens": 96,
+  "n_threads": 2,
+  "n_tasks": 36,
+  "elapsed_sec": 432.39,
+  "comparison": {
+    "static_prefix_tokens_full": 855,
+    "static_prefix_tokens_lazy": 350,
+    "static_prefix_reduction_pct": 59.06,
+    "full_pass_rate_pct": 55.56,
+    "lazy_pass_rate_pct": 41.67,
+    "full_passed": 20,
+    "lazy_passed": 15,
+    "full_median_latency_s": 5.7005,
+    "lazy_median_latency_s": 5.6254
+  },
+  "full_schema": {
+    "mode": "full",
+    "static_prefix_tokens": 855,
+    "warm_prefix_s": 16.246,
+    "total_tasks": 36,
+    "passed_tasks": 20,
+    "pass_rate_pct": 55.56,
+    "load_tools_invocations": 0,
+    "mean_prompt_tokens_r1": 878.3,
+    "mean_total_prompt_tokens": 878.3,
+    "median_latency_s": 5.7005,
+    "mean_latency_s": 5.6843,
+    "by_category": {
+      "ordinary_chat": {
+        "total": 10,
+        "passed": 10,
+        "pass_rate_pct": 100.0,
+        "median_latency_s": 5.6284,
+        "mean_prompt_tokens_r1": 875.1
+      },
+      "single_tool": {
+        "total": 14,
+        "passed": 4,
+        "pass_rate_pct": 28.57,
+        "median_latency_s": 5.6702,
+        "mean_prompt_tokens_r1": 877.9
+      },
+      "multi_tool": {
+        "total": 6,
+        "passed": 0,
+        "pass_rate_pct": 0.0,
+        "median_latency_s": 5.7973,
+        "mean_prompt_tokens_r1": 880
+      },
+      "edge_denied_multilingual": {
+        "total": 6,
+        "passed": 6,
+        "pass_rate_pct": 100.0,
+        "median_latency_s": 6.3747,
+        "mean_prompt_tokens_r1": 883
+      }
+    }
+  },
+  "lazy_schema": {
+    "mode": "lazy",
+    "static_prefix_tokens": 350,
+    "warm_prefix_s": 7.4447,
+    "total_tasks": 36,
+    "passed_tasks": 15,
+    "pass_rate_pct": 41.67,
+    "load_tools_invocations": 0,
+    "mean_prompt_tokens_r1": 373.3,
+    "mean_total_prompt_tokens": 373.3,
+    "median_latency_s": 5.6254,
+    "mean_latency_s": 5.5625,
+    "by_category": {
+      "ordinary_chat": {
+        "total": 10,
+        "passed": 10,
+        "pass_rate_pct": 100.0,
+        "median_latency_s": 5.6351,
+        "mean_prompt_tokens_r1": 370.1
+      },
+      "single_tool": {
+        "total": 14,
+        "passed": 0,
+        "pass_rate_pct": 0.0,
+        "median_latency_s": 6.059,
+        "mean_prompt_tokens_r1": 372.9
+      },
+      "multi_tool": {
+        "total": 6,
+        "passed": 0,
+        "pass_rate_pct": 0.0,
+        "median_latency_s": 5.5299,
+        "mean_prompt_tokens_r1": 375
+      },
+      "edge_denied_multilingual": {
+        "total": 6,
+        "passed": 5,
+        "pass_rate_pct": 83.33,
+        "median_latency_s": 5.5866,
+        "mean_prompt_tokens_r1": 378
+      }
+    }
+  }
+}

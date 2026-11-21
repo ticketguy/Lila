@@ -1,0 +1,41 @@
+{
+  "event": "cpp_settings_selected",
+  "note": "The C++ setting search has finished. Its fastest measured generation, guess-ahead and prompt-reading settings are saved separately. These small setting tests choose the controls; they do not establish an ASI speed win. The next step is the fresh 15-round comparison.",
+  "recorded_at_host_utc": "2026-11-17T02:57:42.005875+00:00",
+  "timestamp_limit": "Host clock drift exists; native performance durations use steady_clock",
+  "source_git_commit": "bf85dbec492d59bb2a80c4a53e5116b358d566bb",
+  "working_fingerprints": {
+    "engine/asi/liblila_asi.so": "c3a468f080cbf6c594e46fa46edef09dc6578f900753ed70b2a627eb4e7e0c3d",
+    "engine/asi/asi_arch.c": "995717e12932f968d35e9c80bb8091bf0408fa1aac301d6287f98a4b254eb728",
+    "engine/runtime/q4k.h": "b077c81c4337472eb7c1a7dd4e83aedf9389ec29d8a2f1ea1c88146b990f4578"
+  },
+  "saved_model_parity_matches_current_libraries": true,
+  "novelty_status": "unverified",
+  "progress": {
+    "tuning": {
+      "status": "complete",
+      "completed_stages": [
+        "cores",
+        "features",
+        "batches",
+        "lookup-modes",
+        "lookup-combinations",
+        "lookup-refinement",
+        "lookup-execution",
+        "confirmation"
+      ],
+      "screened_configurations": 153,
+      "failed_configurations": 0,
+      "confirmation_measurements": 36,
+      "output_identity_failures": 0
+    }
+  },
+  "evidence": [
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/bench/build/tuning/search.json",
+      "copy": "paper/research/2026-11-17/checkpoint_028_cpp_settings_selected/evidence_00_search.json",
+      "sha256": "df759323c199ec4f63743f1c9cf80f34656fd10728b34fd42ed539306f1df499",
+      "size_bytes": 958006
+    }
+  ]
+}

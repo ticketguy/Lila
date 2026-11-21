@@ -1,0 +1,119 @@
+Warmup: working
+Warmup: candidate
+Warmup: llama_cpp
+Block 1/15: working
+  T1=2.136 T2=2.370 tok/s; prefill=10.370; RSS=645.2 MiB
+Block 1/15: candidate
+  T1=14.341 T2=13.898 tok/s; prefill=30.386; RSS=645.2 MiB
+Block 1/15: llama_cpp
+  T1=6.583 T2=12.104 tok/s; prefill=8.128; RSS=924.8 MiB
+Block 2/15: candidate
+  T1=6.061 T2=4.357 tok/s; prefill=21.651; RSS=645.1 MiB
+Block 2/15: llama_cpp
+  T1=14.296 T2=14.221 tok/s; prefill=36.330; RSS=924.8 MiB
+Block 2/15: working
+  T1=8.533 T2=18.426 tok/s; prefill=37.428; RSS=645.1 MiB
+Block 3/15: llama_cpp
+  T1=7.294 T2=14.691 tok/s; prefill=34.179; RSS=924.9 MiB
+Block 3/15: working
+  T1=7.757 T2=19.451 tok/s; prefill=31.922; RSS=645.2 MiB
+Block 3/15: candidate
+  T1=3.027 T2=2.635 tok/s; prefill=13.788; RSS=645.2 MiB
+Block 4/15: llama_cpp
+  T1=2.273 T2=3.271 tok/s; prefill=15.085; RSS=924.8 MiB
+Block 4/15: candidate
+  T1=7.997 T2=4.058 tok/s; prefill=15.265; RSS=645.2 MiB
+Block 4/15: working
+  T1=5.823 T2=4.213 tok/s; prefill=12.416; RSS=645.0 MiB
+Block 5/15: candidate
+  T1=19.745 T2=19.069 tok/s; prefill=37.059; RSS=645.1 MiB
+Block 5/15: working
+  T1=12.885 T2=12.293 tok/s; prefill=36.527; RSS=645.0 MiB
+Block 5/15: llama_cpp
+  T1=7.005 T2=14.553 tok/s; prefill=34.278; RSS=924.8 MiB
+Block 6/15: working
+  T1=21.289 T2=19.918 tok/s; prefill=48.660; RSS=645.2 MiB
+Block 6/15: llama_cpp
+  T1=14.371 T2=12.594 tok/s; prefill=42.141; RSS=924.8 MiB
+Block 6/15: candidate
+  T1=21.148 T2=19.844 tok/s; prefill=49.436; RSS=645.2 MiB
+Block 7/15: working
+  T1=15.130 T2=17.536 tok/s; prefill=37.212; RSS=645.1 MiB
+Block 7/15: candidate
+  T1=11.875 T2=19.322 tok/s; prefill=32.874; RSS=645.2 MiB
+Block 7/15: llama_cpp
+  T1=9.399 T2=15.839 tok/s; prefill=42.720; RSS=924.8 MiB
+Block 8/15: candidate
+  T1=13.701 T2=18.766 tok/s; prefill=38.478; RSS=645.2 MiB
+Block 8/15: llama_cpp
+  T1=15.030 T2=9.920 tok/s; prefill=40.575; RSS=924.9 MiB
+Block 8/15: working
+  T1=21.602 T2=20.423 tok/s; prefill=39.595; RSS=645.2 MiB
+Block 9/15: llama_cpp
+  T1=12.355 T2=10.592 tok/s; prefill=42.797; RSS=924.8 MiB
+Block 9/15: working
+  T1=21.186 T2=19.810 tok/s; prefill=40.233; RSS=645.2 MiB
+Block 9/15: candidate
+  T1=14.480 T2=19.458 tok/s; prefill=47.849; RSS=645.2 MiB
+Block 10/15: llama_cpp
+  T1=6.204 T2=13.125 tok/s; prefill=37.978; RSS=924.8 MiB
+Block 10/15: candidate
+  T1=17.610 T2=14.653 tok/s; prefill=40.209; RSS=645.1 MiB
+Block 10/15: working
+  T1=21.517 T2=20.549 tok/s; prefill=40.731; RSS=645.1 MiB
+Block 11/15: candidate
+  T1=21.330 T2=9.623 tok/s; prefill=34.789; RSS=645.2 MiB
+Block 11/15: working
+  T1=17.695 T2=13.193 tok/s; prefill=37.368; RSS=645.1 MiB
+Block 11/15: llama_cpp
+  T1=5.848 T2=8.198 tok/s; prefill=34.185; RSS=924.9 MiB
+Block 12/15: working
+  T1=21.589 T2=20.363 tok/s; prefill=11.662; RSS=645.1 MiB
+Block 12/15: llama_cpp
+  T1=13.756 T2=15.968 tok/s; prefill=50.845; RSS=924.8 MiB
+Block 12/15: candidate
+  T1=22.260 T2=19.087 tok/s; prefill=42.527; RSS=645.1 MiB
+Block 13/15: working
+  T1=23.523 T2=22.021 tok/s; prefill=59.204; RSS=645.2 MiB
+Block 13/15: candidate
+  T1=23.433 T2=21.778 tok/s; prefill=60.718; RSS=645.2 MiB
+Block 13/15: llama_cpp
+  T1=15.894 T2=11.589 tok/s; prefill=56.244; RSS=924.8 MiB
+Block 14/15: candidate
+  T1=23.428 T2=18.875 tok/s; prefill=60.884; RSS=645.1 MiB
+Block 14/15: llama_cpp
+  T1=15.751 T2=16.068 tok/s; prefill=58.787; RSS=924.8 MiB
+Block 14/15: working
+  T1=22.460 T2=18.914 tok/s; prefill=53.608; RSS=645.1 MiB
+Block 15/15: llama_cpp
+  T1=16.260 T2=16.146 tok/s; prefill=57.925; RSS=924.8 MiB
+Block 15/15: working
+  T1=21.628 T2=18.671 tok/s; prefill=56.766; RSS=645.2 MiB
+Block 15/15: candidate
+  T1=19.749 T2=18.838 tok/s; prefill=59.324; RSS=645.2 MiB
+candidate_vs_working
+  t1_ttft: medians 1.198/0.976; paired gain +1.26% [-34.10..+6.38], MWU p=0.4807
+  t1_dec: medians 17.610/21.186; paired gain -0.66% [-28.98..+4.31], MWU p=0.6783
+  t2_ttft: medians 0.579/0.560; paired gain -12.02% [-49.32..+34.63], MWU p=0.4553
+  t2_dec: medians 18.838/18.914; paired gain -1.78% [-27.06..+0.89], MWU p=0.4068
+  long_prefill_tps: medians 38.478/37.428; paired gain +1.59% [-2.82..+18.93], MWU p=0.74
+  rss_mb: medians 645.152/645.148; paired gain +0.00% [-0.01..+0.00], MWU p=0.1972
+  load_s: medians 0.720/0.779; paired gain -1.75% [-15.05..+91.72], MWU p=1
+candidate_vs_llama_cpp
+  t1_ttft: medians 1.198/2.652; paired gain +146.40% [+93.40..+181.72], MWU p=0.0251
+  t1_dec: medians 17.610/12.355; paired gain +47.43% [+17.20..+181.87], MWU p=0.03102
+  t2_ttft: medians 0.579/0.539; paired gain -6.87% [-63.73..+9.37], MWU p=0.2808
+  t2_dec: medians 18.838/13.125; paired gain +19.53% [+16.67..+57.57], MWU p=0.068
+  long_prefill_tps: medians 38.478/40.575; paired gain +2.42% [-5.17..+7.95], MWU p=0.9339
+  rss_mb: medians 645.152/924.805; paired gain +43.35% [+43.34..+43.36], MWU p=3.275e-06
+  load_s: medians 0.720/1.075; paired gain +44.31% [+38.33..+87.51], MWU p=0.007016
+working_vs_llama_cpp
+  t1_ttft: medians 0.976/2.652; paired gain +156.86% [+135.41..+220.25], MWU p=0.00162
+  t1_dec: medians 21.186/12.355; paired gain +48.13% [+42.59..+83.93], MWU p=0.02253
+  t2_ttft: medians 0.560/0.539; paired gain -8.48% [-22.00..+12.62], MWU p=0.5338
+  t2_dec: medians 18.914/13.125; paired gain +29.56% [+15.64..+60.94], MWU p=0.005452
+  long_prefill_tps: medians 37.428/40.575; paired gain -2.00% [-6.60..+7.25], MWU p=0.6783
+  rss_mb: medians 645.148/924.805; paired gain +43.35% [+43.34..+43.37], MWU p=3.299e-06
+  load_s: medians 0.779/1.075; paired gain +46.88% [+13.16..+60.70], MWU p=0.05124
+Decision: RETAIN_WORKING
+Evidence: paper/audit_bundle_2026-11-20/06_e06_overhead_n15.json

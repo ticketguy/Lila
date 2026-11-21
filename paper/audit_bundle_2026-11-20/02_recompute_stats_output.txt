@@ -1,0 +1,37 @@
+Loaded 15 blocks from 02_e03_n15_per_trial.csv
+
+=== candidate vs working ===
+  t1_ttft          | med=   0.864 vs    0.859 | ratio_of_medians=  -0.57% | median_of_pair_ratios=  +0.42%
+  t1_dec           | med=  20.573 vs   15.061 | ratio_of_medians= +36.59% | median_of_pair_ratios= +26.07%
+  t2_ttft          | med=   0.486 vs    0.463 | ratio_of_medians=  -4.81% | median_of_pair_ratios=  -1.03%
+  t2_dec           | med=  19.797 vs   14.401 | ratio_of_medians= +37.47% | median_of_pair_ratios= +46.47%
+  long_prefill_tps | med=  55.803 vs   55.778 | ratio_of_medians=  +0.04% | median_of_pair_ratios=  -4.69%
+  rss_mb           | med= 644.910 vs  613.781 | ratio_of_medians=  -4.83% | median_of_pair_ratios=  -4.83%
+  load_s           | med=   0.685 vs    0.080 | ratio_of_medians= -88.29% | median_of_pair_ratios= -88.60%
+
+=== candidate vs working_nospec ===
+  t1_ttft          | med=   0.864 vs    0.852 | ratio_of_medians=  -1.39% | median_of_pair_ratios=  -0.74%
+  t1_dec           | med=  20.573 vs   14.995 | ratio_of_medians= +37.20% | median_of_pair_ratios= +46.98%
+  t2_ttft          | med=   0.486 vs    0.474 | ratio_of_medians=  -2.49% | median_of_pair_ratios=  -1.31%
+  t2_dec           | med=  19.797 vs   16.054 | ratio_of_medians= +23.32% | median_of_pair_ratios= +35.65%
+  long_prefill_tps | med=  55.803 vs   57.709 | ratio_of_medians=  -3.30% | median_of_pair_ratios=  -0.88%
+  rss_mb           | med= 644.910 vs  609.652 | ratio_of_medians=  -5.47% | median_of_pair_ratios=  -5.46%
+  load_s           | med=   0.685 vs    0.078 | ratio_of_medians= -88.67% | median_of_pair_ratios= -88.87%
+
+=== candidate vs llama_cpp ===
+  t1_ttft          | med=   0.864 vs    2.457 | ratio_of_medians=+184.47% | median_of_pair_ratios=+191.98%
+  t1_dec           | med=  20.573 vs   15.227 | ratio_of_medians= +35.11% | median_of_pair_ratios= +45.28%
+  t2_ttft          | med=   0.486 vs    0.508 | ratio_of_medians=  +4.54% | median_of_pair_ratios=  +6.79%
+  t2_dec           | med=  19.797 vs   14.676 | ratio_of_medians= +34.89% | median_of_pair_ratios= +42.09%
+  long_prefill_tps | med=  55.803 vs   47.057 | ratio_of_medians= +18.59% | median_of_pair_ratios= +15.93%
+  rss_mb           | med= 644.910 vs  924.812 | ratio_of_medians= +43.40% | median_of_pair_ratios= +43.41%
+  load_s           | med=   0.685 vs    1.044 | ratio_of_medians= +52.34% | median_of_pair_ratios= +47.84%
+
+=== candidate vs llama_cpp_prefill ===
+  t1_ttft          | med=   0.864 vs    0.827 | ratio_of_medians=  -4.20% | median_of_pair_ratios=  -4.25%
+  t1_dec           | med=  20.573 vs   12.186 | ratio_of_medians= +68.82% | median_of_pair_ratios= +52.38%
+  t2_ttft          | med=   0.486 vs    0.488 | ratio_of_medians=  +0.46% | median_of_pair_ratios=  +8.98%
+  t2_dec           | med=  19.797 vs   13.150 | ratio_of_medians= +50.55% | median_of_pair_ratios= +53.32%
+  long_prefill_tps | med=  55.803 vs   64.245 | ratio_of_medians= -13.14% | median_of_pair_ratios= -10.58%
+  rss_mb           | med= 644.910 vs  880.645 | ratio_of_medians= +36.55% | median_of_pair_ratios= +36.56%
+  load_s           | med=   0.685 vs    0.856 | ratio_of_medians= +24.85% | median_of_pair_ratios= +19.86%

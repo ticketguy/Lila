@@ -1,0 +1,39 @@
+{
+  "event": "plain_english_journal",
+  "note": "The journal now explains the problem, inspiration, code clues, experiment, checks and failed ideas in plain English. The original engineering explanation is preserved separately. We are still choosing the strongest C++ settings before the final speed comparison.",
+  "recorded_at_host_utc": "2026-11-17T00:43:54.044891+00:00",
+  "timestamp_limit": "Host clock drift exists; native performance durations use steady_clock",
+  "source_git_commit": "bf85dbec492d59bb2a80c4a53e5116b358d566bb",
+  "working_fingerprints": {
+    "engine/asi/liblila_asi.so": "c3a468f080cbf6c594e46fa46edef09dc6578f900753ed70b2a627eb4e7e0c3d",
+    "engine/asi/asi_arch.c": "995717e12932f968d35e9c80bb8091bf0408fa1aac301d6287f98a4b254eb728",
+    "engine/runtime/q4k.h": "b077c81c4337472eb7c1a7dd4e83aedf9389ec29d8a2f1ea1c88146b990f4578"
+  },
+  "novelty_status": "unverified",
+  "progress": {
+    "tuning": {
+      "status": "running",
+      "completed_stages": [
+        "cores"
+      ],
+      "screened_configurations": 31,
+      "failed_configurations": 0,
+      "confirmation_measurements": 0,
+      "output_identity_failures": 0
+    }
+  },
+  "evidence": [
+    {
+      "source": "/home/ticket/workspaces/lila/source/paper/research/2026-11-17/checkpoint_001_initial_research_record/metadata.json",
+      "copy": "paper/research/2026-11-17/checkpoint_002_plain_english_journal/evidence_00_metadata.json",
+      "sha256": "9e221967357909af548c6564725ee2a732f34e8c78db5c4c948a0d3aa83e3276",
+      "size_bytes": 4788
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/bench/build/tuning/search.json",
+      "copy": "paper/research/2026-11-17/checkpoint_002_plain_english_journal/evidence_01_search.json",
+      "sha256": "9ffd2705eaf063815c222b0b5d075190183a6ab42300a78c2d9532458dfa253e",
+      "size_bytes": 180575
+    }
+  ]
+}

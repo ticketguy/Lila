@@ -3,6 +3,7 @@
 #include "lila_asi.h"
 #include "q4k.h"
 #include "lila_lm_head_candidate.h"
+#include "asi_sc_internal.h"
 
 static void lhc_asi_dispatch(void *pool_opaque, LilaLhcTaskFn fn, void *ctx)
 {
@@ -228,6 +229,8 @@ struct AsiArchSession {
     uint32_t spec_consec_misses;
     uint32_t spec_cooldown;
     uint64_t stat_spec_gate_skips;
+    /* Exp E06: State-Centric CoW dirty tracking */
+    uint32_t kv_dirty_from;
 };
 
 #if defined(__AVX2__)
@@ -1426,6 +1429,7 @@ static void qwen35_reset_state(AsiArchSession *s)
     s->history_len = 0;
     s->history_valid_from = 0;
     s->prompt_len = 0;
+    s->kv_dirty_from = 0;
     s->spec_consec_misses = 0;
     s->spec_cooldown = 0;
     s->fail_gen++;
@@ -1505,6 +1509,7 @@ static int qwen35_init_session(const AsiV2Cartridge *cart,
     s->lmhead_prefill = asi_env_int("LILA_ASI_LMHEAD_PREFILL", 0, 0, NULL) ? 1 : 0;
     const char *lhs = getenv("LILA_ASI_LMHEAD_STATS");
     s->lmhead_stats = (lhs && lhs[0] != '\0' && strcmp(lhs, "0") != 0) ? 1 : 0;
+    s->kv_dirty_from = 0;
     s->spec_gate = asi_env_int("LILA_ASI_SPEC_GATE", preset_spec_gate, 0, NULL) ? 1 : 0;
     s->fail_gen = 1;
     s->pool = asi_pool_create((int)s->n_threads);
@@ -2932,6 +2937,7 @@ static int qwen35_forward_token(AsiArchSession *s, int32_t token_id, uint32_t po
 
     s->spec_count = 0;
     s->spec_cursor = 0;
+    if (pos < s->kv_dirty_from) s->kv_dirty_from = pos;
     if (pos < s->history_valid_from) s->history_valid_from = pos;
     if (s->token_history)
     {
@@ -3931,6 +3937,7 @@ static int qwen35_forward_batch(AsiArchSession *s,
     if (pos_start + n_tokens > s->max_ctx) return -1;
     s->spec_count = 0;
     s->spec_cursor = 0;
+    if (pos_start < s->kv_dirty_from) s->kv_dirty_from = pos_start;
     if (pos_start < s->history_valid_from) s->history_valid_from = pos_start;
     if (pos_start == 0)
     {
@@ -4391,6 +4398,225 @@ const AsiArchHandler g_asi_arch_hybrid_qwen35 = {
 };
 
 /* g_asi_arch_dense_transformer provided by src/asi_dense.c */
+
+/* =========================================================================
+ * Exp E06: State-Centric Internal Bridge for Qwen35Session
+ * ========================================================================= */
+
+int qwen35_sc_get_geometry(const AsiArchSession *s, Qwen35StateGeom *out_geom)
+{
+    if (!s || !out_geom || !s->cart) return -1;
+    const AsiV2ModelConfig *c = &s->cart->config;
+    uint32_t qkv_dim = c->ssm_inner_size * 3u;
+    uint32_t conv_hist = (c->ssm_conv_kernel > 1u) ? (c->ssm_conv_kernel - 1u) : 0u;
+    size_t conv_per_layer = (size_t)conv_hist * qkv_dim;
+    uint32_t ssm_head_dim = (c->ssm_group_count > 0u) ? (c->ssm_inner_size / c->ssm_group_count) : 0u;
+    size_t ssm_per_layer = (size_t)c->ssm_group_count * c->ssm_state_size * ssm_head_dim;
+    size_t kv_dim = (size_t)c->n_kv_heads * c->head_dim;
+
+    uint32_t n_dn = 0, n_fa = 0;
+    for (uint32_t l = 0; l < c->n_layers; ++l)
+    {
+        if (s->layers[l].kind == QWEN35_LAYER_DELTANET) n_dn++; else n_fa++;
+    }
+
+    memset(out_geom, 0, sizeof(*out_geom));
+    out_geom->max_ctx = s->max_ctx;
+    out_geom->n_dn = n_dn;
+    out_geom->n_fa = n_fa;
+    out_geom->fp32_ref = (uint32_t)(s->fp32_ref ? 1u : 0u);
+    out_geom->conv_per_layer = conv_per_layer;
+    out_geom->ssm_per_layer = ssm_per_layer;
+    out_geom->kv_dim = kv_dim;
+    out_geom->conv_bytes = (uint64_t)n_dn * (uint64_t)conv_per_layer * sizeof(float);
+    out_geom->ssm_bytes = (uint64_t)n_dn * (uint64_t)ssm_per_layer * sizeof(float);
+    memcpy(out_geom->cart_identity_hash, s->cart->header.identity_hash, 24);
+    out_geom->arch_id = s->cart->header.arch_id;
+    return 0;
+}
+
+int qwen35_sc_capture_deltanet(const AsiArchSession *s,
+                               float *out_conv,
+                               float *out_ssm)
+{
+    if (!s || !s->cart) return -1;
+    Qwen35StateGeom g;
+    if (qwen35_sc_get_geometry(s, &g) != 0) return -1;
+    const AsiV2ModelConfig *c = &s->cart->config;
+
+    uint32_t i_dn = 0;
+    for (uint32_t l = 0; l < c->n_layers; ++l)
+    {
+        if (s->layers[l].kind == QWEN35_LAYER_DELTANET)
+        {
+            if (g.conv_per_layer > 0 && out_conv)
+            {
+                memcpy(out_conv + (size_t)i_dn * g.conv_per_layer,
+                       s->ssm_states[l].conv_state,
+                       g.conv_per_layer * sizeof(float));
+            }
+            if (g.ssm_per_layer > 0 && out_ssm)
+            {
+                memcpy(out_ssm + (size_t)i_dn * g.ssm_per_layer,
+                       s->ssm_states[l].ssm_state,
+                       g.ssm_per_layer * sizeof(float));
+            }
+            i_dn++;
+        }
+    }
+    return 0;
+}
+
+int qwen35_sc_capture_kv_page(const AsiArchSession *s,
+                              uint32_t fa_layer_idx,
+                              uint32_t page_idx,
+                              uint32_t page_tokens,
+                              uint32_t take_tokens,
+                              uint16_t *out_k,
+                              uint16_t *out_v)
+{
+    if (!s || !s->cart || !out_k || !out_v || take_tokens == 0 || take_tokens > page_tokens)
+        return -1;
+    const AsiV2ModelConfig *c = &s->cart->config;
+    size_t kv_dim = (size_t)c->n_kv_heads * c->head_dim;
+    uint32_t tok_start = page_idx * page_tokens;
+    if (tok_start + take_tokens > s->max_ctx) return -1;
+
+    uint32_t i_fa = 0;
+    for (uint32_t l = 0; l < c->n_layers; ++l)
+    {
+        if (s->layers[l].kind == QWEN35_LAYER_FULL_ATTN)
+        {
+            if (i_fa == fa_layer_idx)
+            {
+                size_t elems = (size_t)take_tokens * kv_dim;
+                size_t offset = (size_t)tok_start * kv_dim;
+                memcpy(out_k, s->kv_states[l].k_cache + offset, elems * sizeof(uint16_t));
+                memcpy(out_v, s->kv_states[l].v_cache + offset, elems * sizeof(uint16_t));
+                if (take_tokens < page_tokens)
+                {
+                    size_t rem_elems = (size_t)(page_tokens - take_tokens) * kv_dim;
+                    memset(out_k + elems, 0, rem_elems * sizeof(uint16_t));
+                    memset(out_v + elems, 0, rem_elems * sizeof(uint16_t));
+                }
+                return 0;
+            }
+            i_fa++;
+        }
+    }
+    return -1;
+}
+
+int qwen35_sc_restore_state(AsiArchSession *s,
+                            uint32_t n_tokens,
+                            const float *conv,
+                            const float *ssm,
+                            const uint16_t *const *k_pages,
+                            const uint16_t *const *v_pages,
+                            uint32_t n_pages_per_layer,
+                            uint32_t page_tokens,
+                            const int32_t *tokens,
+                            int has_tokens)
+{
+    if (!s || !s->cart || n_tokens > s->max_ctx) return -1;
+    Qwen35StateGeom g;
+    if (qwen35_sc_get_geometry(s, &g) != 0) return -1;
+    const AsiV2ModelConfig *c = &s->cart->config;
+
+    uint32_t i_dn = 0, i_fa = 0;
+    for (uint32_t l = 0; l < c->n_layers; ++l)
+    {
+        if (s->layers[l].kind == QWEN35_LAYER_DELTANET)
+        {
+            if (g.conv_per_layer > 0 && conv)
+            {
+                memcpy(s->ssm_states[l].conv_state,
+                       conv + (size_t)i_dn * g.conv_per_layer,
+                       g.conv_per_layer * sizeof(float));
+            }
+            if (g.ssm_per_layer > 0 && ssm)
+            {
+                memcpy(s->ssm_states[l].ssm_state,
+                       ssm + (size_t)i_dn * g.ssm_per_layer,
+                       g.ssm_per_layer * sizeof(float));
+            }
+            i_dn++;
+        }
+        else
+        {
+            size_t kv_dim = g.kv_dim;
+            for (uint32_t p = 0; p < n_pages_per_layer; ++p)
+            {
+                uint32_t tok_start = p * page_tokens;
+                if (tok_start >= n_tokens) break;
+                uint32_t take = n_tokens - tok_start;
+                if (take > page_tokens) take = page_tokens;
+                size_t idx = (size_t)i_fa * n_pages_per_layer + p;
+                size_t offset = (size_t)tok_start * kv_dim;
+                size_t elems = (size_t)take * kv_dim;
+                memcpy(s->kv_states[l].k_cache + offset, k_pages[idx], elems * sizeof(uint16_t));
+                memcpy(s->kv_states[l].v_cache + offset, v_pages[idx], elems * sizeof(uint16_t));
+            }
+            /* Zero tail KV cache beyond n_tokens for strict zero cross-branch pollution */
+            if (n_tokens < s->max_ctx)
+            {
+                size_t offset = (size_t)n_tokens * kv_dim;
+                size_t rem_elems = (size_t)(s->max_ctx - n_tokens) * kv_dim;
+                memset(s->kv_states[l].k_cache + offset, 0, rem_elems * sizeof(uint16_t));
+                memset(s->kv_states[l].v_cache + offset, 0, rem_elems * sizeof(uint16_t));
+            }
+            i_fa++;
+        }
+    }
+
+    s->spec_count = 0;
+    s->spec_cursor = 0;
+    s->spec_start_pos = 0;
+    s->spec_consec_misses = 0;
+    s->spec_cooldown = 0;
+    s->fail_gen++;
+    if (s->fail_gen == 0)
+    {
+        if (s->fail_hash) memset(s->fail_hash, 0, ASI_SPEC_FAIL_CAP * sizeof(AsiSpecFailEntry));
+        s->fail_gen = 1;
+    }
+    s->prompt_len = n_tokens;
+    s->history_len = n_tokens;
+    if (has_tokens && tokens && s->token_history && n_tokens > 0)
+    {
+        memcpy(s->token_history, tokens, (size_t)n_tokens * sizeof(int32_t));
+        s->history_valid_from = 0;
+    }
+    else
+    {
+        s->history_valid_from = n_tokens;
+    }
+    s->kv_dirty_from = n_tokens;
+    return 0;
+}
+
+int qwen35_sc_get_history(const AsiArchSession *s,
+                          const int32_t **out_tokens,
+                          uint32_t *out_len,
+                          uint32_t *out_valid_from)
+{
+    if (!s) return -1;
+    if (out_tokens) *out_tokens = s->token_history;
+    if (out_len) *out_len = s->history_len;
+    if (out_valid_from) *out_valid_from = s->history_valid_from;
+    return 0;
+}
+
+uint32_t qwen35_sc_get_kv_dirty_from(const AsiArchSession *s)
+{
+    return s ? s->kv_dirty_from : 0u;
+}
+
+void qwen35_sc_mark_kv_clean(AsiArchSession *s, uint32_t pos)
+{
+    if (s) s->kv_dirty_from = pos;
+}
+
 
 const AsiArchHandler *asi_arch_find(uint32_t arch_id)
 {

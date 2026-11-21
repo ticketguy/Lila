@@ -1,0 +1,82 @@
+[Item 3] Compiled C runner: /home/ticket/workspaces/lila/source/engine/experiments/e03_e04_combined/build/eval_5000pos_c
+[Item 3] Loading llama-cpp-python (/home/ticket/workspaces/lila/models/Qwen3.5-0.8B-heretic-Q4_K_M-imatrix.gguf) n_ctx=1024 logits_all=True...
+[Item 3] llama.cpp prompt=p01_english_docs lang=english_prose n_pos=800 elapsed=35.39s
+[Item 3] llama.cpp prompt=p02_code_c_py lang=code n_pos=800 elapsed=29.15s
+[Item 3] llama.cpp prompt=p03_french_prose lang=french n_pos=777 elapsed=24.35s
+[Item 3] llama.cpp prompt=p04_spanish_prose lang=spanish n_pos=704 elapsed=26.01s
+[Item 3] llama.cpp prompt=p05_yoruba_prose lang=yoruba n_pos=800 elapsed=24.30s
+[Item 3] llama.cpp prompt=p06_arabic_prose lang=arabic n_pos=667 elapsed=20.89s
+[Item 3] llama.cpp prompt=p07_chinese_prose lang=chinese n_pos=514 elapsed=19.29s
+[Item 3] Total evaluated positions across 7 categories: 5062
+[Item 3] Running C runner: /home/ticket/workspaces/lila/source/engine/experiments/e03_e04_combined/build/eval_5000pos_c /tmp/qwen35_0.8b.asi /tmp/e03_5000pos_5gyqk4xr/prompts.tsv /tmp/e03_5000pos_5gyqk4xr/rows.tsv 2 2048
+[eval_5000pos_c] prompt=p01_english_docs lang=english_prose n_pos=800 elapsed=414.55s total_pos=800
+[eval_5000pos_c] prompt=p02_code_c_py lang=code n_pos=800 elapsed=442.42s total_pos=1600
+[eval_5000pos_c] prompt=p03_french_prose lang=french n_pos=777 elapsed=422.75s total_pos=2377
+[eval_5000pos_c] prompt=p04_spanish_prose lang=spanish n_pos=704 elapsed=538.23s total_pos=3081
+[eval_5000pos_c] prompt=p05_yoruba_prose lang=yoruba n_pos=800 elapsed=496.27s total_pos=3881
+[eval_5000pos_c] prompt=p06_arabic_prose lang=arabic n_pos=667 elapsed=342.49s total_pos=4548
+[eval_5000pos_c] prompt=p07_chinese_prose lang=chinese n_pos=514 elapsed=246.69s total_pos=5062
+[eval_5000pos_c] DONE total_pos=5062 total_elapsed=2903.41s
+[Item 3] Wrote /home/ticket/workspaces/lila/source/paper/audit_bundle_2026-11-20/03_e03_quality_5000pos.csv
+[Item 3] Wrote /home/ticket/workspaces/lila/source/paper/audit_bundle_2026-11-20/03_e03_quality_5000pos_misses.csv
+[Item 3] Wrote /home/ticket/workspaces/lila/source/paper/audit_bundle_2026-11-20/03_e03_quality_5000pos_summary.json
+{
+  "e03_vs_asi_exact": {
+    "matches": 5060,
+    "misses": 2,
+    "rate": 0.9996048992493086,
+    "pct": 99.96048992493085,
+    "miss_rate": 0.0003951007506914263,
+    "miss_rate_wilson_95ci": [
+      0.0001083575643154814,
+      0.0014395508896769935
+    ]
+  },
+  "e03_vs_fp32_ref": {
+    "matches": 4876,
+    "misses": 186,
+    "rate": 0.9632556301856974,
+    "pct": 96.32556301856974,
+    "miss_rate": 0.036744369814302645,
+    "miss_rate_wilson_95ci": [
+      0.03190306271161717,
+      0.04228825611978352
+    ]
+  },
+  "e03_vs_llama_cpp": {
+    "matches": 4863,
+    "rate": 0.9606874753062031,
+    "pct": 96.06874753062031
+  },
+  "asi_exact_vs_fp32_ref": {
+    "matches": 4876,
+    "rate": 0.9632556301856974,
+    "pct": 96.32556301856974
+  },
+  "asi_exact_vs_llama_cpp": {
+    "matches": 4865,
+    "rate": 0.9610825760568945,
+    "pct": 96.10825760568945
+  },
+  "fp32_ref_vs_llama_cpp": {
+    "matches": 4888,
+    "rate": 0.9656262346898459,
+    "pct": 96.5626234689846
+  }
+}
+{
+  "asi_exact_top1_in_top_k": 5060,
+  "asi_exact_top1_recall_pct": 99.96048992493085,
+  "fp32_ref_top1_in_top_k": 5061,
+  "fp32_ref_top1_recall_pct": 99.98024496246543,
+  "worst_sketch_rank_exact_top1": 3049,
+  "worst_sketch_rank_row": {
+    "prompt_id": "p06_arabic_prose",
+    "language": "arabic",
+    "position": 296,
+    "asi_exact_top1": 220,
+    "sketch_rank": 3049,
+    "in_stage1_candidates": 0
+  },
+  "worst_sketch_rank_fp32_top1": 3049
+}

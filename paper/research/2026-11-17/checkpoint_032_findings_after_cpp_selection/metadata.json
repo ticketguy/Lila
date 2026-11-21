@@ -1,0 +1,66 @@
+{
+  "event": "findings_after_cpp_selection",
+  "note": "The saved model checks show that the first experiment avoided 23.37 percent of dictionary-score calculations inside guessed-token batches and kept all returned scores identical to working ASI on those tests. That is not a 23 percent generation-speed gain. The first complete round of the fresh comparison had the selected C++ engine ahead in generation; one round cannot settle the result. The full 15-round run remains active. We also recorded that the current prompt cache keys the whole system message, and the chat path collects the full answer before returning it. Those app findings have not yet been changed or timed.",
+  "recorded_at_host_utc": "2026-11-17T03:07:28.615970+00:00",
+  "timestamp_limit": "Host clock drift exists; native performance durations use steady_clock",
+  "source_git_commit": "bf85dbec492d59bb2a80c4a53e5116b358d566bb",
+  "working_fingerprints": {
+    "engine/asi/liblila_asi.so": "c3a468f080cbf6c594e46fa46edef09dc6578f900753ed70b2a627eb4e7e0c3d",
+    "engine/asi/asi_arch.c": "995717e12932f968d35e9c80bb8091bf0408fa1aac301d6287f98a4b254eb728",
+    "engine/runtime/q4k.h": "b077c81c4337472eb7c1a7dd4e83aedf9389ec29d8a2f1ea1c88146b990f4578"
+  },
+  "saved_model_parity_matches_current_libraries": true,
+  "novelty_status": "unverified",
+  "progress": {
+    "tuning": {
+      "status": "complete",
+      "completed_stages": [
+        "cores",
+        "features",
+        "batches",
+        "lookup-modes",
+        "lookup-combinations",
+        "lookup-refinement",
+        "lookup-execution",
+        "confirmation"
+      ],
+      "screened_configurations": 153,
+      "failed_configurations": 0,
+      "confirmation_measurements": 36,
+      "output_identity_failures": 0
+    },
+    "comparison": {
+      "status": "running",
+      "required_blocks": 15,
+      "completed_blocks": 2,
+      "adoption_gate": null,
+      "error": null
+    }
+  },
+  "evidence": [
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/experiments/tool_prefix/REVIEW.md",
+      "copy": "paper/research/2026-11-17/checkpoint_032_findings_after_cpp_selection/evidence_00_REVIEW.md",
+      "sha256": "69254ce3d11a6d57c6e39877596ff7f1dd53099d03017625f842606c79057dac",
+      "size_bytes": 4923
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/experiments/tool_prefix/APP_PATH_REVIEW.md",
+      "copy": "paper/research/2026-11-17/checkpoint_032_findings_after_cpp_selection/evidence_01_APP_PATH_REVIEW.md",
+      "sha256": "b624f5fd4cfca0d9cb4cb00affd7705b1f906b738c1b981c2843eeca505a95bc",
+      "size_bytes": 3712
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/bench/build/tuning/search.json",
+      "copy": "paper/research/2026-11-17/checkpoint_032_findings_after_cpp_selection/evidence_02_search.json",
+      "sha256": "df759323c199ec4f63743f1c9cf80f34656fd10728b34fd42ed539306f1df499",
+      "size_bytes": 958006
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/experiments/spec_verify/build/selected_cpp_e01_n15_2026-11-17.json",
+      "copy": "paper/research/2026-11-17/checkpoint_032_findings_after_cpp_selection/evidence_03_selected_cpp_e01_n15_2026-11-17.json",
+      "sha256": "7f5a0d05a5cdbf491f3d8cfa13841e5e1d12555fcaec09a0d3cec123c95c9a3a",
+      "size_bytes": 213244
+    }
+  ]
+}

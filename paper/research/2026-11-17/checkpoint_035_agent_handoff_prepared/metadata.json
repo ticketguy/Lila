@@ -1,0 +1,43 @@
+{
+  "event": "agent_handoff_prepared",
+  "note": "A handoff note and a portable source/evidence package are ready for the next agent. They include the user goal, novelty and no-regression rules, completed findings, libraries and pending work. The packaged benchmark snapshot has seven of fifteen rounds; the live run continues on this machine. Streaming has been investigated but not implemented. Model weights, credentials and external dependency checkouts are excluded from the package. The next agent should read the live state before starting another timing, compiler or model job.",
+  "recorded_at_host_utc": "2026-11-17T03:25:16.705771+00:00",
+  "timestamp_limit": "Host clock drift exists; native performance durations use steady_clock",
+  "source_git_commit": "bf85dbec492d59bb2a80c4a53e5116b358d566bb",
+  "working_fingerprints": {
+    "engine/asi/liblila_asi.so": "c3a468f080cbf6c594e46fa46edef09dc6578f900753ed70b2a627eb4e7e0c3d",
+    "engine/asi/asi_arch.c": "995717e12932f968d35e9c80bb8091bf0408fa1aac301d6287f98a4b254eb728",
+    "engine/runtime/q4k.h": "b077c81c4337472eb7c1a7dd4e83aedf9389ec29d8a2f1ea1c88146b990f4578"
+  },
+  "saved_model_parity_matches_current_libraries": true,
+  "novelty_status": "unverified",
+  "progress": {
+    "comparison": {
+      "status": "running",
+      "required_blocks": 15,
+      "completed_blocks": 7,
+      "adoption_gate": null,
+      "error": null
+    }
+  },
+  "evidence": [
+    {
+      "source": "/home/ticket/workspaces/lila/source/paper/ASI_AGENT_HANDOFF.md",
+      "copy": "paper/research/2026-11-17/checkpoint_035_agent_handoff_prepared/evidence_00_ASI_AGENT_HANDOFF.md",
+      "sha256": "db79d467e2cae6065733694cf63a2aba60dda81175e41824ee41c8c871af64c8",
+      "size_bytes": 12872
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/paper/research/handoff/ASI_HANDOFF_2026-11-17.manifest.json",
+      "copy": "paper/research/2026-11-17/checkpoint_035_agent_handoff_prepared/evidence_01_ASI_HANDOFF_2026-11-17.manifest.json",
+      "sha256": "ced42f1ca09ea57185c7360040be1ceb22bf7c72fd655d95bd428fdbe5e690d6",
+      "size_bytes": 104795
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/experiments/spec_verify/build/selected_cpp_e01_n15_2026-11-17.json",
+      "copy": "paper/research/2026-11-17/checkpoint_035_agent_handoff_prepared/evidence_02_selected_cpp_e01_n15_2026-11-17.json",
+      "sha256": "71837f703140358dc7e434748c4541a8184bb2880280169b098c2f32cae53f19",
+      "size_bytes": 395430
+    }
+  ]
+}

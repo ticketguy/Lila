@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lila-asi"
+version = "2.4.0"
+description = "Lila ASI v2.4 Standalone C11/AVX2 Inference Runtime (Sieve + E05 Grammar-Sparse + E06 State-Centric)"
+readme = "engine/README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+dependencies = []
+
+[project.scripts]
+lila-asi = "engine.asi.cli:main"
+
+[tool.setuptools]
+packages = ["engine", "engine.asi", "src.core"]

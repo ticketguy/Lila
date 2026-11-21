@@ -1,0 +1,235 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<feed xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns="http://www.w3.org/2005/Atom">
+  <id>https://arxiv.org/api/o4HK4n2Tm4j/JrS1Vlo5rFEdetE</id>
+  <title>arXiv Query: search_query=all:"speculative decoding" AND (all:"early rejection" OR all:"lazy verification" OR all:"output projection")&amp;id_list=&amp;start=0&amp;max_results=40</title>
+  <updated>2026-11-17T01:52:51Z</updated>
+  <link href="https://arxiv.org/api/query?search_query=all:%22speculative+decoding%22+AND+(all:%22early+rejection%22+OR+(all:%22lazy+verification%22+OR+all:%22output+projection%22))&amp;start=0&amp;max_results=40&amp;id_list=" type="application/atom+xml"/>
+  <opensearch:itemsPerPage>40</opensearch:itemsPerPage>
+  <opensearch:totalResults>7</opensearch:totalResults>
+  <opensearch:startIndex>0</opensearch:startIndex>
+  <entry>
+    <id>http://arxiv.org/abs/2610.29527v1</id>
+    <title>RCSD: Reinforcement and Continual Learning for Domain-Specific Speculative Decoding</title>
+    <updated>2026-10-21T10:16:23Z</updated>
+    <link href="https://arxiv.org/abs/2610.29527v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2610.29527v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Speculative decoding accelerates large language model inference by employing a compact draft model to propose candidate tokens that are verified in parallel by a target model. Conventional training relies on soft-label distillation, which forces the draft model to mimic the target's full output distribution, including high-entropy regions that degrade acceptance rates and increase early rejection risk. We propose RCSD (Reinforcement and Continual Learning for Speculative Decoding), a training framework that aligns draft model optimization with the system-level objective of maximizing acceptance length. RCSD leverages naturally occurring accepted and rejected sequences during speculative inference to construct implicit preference pairs, with masked loss to avoid penalizing target-aligned tokens. Evaluated across multiple benchmarks, RCSD improves average acceptance length by 35% over HASS and achieves 1.35x faster end-to-end inference than HASS on practical workloads, without compromising generation quality.</summary>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-10-21T10:16:23Z</published>
+    <arxiv:comment>9 pages, 3 figures</arxiv:comment>
+    <arxiv:primary_category term="cs.CL"/>
+    <author>
+      <name>Mingkang Liu</name>
+    </author>
+    <author>
+      <name>Weiming Meng</name>
+    </author>
+    <author>
+      <name>Peipei Jiao</name>
+    </author>
+    <author>
+      <name>Jiawei Zhang</name>
+    </author>
+    <author>
+      <name>Tianyuan Liu</name>
+    </author>
+    <author>
+      <name>Junyan Li</name>
+    </author>
+    <author>
+      <name>Lichen Pang</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2608.02438v2</id>
+    <title>XPress: Parallel Refinement for Diffusion Drafters in Speculative Decoding</title>
+    <updated>2026-10-26T00:18:30Z</updated>
+    <link href="https://arxiv.org/abs/2608.02438v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2608.02438v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Block-diffusion drafters like dFlash generate an entire block of draft tokens in a single forward pass, drastically reducing the overhead of multiple-token drafting in speculative decoding. The crucial final step of the single-pass discrete denoising process involves using the logit distribution at each position to sample conditionally independent tokens. The resulting draft is thus a set of per-position marginals, rather than a joint distribution: no draft token is guaranteed to depend on its predecessors. Such independently sampled marginals tend to produce sequences with tokens that are individually likely, but jointly improbable under the target model's distribution, which verifies each token conditionally. This can cause early rejection and limits acceptance length. To address this, we propose xPress as a means to restore the missing causality in diffusion drafters. xPress is a lightweight causal refiner that reconciles the whole diffusion block at once through parallel refinement, restoring and propagating causal dependencies across the draft without a token-by-token loop. On Qwen3-8B, across seven math, code, and chat benchmarks, xPress raises acceptance length by about 30% on average (up to +56%) and its end-to-end decoding throughput by about 1.3 on average (up to 1.7) compared to the original dFlash diffusion drafter.</summary>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-08-03T16:18:22Z</published>
+    <arxiv:primary_category term="cs.AI"/>
+    <author>
+      <name>Zheng Wang</name>
+    </author>
+    <author>
+      <name>Davis Wertheimer</name>
+    </author>
+    <author>
+      <name>Yu Chin Fabian Lim</name>
+    </author>
+    <author>
+      <name>Mudhakar Srivatsa</name>
+    </author>
+    <author>
+      <name>Raghu K. Ganti</name>
+    </author>
+    <author>
+      <name>Minjia Zhang</name>
+    </author>
+    <author>
+      <name>Naigang Wang</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2605.27390v3</id>
+    <title>EvoSpec: Evolving Speculative Decoding via Real-Time Vocabulary and Parameter Adaptation</title>
+    <updated>2026-07-23T07:39:10Z</updated>
+    <link href="https://arxiv.org/abs/2605.27390v3" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2605.27390v3" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Speculative decoding accelerates Large Language Model inference through draft-then-verify generation, yet lightweight draft models face coupled efficiency and quality limitations: large-vocabulary output projection is costly, while limited draft capacity and static parameters reduce acceptance under specialized or shifting inputs. Vocabulary pruning lowers projection cost, but static variants miss locally important long-tail tokens, while dynamic variants remain sensitive to preset selection policies and budgets. Moreover, limited draft capacity can leave the draft distribution misaligned even when the target token is covered. Online alignment improves draft quality, but full-parameter updates introduce substantial memory and latency overhead. We introduce EvoSpec, which jointly adapts the active vocabulary and lightweight draft parameters from verification feedback. EvoSpec asynchronously retrieves semantic and statistical token neighbors and performs curriculum-weighted online LoRA alignment while preserving exact target-model verification. On Qwen3-8B/EAGLE-2, EvoSpec reaches a $2.18\times$ speedup over vanilla decoding and a $1.20\times$ gain over EAGLE-2, while improving specialized-domain coverage and using $27\%$ less auxiliary GPU adaptation memory than full-parameter online adaptation.</summary>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-04-17T06:16:58Z</published>
+    <arxiv:primary_category term="cs.CL"/>
+    <author>
+      <name>Shuyu Zhang</name>
+    </author>
+    <author>
+      <name>Lingfeng Pan</name>
+    </author>
+    <author>
+      <name>Qicheng Wang</name>
+    </author>
+    <author>
+      <name>Yaqi Shi</name>
+    </author>
+    <author>
+      <name>Yueyang Tan</name>
+    </author>
+    <author>
+      <name>Ruyu Yan</name>
+    </author>
+    <author>
+      <name>Jiaqi Chen</name>
+    </author>
+    <author>
+      <name>Lixing Du</name>
+    </author>
+    <author>
+      <name>Lu Wang</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2610.23935v1</id>
+    <title>Factorization-Guided Training and Inference for Diffusion-Drafted Speculative Decoding</title>
+    <updated>2026-10-07T20:48:18Z</updated>
+    <link href="https://arxiv.org/abs/2610.23935v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2610.23935v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Speculative decoding accelerates large language model inference through parallel verification of tokens proposed by a drafter. Diffusion drafters further parallelize proposal generation, but greater proposal capacity or higher mean accepted tokens (MAT) need not yield higher throughput. Because verification accepts only a consecutive prefix, early rejections can render later correct predictions ineffective, limiting MAT gains, while even higher MAT may not improve throughput if per-round latency increases. We introduce DScout, which uses two complementary factorizations to guide diffusion drafter training and inference for higher throughput. For training, DScout factorizes position-wise loss into inclusion, weighting, and prediction loss. This guides the design and combination of mixed-horizon training, intra-block unmasking, and acceptance-weighted loss to align supervision with prefix acceptance and improve MAT. For inference, DScout factorizes throughput as the ratio of MAT to per-round latency, guiding target-conditioning depth, drafter depth, and inference block size selection to identify a high-throughput configuration for each workload. Across six benchmarks, DScout achieves $3.84\times$ and $4.14\times$ mean speedups over autoregressive decoding on Qwen3-4B and Qwen3-8B, respectively, improving mean speedup over the state-of-the-art baseline by 9.1% and 7.1%. Across models and concurrency settings, our inference configuration policy provides up to 9.75% additional mean speedup over DScout's fixed configuration.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-10-07T20:48:18Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Jiakun Fan</name>
+    </author>
+    <author>
+      <name>Min Xiao</name>
+    </author>
+    <author>
+      <name>Qiang Wang</name>
+    </author>
+    <author>
+      <name>Neiwen Ling</name>
+    </author>
+    <author>
+      <name>Zhichao Liu</name>
+    </author>
+    <author>
+      <name>Zhihao Jia</name>
+    </author>
+    <author>
+      <name>Dimitrios S. Nikolopoulos</name>
+    </author>
+    <author>
+      <name>Zijun Wei</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2607.27269v1</id>
+    <title>Beyond KV Reconstruction: Functional Reconstruction for MLA Draft Models in Speculative Decoding</title>
+    <updated>2026-07-29T10:54:46Z</updated>
+    <link href="https://arxiv.org/abs/2607.27269v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2607.27269v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Multi-head latent attention (MLA) is increasingly important for long-context LLM inference because compact latent states replace the growing key-value (KV) cache and reduce decoding memory traffic. Yet most capable open checkpoints use multi-head or grouped-query attention (MHA/GQA), so conversion is needed to obtain MLA's cache efficiency without retraining from scratch. Speculative decoding offers complementary acceleration, but its speedup depends on agreement between draft proposals and target verification. We find that direct MHA/GQA-to-MLA conversion can sharply reduce this agreement: low-rank factorization and RoPE handling introduce attention-function errors that may be tolerable for standalone generation but substantially lower draft-token acceptance. We therefore formulate MLA draft construction as functional reconstruction rather than cache compression. Our end-to-end (E2E) method optimizes each converted MLA attention module to reproduce the post-output-projection response of its original MHA/GQA counterpart on calibration hidden states. This converter-agnostic post-conversion procedure preserves the converted cache and inference graph and requires neither verifier logits nor verifier supervision. We evaluate 192 model-converter-backend-method-task configurations spanning four Llama/Qwen draft-target pairs, TransMLA and MHA2MLA, HF and vLLM, and four 200-prompt tasks. With a 0.5-percentage-point reporting tolerance, Functional Reconstruction materially improves acceptance in 37 of 64 matched task cells, leaves 26 practically unchanged, and materially decreases one. Code and evaluation artifacts are available at https://github.com/swyhahaha/FunctionalMLA.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-07-29T10:54:46Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Weiye Shi</name>
+    </author>
+    <author>
+      <name>Fanxu Meng</name>
+    </author>
+    <author>
+      <name>Muhan Zhang</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2510.13847v3</id>
+    <title>DynaSpec: Context-aware Dynamic Speculative Sampling for Large-Vocabulary Language Models</title>
+    <updated>2026-02-03T09:03:20Z</updated>
+    <link href="https://arxiv.org/abs/2510.13847v3" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2510.13847v3" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Speculative decoding accelerates LLM inference by letting a small drafter propose multiple tokens which a large target model verifies once per speculation step. As vocabularies scale past 10e5 tokens,verification cost in the target model is largely unchanged, but the drafter can become bottlenecked by its O(|V|d) output projection. Recent approaches (e.g., FR-Spec, VocabTrim) mitigate this by restricting drafting to a fixed, frequency-ranked shortlist; however, such static truncation is corpus-dependent and suppresses rare or domain-specific tokens, reducing acceptance and limiting speedups. We propose DynaSpec, a context-dependent dynamic shortlisting mechanism for large-vocabulary speculative decoding. DynaSpec trains lightweight meta-classifiers that route each context to a small set of coarse token clusters; the union of the top-selected clusters defines the drafter's shortlist, while the target model still verifies over the full vocabulary, preserving exactness. Systems-wise, routing is overlapped with draft computation via parallel execution streams, reducing end-to-end overhead. Across standard speculative decoding benchmarks, DynaSpec consistently improves mean accepted length-recovering 98.4% of full-vocabulary performance for Llama-3-8B versus 93.6% for fixed-shortlist baselines-and achieves up to a 2.23x throughput gain compared to 1.91x for static approaches on the dataset with rare tokens.</summary>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2025-10-11T19:38:07Z</published>
+    <arxiv:primary_category term="cs.CL"/>
+    <author>
+      <name>Jinbin Zhang</name>
+    </author>
+    <author>
+      <name>Nasib Ullah</name>
+    </author>
+    <author>
+      <name>Erik Schultheis</name>
+    </author>
+    <author>
+      <name>Rohit Babbar</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2501.19309v1</id>
+    <title>Judge Decoding: Faster Speculative Sampling Requires Going Beyond Model Alignment</title>
+    <updated>2025-01-31T17:09:53Z</updated>
+    <link href="https://arxiv.org/abs/2501.19309v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2501.19309v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>The performance of large language models (LLMs) is closely linked to their underlying size, leading to ever-growing networks and hence slower inference. Speculative decoding has been proposed as a technique to accelerate autoregressive generation, leveraging a fast draft model to propose candidate tokens, which are then verified in parallel based on their likelihood under the target model. While this approach guarantees to reproduce the target output, it incurs a substantial penalty: many high-quality draft tokens are rejected, even when they represent objectively valid continuations. Indeed, we show that even powerful draft models such as GPT-4o, as well as human text cannot achieve high acceptance rates under the standard verification scheme. This severely limits the speedup potential of current speculative decoding methods, as an early rejection becomes overwhelmingly likely when solely relying on alignment of draft and target.
+  We thus ask the following question: Can we adapt verification to recognize correct, but non-aligned replies? To this end, we draw inspiration from the LLM-as-a-judge framework, which demonstrated that LLMs are able to rate answers in a versatile way. We carefully design a dataset to elicit the same capability in the target model by training a compact module on top of the embeddings to produce ``judgements" of the current continuation. We showcase our strategy on the Llama-3.1 family, where our 8b/405B-Judge achieves a speedup of 9x over Llama-405B, while maintaining its quality on a large range of benchmarks. These benefits remain present even in optimized inference frameworks, where our method reaches up to 141 tokens/s for 8B/70B-Judge and 129 tokens/s for 8B/405B on 2 and 8 H100s respectively.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2025-01-31T17:09:53Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Gregor Bachmann</name>
+    </author>
+    <author>
+      <name>Sotiris Anagnostidis</name>
+    </author>
+    <author>
+      <name>Albert Pumarola</name>
+    </author>
+    <author>
+      <name>Markos Georgopoulos</name>
+    </author>
+    <author>
+      <name>Artsiom Sanakoyeu</name>
+    </author>
+    <author>
+      <name>Yuming Du</name>
+    </author>
+    <author>
+      <name>Edgar Schönfeld</name>
+    </author>
+    <author>
+      <name>Ali Thabet</name>
+    </author>
+    <author>
+      <name>Jonas Kohler</name>
+    </author>
+  </entry>
+</feed>

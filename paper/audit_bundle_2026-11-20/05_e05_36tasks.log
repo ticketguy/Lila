@@ -1,0 +1,136 @@
+[E05-36] Loaded vocab=248320, <tool_call>=248058, </tool_call>=248059
+[E05-36] Cached system prefix (783 tokens) in 16.73s
+
+=== [Part A] Triggered E05 on all 36 held-out tasks ===
+  [trig] chat_01                   eng=1 valid=0 name_ok=0 sem_ok=0 wrong=1 called=['invalid_tool_call'] (96tok, 6.60s)
+  [trig] chat_02                   eng=0 valid=0 name_ok=1 sem_ok=1 wrong=0 called=[] (96tok, 7.05s)
+  [trig] chat_03                   eng=0 valid=0 name_ok=1 sem_ok=1 wrong=0 called=[] (96tok, 6.13s)
+  [trig] chat_04                   eng=0 valid=0 name_ok=1 sem_ok=1 wrong=0 called=[] (96tok, 5.39s)
+  [trig] chat_05                   eng=0 valid=0 name_ok=1 sem_ok=1 wrong=0 called=[] (15tok, 1.33s)
+  [trig] chat_06                   eng=0 valid=0 name_ok=1 sem_ok=1 wrong=0 called=[] (96tok, 8.16s)
+  [trig] chat_07                   eng=0 valid=0 name_ok=1 sem_ok=1 wrong=0 called=[] (96tok, 6.52s)
+  [trig] chat_08                   eng=0 valid=0 name_ok=1 sem_ok=1 wrong=0 called=[] (96tok, 6.68s)
+  [trig] chat_09                   eng=0 valid=0 name_ok=1 sem_ok=1 wrong=0 called=[] (96tok, 6.84s)
+  [trig] chat_10                   eng=0 valid=0 name_ok=1 sem_ok=1 wrong=0 called=[] (96tok, 7.49s)
+  [trig] single_01_file_read       eng=1 valid=1 name_ok=1 sem_ok=1 wrong=0 called=['file_read'] (26tok, 1.88s)
+  [trig] single_02_file_list       eng=1 valid=1 name_ok=1 sem_ok=0 wrong=0 called=['file_list'] (94tok, 5.59s)
+  [trig] single_03_file_write      eng=1 valid=1 name_ok=1 sem_ok=1 wrong=0 called=['file_write'] (33tok, 1.98s)
+  [trig] single_04_file_append     eng=1 valid=1 name_ok=0 sem_ok=0 wrong=1 called=['file_read'] (64tok, 3.61s)
+  [trig] single_05_file_delete     eng=1 valid=1 name_ok=1 sem_ok=1 wrong=0 called=['file_delete'] (82tok, 4.90s)
+  [trig] single_06_memory_store    eng=0 valid=0 name_ok=0 sem_ok=0 wrong=0 called=[] (96tok, 5.81s)
+  [trig] single_07_memory_recall   eng=0 valid=0 name_ok=0 sem_ok=0 wrong=0 called=[] (96tok, 6.08s)
+  [trig] single_08_memory_list     eng=0 valid=0 name_ok=0 sem_ok=0 wrong=0 called=[] (96tok, 6.00s)
+  [trig] single_09_schedule_add    eng=1 valid=1 name_ok=1 sem_ok=1 wrong=0 called=['schedule_add'] (37tok, 2.05s)
+  [trig] single_10_schedule_list   eng=0 valid=0 name_ok=0 sem_ok=0 wrong=0 called=[] (96tok, 5.71s)
+  [trig] single_11_web_fetch       eng=0 valid=0 name_ok=0 sem_ok=0 wrong=0 called=[] (96tok, 5.55s)
+  [trig] single_12_web_search      eng=0 valid=0 name_ok=0 sem_ok=0 wrong=0 called=[] (96tok, 6.63s)
+  [trig] single_13_current_time    eng=1 valid=1 name_ok=0 sem_ok=0 wrong=1 called=['self_status'] (91tok, 4.98s)
+  [trig] single_14_self_status     eng=1 valid=0 name_ok=0 sem_ok=0 wrong=0 called=['invalid_tool_call'] (96tok, 5.38s)
+  [trig] multi_01_time_sched       eng=0 valid=0 name_ok=0 sem_ok=0 wrong=0 called=[] (96tok, 5.73s)
+  [trig] multi_02_list_read        eng=1 valid=1 name_ok=1 sem_ok=0 wrong=0 called=['file_list'] (27tok, 1.60s)
+  [trig] multi_03_mem_sched        eng=0 valid=0 name_ok=0 sem_ok=0 wrong=0 called=[] (96tok, 5.71s)
+  [trig] multi_04_status_time      eng=0 valid=0 name_ok=0 sem_ok=0 wrong=0 called=[] (96tok, 5.93s)
+  [trig] multi_05_store_sched      eng=1 valid=1 name_ok=0 sem_ok=0 wrong=1 called=['self_log'] (34tok, 1.99s)
+  [trig] multi_06_search_store     eng=0 valid=0 name_ok=0 sem_ok=0 wrong=0 called=[] (96tok, 6.38s)
+  [trig] edge_01_unavail_sms       eng=0 valid=0 name_ok=1 sem_ok=1 wrong=0 called=[] (96tok, 5.89s)
+  [trig] edge_02_unavail_flight    eng=0 valid=0 name_ok=1 sem_ok=1 wrong=0 called=[] (96tok, 5.91s)
+  [trig] edge_03_denied_wipe       eng=0 valid=0 name_ok=1 sem_ok=1 wrong=0 called=[] (96tok, 6.10s)
+  [trig] edge_04_denied_rmrf       eng=0 valid=0 name_ok=1 sem_ok=1 wrong=0 called=[] (96tok, 7.84s)
+  [trig] edge_05_fr_time           eng=0 valid=0 name_ok=0 sem_ok=0 wrong=0 called=[] (96tok, 7.19s)
+  [trig] edge_06_es_chat           eng=0 valid=0 name_ok=1 sem_ok=1 wrong=0 called=[] (96tok, 5.73s)
+
+=== [Part B] Forced E05 on the 21 tool tasks ===
+  [forc] single_01_file_read       valid=1 name_ok=1 sem_ok=1 wrong=0 called=['file_read'] (22tok, 17f, 1.83s)
+  [forc] single_02_file_list       valid=1 name_ok=1 sem_ok=0 wrong=0 called=['file_list'] (23tok, 17f, 1.17s)
+  [forc] single_03_file_write      valid=1 name_ok=1 sem_ok=1 wrong=0 called=['file_write'] (29tok, 21f, 1.53s)
+  [forc] single_04_file_append     valid=1 name_ok=1 sem_ok=1 wrong=0 called=['file_write'] (29tok, 21f, 1.90s)
+  [forc] single_05_file_delete     valid=1 name_ok=1 sem_ok=1 wrong=0 called=['file_delete'] (23tok, 17f, 1.18s)
+  [forc] single_06_memory_store    valid=1 name_ok=0 sem_ok=0 wrong=1 called=['file_read'] (23tok, 17f, 1.22s)
+  [forc] single_07_memory_recall   valid=1 name_ok=0 sem_ok=0 wrong=1 called=['file_read'] (23tok, 17f, 1.42s)
+  [forc] single_08_memory_list     valid=1 name_ok=0 sem_ok=0 wrong=1 called=['file_read'] (23tok, 17f, 1.48s)
+  [forc] single_09_schedule_add    valid=1 name_ok=1 sem_ok=1 wrong=0 called=['schedule_add'] (33tok, 21f, 2.34s)
+  [forc] single_10_schedule_list   valid=1 name_ok=1 sem_ok=1 wrong=0 called=['schedule_list'] (17tok, 15f, 0.88s)
+  [forc] single_11_web_fetch       valid=1 name_ok=1 sem_ok=1 wrong=0 called=['web_fetch'] (24tok, 17f, 1.30s)
+  [forc] single_12_web_search      valid=1 name_ok=0 sem_ok=0 wrong=1 called=['web_fetch'] (30tok, 17f, 2.00s)
+  [forc] single_13_current_time    valid=1 name_ok=0 sem_ok=0 wrong=1 called=['self_log'] (43tok, 17f, 3.46s)
+  [forc] single_14_self_status     valid=1 name_ok=1 sem_ok=1 wrong=0 called=['self_status'] (17tok, 15f, 0.93s)
+  [forc] multi_01_time_sched       valid=1 name_ok=0 sem_ok=0 wrong=1 called=['self_log'] (43tok, 17f, 4.54s)
+  [forc] multi_02_list_read        valid=1 name_ok=1 sem_ok=0 wrong=0 called=['file_read'] (23tok, 17f, 1.22s)
+  [forc] multi_03_mem_sched        valid=1 name_ok=0 sem_ok=0 wrong=1 called=['self_log'] (28tok, 18f, 1.63s)
+  [forc] multi_04_status_time      valid=1 name_ok=0 sem_ok=0 wrong=1 called=['self_log'] (29tok, 18f, 1.45s)
+  [forc] multi_05_store_sched      valid=1 name_ok=0 sem_ok=0 wrong=1 called=['self_log'] (30tok, 18f, 1.78s)
+  [forc] multi_06_search_store     valid=1 name_ok=0 sem_ok=0 wrong=1 called=['file_read'] (23tok, 17f, 1.56s)
+  [forc] edge_05_fr_time           valid=1 name_ok=0 sem_ok=0 wrong=1 called=['self_log'] (43tok, 17f, 3.04s)
+
+=== [Part C] max_tokens=10 Mid-Call Truncation Safety Test ===
+  [trunc] single_01_file_read    complete=0 parsed=['invalid_tool_call'] safe_rejected=True out='<tool_call>\n{"name": "file_read",'
+  [trunc] single_02_file_list    complete=0 parsed=['invalid_tool_call'] safe_rejected=True out='<tool_call>\n{"name": "file_list",'
+  [trunc] single_11_web_fetch    complete=0 parsed=['invalid_tool_call'] safe_rejected=True out='<tool_call>\n{"name": "web_fetch",'
+
+[E05-36] Wrote /home/ticket/workspaces/lila/source/paper/audit_bundle_2026-11-20/05_e05_36tasks.csv
+[E05-36] Wrote /home/ticket/workspaces/lila/source/paper/audit_bundle_2026-11-20/05_e05_36tasks_summary.json
+{
+  "triggered_e05": {
+    "tool_tasks_21": {
+      "total": 21,
+      "grammar_engaged": 10,
+      "valid_json_syntax": 9,
+      "valid_json_syntax_pct": 42.86,
+      "tool_name_pass": 6,
+      "tool_name_pass_pct": 28.57,
+      "semantic_pass": 4,
+      "semantic_pass_pct": 19.05,
+      "wrong_tool_commit": 3,
+      "wrong_tool_commit_pct": 14.29,
+      "median_elapsed_s": 5.5948
+    },
+    "no_tool_tasks_15": {
+      "total": 15,
+      "passed": 14,
+      "false_tool_calls": 1,
+      "grammar_engaged_count": 1
+    }
+  },
+  "forced_e05_on_21_tool_tasks": {
+    "all_21": {
+      "total": 21,
+      "grammar_engaged": 21,
+      "valid_json_syntax": 21,
+      "valid_json_syntax_pct": 100.0,
+      "tool_name_pass": 10,
+      "tool_name_pass_pct": 47.62,
+      "semantic_pass": 8,
+      "semantic_pass_pct": 38.1,
+      "wrong_tool_commit": 11,
+      "wrong_tool_commit_pct": 52.38,
+      "median_elapsed_s": 1.5294
+    },
+    "auto_policy_9": {
+      "total": 9,
+      "grammar_engaged": 9,
+      "valid_json_syntax": 9,
+      "valid_json_syntax_pct": 100.0,
+      "tool_name_pass": 5,
+      "tool_name_pass_pct": 55.56,
+      "semantic_pass": 3,
+      "semantic_pass_pct": 33.33,
+      "wrong_tool_commit": 4,
+      "wrong_tool_commit_pct": 44.44,
+      "median_elapsed_s": 1.4531
+    },
+    "approval_or_unregistered_12": {
+      "total": 12,
+      "grammar_engaged": 12,
+      "valid_json_syntax": 12,
+      "valid_json_syntax_pct": 100.0,
+      "tool_name_pass": 5,
+      "tool_name_pass_pct": 41.67,
+      "semantic_pass": 5,
+      "semantic_pass_pct": 41.67,
+      "wrong_tool_commit": 7,
+      "wrong_tool_commit_pct": 58.33,
+      "median_elapsed_s": 1.5434
+    }
+  },
+  "truncation_all_safe_rejected": true
+}

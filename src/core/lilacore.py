@@ -5,18 +5,23 @@ Little Fig TRAINS the model (offline, produces weight files).
 LilaCore RUNS the trained model (loads weights, does inference).
 No Little Fig dependency at runtime.
 
-Local GGUF models use llama-cpp-python. Transformers models may be loaded from
-a local directory; remote Hugging Face identifiers require explicit opt-in.
+Local .asi cartridges run natively via AsiRuntime (liblila_asi.so) with zero
+llama.cpp dependency. Transformers models may be loaded from a local directory;
+remote Hugging Face identifiers require explicit opt-in.
 """
 
 import base64
+import hashlib
+import inspect
 import json
 import math
 import mimetypes
 import os
 import re
+import threading
+import time
 import uuid
-from typing import Any, Optional, Dict, List
+from typing import Any, Callable, Optional, Dict, List, Tuple
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -63,6 +68,181 @@ class LilaResponse:
     should_speak: bool = True
     tool_results: List[Dict] = field(default_factory=list)
     tool_results_omitted: int = 0
+    trace_id: str = ""
+
+
+class IncrementalVisibleStreamFilter:
+    """
+    Stateful incremental stream filter for model token chunks.
+    Withholds hidden blocks (<think>, <tool_call>, <|tool_call|>, <|memory_start|>,
+    <|mem_*|>, <load_tools>) and incomplete credential patterns across arbitrary
+    chunk boundaries before emitting safe visible answer deltas.
+    """
+
+    _CLOSED_HIDDEN_PATTERNS = (
+        re.compile(r"<think>.*?</think>", flags=re.DOTALL | re.IGNORECASE),
+        re.compile(r"<\|memory_start\|>.*?<\|memory_end\|>", flags=re.DOTALL | re.IGNORECASE),
+        re.compile(
+            r"<load_tools\b[^<>]*>(?:(?!<load_tools\b).)*?</load_tools\s*>",
+            flags=re.DOTALL | re.IGNORECASE,
+        ),
+        re.compile(
+            r"<tool_call\b[^<>]*>(?:(?!<tool_call\b).)*?</tool_call\s*>",
+            flags=re.DOTALL | re.IGNORECASE,
+        ),
+        re.compile(r"<\|tool_call\|>.*?<\|/tool_call\|>", flags=re.DOTALL | re.IGNORECASE),
+        re.compile(r"<\|mem_\w+\|>", flags=re.IGNORECASE),
+    )
+
+    _UNCLOSED_HIDDEN_PATTERNS = (
+        re.compile(r"<think>.*\Z", flags=re.DOTALL | re.IGNORECASE),
+        re.compile(r"<\|memory_start\|>.*\Z", flags=re.DOTALL | re.IGNORECASE),
+        re.compile(r"<load_tools\b[^<>]*>.*\Z", flags=re.DOTALL | re.IGNORECASE),
+        re.compile(r"<tool_call\b[^<>]*>.*\Z", flags=re.DOTALL | re.IGNORECASE),
+        re.compile(r"<\|tool_call\|>.*\Z", flags=re.DOTALL | re.IGNORECASE),
+    )
+
+    _STRAY_CLOSING_PATTERNS = (
+        re.compile(r"</think\s*>", flags=re.IGNORECASE),
+        re.compile(r"</tool_call\s*>", flags=re.IGNORECASE),
+        re.compile(r"</load_tools\s*>", flags=re.IGNORECASE),
+        re.compile(r"<\|memory_end\|>", flags=re.IGNORECASE),
+        re.compile(r"<\|/tool_call\|>", flags=re.IGNORECASE),
+    )
+
+    _TAG_PREFIXES = (
+        "<think>",
+        "</think>",
+        "<tool_call",
+        "</tool_call",
+        "<load_tools",
+        "</load_tools",
+        "<|memory_start|>",
+        "<|memory_end|>",
+        "<|tool_call|>",
+        "<|/tool_call|>",
+        "<|mem_",
+    )
+
+    _SENSITIVE_KEYWORDS = (
+        "password",
+        "passwd",
+        "secret",
+        "token",
+        "api_key",
+        "api-key",
+        "apikey",
+        "private_key",
+        "private-key",
+        "privatekey",
+        "authorization",
+        "cookie",
+        "credential",
+        "bearer",
+    )
+
+    _INCOMPLETE_CREDENTIAL_RE = re.compile(
+        r"(?i)(?:"
+        r"[\"']?\b(?:password|passwd|secret|token|api[_-]?key|private[_-]?key|authorization|cookie|credential)\b[\"']?"
+        r"(?:\s*|\s*[:=]\s*(?:\"[^\"]*|\'[^\']*|(?!['\"])[^\s,;}\]]*))?"
+        r"|\bBearer(?:\s+[A-Za-z0-9._~+/-]*=*)?"
+        r")\Z"
+    )
+
+    _UNCLOSED_QUOTED_CREDENTIAL_RE = re.compile(
+        r"(?i)([\"']?(?:password|passwd|secret|token|api[_-]?key|private[_-]?key|authorization|cookie|credential)[\"']?\s*[:=]\s*)(?:\"[^\"]*\Z|'[^']*\Z)"
+    )
+
+    _TRAILING_WORD_RE = re.compile(r"[\"']?([A-Za-z][A-Za-z_-]*)\Z")
+
+    def __init__(self) -> None:
+        self._raw = ""
+        self._emitted = ""
+
+    @property
+    def visible_text(self) -> str:
+        return self._emitted
+
+    @property
+    def raw_text(self) -> str:
+        return self._raw
+
+    def reset(self) -> None:
+        self._raw = ""
+        self._emitted = ""
+
+    @classmethod
+    def _is_potential_hidden_tag_prefix(cls, tail: str) -> bool:
+        lower = tail.casefold()
+        if any(p.startswith(lower) for p in cls._TAG_PREFIXES):
+            return True
+        if lower.startswith(("<tool_call", "</tool_call", "<load_tools", "</load_tools", "<think", "</think")):
+            return True
+        if re.match(r"^<\|mem_[a-z0-9_]*\|?$", lower):
+            return True
+        return False
+
+    def _compute_safe_visible(self, *, final: bool) -> str:
+        text = self._raw
+        changed = True
+        while changed:
+            changed = False
+            for pat in self._CLOSED_HIDDEN_PATTERNS:
+                updated = pat.sub("", text)
+                if updated != text:
+                    text = updated
+                    changed = True
+
+        for pat in self._UNCLOSED_HIDDEN_PATTERNS:
+            text = pat.sub("", text)
+
+        for pat in self._STRAY_CLOSING_PATTERNS:
+            text = pat.sub("", text)
+
+        last_lt = text.rfind("<")
+        if last_lt != -1 and ">" not in text[last_lt:]:
+            tail = text[last_lt:]
+            if self._is_potential_hidden_tag_prefix(tail):
+                text = text[:last_lt]
+
+        text = text.lstrip()
+
+        if not final:
+            m_cred = self._INCOMPLETE_CREDENTIAL_RE.search(text)
+            if m_cred is not None:
+                text = text[: m_cred.start()]
+            else:
+                m_word = self._TRAILING_WORD_RE.search(text)
+                if m_word is not None:
+                    word = m_word.group(1).casefold()
+                    if any(kw.startswith(word) for kw in self._SENSITIVE_KEYWORDS):
+                        text = text[: m_word.start()]
+
+        text = LilaCore._redact_result_text(text)
+        if final:
+            text = self._UNCLOSED_QUOTED_CREDENTIAL_RE.sub(r'\1"[REDACTED]"', text)
+            text = text.strip()
+        return text
+
+    def feed(self, chunk: str) -> str:
+        if not chunk:
+            return ""
+        self._raw += chunk
+        safe = self._compute_safe_visible(final=False)
+        if len(safe) > len(self._emitted) and safe.startswith(self._emitted):
+            delta = safe[len(self._emitted) :]
+            self._emitted = safe
+            return delta
+        return ""
+
+    def finish(self) -> str:
+        safe = self._compute_safe_visible(final=True)
+        if len(safe) > len(self._emitted) and safe.startswith(self._emitted):
+            delta = safe[len(self._emitted) :]
+            self._emitted = safe
+            return delta
+        self._emitted = safe
+        return ""
 
 
 class LilaCore:
@@ -90,9 +270,17 @@ class LilaCore:
         model_router: Optional[ModelRouter] = None,
         visual_broker=None,
         memory_md_path: Optional[str] = None,
+        lazy_tools: Optional[bool] = None,
     ):
         self.model_path = model_path
-        self.gguf_path = gguf_path or os.environ.get("LILA_GGUF_PATH") or None
+        self.gguf_path = gguf_path or os.environ.get("LILA_ASI_PATH") or os.environ.get("LILA_GGUF_PATH") or None
+        if (
+            self.model_path
+            and not self.gguf_path
+            and str(self.model_path).lower().endswith((".asi", ".gguf"))
+        ):
+            self.gguf_path = self.model_path
+            self.model_path = None
         self.mmproj_path = mmproj_path or os.environ.get("LILA_MMPROJ_PATH") or None
         self.allow_remote_model = allow_remote_model
         # The Workstation registry is an optional, machine-specific extension.
@@ -100,6 +288,12 @@ class LilaCore:
         self.workstation_enabled = os.environ.get(
             "LILA_WORKSTATION_ENABLED", ""
         ).strip().lower() in {"1", "true", "yes", "on"}
+        if lazy_tools is None:
+            self.lazy_tools = os.environ.get(
+                "LILA_LAZY_TOOLS", ""
+            ).strip().lower() in {"1", "true", "yes", "on"}
+        else:
+            self.lazy_tools = bool(lazy_tools)
         self.api_mode = api_mode
         self.approval_callback = approval_callback
         self.activity_callback = activity_callback
@@ -116,6 +310,8 @@ class LilaCore:
         self.n_threads = _env_int("LILA_N_THREADS", 2, minimum=1)
         self.n_gpu_layers = _env_int("LILA_N_GPU_LAYERS", 0, minimum=0)
         self.max_tokens = _env_int("LILA_MAX_TOKENS", 1024, minimum=1)
+        self.max_think_tokens = _env_int("LILA_MAX_THINK_TOKENS", 0, minimum=0)
+        self.max_tool_rounds = _env_int("LILA_MAX_TOOL_ROUNDS", 8, minimum=1)
         self.session_id = uuid.uuid4().hex[:12]
         self._model = None
         self._tokenizer = None
@@ -123,6 +319,7 @@ class LilaCore:
         self._vision_enabled = False
         self._booted = False
         self._conversation_history = []
+        self._working_state: Dict[str, Any] = self._new_working_state()
         self._training_log = []
         self._harness = None
         self._harness_error: Optional[str] = None
@@ -160,6 +357,23 @@ class LilaCore:
                 checkpoint_store=DurableCheckpointStore(self.memory_dir / "harness_checkpoints.json"),
                 max_workers=2,
             )
+
+        from src.core.context_engineering import ContextEngineeringStore
+        from src.harness.composition import CapabilityCompositionEngine
+        from src.harness.experience_loop import ExperienceExtractor, ExperienceStore
+        from src.harness.multi_agent import MultiAgentCoordinator
+        from src.harness.workspace import WorkspaceEnvironment
+        from src.harness.world_model import EnvironmentalWorldModel, default_local_environment_probe
+
+        self.context_store = ContextEngineeringStore(snapshot_path=self.memory_dir / "context_snapshot.json")
+        self.workspace_env = WorkspaceEnvironment(self.workspace_root)
+        self.world_model = EnvironmentalWorldModel()
+        self.world_model.register_probe("local_host", default_local_environment_probe)
+        self._world_model_initialized = False
+        self.experience_store = ExperienceStore(jsonl_path=self.memory_dir / "experiences.jsonl")
+        self.experience_extractor = ExperienceExtractor()
+        self.composition_engine = CapabilityCompositionEngine()
+        self.multi_agent_coordinator = MultiAgentCoordinator()
 
     def _resolve_default_mmproj(self) -> Optional[str]:
         """Return configured mmproj path or discover the default workspace projector."""
@@ -219,6 +433,9 @@ class LilaCore:
             self._boot_api()
         else:
             candidates = [
+                self.workspace_root / "models" / "Qwen3.5-0.8B-heretic-Q4_K_M-imatrix.asi",
+                self.workspace_root / "models" / "qwen35_0.8b.asi",
+                Path.home() / ".lila" / "model.asi",
                 self.workspace_root / "models" / "Qwen3.5-0.8B-heretic-Q4_K_M-imatrix.gguf",
                 self.workspace_root / "models" / "qwen3-0.6b-q4_k_m.gguf",
                 Path.home() / ".lila" / "model.gguf",
@@ -248,7 +465,11 @@ class LilaCore:
 
         if self._llm is not None and callable(getattr(type(self._llm), "warm_prefix", None)):
             try:
-                self._llm.warm_prefix(self._build_system_prompt())
+                static_prefix = self._build_static_system_prefix()
+                try:
+                    self._llm.warm_prefix(static_prefix, is_partial_prefix=True)
+                except TypeError:
+                    self._llm.warm_prefix(static_prefix)
             except Exception:
                 pass
 
@@ -354,111 +575,65 @@ class LilaCore:
         # registry, its Tool objects, and their handlers go out of scope.
         return build_legacy_capability_registry(temporary_registry)
 
-    def _load_gguf_chat_handler(self, mmproj_path: Optional[str]):
-        """Try loading a llama.cpp multimodal chat handler; return None on failure."""
-        if not mmproj_path:
-            return None
-        if not os.path.isfile(mmproj_path):
-            print(f"   Warning: mmproj file not found ({mmproj_path}); booting text-only.")
-            return None
-        try:
-            import llama_cpp.llama_chat_format as chat_fmt
-        except ImportError:
-            print("   Warning: llama_cpp.llama_chat_format unavailable; booting text-only.")
-            return None
-
-        for handler_name in ("Qwen25VLChatHandler", "MTMDChatHandler", "Llava15ChatHandler"):
-            handler_cls = getattr(chat_fmt, handler_name, None)
-            if handler_cls is None:
-                continue
-            try:
-                handler = handler_cls(clip_model_path=mmproj_path, verbose=False)
-                print(f"   Loaded vision projector via {handler_name}: {mmproj_path}")
-                return handler
-            except Exception as exc:
-                print(f"   Warning: {handler_name} failed ({type(exc).__name__}: {exc})")
-        print("   Warning: No compatible VLM chat handler succeeded; booting text-only.")
-        return None
+    def _resolve_asi_cartridge_path(self) -> str:
+        """Resolve an .asi v2 cartridge path from self.gguf_path or LILA_ASI_PATH."""
+        env_asi = os.environ.get("LILA_ASI_PATH", "").strip()
+        if env_asi:
+            return env_asi
+        raw = str(self.gguf_path or "").strip()
+        if not raw:
+            raise RuntimeError("No local .asi cartridge path is configured.")
+        p = Path(raw).expanduser()
+        if p.suffix.casefold() == ".asi":
+            return str(p)
+        if p.suffix.casefold() == ".gguf":
+            sibling_asi = p.with_suffix(".asi")
+            if sibling_asi.is_file():
+                return str(sibling_asi)
+            alt_asi = p.parent / "qwen35_0.8b.asi"
+            if alt_asi.is_file():
+                return str(alt_asi)
+        return str(p)
 
     def _boot_gguf(self):
-        try:
-            from llama_cpp import Llama
-        except ImportError as exc:
+        """Boot local model exclusively through standalone AsiRuntime (liblila_asi.so + .asi cartridge)."""
+        from .asi_backend import AsiRuntime, active_asi_codename
+
+        asi_path = self._resolve_asi_cartridge_path()
+        if not os.path.isfile(asi_path) or not str(asi_path).lower().endswith(".asi"):
             raise RuntimeError(
-                "The configured GGUF model requires llama-cpp-python. "
-                "Install it in Lila's project virtual environment; Lila will "
-                "not fall back to another model or download one automatically."
-            ) from exc
-
-        mmproj = self._resolve_default_mmproj()
-        self.mmproj_path = mmproj
-        chat_handler = self._load_gguf_chat_handler(mmproj)
-        self._vision_enabled = chat_handler is not None
-
-        size_bytes = os.path.getsize(self.gguf_path) if os.path.isfile(self.gguf_path) else 0
-        if mmproj and os.path.isfile(mmproj) and self._vision_enabled:
-            size_bytes += os.path.getsize(mmproj)
-        estimated_mb = max(256, int(size_bytes // (1024 * 1024)) + 128)
-        self._acquire_model_lease(self.gguf_path, is_local=True, estimated_mb=estimated_mb)
-
-        use_asi = (
-            os.environ.get("LILA_BACKEND", "").strip().lower() == "asi"
-            or str(self.gguf_path).lower().endswith(".asi")
-        )
-        if use_asi:
-            from .asi_backend import AsiLlamaAdapter
-
-            asi_path = os.environ.get("LILA_ASI_PATH") or str(self.gguf_path)
-            print(f"   Loading ASI v2: {asi_path}")
-            prefix_cache_dir = (
-                None
-                if os.environ.get("LILA_ASI_DISABLE_DISK_PREFIX") == "1"
-                else (
-                    Path(self.memory_dir) / "prefix_cache"
-                    if getattr(self, "memory_dir", None) is not None
-                    else None
-                )
+                f"Live Lila runs natively on the standalone ASI C11 runtime (.asi cartridge required, got {asi_path!r}). "
+                "Convert a GGUF file first with: python3 -m engine.asi.gguf_to_asi_v2 <model.gguf> <model.asi>"
             )
-            self._llm = AsiLlamaAdapter(
+
+        size_bytes = os.path.getsize(asi_path) if os.path.isfile(asi_path) else 0
+        estimated_mb = max(256, int(size_bytes // (1024 * 1024)) + 128)
+        self._acquire_model_lease(asi_path, is_local=True, estimated_mb=estimated_mb)
+
+        codename = active_asi_codename()
+        print(f"   Loading {codename}: {asi_path}")
+        prefix_cache_dir = (
+            None
+            if os.environ.get("LILA_ASI_DISABLE_DISK_PREFIX") == "1"
+            else (
+                Path(self.memory_dir) / "prefix_cache"
+                if getattr(self, "memory_dir", None) is not None
+                else None
+            )
+        )
+        try:
+            self._llm = AsiRuntime(
                 model_path=asi_path,
                 n_ctx=getattr(self, "n_ctx", 4096),
                 n_threads=getattr(self, "n_threads", 2),
                 prefix_cache_dir=prefix_cache_dir,
             )
-            self._vision_enabled = False
-            print("   Done (Lila ASI v2 native runtime)")
-            return
-
-        print(f"   Loading GGUF: {self.gguf_path}")
-        llama_kwargs = {
-            "model_path": self.gguf_path,
-            "n_ctx": getattr(self, "n_ctx", 4096),
-            "n_batch": getattr(self, "n_batch", 128),
-            "n_threads": getattr(self, "n_threads", 2),
-            "n_gpu_layers": getattr(self, "n_gpu_layers", 0),
-            "verbose": False,
-        }
-        if chat_handler is not None:
-            llama_kwargs["chat_handler"] = chat_handler
-
-        try:
-            self._llm = Llama(**llama_kwargs)
-        except Exception as exc:
-            if chat_handler is not None:
-                # Graceful fallback to text-only if VLM handler fails during Llama init.
-                print(f"   Warning: VLM Llama init failed ({type(exc).__name__}: {exc}); retrying text-only.")
-                llama_kwargs.pop("chat_handler", None)
-                self._vision_enabled = False
-                try:
-                    self._llm = Llama(**llama_kwargs)
-                except Exception:
-                    self._release_model_lease()
-                    raise
-            else:
-                self._release_model_lease()
-                raise
-        mode_label = "VLM + Qwen chat mode" if self._vision_enabled else "Qwen chat mode"
-        print(f"   Done (llama.cpp, {mode_label})")
+        except Exception:
+            self._release_model_lease()
+            raise
+        self.gguf_path = asi_path
+        self._vision_enabled = False
+        print(f"   Done ({codename} standalone runtime)")
 
     def _boot_transformers(self):
         if not self.model_path:
@@ -513,15 +688,126 @@ class LilaCore:
     def reset_session(self) -> str:
         """Clear active conversation history and start a fresh session ID."""
         self._conversation_history.clear()
+        self._working_state = self._new_working_state()
         self.session_id = uuid.uuid4().hex[:12]
         return self.session_id
 
     @staticmethod
+    def _new_working_state() -> Dict[str, Any]:
+        """Create a fresh structured working-state record for the active session."""
+        return {
+            "objective": "",
+            "modified_files": [],
+            "last_tool_outcome": None,
+            "last_test_outcome": None,
+        }
+
+    def _ensure_working_state(self) -> Dict[str, Any]:
+        state = getattr(self, "_working_state", None)
+        if not isinstance(state, dict):
+            state = self._new_working_state()
+            self._working_state = state
+        return state
+
+    def _format_working_state_note(self) -> str:
+        """Format non-empty working state as a compact context-preservation note."""
+        state = getattr(self, "_working_state", None)
+        if not isinstance(state, dict):
+            return ""
+        lines: List[str] = []
+        objective = str(state.get("objective") or "").strip()
+        if objective:
+            lines.append(f"Objective: {objective}")
+        files = [str(f) for f in (state.get("modified_files") or []) if str(f).strip()]
+        if files:
+            lines.append(f"Modified files: {', '.join(files[-10:])}")
+        last_tool = state.get("last_tool_outcome")
+        if isinstance(last_tool, dict) and last_tool.get("tool"):
+            status = "ok" if last_tool.get("success") else "failed"
+            summary = str(last_tool.get("summary") or "").strip()
+            lines.append(f"Last tool ({last_tool['tool']}={status}): {summary}")
+        last_test = state.get("last_test_outcome")
+        if isinstance(last_test, dict) and last_test.get("tool"):
+            status = "ok" if last_test.get("success") else "failed"
+            summary = str(last_test.get("summary") or "").strip()
+            lines.append(f"Last test ({last_test['tool']}={status}): {summary}")
+        if not lines:
+            return ""
+        return "[Working state preserved across compaction]\n" + "\n".join(lines)
+
+    def _update_working_state_from_tools(
+        self,
+        calls: List[Dict[str, Any]],
+        results: List[Dict[str, Any]],
+    ) -> None:
+        """Update _working_state with modified files and latest tool/test outcomes."""
+        state = self._ensure_working_state()
+        modified_files: List[str] = list(state.get("modified_files") or [])
+        write_tools = {"file_write", "file_edit", "write_file", "edit_file", "apply_patch"}
+        test_tools = {"bash", "shell", "run_command", "test_run", "pytest"}
+
+        for idx, item in enumerate(results):
+            name = str(item.get("name") or "")
+            result = item.get("result")
+            if result is None:
+                continue
+            success = bool(getattr(result, "success", False))
+            raw_out = (
+                getattr(result, "output", "")
+                if success
+                else (getattr(result, "error", "") or "Operation failed.")
+            )
+            summary = re.sub(r"\s+", " ", str(raw_out or "")).strip()[:160]
+            outcome = {"tool": name, "success": success, "summary": summary}
+            state["last_tool_outcome"] = outcome
+
+            call_args = {}
+            if idx < len(calls) and isinstance(calls[idx], dict):
+                call_args = calls[idx].get("args") or {}
+
+            if success and name in write_tools and isinstance(call_args, dict):
+                target_path = str(
+                    call_args.get("path")
+                    or call_args.get("file_path")
+                    or call_args.get("target")
+                    or ""
+                ).strip()
+                if target_path and target_path not in modified_files:
+                    modified_files.append(target_path)
+
+            cmd_str = str(call_args.get("command") or "") if isinstance(call_args, dict) else ""
+            is_test = name in test_tools and (
+                name in {"test_run", "pytest"}
+                or any(tok in cmd_str.lower() for tok in ("pytest", "unittest", "test"))
+                or any(tok in summary.lower() for tok in ("passed", "failed", "unittest", "pytest"))
+            )
+            if is_test:
+                state["last_test_outcome"] = outcome
+
+        state["modified_files"] = modified_files[-20:]
+
+    @staticmethod
+    def _tool_round_limit_message(max_tool_rounds: int) -> str:
+        """Format the tool-round limit message using the active round limit."""
+        return (
+            f"I reached the {max_tool_rounds}-round tool execution limit. "
+            "Some requested operations may remain incomplete."
+        )
+
+    @staticmethod
     def _strip_thinking(text: str) -> str:
-        """Remove both closed and unclosed <think> blocks before tool parsing."""
+        """Remove both closed and unclosed <think> blocks."""
         stripped = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL)
         stripped = re.sub(r"<think>.*\Z", "", stripped, flags=re.DOTALL)
         return stripped
+
+    @classmethod
+    def _strip_thinking_or_rescue_tool_calls(cls, text: str) -> str:
+        """Remove <think> blocks, or rescue a trailing complete <tool_call>/<load_tools>
+        from an unclosed <think> ONLY when there is no visible text outside <think>.
+        """
+        from src.harness.tools import rescue_trailing_tool_calls_from_unclosed_think
+        return rescue_trailing_tool_calls_from_unclosed_think(text)
 
     @staticmethod
     def _estimate_tokens(text: Any) -> int:
@@ -558,6 +844,10 @@ class LilaCore:
             selected.append(msg)
             used += msg_tokens
         selected.reverse()
+        if len(selected) < len(self._conversation_history):
+            note = self._format_working_state_note()
+            if note:
+                selected.insert(0, {"role": "user", "content": note})
         return selected
 
     @staticmethod
@@ -649,12 +939,166 @@ class LilaCore:
             trimmed = trimmed[:800] + "…"
         return f"{trimmed}\n{tools_note}".strip() if trimmed else tools_note
 
+    @staticmethod
+    def _emit_stream_event(
+        stream_callback: Optional[Callable[[Dict[str, Any]], None]],
+        event: Dict[str, Any],
+    ) -> None:
+        if stream_callback is None:
+            return
+        try:
+            stream_callback(event)
+        except Exception:
+            pass
+
+    def _invoke_generate_gguf(
+        self,
+        messages: List[Dict],
+        *,
+        stream_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
+        turn: int = 0,
+        cancel_event: Optional[threading.Event] = None,
+    ) -> str:
+        """Invoke _generate_gguf while remaining compatible with 1-arg test mocks."""
+        fn = self._generate_gguf
+        target_fn = getattr(fn, "side_effect", None)
+        if not callable(target_fn):
+            target_fn = fn
+        try:
+            sig = inspect.signature(target_fn)
+            params = list(sig.parameters.values())
+            accepts_kwargs = any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in params
+            ) or "stream_callback" in sig.parameters
+            if not accepts_kwargs:
+                return fn(messages)
+        except (TypeError, ValueError):
+            pass
+        try:
+            return fn(
+                messages,
+                stream_callback=stream_callback,
+                turn=turn,
+                cancel_event=cancel_event,
+            )
+        except TypeError as exc:
+            if "unexpected keyword argument" in str(exc):
+                return fn(messages)
+            raise
+
+    def _sync_runtime_subsystems_before_turn(self, objective_summary: str) -> None:
+        """Keep ContextEngineeringStore and EnvironmentalWorldModel synced per turn."""
+        if not getattr(self, "_world_model_initialized", True):
+            try:
+                self.world_model.refresh()
+            except Exception:
+                pass
+            self._world_model_initialized = True
+        ctx_store = getattr(self, "context_store", None)
+        if ctx_store is not None and objective_summary:
+            try:
+                ctx_store.update_state(current_objective=objective_summary)
+            except Exception:
+                pass
+
+    def _sync_runtime_subsystems_after_turn(
+        self,
+        *,
+        trace_id: str,
+        raw_tool_results: List[Dict[str, Any]],
+        had_error: bool,
+    ) -> None:
+        """Persist ContextEngineeringStore and extract/promote verified ExperienceRecords."""
+        ctx_store = getattr(self, "context_store", None)
+        if ctx_store is not None:
+            try:
+                ws = self._ensure_working_state()
+                for mod_file in ws.get("modified_files", [])[-10:]:
+                    ctx_store.record_modified_file(mod_file)
+                if ws.get("last_test_outcome"):
+                    ctx_store.record_test_result(
+                        name="last_tool_or_test",
+                        passed=not had_error,
+                        summary=str(ws["last_test_outcome"]),
+                    )
+                ctx_store.save_snapshot()
+            except Exception:
+                pass
+
+        extractor = getattr(self, "experience_extractor", None)
+        exp_store = getattr(self, "experience_store", None)
+        if extractor is not None and exp_store is not None and raw_tool_results:
+            try:
+                trace_steps = []
+                verified_ids: List[str] = []
+                for idx, item in enumerate(raw_tool_results):
+                    res = item.get("result")
+                    success = bool(getattr(res, "success", False))
+                    err = str(getattr(res, "error", "") or "")
+                    out = str(getattr(res, "output", "") or "")
+                    ev = getattr(res, "verification", None)
+                    ev_id = "sha256:" + hashlib.sha256(
+                        f"{trace_id}:{idx}:{item.get('name', '')}:{success}:{err[:80]}".encode("utf-8")
+                    ).hexdigest()
+                    if success and ev is not None:
+                        verified_ids.append(ev_id)
+                    trace_steps.append({
+                        "tool": item.get("name", ""),
+                        "status": "success" if success else "failed",
+                        "error": err,
+                        "output": out[:400],
+                        "evidence_id": ev_id,
+                    })
+                candidates = extractor.extract(trace_steps, source_trace_id=trace_id)
+                for rec in candidates:
+                    exp_store.add_proposal(rec)
+                    if verified_ids and rec.evidence_ids:
+                        try:
+                            exp_store.promote(rec.exp_id, evidence_ids=rec.evidence_ids)
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+
+    def get_runtime_evaluation(self) -> Dict[str, Any]:
+        """Compute live HarnessEvaluator metrics from correlated trace/interaction logs."""
+        from dataclasses import asdict, is_dataclass
+        from src.harness.evaluation import HarnessEvaluator
+
+        def _plain(v: Any) -> Any:
+            if is_dataclass(v) and not isinstance(v, type):
+                return asdict(v)
+            if isinstance(v, dict):
+                return {k: _plain(x) for k, x in v.items()}
+            if isinstance(v, (list, tuple)):
+                return [_plain(x) for x in v]
+            return v
+
+        traces_path = self.log_dir / "harness" / "traces.jsonl"
+        evaluator = HarnessEvaluator.from_jsonl(traces_path)
+        return {
+            "summary": _plain(evaluator.summary()),
+            "by_model": {k: _plain(v) for k, v in evaluator.evaluate_by_model().items()},
+        }
+
+    def replay_trace(self, trace_id: str, executor_fn: Callable[[str, Dict[str, Any]], Any]) -> Dict[str, Any]:
+        """Deterministically replay a recorded trace_id against executor_fn."""
+        from src.harness.evaluation import ExecutionReplay
+
+        replay = ExecutionReplay(
+            traces_path=self.log_dir / "harness" / "traces.jsonl",
+            interactions_path=self.log_dir / "interactions.jsonl",
+        )
+        return replay.replay(trace_id, executor_fn).to_dict()
+
     def think(
         self,
         input_text: str,
         context: Optional[Dict] = None,
         images: Optional[List[str]] = None,
         image_paths: Optional[List[str]] = None,
+        stream_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
+        cancel_event: Optional[threading.Event] = None,
     ) -> LilaResponse:
         """Generate a response and execute tools through the permission-aware harness."""
         if not self._booted:
@@ -664,6 +1108,12 @@ class LilaCore:
         raw_tool_results = []
         had_error = False
         base_response = ""
+        trace_id = f"turn-{uuid.uuid4().hex[:12]}"
+        turn_started = time.perf_counter()
+        objective_summary = re.sub(r"\s+", " ", str(input_text or "")).strip()[:240]
+        if objective_summary:
+            self._ensure_working_state()["objective"] = objective_summary
+        self._sync_runtime_subsystems_before_turn(objective_summary)
 
         try:
             resolved_images = self._resolve_image_urls(
@@ -677,24 +1127,53 @@ class LilaCore:
                     context,
                     images=resolved_images or None,
                 )
-                response_text = self._generate_gguf(messages)
+                response_text = self._invoke_generate_gguf(
+                    messages,
+                    stream_callback=stream_callback,
+                    turn=0,
+                    cancel_event=cancel_event,
+                )
 
-                if self._harness:
+                if self._harness and not (cancel_event is not None and cancel_event.is_set()):
                     response_text, actions, raw_tool_results = self._run_harness_cycle(
-                        messages, response_text
+                        messages,
+                        response_text,
+                        stream_callback=stream_callback,
+                        cancel_event=cancel_event,
                     )
             elif self._model:
                 prompt = self._build_prompt(input_text, context)
                 response_text = self._generate_transformers(prompt)
-                if self._harness:
+                if stream_callback is not None:
+                    vis_filter = IncrementalVisibleStreamFilter()
+                    vis_delta = vis_filter.feed(response_text) + vis_filter.finish()
+                    if vis_delta:
+                        self._emit_stream_event(
+                            stream_callback,
+                            {
+                                "type": "answer_delta",
+                                "delta": vis_delta,
+                                "text": vis_filter.visible_text,
+                                "turn": 0,
+                            },
+                        )
+                if self._harness and not (cancel_event is not None and cancel_event.is_set()):
                     response_text, actions, raw_tool_results = self._run_transformers_harness_cycle(
-                        prompt, response_text
+                        prompt,
+                        response_text,
+                        stream_callback=stream_callback,
+                        cancel_event=cancel_event,
                     )
             else:
                 prompt = self._build_prompt(input_text, context)
                 response_text = self._generate_api(prompt)
 
             base_response = self._redact_result_text(self._clean_response(response_text))
+            if not base_response.strip() and "<think>" in response_text:
+                base_response = (
+                    "I used up my thinking budget before finishing a reply. "
+                    "Please ask again or keep it brief."
+                )
         except Exception as exc:
             had_error = True
             err_msg = str(exc) or type(exc).__name__
@@ -707,7 +1186,11 @@ class LilaCore:
                 base_response = f"I hit an inference error and could not finish: {type(exc).__name__}: {err_msg}"
 
         memory_ops = []
-        self._notify_activity("Response ready.")
+        latency_ms = round((time.perf_counter() - turn_started) * 1000.0, 2)
+        raw_stats = getattr(self._llm, "prefix_cache_stats", None) if self._llm is not None else None
+        prefix_cache_stats = dict(raw_stats) if isinstance(raw_stats, dict) else None
+        cache_note = f", prefix_cache={prefix_cache_stats}" if prefix_cache_stats is not None else ""
+        self._notify_activity(f"Response ready (trace={trace_id}, latency={latency_ms:.0f}ms{cache_note}).")
         tool_results, tool_results_omitted = self._public_tool_results(raw_tool_results)
         clean_text = self._append_tool_results(
             base_response, tool_results, tool_results_omitted
@@ -718,17 +1201,40 @@ class LilaCore:
             tool_results=tool_results,
         )
 
-        self._log_interaction(input_text, clean_text)
+        if not (cancel_event is not None and cancel_event.is_set()):
+            self._log_interaction(
+                input_text,
+                clean_text,
+                trace_id=trace_id,
+                latency_ms=latency_ms,
+                prefix_cache_stats=prefix_cache_stats,
+            )
+            self._sync_runtime_subsystems_after_turn(
+                trace_id=trace_id,
+                raw_tool_results=raw_tool_results,
+                had_error=had_error,
+            )
 
-        self._conversation_history.append(
-            {"role": "user", "content": input_text}
-        )
-        self._conversation_history.append(
-            {
-                "role": "assistant",
-                "content": self._summarize_for_history(base_response, tool_results),
-            }
-        )
+            self._conversation_history.append(
+                {"role": "user", "content": input_text}
+            )
+            self._conversation_history.append(
+                {
+                    "role": "assistant",
+                    "content": self._summarize_for_history(base_response, tool_results),
+                }
+            )
+            self._emit_stream_event(
+                stream_callback,
+                {
+                    "type": "answer_done",
+                    "text": clean_text,
+                    "response": clean_text,
+                    "confidence": confidence,
+                    "tool_results": tool_results,
+                    "tool_results_omitted": tool_results_omitted,
+                },
+            )
 
         return LilaResponse(
             text=clean_text,
@@ -738,17 +1244,42 @@ class LilaCore:
             should_speak=True,
             tool_results=tool_results,
             tool_results_omitted=tool_results_omitted,
+            trace_id=trace_id,
+        )
+
+    def _get_harness_tool_prompt(self, *, lazy: Optional[bool] = None) -> str:
+        if not self._harness:
+            return ""
+        use_lazy = bool(getattr(self, "lazy_tools", False)) if lazy is None else bool(lazy)
+        try:
+            return self._harness.get_tool_prompt(lazy=use_lazy)
+        except TypeError:
+            if use_lazy and hasattr(self._harness, "get_compact_tool_index"):
+                return self._harness.get_compact_tool_index()
+            return self._harness.get_tool_prompt()
+
+    def _build_static_system_prefix(self) -> str:
+        """Build the unchanging static system prefix (identity, rules, and static tool block)."""
+        identity = getattr(self, "identity", LilaIdentity())
+        use_lazy = bool(getattr(self, "lazy_tools", False))
+        tool_prompt = self._get_harness_tool_prompt(lazy=use_lazy)
+        return identity.build_static_system_prefix(
+            tool_prompt=tool_prompt,
+            workstation_enabled=bool(getattr(self, "workstation_enabled", False)),
+            lazy_tools=use_lazy,
         )
 
     def _build_system_prompt(self) -> str:
         """Delegate unified system prompt composition to LilaIdentity."""
         identity = getattr(self, "identity", LilaIdentity())
-        tool_prompt = self._harness.get_tool_prompt() if self._harness else ""
+        use_lazy = bool(getattr(self, "lazy_tools", False))
+        tool_prompt = self._get_harness_tool_prompt(lazy=use_lazy)
         memory_context = self._read_memory_excerpt()
         return identity.build_system_prompt(
             tool_prompt=tool_prompt,
             memory_context=memory_context,
             workstation_enabled=bool(getattr(self, "workstation_enabled", False)),
+            lazy_tools=use_lazy,
         )
 
     def _build_messages(
@@ -758,8 +1289,12 @@ class LilaCore:
         images: Optional[List[str]] = None,
     ) -> List[Dict]:
         """Build role-separated messages using the shared runtime prompt."""
+        static_prefix = self._build_static_system_prefix()
         system_content = self._build_system_prompt()
-        messages: List[Dict[str, Any]] = [{"role": "system", "content": system_content}]
+        sys_msg: Dict[str, Any] = {"role": "system", "content": system_content}
+        if system_content != static_prefix and system_content.startswith(static_prefix):
+            sys_msg["static_prefix"] = static_prefix
+        messages: List[Dict[str, Any]] = [sys_msg]
         messages.extend(self._trimmed_history(system_content, input_text))
         if images:
             user_content: Any = [
@@ -782,74 +1317,379 @@ class LilaCore:
             history += f"{role}: {msg['content']}\n"
         return f"{system_prompt}\n\n{history}Sammie: {input_text}\nLila:"
 
-    def _generate_gguf(self, messages: List[Dict]) -> str:
-        """Stream generation internally and report safe progress to the CLI."""
+    @staticmethod
+    def _summarize_cot_hint(accumulated: str, max_len: int = 56) -> str:
+        """Extract a short, rough 1-line CoT hint without exposing full reasoning."""
+        start = accumulated.rfind("<think>")
+        if start == -1:
+            return ""
+        body = accumulated[start + 7:]
+        end = body.find("</think>")
+        if end != -1:
+            body = body[:end]
+        # Strip any tool JSON fragments and collapse whitespace.
+        body = re.sub(r"\{.*\}", " ", body, flags=re.DOTALL)
+        body = re.sub(r"\s+", " ", body).strip()
+        if not body:
+            return ""
+        # Pick the latest sentence/clause for a live rough hint.
+        parts = [p.strip(" ,;:-") for p in re.split(r"[.!?]+", body) if p.strip(" ,;:-")]
+        clause = parts[-1] if parts else body
+        if len(clause) < 10 and len(parts) >= 2:
+            clause = parts[-2]
+        if len(clause) > max_len:
+            clause = clause[: max_len - 1].rstrip() + "…"
+        return f"Thinking: {clause}" if clause else ""
+
+    def _generate_gguf(
+        self,
+        messages: List[Dict],
+        stream_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
+        turn: int = 0,
+        cancel_event: Optional[threading.Event] = None,
+    ) -> str:
+        """Stream generation internally, emit safe visible deltas, and report progress to the CLI."""
         self._notify_activity("Thinking with Qwen3...")
 
-        stream = self._llm.create_chat_completion(
-            messages=messages,
-            max_tokens=getattr(self, "max_tokens", 1024),
-            temperature=0.6,
-            top_p=0.95,
-            top_k=20,
-            stream=True,
-        )
+        completion_kwargs: Dict[str, Any] = {
+            "messages": messages,
+            "max_tokens": getattr(self, "max_tokens", 1024),
+            "temperature": 0.6,
+            "top_p": 0.95,
+            "top_k": 20,
+            "stream": True,
+        }
+        if cancel_event is not None:
+            try:
+                sig = inspect.signature(self._llm.create_chat_completion)
+                if "cancel_event" in sig.parameters or any(
+                    p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+                ):
+                    completion_kwargs["cancel_event"] = cancel_event
+            except (TypeError, ValueError):
+                pass
+
+        stream = self._llm.create_chat_completion(**completion_kwargs)
 
         parts = []
         accumulated = ""
         chunks = 0
+        think_chunks = 0
+        think_capped = False
+        max_think_tokens = int(getattr(self, "max_think_tokens", 0))
         reasoning_announced = False
         answer_announced = False
+        last_cot_hint = ""
+        vis_filter = IncrementalVisibleStreamFilter() if stream_callback is not None else None
 
-        for event in stream:
-            choices = event.get("choices") or []
-            if not choices:
-                continue
+        try:
+            for event in stream:
+                if cancel_event is not None and cancel_event.is_set():
+                    break
+                choices = event.get("choices") or []
+                if not choices:
+                    continue
 
-            delta = choices[0].get("delta", {}).get("content")
-            if not delta:
-                continue
+                delta = choices[0].get("delta", {}).get("content")
+                if not delta:
+                    continue
 
-            parts.append(delta)
-            accumulated += delta
-            chunks += 1
+                parts.append(delta)
+                accumulated += delta
+                chunks += 1
 
-            if not reasoning_announced and "<think>" in accumulated:
-                self._notify_activity("Reasoning in progress...")
-                reasoning_announced = True
+                if "<think>" in accumulated and "</think>" not in accumulated[accumulated.rfind("<think>"):]:
+                    think_chunks += 1
+                    if max_think_tokens > 0 and think_chunks >= max_think_tokens:
+                        think_capped = True
+                        break
 
-            if not answer_announced and "</think>" in accumulated:
-                self._notify_activity("Preparing the answer...")
-                answer_announced = True
+                if vis_filter is not None:
+                    vis_delta = vis_filter.feed(delta)
+                    if vis_delta:
+                        self._emit_stream_event(
+                            stream_callback,
+                            {
+                                "type": "answer_delta",
+                                "delta": vis_delta,
+                                "text": vis_filter.visible_text,
+                                "turn": turn,
+                            },
+                        )
+                        if cancel_event is not None and cancel_event.is_set():
+                            break
 
-            if chunks % 128 == 0:
-                phase = (
-                    "Generating the answer"
-                    if answer_announced
-                    else "Still processing"
-                )
-                self._notify_activity(
-                    f"{phase} ({chunks} streamed chunks received)..."
+                if not reasoning_announced and "<think>" in accumulated:
+                    self._notify_activity("Reasoning in progress...")
+                    reasoning_announced = True
+
+                if reasoning_announced and not answer_announced and (chunks % 20 == 0 or any(c in delta for c in ".!?\n")):
+                    hint = self._summarize_cot_hint(accumulated)
+                    if hint and hint != last_cot_hint:
+                        self._notify_activity(hint)
+                        last_cot_hint = hint
+
+                if not answer_announced and "</think>" in accumulated:
+                    self._notify_activity("Preparing the answer...")
+                    answer_announced = True
+
+                if chunks % 128 == 0:
+                    phase = (
+                        "Generating the answer"
+                        if answer_announced
+                        else "Still processing"
+                    )
+                    self._notify_activity(
+                        f"{phase} ({chunks} streamed chunks received)..."
+                    )
+        finally:
+            if (think_capped or (cancel_event is not None and cancel_event.is_set())) and hasattr(stream, "close"):
+                try:
+                    stream.close()
+                except Exception:
+                    pass
+
+        if think_capped and not (cancel_event is not None and cancel_event.is_set()):
+            close_tag = "</think>\n"
+            parts.append(close_tag)
+            accumulated += close_tag
+            if vis_filter is not None:
+                vis_filter.feed(close_tag)
+            self._notify_activity("Thinking budget reached; generating direct answer...")
+            # Continue generating the visible answer / tool call with the closed <think> block
+            cont_messages = [dict(m) for m in messages]
+            cont_messages.append({"role": "assistant", "content": accumulated})
+            cont_kwargs = dict(completion_kwargs)
+            cont_kwargs["messages"] = cont_messages
+            cont_kwargs["max_tokens"] = max(64, int(getattr(self, "max_tokens", 1024)) - chunks)
+            try:
+                cont_stream = self._llm.create_chat_completion(**cont_kwargs)
+                for ev in cont_stream:
+                    if cancel_event is not None and cancel_event.is_set():
+                        break
+                    ch = ev.get("choices") or []
+                    if not ch:
+                        continue
+                    d = ch[0].get("delta", {}).get("content")
+                    if not d:
+                        continue
+                    parts.append(d)
+                    accumulated += d
+                    if vis_filter is not None:
+                        vd = vis_filter.feed(d)
+                        if vd:
+                            self._emit_stream_event(
+                                stream_callback,
+                                {
+                                    "type": "answer_delta",
+                                    "delta": vd,
+                                    "text": vis_filter.visible_text,
+                                    "turn": turn,
+                                },
+                            )
+            except Exception:
+                pass
+
+        if vis_filter is not None and not (cancel_event is not None and cancel_event.is_set()):
+            tail_delta = vis_filter.finish()
+            if tail_delta:
+                self._emit_stream_event(
+                    stream_callback,
+                    {
+                        "type": "answer_delta",
+                        "delta": tail_delta,
+                        "text": vis_filter.visible_text,
+                        "turn": turn,
+                    },
                 )
 
         self._notify_activity("Generation complete; checking tool requests...")
         return "".join(parts)
 
-    def _run_harness_cycle(self, messages: List[Dict], initial_output: str):
+    def _format_lazy_schema_injection(self, requested_tools: List[str]) -> str:
+        """Fetch only the 1-3 requested tool schemas for the working turn context."""
+        selected = [str(t).strip() for t in requested_tools if str(t).strip()][:3]
+        if self._harness and hasattr(self._harness, "get_tool_schemas"):
+            return self._harness.get_tool_schemas(selected, max_tools=3)
+        from src.harness.tools import get_registry
+        reg = get_registry()
+        lines = [
+            "[Loaded tool schemas. Schema visibility does NOT grant execution permission; normal Harness policy checks apply.]"
+        ]
+        for name in selected:
+            tool = reg.get(name)
+            if tool and tool.permission != "disabled":
+                lines.append(f"  {tool.as_prompt_description()}")
+            else:
+                lines.append(f"  Tool '{name}' is unknown or unavailable.")
+        return "\n".join(lines)
+
+    @staticmethod
+    def _canonical_tool_call_key(call: Dict[str, Any]) -> Tuple[str, str]:
+        name = str(call.get("name") or "")
+        args = call.get("args") or {}
+        try:
+            args_json = json.dumps(args, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+        except Exception:
+            args_json = str(args)
+        return (name, args_json)
+
+    def _compact_working_messages_in_place(self, messages: List[Dict]) -> None:
+        """Automatically compact oversized earlier tool results or old turns when approaching n_ctx - max_tokens."""
+        n_ctx = int(getattr(self, "n_ctx", 4096))
+        max_tokens = int(getattr(self, "max_tokens", 1024))
+        safe_budget = max(256, n_ctx - min(max_tokens, n_ctx // 2) - 64)
+
+        def _total_est(msgs: List[Dict]) -> int:
+            return sum(self._estimate_tokens(m.get("content", "")) + 6 for m in msgs)
+
+        if _total_est(messages) <= safe_budget or len(messages) <= 2:
+            return
+
+        # Step 1: Compact older tool result messages (preserve the most recent 2 messages intact)
+        for idx in range(1, max(1, len(messages) - 2)):
+            content = messages[idx].get("content", "")
+            if isinstance(content, str) and len(content) > 600:
+                from src.harness.executor import HarnessExecutor
+                messages[idx]["content"] = HarnessExecutor._truncate_head_tail(content, 480)
+                if _total_est(messages) <= safe_budget:
+                    return
+
+        # Step 2: Drop oldest intermediate history/turn pairs after system message (index 0)
+        # while keeping system message, original user request (or latest context), and latest turn
+        dropped = False
+        while len(messages) > 4 and _total_est(messages) > safe_budget:
+            del messages[1:3]
+            dropped = True
+
+        if dropped:
+            note = self._format_working_state_note()
+            if note:
+                if len(messages) > 1 and str(messages[1].get("content", "")).startswith("[Working state"):
+                    messages[1]["content"] = note
+                else:
+                    messages.insert(1, {"role": "user", "content": note})
+
+    def _run_harness_cycle(
+        self,
+        messages: List[Dict],
+        initial_output: str,
+        stream_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
+        cancel_event: Optional[threading.Event] = None,
+    ):
         """Execute authorised tool calls and report their progress."""
-        from src.harness.tools import parse_tool_calls, get_registry
+        from src.harness.tools import parse_load_tools_requests, parse_tool_calls, get_registry
 
         actions = []
         raw_tool_results = []
         response_text = initial_output
         registry = get_registry()
+        exec_rounds = 0
+        schema_loads = 0
+        turn_index = 0
+        max_tool_rounds = max(1, int(getattr(self, "max_tool_rounds", 8)))
+        max_cycle_steps = max_tool_rounds + 3
+        prev_round_signature: Optional[Tuple[Tuple[str, str], ...]] = None
 
-        for round_number in range(3):
-            candidate = self._strip_thinking(response_text)
+        for _ in range(max_cycle_steps):
+            if cancel_event is not None and cancel_event.is_set():
+                break
 
-            calls = parse_tool_calls(candidate)
+            candidate = self._strip_thinking_or_rescue_tool_calls(response_text)
+
+            requested_schemas = parse_load_tools_requests(candidate)
+            calls = [
+                c for c in parse_tool_calls(candidate)
+                if c.get("name") != "load_tool_schema"
+            ]
+
+            if requested_schemas and not calls and schema_loads < 2:
+                schema_loads += 1
+                turn_index += 1
+                schema_block = self._format_lazy_schema_injection(requested_schemas)
+                self._notify_activity(
+                    f"Loading schemas for {', '.join(requested_schemas[:3])}..."
+                )
+                self._emit_stream_event(
+                    stream_callback,
+                    {
+                        "type": "answer_reset",
+                        "turn": turn_index,
+                        "reason": "schema_load",
+                        "text": "",
+                    },
+                )
+                messages.append({
+                    "role": "assistant",
+                    "content": candidate,
+                })
+                messages.append({
+                    "role": "user",
+                    "content": schema_block,
+                })
+                self._compact_working_messages_in_place(messages)
+                response_text = self._invoke_generate_gguf(
+                    messages,
+                    stream_callback=stream_callback,
+                    turn=turn_index,
+                    cancel_event=cancel_event,
+                )
+                continue
+
             if not calls:
                 break
+
+            # Duplicate-call / loop stall detection: if the model requests the exact same
+            # tool call(s) with identical arguments twice in a row, short-circuit and synthesize!
+            round_signature = tuple(self._canonical_tool_call_key(c) for c in calls)
+            if prev_round_signature is not None and round_signature == prev_round_signature:
+                turn_index += 1
+                self._notify_activity("Duplicate tool call detected; synthesizing final answer...")
+                self._emit_stream_event(
+                    stream_callback,
+                    {
+                        "type": "answer_reset",
+                        "turn": turn_index,
+                        "reason": "duplicate_tool_call_synthesis",
+                        "text": "",
+                    },
+                )
+                messages.append({
+                    "role": "assistant",
+                    "content": candidate,
+                })
+                messages.append({
+                    "role": "user",
+                    "content": (
+                        "[Harness notice: You already executed this exact tool call with identical arguments "
+                        "in the previous step. Do not emit any more <tool_call> blocks; synthesize your final "
+                        "answer now from the results already gathered.]"
+                    ),
+                })
+                self._compact_working_messages_in_place(messages)
+                response_text = self._invoke_generate_gguf(
+                    messages,
+                    stream_callback=stream_callback,
+                    turn=turn_index,
+                    cancel_event=cancel_event,
+                )
+                break
+            prev_round_signature = round_signature
+
+            if exec_rounds >= max_tool_rounds:
+                break
+            exec_rounds += 1
+            turn_index += 1
+
+            self._emit_stream_event(
+                stream_callback,
+                {
+                    "type": "answer_reset",
+                    "turn": turn_index,
+                    "reason": "tool_execution",
+                    "text": "",
+                },
+            )
 
             results = []
 
@@ -869,6 +1709,7 @@ class LilaCore:
             if not results:
                 break
             raw_tool_results.extend(results)
+            self._update_working_state_from_tools(calls, results)
 
             for item in results:
                 result = item["result"]
@@ -896,30 +1737,107 @@ class LilaCore:
                 "role": "user",
                 "content": self._format_harness_result_message(results),
             })
+            self._compact_working_messages_in_place(messages)
+
+            if cancel_event is not None and cancel_event.is_set():
+                break
 
             self._notify_activity("Using the tool results to formulate an answer...")
-            response_text = self._generate_gguf(messages)
+            response_text = self._invoke_generate_gguf(
+                messages,
+                stream_callback=stream_callback,
+                turn=turn_index,
+                cancel_event=cancel_event,
+            )
 
         remaining = self._strip_thinking(response_text)
 
         if self._harness.has_pending_tools(remaining):
-            response_text = (
-                "I reached the three-round tool execution limit. "
-                "Some requested operations may remain incomplete."
-            )
+            response_text = self._tool_round_limit_message(max_tool_rounds)
 
         return response_text, actions, raw_tool_results
 
-    def _run_transformers_harness_cycle(self, prompt: str, initial_output: str):
+    def _run_transformers_harness_cycle(
+        self,
+        prompt: str,
+        initial_output: str,
+        stream_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
+        cancel_event: Optional[threading.Event] = None,
+    ):
         """Run transformer-generated tool calls through the same executor."""
+        from src.harness.tools import parse_load_tools_requests, parse_tool_calls
+
         actions = []
         raw_tool_results = []
         response_text = initial_output
+        exec_rounds = 0
+        schema_loads = 0
+        turn_index = 0
+        max_tool_rounds = max(1, int(getattr(self, "max_tool_rounds", 8)))
+        max_cycle_steps = max_tool_rounds + 3
+        prev_round_signature: Optional[Tuple[Tuple[str, str], ...]] = None
 
-        for _ in range(3):
-            candidate = self._strip_thinking(response_text)
-            from src.harness.tools import parse_tool_calls
-            calls = parse_tool_calls(candidate)
+        for _ in range(max_cycle_steps):
+            if cancel_event is not None and cancel_event.is_set():
+                break
+            candidate = self._strip_thinking_or_rescue_tool_calls(response_text)
+            requested_schemas = parse_load_tools_requests(candidate)
+            calls = [
+                c for c in parse_tool_calls(candidate)
+                if c.get("name") != "load_tool_schema"
+            ]
+            if requested_schemas and not calls and schema_loads < 2:
+                schema_loads += 1
+                turn_index += 1
+                self._emit_stream_event(
+                    stream_callback,
+                    {
+                        "type": "answer_reset",
+                        "turn": turn_index,
+                        "reason": "schema_load",
+                        "text": "",
+                    },
+                )
+                schema_block = self._format_lazy_schema_injection(requested_schemas)
+                prompt += "\n\n" + schema_block + "\nLila:"
+                response_text = self._generate_transformers(prompt)
+                if stream_callback is not None:
+                    vis_filter = IncrementalVisibleStreamFilter()
+                    vis_delta = vis_filter.feed(response_text) + vis_filter.finish()
+                    if vis_delta:
+                        self._emit_stream_event(
+                            stream_callback,
+                            {
+                                "type": "answer_delta",
+                                "delta": vis_delta,
+                                "text": vis_filter.visible_text,
+                                "turn": turn_index,
+                            },
+                        )
+                continue
+            if not calls:
+                break
+            round_signature = tuple(self._canonical_tool_call_key(c) for c in calls)
+            if prev_round_signature is not None and round_signature == prev_round_signature:
+                prompt += (
+                    "\n\n[Harness notice: Duplicate tool call detected. Synthesize your final answer now.]\nLila:"
+                )
+                response_text = self._generate_transformers(prompt)
+                break
+            prev_round_signature = round_signature
+            if exec_rounds >= max_tool_rounds:
+                break
+            exec_rounds += 1
+            turn_index += 1
+            self._emit_stream_event(
+                stream_callback,
+                {
+                    "type": "answer_reset",
+                    "turn": turn_index,
+                    "reason": "tool_execution",
+                    "text": "",
+                },
+            )
             orch = getattr(self, "orchestrator", None)
             if len(calls) > 1 and orch is not None:
                 results = self._execute_calls_via_orchestrator(calls)
@@ -928,6 +1846,7 @@ class LilaCore:
             if not results:
                 break
             raw_tool_results.extend(results)
+            self._update_working_state_from_tools(calls, results)
 
             for item in results:
                 result = item["result"]
@@ -947,12 +1866,22 @@ class LilaCore:
                 + "\nLila:"
             )
             response_text = self._generate_transformers(prompt)
+            if stream_callback is not None:
+                vis_filter = IncrementalVisibleStreamFilter()
+                vis_delta = vis_filter.feed(response_text) + vis_filter.finish()
+                if vis_delta:
+                    self._emit_stream_event(
+                        stream_callback,
+                        {
+                            "type": "answer_delta",
+                            "delta": vis_delta,
+                            "text": vis_filter.visible_text,
+                            "turn": turn_index,
+                        },
+                    )
 
         if self._harness.has_pending_tools(self._strip_thinking(response_text)):
-            response_text = (
-                "I reached the three-round tool execution limit. "
-                "Some requested operations may remain incomplete."
-            )
+            response_text = self._tool_round_limit_message(max_tool_rounds)
         return response_text, actions, raw_tool_results
 
     def _format_harness_result_message(self, results) -> str:
@@ -1164,6 +2093,12 @@ class LilaCore:
         clean = self._strip_thinking(clean)
         clean = re.sub(r"<\|mem_\w+\|>", "", clean)
         clean = re.sub(
+            r"<load_tools\b[^<>]*>(?:(?!<load_tools\b).)*?</load_tools\s*>",
+            "",
+            clean,
+            flags=re.DOTALL | re.IGNORECASE,
+        )
+        clean = re.sub(
             r"<tool_call\b[^<>]*>(?:(?!<tool_call\b).)*?</tool_call\s*>",
             "",
             clean,
@@ -1177,8 +2112,26 @@ class LilaCore:
         )
         return clean.strip()
 
-    def _log_interaction(self, user_input: str, lila_response: str):
-        entry = {"timestamp": datetime.now().isoformat(), "user": user_input, "assistant": lila_response}
+    def _log_interaction(
+        self,
+        user_input: str,
+        lila_response: str,
+        *,
+        trace_id: Optional[str] = None,
+        latency_ms: Optional[float] = None,
+        prefix_cache_stats: Optional[Dict[str, int]] = None,
+    ):
+        entry: Dict[str, Any] = {
+            "timestamp": datetime.now().isoformat(),
+            "user": user_input,
+            "assistant": lila_response,
+        }
+        if trace_id:
+            entry["trace_id"] = trace_id
+        if latency_ms is not None:
+            entry["latency_ms"] = latency_ms
+        if prefix_cache_stats is not None:
+            entry["prefix_cache_stats"] = dict(prefix_cache_stats)
         self._training_log.append(entry)
         log_path = self.log_dir / "interactions.jsonl"
         with open_private_text(log_path, "a") as f:

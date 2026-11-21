@@ -2,6 +2,7 @@
 #include "asi_arch.h"
 #include "asi_dense.h"
 #include "lila_lm_head_candidate.h"
+#include "asi_sc_internal.h"
 
 typedef struct {
     const AsiV2Cartridge *cart;
@@ -36,6 +37,7 @@ struct LilaAsiSession {
     AsiArchSession *arch_session;
     uint32_t n_threads;
     DenseLhcHookCtx *dense_lhc;
+    AsiStateTree *state_tree;
 };
 
 LilaAsiModel *lila_asi_open(const char *asi_path, char *err_buf, size_t err_cap)
@@ -196,6 +198,11 @@ LilaAsiSession *lila_asi_session_create(LilaAsiModel *model,
 void lila_asi_session_free(LilaAsiSession *session)
 {
     if (!session) return;
+    if (session->state_tree)
+    {
+        lila_asi_sc_state_tree_free(session->state_tree);
+        session->state_tree = NULL;
+    }
     if (session->dense_lhc)
     {
         if (session->arch_session)
@@ -414,4 +421,29 @@ int32_t lila_asi_sample(const float *logits,
     }
     free(cands);
     return chosen;
+}
+
+AsiArchSession *lila_asi_sc_get_arch_session(const LilaAsiSession *session)
+{
+    return session ? session->arch_session : NULL;
+}
+
+const AsiV2Cartridge *lila_asi_sc_get_cartridge(const LilaAsiSession *session)
+{
+    return (session && session->model) ? &session->model->cart : NULL;
+}
+
+AsiStateTree *lila_asi_sc_ensure_state_tree(LilaAsiSession *session)
+{
+    if (!session) return NULL;
+    if (!session->state_tree)
+    {
+        session->state_tree = lila_asi_sc_state_tree_create(session);
+    }
+    return session->state_tree;
+}
+
+const AsiStateTree *lila_asi_sc_get_state_tree(const LilaAsiSession *session)
+{
+    return session ? session->state_tree : NULL;
 }
