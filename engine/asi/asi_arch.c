@@ -2,6 +2,14 @@
 #include "asi_pool.h"
 #include "lila_asi.h"
 #include "q4k.h"
+#include "lila_lm_head_candidate.h"
+
+static void lhc_asi_dispatch(void *pool_opaque, LilaLhcTaskFn fn, void *ctx)
+{
+    AsiThreadPool *pool = (AsiThreadPool *)pool_opaque;
+    if (pool) asi_pool_run(pool, fn, ctx);
+    else fn(0, 1, ctx);
+}
 #include <errno.h>
 #include <math.h>
 #include <pthread.h>
@@ -210,6 +218,16 @@ struct AsiArchSession {
     uint64_t stat_drafted;
     uint64_t stat_accepted;
     uint64_t stat_misses;
+    LilaLhcMode lmhead_mode;
+    uint32_t lmhead_k;
+    int lmhead_prefill;
+    int lmhead_stats;
+    LilaLhcIndex *lmhead_idx;
+    LilaLhcWorkspace *lmhead_ws;
+    int spec_gate;
+    uint32_t spec_consec_misses;
+    uint32_t spec_cooldown;
+    uint64_t stat_spec_gate_skips;
 };
 
 #if defined(__AVX2__)
@@ -1272,6 +1290,36 @@ static void qwen35_free_session(AsiArchSession *s)
                 (unsigned long long)s->stat_accepted,
                 (unsigned long long)s->stat_misses);
     }
+    if (s->spec_stats && s->spec_gate && s->stat_eval_calls > 0)
+    {
+        fprintf(stderr, "[ASI SPEC GATE] gate=1 skips=%llu\n",
+                (unsigned long long)s->stat_spec_gate_skips);
+    }
+    if (s->lmhead_stats && s->lmhead_idx && s->lmhead_ws)
+    {
+        LilaLhcInfo linfo;
+        LilaLhcStats lstats;
+        if (lila_lhc_get_info(s->lmhead_idx, &linfo) == 0 &&
+            lila_lhc_get_stats(s->lmhead_ws, &lstats) == 0)
+        {
+            double calls = (double)(lstats.eval_calls + lstats.spec_eval_calls);
+            double avg_s1 = (calls > 0.0) ? (lstats.stage1_ms_sum / calls) : 0.0;
+            double avg_s2 = (calls > 0.0) ? (lstats.stage2_ms_sum / calls) : 0.0;
+            double avg_cands = (calls > 0.0) ? ((double)lstats.total_candidates_eval / calls) : 0.0;
+            fprintf(stderr,
+                    "[ASI LMHEAD STATS] mode=%s K=%u build_ms=%.2f sketch_mb=%.2f ws_kb=%.1f extra_rss_mb=%.2f "
+                    "calls=%llu spec_calls=%llu avg_s1_ms=%.2f avg_s2_ms=%.2f avg_cands=%.1f\n",
+                    lila_lhc_mode_name(linfo.mode), s->lmhead_k, linfo.build_ms,
+                    (double)linfo.total_sketch_bytes / (1024.0 * 1024.0),
+                    (double)lila_lhc_workspace_bytes(s->lmhead_ws) / 1024.0,
+                    (double)linfo.extra_rss_bytes / (1024.0 * 1024.0),
+                    (unsigned long long)lstats.eval_calls,
+                    (unsigned long long)lstats.spec_eval_calls,
+                    avg_s1, avg_s2, avg_cands);
+        }
+    }
+    lila_lhc_workspace_free(s->lmhead_ws);
+    lila_lhc_free(s->lmhead_idx);
     asi_pool_destroy(s->pool);
     free(s->prefix_conv);
     free(s->prefix_ssm);
@@ -1378,6 +1426,8 @@ static void qwen35_reset_state(AsiArchSession *s)
     s->history_len = 0;
     s->history_valid_from = 0;
     s->prompt_len = 0;
+    s->spec_consec_misses = 0;
+    s->spec_cooldown = 0;
     s->fail_gen++;
     if (s->fail_gen == 0)
     {
@@ -1409,12 +1459,53 @@ static int qwen35_init_session(const AsiV2Cartridge *cart,
     const char *fp32_env = getenv("LILA_ASI_FP32_REF");
     s->fp32_ref = (fp32_env && atoi(fp32_env) != 0);
     const AsiRuntimeConfig *cfg = asi_runtime_config();
-    s->speculative = asi_env_int("LILA_ASI_SPECULATIVE", cfg->speculative, 0, NULL) ? 1 : 0;
+    /* High-level plain-English preset: LILA_ASI_MODE=fast|balanced|exact
+     *   fast     (default): Sieve 1bit1024 K=2048 + smart speculation ON
+     *   balanced          : Sieve 2bit1024 K=1024 + smart speculation ON
+     *   exact             : Sieve OFF + speculation OFF (100% exact full dictionary, lowest RAM)
+     * Individual LILA_ASI_* engineer flags override the preset when explicitly set. */
+    const char *preset_env = getenv("LILA_ASI_MODE");
+    int preset_spec = cfg->speculative;
+    int preset_spec_gate = 1;
+    LilaLhcMode preset_lhm = (!s->fp32_ref && cart->config.vocab_size > 4096u && cart->config.hidden_size == 1024u)
+                                 ? LILA_LHC_MODE_1BIT_1024
+                                 : LILA_LHC_MODE_OFF;
+    int preset_k = 2048;
+    if (preset_env && preset_env[0] != '\0')
+    {
+        if (strcasecmp(preset_env, "balanced") == 0)
+        {
+            preset_lhm = (!s->fp32_ref && cart->config.vocab_size > 4096u && cart->config.hidden_size == 1024u)
+                             ? LILA_LHC_MODE_2BIT_1024
+                             : LILA_LHC_MODE_OFF;
+            preset_k = 1024;
+            preset_spec = 1;
+            preset_spec_gate = 1;
+        }
+        else if (strcasecmp(preset_env, "exact") == 0)
+        {
+            preset_lhm = LILA_LHC_MODE_OFF;
+            preset_k = 2048;
+            preset_spec = 0;
+            preset_spec_gate = 0;
+        }
+    }
+    s->speculative = asi_env_int("LILA_ASI_SPECULATIVE", preset_spec, 0, NULL) ? 1 : 0;
     int sdl = asi_env_int("LILA_ASI_SPEC_DRAFT_LEN", cfg->spec_draft_len, 1, NULL);
     if (sdl > (int)ASI_SPEC_MAX_K) sdl = (int)ASI_SPEC_MAX_K;
     s->spec_draft_len = sdl;
     const char *ss = getenv("LILA_ASI_SPEC_STATS");
     s->spec_stats = (ss && ss[0] != '\0') ? (strcmp(ss, "0") != 0) : cfg->spec_stats;
+    const char *lhm_env = getenv("LILA_ASI_LMHEAD_MODE");
+    if (lhm_env && lhm_env[0] != '\0')
+        s->lmhead_mode = lila_lhc_parse_mode(lhm_env);
+    else
+        s->lmhead_mode = preset_lhm;
+    s->lmhead_k = (uint32_t)asi_env_int("LILA_ASI_LMHEAD_K", preset_k, 1, NULL);
+    s->lmhead_prefill = asi_env_int("LILA_ASI_LMHEAD_PREFILL", 0, 0, NULL) ? 1 : 0;
+    const char *lhs = getenv("LILA_ASI_LMHEAD_STATS");
+    s->lmhead_stats = (lhs && lhs[0] != '\0' && strcmp(lhs, "0") != 0) ? 1 : 0;
+    s->spec_gate = asi_env_int("LILA_ASI_SPEC_GATE", preset_spec_gate, 0, NULL) ? 1 : 0;
     s->fail_gen = 1;
     s->pool = asi_pool_create((int)s->n_threads);
 
@@ -1569,6 +1660,43 @@ static int qwen35_init_session(const AsiV2Cartridge *cart,
             {
                 qwen35_free_session(s);
                 return -1;
+            }
+        }
+    }
+
+    if (s->lmhead_mode != LILA_LHC_MODE_OFF)
+    {
+        const AsiV2TensorEntry *lm_head = s->output_weight ? s->output_weight : s->token_embd;
+        if (lm_head && lm_head->quant_type == 14 &&
+            !(lm_head->layout_flags & ASI_TENSOR_LAYOUT_AVX2_REPACK) &&
+            c->hidden_size == 1024u && c->vocab_size > 0u)
+        {
+            if (s->lmhead_k > c->vocab_size) s->lmhead_k = c->vocab_size;
+            asi_pool_begin(s->pool);
+            s->lmhead_idx = lila_lhc_build_q6k_pool(
+                s->lmhead_mode, tensor_data(cart, lm_head), c->vocab_size, c->hidden_size,
+                (const float *)tensor_data(cart, s->output_norm), lhc_asi_dispatch, s->pool);
+            asi_pool_end(s->pool);
+            s->lmhead_ws = lila_lhc_workspace_create(
+                c->vocab_size, s->lmhead_k, s->n_threads, 1u + ASI_SPEC_MAX_K);
+            if (!s->lmhead_idx || !s->lmhead_ws)
+            {
+                snprintf(err_buf, err_cap, "failed to build lm_head_candidate index");
+                qwen35_free_session(s);
+                return -1;
+            }
+            if (s->lmhead_stats || asi_runtime_config()->profile)
+            {
+                LilaLhcInfo linfo;
+                if (lila_lhc_get_info(s->lmhead_idx, &linfo) == 0)
+                {
+                    fprintf(stderr,
+                            "[ASI LMHEAD INIT] mode=%s K=%u build_ms=%.2f sketch_mb=%.2f ws_kb=%.1f extra_rss_mb=%.2f\n",
+                            lila_lhc_mode_name(linfo.mode), s->lmhead_k, linfo.build_ms,
+                            (double)linfo.total_sketch_bytes / (1024.0 * 1024.0),
+                            (double)lila_lhc_workspace_bytes(s->lmhead_ws) / 1024.0,
+                            (double)linfo.extra_rss_bytes / (1024.0 * 1024.0));
+                }
             }
         }
     }
@@ -2899,7 +3027,10 @@ static int qwen35_forward_token(AsiArchSession *s, int32_t token_id, uint32_t po
     }
 
     const AsiV2TensorEntry *lm_head = s->output_weight ? s->output_weight : s->token_embd;
-    int rc = matvec_tensor_pool(s->pool, cart, lm_head, out_logits, sc->x_norm, s->fp32_ref);
+    int rc = (s->lmhead_idx && s->lmhead_ws)
+                 ? lila_lhc_forward_pool(s->lmhead_idx, s->lmhead_ws, lhc_asi_dispatch, s->pool,
+                                         tensor_data(cart, lm_head), sc->x_norm, out_logits, s->fp32_ref)
+                 : matvec_tensor_pool(s->pool, cart, lm_head, out_logits, sc->x_norm, s->fp32_ref);
     double t_lm = do_prof ? (asi_now_ms() - tp) : 0.0;
     asi_pool_end(s->pool);
     if (do_prof)
@@ -3318,7 +3449,19 @@ static int qwen35_forward_chunk_ex(AsiArchSession *s,
         if (!spec_mode)
         {
             rmsnorm(s->scratch.x_norm, xb + (size_t)(B - 1) * H, on_w, H, c->rms_norm_eps);
-            rc = matvec_tensor_pool(s->pool, cart, lm_head, out_last_logits, s->scratch.x_norm, s->fp32_ref);
+            rc = (s->lmhead_prefill && s->lmhead_idx && s->lmhead_ws)
+                     ? lila_lhc_forward_pool(s->lmhead_idx, s->lmhead_ws, lhc_asi_dispatch, s->pool,
+                                             tensor_data(cart, lm_head), s->scratch.x_norm, out_last_logits, s->fp32_ref)
+                     : matvec_tensor_pool(s->pool, cart, lm_head, out_last_logits, s->scratch.x_norm, s->fp32_ref);
+        }
+        else if (s->lmhead_idx && s->lmhead_ws && B <= 4u)
+        {
+            asi_norm_quant_pool(s->pool, xb, NULL, xnb, s->fp32_ref ? NULL : qx_h, on_w, B, H,
+                                c->rms_norm_eps, 0, 1, !s->fp32_ref);
+            rc = lila_lhc_forward_spec_pool(s->lmhead_idx, s->lmhead_ws, lhc_asi_dispatch, s->pool,
+                                            tensor_data(cart, lm_head), xnb,
+                                            s->fp32_ref ? NULL : qx_h, B,
+                                            out_last_logits, out_spec_logits, s->fp32_ref);
         }
         else if (!s->fp32_ref && lm_head->quant_type == 14 &&
                  !(lm_head->layout_flags & ASI_TENSOR_LAYOUT_AVX2_REPACK))
@@ -3658,7 +3801,67 @@ static int qwen35_forward_speculative(AsiArchSession *s,
         return qwen35_forward_token(s, token_id, pos, out_logits);
     }
 
-    uint32_t k = qwen35_propose_draft(s, token_id, pos, batch_toks + 1, max_k);
+    int draft_kind = 0;
+    uint32_t k = 0;
+    if (s->spec_gate)
+    {
+        uint32_t start = s->history_valid_from;
+        if (pos > start && pos + 1u < s->max_ctx)
+        {
+            uint32_t avail_ctx = s->max_ctx - (pos + 1u);
+            uint32_t lim_k = (max_k < avail_ctx) ? max_k : avail_ctx;
+            const int32_t *hist = s->token_history;
+            int32_t prev_tok = hist[pos - 1u];
+            if (s->cart->config.vocab_size == 248320u && token_id == 248068 &&
+                !spec_fail_has(s, prev_tok, token_id, 271))
+            {
+                if (k < lim_k) batch_toks[1u + k++] = 271;
+                if (k < lim_k) batch_toks[1u + k++] = 248069;
+                if (k < lim_k) batch_toks[1u + k++] = 271;
+                draft_kind = 1;
+            }
+            else if (s->spec_cooldown > 0u)
+            {
+                s->spec_cooldown--;
+                s->stat_spec_gate_skips++;
+            }
+            else
+            {
+                for (uint32_t L = 4u; L >= 3u && k == 0u; --L)
+                {
+                    if (pos - start < L) continue;
+                    uint32_t m_min = start + L - 1u;
+                    for (uint32_t m = pos - 1u; m >= m_min; --m)
+                    {
+                        int match = 1;
+                        for (uint32_t d = 0; d < L; ++d)
+                        {
+                            if (hist[m - d] != hist[pos - d]) { match = 0; break; }
+                        }
+                        if (match && (pos - m) >= 2u)
+                        {
+                            int32_t cand0 = hist[m + 1u];
+                            if (!spec_fail_has(s, prev_tok, token_id, cand0))
+                            {
+                                uint32_t avail = pos - m;
+                                uint32_t take = (avail < lim_k) ? avail : lim_k;
+                                for (uint32_t j = 0; j < take; ++j)
+                                    batch_toks[1u + j] = hist[m + 1u + j];
+                                k = take;
+                                draft_kind = 2;
+                                break;
+                            }
+                        }
+                        if (m == m_min) break;
+                    }
+                }
+            }
+        }
+    }
+    else
+    {
+        k = qwen35_propose_draft(s, token_id, pos, batch_toks + 1, max_k);
+    }
     if (k == 0)
     {
         return qwen35_forward_token(s, token_id, pos, out_logits);
@@ -3691,6 +3894,24 @@ static int qwen35_forward_speculative(AsiArchSession *s,
             spec_fail_add(s, ctx_prev, ctx_cur, batch_toks[1u + j]);
             s->stat_misses++;
             break;
+        }
+    }
+    if (s->spec_gate && draft_kind == 2)
+    {
+        if (m == 0u)
+        {
+            s->spec_consec_misses++;
+            s->spec_cooldown = (s->spec_consec_misses >= 4u) ? 16u : (1u << s->spec_consec_misses);
+        }
+        else if (m < 2u && k >= 2u)
+        {
+            s->spec_consec_misses++;
+            s->spec_cooldown = (s->spec_consec_misses >= 4u) ? 8u : (1u << (s->spec_consec_misses - 1u));
+        }
+        else
+        {
+            s->spec_consec_misses = 0u;
+            s->spec_cooldown = 0u;
         }
     }
     s->stat_accepted += m;
@@ -3855,6 +4076,8 @@ static int qwen35_restore_prefix(AsiArchSession *s, uint32_t *out_n_tokens)
     s->spec_count = 0;
     s->spec_cursor = 0;
     s->spec_start_pos = 0;
+    s->spec_consec_misses = 0;
+    s->spec_cooldown = 0;
     s->fail_gen++;
     if (s->fail_gen == 0)
     {
@@ -4167,15 +4390,7 @@ const AsiArchHandler g_asi_arch_hybrid_qwen35 = {
     .load_prefix_file = qwen35_load_prefix_file,
 };
 
-const AsiArchHandler g_asi_arch_dense_transformer = {
-    .arch_id = ASI_ARCH_DENSE_LLAMA,
-    .name = "dense_transformer",
-    .init_session = NULL,
-    .free_session = NULL,
-    .forward_token = NULL,
-    .forward_batch = NULL,
-    .reset_state = NULL,
-};
+/* g_asi_arch_dense_transformer provided by src/asi_dense.c */
 
 const AsiArchHandler *asi_arch_find(uint32_t arch_id)
 {

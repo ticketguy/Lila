@@ -1,5 +1,25 @@
 #include "lila_asi.h"
 #include "asi_arch.h"
+#include "asi_dense.h"
+#include "lila_lm_head_candidate.h"
+
+typedef struct {
+    const AsiV2Cartridge *cart;
+    LilaLhcIndex *idx;
+    LilaLhcWorkspace *ws;
+    int fp32_ref;
+} DenseLhcHookCtx;
+
+static int dense_lhc_hook_cb(void *user_ctx,
+                             const AsiV2TensorEntry *lm_head,
+                             const float *x_norm,
+                             float *out_logits)
+{
+    DenseLhcHookCtx *ctx = (DenseLhcHookCtx *)user_ctx;
+    if (!ctx || !ctx->cart || !ctx->idx || !ctx->ws || !lm_head) return -1;
+    const uint8_t *w = ctx->cart->base + lm_head->data_offset;
+    return lila_lhc_forward_pool(ctx->idx, ctx->ws, NULL, NULL, w, x_norm, out_logits, ctx->fp32_ref);
+}
 #include <math.h>
 #include <omp.h>
 #include <stdio.h>
@@ -15,6 +35,7 @@ struct LilaAsiSession {
     LilaAsiModel *model;
     AsiArchSession *arch_session;
     uint32_t n_threads;
+    DenseLhcHookCtx *dense_lhc;
 };
 
 LilaAsiModel *lila_asi_open(const char *asi_path, char *err_buf, size_t err_cap)
@@ -104,12 +125,86 @@ LilaAsiSession *lila_asi_session_create(LilaAsiModel *model,
         free(s);
         return NULL;
     }
+    if (model->handler == &g_asi_arch_dense_transformer)
+    {
+        const AsiV2ModelConfig *cfg = &model->cart.config;
+        const char *fp32_env = getenv("LILA_ASI_FP32_REF");
+        int fp32_ref = (fp32_env && fp32_env[0] != '\0' && strcmp(fp32_env, "0") != 0) ? 1 : 0;
+        const char *preset_env = getenv("LILA_ASI_MODE");
+        LilaLhcMode preset_mode = (!fp32_ref && cfg->vocab_size > 4096u && cfg->hidden_size == 1024u)
+                                      ? LILA_LHC_MODE_1BIT_1024
+                                      : LILA_LHC_MODE_OFF;
+        uint32_t preset_k = 2048u;
+        if (preset_env && preset_env[0] != '\0')
+        {
+            if (strcasecmp(preset_env, "balanced") == 0)
+            {
+                preset_mode = (!fp32_ref && cfg->vocab_size > 4096u && cfg->hidden_size == 1024u)
+                                  ? LILA_LHC_MODE_2BIT_1024
+                                  : LILA_LHC_MODE_OFF;
+                preset_k = 1024u;
+            }
+            else if (strcasecmp(preset_env, "exact") == 0)
+            {
+                preset_mode = LILA_LHC_MODE_OFF;
+            }
+        }
+        const char *lhm_env = getenv("LILA_ASI_LMHEAD_MODE");
+        LilaLhcMode mode = (lhm_env && lhm_env[0] != '\0') ? lila_lhc_parse_mode(lhm_env) : preset_mode;
+        if (mode != LILA_LHC_MODE_OFF)
+        {
+            const AsiV2TensorEntry *lm_head = asi_dense_get_lm_head_tensor(s->arch_session);
+            const float *out_norm = asi_dense_get_output_norm_f32(s->arch_session);
+            if (lm_head && lm_head->quant_type == 14 &&
+                !(lm_head->layout_flags & ASI_TENSOR_LAYOUT_AVX2_REPACK) &&
+                cfg->hidden_size == 1024u && cfg->vocab_size > 0u)
+            {
+                uint32_t k = preset_k;
+                const char *k_env = getenv("LILA_ASI_LMHEAD_K");
+                if (k_env && k_env[0] != '\0')
+                {
+                    long kv = strtol(k_env, NULL, 10);
+                    if (kv >= 1) k = (uint32_t)kv;
+                }
+                if (k > cfg->vocab_size) k = cfg->vocab_size;
+                DenseLhcHookCtx *dctx = (DenseLhcHookCtx *)calloc(1, sizeof(DenseLhcHookCtx));
+                if (dctx)
+                {
+                    dctx->cart = &model->cart;
+                    dctx->fp32_ref = fp32_ref;
+                    dctx->idx = lila_lhc_build_q6k(mode, model->cart.base + lm_head->data_offset,
+                                                   cfg->vocab_size, cfg->hidden_size, out_norm);
+                    dctx->ws = lila_lhc_workspace_create(cfg->vocab_size, k, 1u, 1u);
+                    if (dctx->idx && dctx->ws &&
+                        asi_dense_set_lm_head_hook(s->arch_session, dense_lhc_hook_cb, dctx) == 0)
+                    {
+                        s->dense_lhc = dctx;
+                    }
+                    else
+                    {
+                        lila_lhc_workspace_free(dctx->ws);
+                        lila_lhc_free(dctx->idx);
+                        free(dctx);
+                    }
+                }
+            }
+        }
+    }
     return s;
 }
 
 void lila_asi_session_free(LilaAsiSession *session)
 {
     if (!session) return;
+    if (session->dense_lhc)
+    {
+        if (session->arch_session)
+            asi_dense_set_lm_head_hook(session->arch_session, NULL, NULL);
+        lila_lhc_workspace_free(session->dense_lhc->ws);
+        lila_lhc_free(session->dense_lhc->idx);
+        free(session->dense_lhc);
+        session->dense_lhc = NULL;
+    }
     if (session->model && session->model->handler && session->model->handler->free_session)
     {
         session->model->handler->free_session(session->arch_session);

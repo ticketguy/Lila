@@ -1,0 +1,10 @@
+/home/ticket/workspaces/lila/source/engine/experiments/dense_transformer/build_rel/asi_arch.c: In function ‘matmul_batch_tensor’:
+/home/ticket/workspaces/lila/source/engine/experiments/dense_transformer/build_rel/asi_arch.c:980:13: warning: ‘stack_qx’ may be used uninitialized [-Wmaybe-uninitialized]
+  980 |             matmul_batch_q8k_pool(pool, cart, t, out, qx_all, n_tokens, bpr);
+      |             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/ticket/workspaces/lila/source/engine/experiments/dense_transformer/build_rel/asi_arch.c:888:12: note: by argument 5 of type ‘const LilaQ8KBlock *’ to ‘matmul_batch_q8k_pool.isra’ declared here
+  888 | static int matmul_batch_q8k_pool(AsiThreadPool *pool,
+      |            ^~~~~~~~~~~~~~~~~~~~~
+/home/ticket/workspaces/lila/source/engine/experiments/dense_transformer/build_rel/asi_arch.c:972:22: note: ‘stack_qx’ declared here
+  972 |         LilaQ8KBlock stack_qx[256];
+      |                      ^~~~~~~~
