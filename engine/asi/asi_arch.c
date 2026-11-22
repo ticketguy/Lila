@@ -1501,7 +1501,9 @@ static int qwen35_init_session(const AsiV2Cartridge *cart,
     const char *ss = getenv("LILA_ASI_SPEC_STATS");
     s->spec_stats = (ss && ss[0] != '\0') ? (strcmp(ss, "0") != 0) : cfg->spec_stats;
     const char *lhm_env = getenv("LILA_ASI_LMHEAD_MODE");
-    if (lhm_env && lhm_env[0] != '\0')
+    if (s->fp32_ref)
+        s->lmhead_mode = LILA_LHC_MODE_OFF;
+    else if (lhm_env && lhm_env[0] != '\0')
         s->lmhead_mode = lila_lhc_parse_mode(lhm_env);
     else
         s->lmhead_mode = preset_lhm;
@@ -3768,6 +3770,14 @@ static int qwen35_forward_speculative(AsiArchSession *s,
         pos == s->spec_start_pos + s->spec_cursor &&
         token_id == s->spec_tokens[s->spec_cursor])
     {
+        extern int g_e05_hook_fast_flag;
+        if (g_e05_hook_fast_flag)
+        {
+            /* Never serve cached unconstrained speculative logits while E05 grammar is active. */
+            s->spec_count = 0;
+            s->spec_cursor = 0;
+            return qwen35_forward_token(s, token_id, pos, out_logits);
+        }
         uint32_t step = s->spec_cursor;
         qwen35_advance_spec_deltanet(s, step);
         memcpy(out_logits, s->spec_logits + (size_t)step * c->vocab_size,
@@ -3792,7 +3802,8 @@ static int qwen35_forward_speculative(AsiArchSession *s,
     s->token_history[pos] = token_id;
     if (pos + 1u > s->history_len) s->history_len = pos + 1u;
 
-    if (!s->speculative || s->spec_draft_len <= 0 ||
+    extern int g_e05_hook_fast_flag;
+    if (g_e05_hook_fast_flag || !s->speculative || s->spec_draft_len <= 0 ||
         ensure_batch_scratch(s, 1u + (uint32_t)s->spec_draft_len) != 0)
     {
         return qwen35_forward_token(s, token_id, pos, out_logits);

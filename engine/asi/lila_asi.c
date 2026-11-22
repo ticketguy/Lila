@@ -152,7 +152,9 @@ LilaAsiSession *lila_asi_session_create(LilaAsiModel *model,
             }
         }
         const char *lhm_env = getenv("LILA_ASI_LMHEAD_MODE");
-        LilaLhcMode mode = (lhm_env && lhm_env[0] != '\0') ? lila_lhc_parse_mode(lhm_env) : preset_mode;
+        LilaLhcMode mode = fp32_ref
+                               ? LILA_LHC_MODE_OFF
+                               : ((lhm_env && lhm_env[0] != '\0') ? lila_lhc_parse_mode(lhm_env) : preset_mode);
         if (mode != LILA_LHC_MODE_OFF)
         {
             const AsiV2TensorEntry *lm_head = asi_dense_get_lm_head_tensor(s->arch_session);

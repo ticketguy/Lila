@@ -361,6 +361,7 @@ class StaticPrefixAndLazyToolsTests(unittest.TestCase):
         core = LilaCore(
             api_mode=True,
             memory_md_path=str(self.root / "mem.md"),
+            log_dir=str(self.root / "core_logs"),
             lazy_tools=True,
         )
         core._booted = True
@@ -414,6 +415,7 @@ class StaticPrefixAndLazyToolsTests(unittest.TestCase):
         core = LilaCore(
             api_mode=True,
             memory_md_path=str(self.root / "mem_sec.md"),
+            log_dir=str(self.root / "core_logs_sec"),
             lazy_tools=True,
         )
         core._booted = True
@@ -536,7 +538,7 @@ class StaticPrefixAndLazyToolsTests(unittest.TestCase):
         self.assertEqual(LilaCore._strip_thinking_or_rescue_tool_calls(visible_plus_unclosed), "Done.")
 
         # 3. Bounded <think> token cap in _generate_gguf closes <think> and continues generation
-        core = LilaCore(api_mode=True)
+        core = LilaCore(api_mode=True, log_dir=str(self.root / "core_logs_think"))
         core.max_think_tokens = 4
         core.max_tokens = 32
         call_count = [0]
@@ -565,7 +567,11 @@ class StaticPrefixAndLazyToolsTests(unittest.TestCase):
             log_dir=str(self.root / "harness_loop"),
             workspace_root=str(self.root),
         )
-        core = LilaCore(api_mode=True, memory_md_path=str(self.root / "mem_loop.md"))
+        core = LilaCore(
+            api_mode=True,
+            memory_md_path=str(self.root / "mem_loop.md"),
+            log_dir=str(self.root / "core_logs_loop"),
+        )
         core._booted = True
         core._harness = harness
         core._llm = object()
@@ -609,7 +615,7 @@ class StaticPrefixAndLazyToolsTests(unittest.TestCase):
         self.assertIn("...[truncated ", formatted)
 
         # Automatic context window compaction when messages exceed safe budget
-        core = LilaCore(api_mode=True)
+        core = LilaCore(api_mode=True, log_dir=str(self.root / "core_logs_trunc"))
         core.n_ctx = 512
         core.max_tokens = 128
         messages = [
@@ -766,6 +772,7 @@ class StaticPrefixAndLazyToolsTests(unittest.TestCase):
             core = LilaCore(
                 api_mode=True,
                 memory_md_path=str(self.root / "mem_inj.md"),
+                log_dir=str(self.root / "core_logs_inj"),
             )
             core._booted = True
             core._harness = harness

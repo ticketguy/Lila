@@ -34,7 +34,7 @@ if TYPE_CHECKING:
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from src.core.asi_backend import AsiBpeTokenizer, AsiLlamaAdapter
+from src.core.asi_backend import AsiBpeTokenizer, AsiRuntime
 
 GGUF_PATH = "/home/ticket/workspaces/lila/models/Qwen3.5-0.8B-heretic-Q4_K_M-imatrix.gguf"
 ASI_PATH = "/tmp/qwen35_0.8b.asi"
@@ -137,7 +137,7 @@ def _first_divergence(a: List[int], b: List[int]) -> Optional[int]:
 
 
 def _asi_generate_token_by_token(
-    llm: AsiLlamaAdapter, prompt_ids: List[int], n_gen: int
+    llm: AsiRuntime, prompt_ids: List[int], n_gen: int
 ) -> Tuple[np.ndarray, List[int]]:
     vocab_size = llm._cfg.vocab_size
     logits_buf = (ctypes.c_float * vocab_size)()
@@ -163,7 +163,7 @@ def _asi_generate_token_by_token(
 
 
 def _asi_generate_batch(
-    llm: AsiLlamaAdapter, prompt_ids: List[int], n_gen: int
+    llm: AsiRuntime, prompt_ids: List[int], n_gen: int
 ) -> Tuple[np.ndarray, List[int]]:
     vocab_size = llm._cfg.vocab_size
     logits_buf = (ctypes.c_float * vocab_size)()
@@ -204,7 +204,7 @@ def _llama_generate(llama: Llama, prompt_ids: List[int], n_gen: int) -> List[int
 
 
 def _asi_teacher_forced_logits(
-    llm: AsiLlamaAdapter,
+    llm: AsiRuntime,
     prompt_ids: Sequence[int],
     gen_ids: Sequence[int],
     vocab: int,
@@ -283,7 +283,7 @@ def _run_fp32_worker(manifest_path: str) -> int:
         f"(n_ctx={manifest['n_ctx']}, n_threads={manifest['n_threads']})",
         flush=True,
     )
-    asi = AsiLlamaAdapter(
+    asi = AsiRuntime(
         manifest["asi_path"],
         n_ctx=int(manifest["n_ctx"]),
         n_threads=int(manifest["n_threads"]),
@@ -331,7 +331,7 @@ def _run_det_worker(manifest_path: str) -> int:
     n_gen = int(manifest["n_gen"])
     prompts = manifest["prompts"]
 
-    asi = AsiLlamaAdapter(
+    asi = AsiRuntime(
         manifest["asi_path"],
         n_ctx=int(manifest["n_ctx"]),
         n_threads=n_threads,
@@ -1018,12 +1018,31 @@ def _evaluate_g0_verdict(
         diff_detected = bool(tf_summary["fp32_ref_diff_detected"])
         asi_mean = (tf_summary.get("asi_rel_l2_vs_fp32") or {}).get("mean")
         llama_mean = (tf_summary.get("llama_rel_l2_vs_fp32") or {}).get("mean")
+        max_abs_q8_fp32 = tf_summary.get("max_abs_q8_vs_fp32_logit_diff")
         ratio = tf_summary.get("fp32_ref_rel_l2_ratio")
-        fp32_passed = diff_detected and (ratio is not None) and (float(ratio) <= 1.05)
+        sanity_max_abs_ok = (max_abs_q8_fp32 is None) or (float(max_abs_q8_fp32) <= 1e6)
+        sanity_llama_l2_ok = (llama_mean is None) or (float(llama_mean) <= 0.5)
+        fp32_passed = (
+            diff_detected
+            and (ratio is not None)
+            and (float(ratio) <= 1.05)
+            and sanity_max_abs_ok
+            and sanity_llama_l2_ok
+        )
         if fp32_passed:
             fp32_detail = "PASS"
         elif not diff_detected:
             fp32_detail = "FAILED: fp32_ref_diff_detected is False (LILA_ASI_FP32_REF=1 inactive)"
+        elif not sanity_max_abs_ok:
+            fp32_detail = (
+                f"FAILED: max_abs_q8_vs_fp32_logit_diff={float(max_abs_q8_fp32):.6g} > 1e6 "
+                "(masked/Sieve logits contaminated FP32-Ref)"
+            )
+        elif not sanity_llama_l2_ok:
+            fp32_detail = (
+                f"FAILED: llama_rel_l2_vs_fp32.mean={float(llama_mean):.6f} > 0.5 "
+                "(masked/Sieve logits contaminated FP32-Ref)"
+            )
         elif ratio is None:
             fp32_detail = "FAILED: fp32_ref_rel_l2_ratio missing (llama_mean <= 0 or None)"
         else:
@@ -1180,7 +1199,7 @@ def main() -> int:
     # Ensure primary ASI session runs quantized (Q8_K) even if LILA_ASI_FP32_REF was exported in parent shell.
     os.environ.pop("LILA_ASI_FP32_REF", None)
 
-    asi: Optional[AsiLlamaAdapter] = None
+    asi: Optional[AsiRuntime] = None
     llama: Optional[Llama] = None
     results: List[Dict[str, object]] = []
     tf_summary: Optional[Dict[str, object]] = None
@@ -1193,7 +1212,7 @@ def main() -> int:
         print(f"ASI sha256  : {asi_sha256}")
         print(f"GGUF sha256 : {gguf_sha256}")
         print(f"Loading ASI model: {args.asi} (n_ctx={args.n_ctx}, n_threads={args.n_threads})")
-        asi = AsiLlamaAdapter(args.asi, n_ctx=args.n_ctx, n_threads=args.n_threads)
+        asi = AsiRuntime(args.asi, n_ctx=args.n_ctx, n_threads=args.n_threads)
         print(f"Loading llama.cpp model: {args.gguf} (n_ctx={args.n_ctx}, n_threads={args.n_threads})")
         llama = Llama(
             model_path=args.gguf,
@@ -1342,6 +1361,8 @@ def main() -> int:
                 )
                 worker_env = os.environ.copy()
                 worker_env["LILA_ASI_FP32_REF"] = "1"
+                worker_env["LILA_ASI_LMHEAD_MODE"] = "off"
+                worker_env["LILA_ASI_MODE"] = "exact"
                 subprocess.run(
                     [
                         sys.executable,

@@ -57,7 +57,7 @@ class Phase1CoreIntelligenceTests(unittest.TestCase):
 
         self.assertIn("Sammie prefers concise answers.", msg_system)
         self.assertIn("Sammie prefers concise answers.", txt_prompt)
-        self.assertIn("Conversational temperament & rules:", msg_system)
+        self.assertIn("IDENTITY AND TEMPERAMENT", msg_system)
         self.assertTrue(txt_prompt.startswith(msg_system))
 
     def test_tool_format_standardized_and_legacy_tags_cleaned(self) -> None:
