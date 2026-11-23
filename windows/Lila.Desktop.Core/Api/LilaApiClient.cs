@@ -44,11 +44,19 @@ public sealed class LilaApiClient(HttpClient http, ICredentialStore credentials)
         CancellationToken cancellationToken = default) =>
         SendTextAsync(text, onPartialResponse, images, videoPaths: null, cancellationToken);
 
+    public Task<ChatResult> SendTextAsync(string text,
+        Action<string>? onPartialResponse,
+        IReadOnlyList<string>? images,
+        IReadOnlyList<string>? videoPaths,
+        CancellationToken cancellationToken = default) =>
+        SendTextAsync(text, onPartialResponse, images, videoPaths, cancellationToken, interrupt: false);
+
     public async Task<ChatResult> SendTextAsync(string text,
         Action<string>? onPartialResponse,
         IReadOnlyList<string>? images,
         IReadOnlyList<string>? videoPaths,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken,
+        bool interrupt)
     {
         ArgumentNullException.ThrowIfNull(text);
         if (Encoding.UTF8.GetByteCount(text) > 900_000)
@@ -61,6 +69,8 @@ public sealed class LilaApiClient(HttpClient http, ICredentialStore credentials)
             payload["images"] = images;
         if (hasVideos)
             payload["video_paths"] = videoPaths;
+        if (interrupt)
+            payload["interrupt"] = true;
 
         if (onPartialResponse is null)
         {
@@ -83,6 +93,24 @@ public sealed class LilaApiClient(HttpClient http, ICredentialStore credentials)
         }
 
         return await ReadChatStreamAsync(streamResponse, onPartialResponse, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<bool> CancelActiveChatAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            using var response = await SendAsync(HttpMethod.Post, "chat/cancel", new { },
+                TimeSpan.FromSeconds(3), cancellationToken).ConfigureAwait(false);
+            using var doc = await JsonDocument.ParseAsync(
+                await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false),
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+            return doc.RootElement.TryGetProperty("cancelled", out var prop) &&
+                   prop.ValueKind == JsonValueKind.True;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
     }
 
     public async Task<ApprovalListResult> GetPendingApprovalsAsync(

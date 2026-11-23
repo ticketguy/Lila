@@ -602,34 +602,57 @@ public sealed class MainForm : Form
         _fullscreenTimer.Tick += (_, _) => CheckFullscreenState();
         KeyDown += async (_, e) =>
         {
-            if (e.KeyCode != Keys.Escape)
-                return;
-            if (_textBusy && _chatCts is not null)
+            try
             {
-                e.SuppressKeyPress = true;
-                _chatCts.Cancel();
-                return;
+                if (e.KeyCode != Keys.Escape)
+                    return;
+                if (_textBusy && _chatCts is not null)
+                {
+                    e.SuppressKeyPress = true;
+                    _chatGeneration++;
+                    CancelActiveChatRequest();
+                    _textBusy = false;
+                    UpdateComposerActionButton();
+                    RefreshVoiceIndicator(_voice.Snapshot);
+                    return;
+                }
+                if (_ownerPttSessionId is not null && _ownerPttRequest is not null)
+                {
+                    e.SuppressKeyPress = true;
+                    var req = _ownerPttRequest;
+                    var sid = _ownerPttSessionId;
+                    _ownerPttRequest = null;
+                    _ownerPttSessionId = null;
+                    try { await _api.CancelOwnerVoiceAsync(req, sid); } catch { }
+                    RefreshVoiceIndicator(_voice.Snapshot);
+                    return;
+                }
+                if (_voice.Snapshot.State is VoiceInteractionState.Starting or VoiceInteractionState.Recording)
+                {
+                    e.SuppressKeyPress = true;
+                    _voice.CancelActive();
+                }
             }
-            if (_ownerPttSessionId is not null && _ownerPttRequest is not null)
+            catch (Exception ex)
             {
-                e.SuppressKeyPress = true;
-                var req = _ownerPttRequest;
-                var sid = _ownerPttSessionId;
-                _ownerPttRequest = null;
-                _ownerPttSessionId = null;
-                try { await _api.CancelOwnerVoiceAsync(req, sid); } catch { }
-                RefreshVoiceIndicator(_voice.Snapshot);
-                return;
-            }
-            if (_voice.Snapshot.State is VoiceInteractionState.Starting or VoiceInteractionState.Recording)
-            {
-                e.SuppressKeyPress = true;
-                _voice.CancelActive();
+                if (!IsDisposed)
+                    AppendConversation("Connection", SafeUiError(ex));
             }
         };
         _transitionTimer.Tick += (_, _) => AdvanceWindowTransition();
         _conversation.SizeChanged += (_, _) => LayoutConversationBubbles();
-        _sendButton.Click += async (_, _) => await HandleComposerPrimaryActionAsync();
+        _sendButton.Click += async (_, _) =>
+        {
+            try
+            {
+                await HandleComposerPrimaryActionAsync();
+            }
+            catch (Exception ex)
+            {
+                if (!IsDisposed)
+                    AppendConversation("Connection", SafeUiError(ex));
+            }
+        };
         _approveButton.Click += async (_, _) => await SubmitApprovalAsync("approve");
         _rejectButton.Click += async (_, _) => await SubmitApprovalAsync("reject");
         _voiceApprovalButton.Click += async (_, _) => await SubmitSpokenApprovalAsync();
@@ -679,18 +702,26 @@ public sealed class MainForm : Form
         _textInput.TextChanged += (_, _) => UpdateComposerActionButton();
         _textInput.KeyDown += async (_, e) =>
         {
-            if (e.Control && e.KeyCode == Keys.V && Clipboard.ContainsImage())
+            try
             {
-                if (TryAttachClipboardImage())
+                if (e.Control && e.KeyCode == Keys.V && Clipboard.ContainsImage())
+                {
+                    if (TryAttachClipboardImage())
+                    {
+                        e.SuppressKeyPress = true;
+                        return;
+                    }
+                }
+                if (e.KeyCode == Keys.Enter && !e.Shift)
                 {
                     e.SuppressKeyPress = true;
-                    return;
+                    await HandleComposerPrimaryActionAsync();
                 }
             }
-            if (e.KeyCode == Keys.Enter && !e.Shift)
+            catch (Exception ex)
             {
-                e.SuppressKeyPress = true;
-                await HandleComposerPrimaryActionAsync();
+                if (!IsDisposed)
+                    AppendConversation("Connection", SafeUiError(ex));
             }
         };
         _statusTimer.Tick += async (_, _) =>
@@ -2957,6 +2988,26 @@ public sealed class MainForm : Form
         }
     }
 
+    private static void SafeCancelAndDispose(ref CancellationTokenSource? field)
+    {
+        var current = Interlocked.Exchange(ref field, null);
+        if (current is null)
+            return;
+        try { current.Cancel(); } catch (ObjectDisposedException) { }
+        try { current.Dispose(); } catch (ObjectDisposedException) { }
+    }
+
+    private void CancelActiveChatRequest()
+    {
+        var current = Interlocked.Exchange(ref _chatCts, null);
+        if (current is not null)
+        {
+            try { current.Cancel(); } catch (ObjectDisposedException) { }
+            // Do not Dispose() here: the owning SendTextAsync finally block disposes its local cts.
+        }
+        _ = _api.CancelActiveChatAsync();
+    }
+
     private async Task HandleComposerPrimaryActionAsync()
     {
         if (_textBusy)
@@ -2965,20 +3016,20 @@ public sealed class MainForm : Form
                 || _attachedHighlight is not null
                 || _attachedImageDataUri is not null
                 || _attachedVideoPath is not null;
-            var ctsToCancel = _chatCts;
             _chatGeneration++;
-            ctsToCancel?.Cancel();
+            CancelActiveChatRequest();
+            _textBusy = false;
+            UpdateComposerActionButton();
+            RefreshVoiceIndicator(_voice.Snapshot);
             if (!hasNextPayload)
                 return;
-            var waitStart = Environment.TickCount64;
-            while (_textBusy && Environment.TickCount64 - waitStart < 350)
-                await Task.Delay(25);
-            _textBusy = false;
+            await SendTextAsync(interruptPrevious: true);
+            return;
         }
-        await SendTextAsync();
+        await SendTextAsync(interruptPrevious: false);
     }
 
-    private async Task SendTextAsync()
+    private async Task SendTextAsync(bool interruptPrevious = false)
     {
         var text = _textInput.Text;
         var highlight = _attachedHighlight;
@@ -2996,8 +3047,7 @@ public sealed class MainForm : Form
             return;
 
         var myGen = ++_chatGeneration;
-        _chatCts?.Cancel();
-        _chatCts?.Dispose();
+        CancelActiveChatRequest();
         var cts = new CancellationTokenSource();
         _chatCts = cts;
         _textBusy = true;
@@ -3074,7 +3124,7 @@ public sealed class MainForm : Form
                     BeginInvoke((Action)QueuePartial);
                 else
                     QueuePartial();
-            }, imagesPayload, videoPathsPayload, cts.Token);
+            }, imagesPayload, videoPathsPayload, cts.Token, interrupt: interruptPrevious);
             FlushPendingStreamBubble();
             if (myGen != _chatGeneration)
                 return;
@@ -3088,19 +3138,31 @@ public sealed class MainForm : Form
             }
             AppendToolEvidence(result.ToolResults, result.ToolResultsOmitted);
         }
-        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        catch (Exception ex) when (cts.IsCancellationRequested || myGen != _chatGeneration || ex is OperationCanceledException)
         {
             if (_pendingStreamRow == streamingRow)
                 FlushPendingStreamBubble();
             if (!IsDisposed)
             {
-                var stoppedText = string.IsNullOrWhiteSpace(latestStreamText) || latestStreamText == "…"
-                    ? "[Stopped]"
-                    : latestStreamText.TrimEnd() + "\r\n\r\n[Stopped]";
+                var hasVisibleText = !string.IsNullOrWhiteSpace(latestStreamText) && latestStreamText != "…";
                 if (streamingRow is not null)
-                    FinalizeStreamingConversationRow(streamingRow, "Lila", stoppedText);
+                {
+                    if (hasVisibleText)
+                    {
+                        FinalizeStreamingConversationRow(streamingRow, "Lila", latestStreamText.TrimEnd() + "\r\n\r\n[Stopped]");
+                    }
+                    else
+                    {
+                        _conversation.Controls.Remove(streamingRow);
+                        streamingRow.Dispose();
+                        _conversationMessageCount = Math.Max(0, _conversationMessageCount - 1);
+                        LayoutConversationBubbles();
+                    }
+                }
                 else if (myGen == _chatGeneration)
-                    AppendConversation("Lila", stoppedText);
+                {
+                    AppendConversation("Lila", "[Stopped]");
+                }
             }
         }
         catch (Exception ex)
@@ -3132,15 +3194,14 @@ public sealed class MainForm : Form
                 _pendingStreamRow = null;
                 _pendingStreamText = null;
             }
+            Interlocked.CompareExchange(ref _chatCts, null, cts);
             if (myGen == _chatGeneration)
             {
                 _textBusy = false;
-                if (ReferenceEquals(_chatCts, cts))
-                    _chatCts = null;
                 UpdateComposerActionButton();
                 RefreshVoiceIndicator(_voice.Snapshot);
             }
-            cts.Dispose();
+            try { cts.Dispose(); } catch (ObjectDisposedException) { }
         }
     }
 
@@ -3925,16 +3986,14 @@ public sealed class MainForm : Form
         if (_exitRequested)
             return;
         _exitRequested = true;
-        _eventStreamCts?.Cancel();
+        SafeCancelAndDispose(ref _eventStreamCts);
         _fullscreenTimer.Stop();
         _transitionTimer.Stop();
         _retuckTimer.Stop();
         _approvalCountdownTimer.Stop();
         _washBreathTimer.Stop();
         _streamFlushTimer.Stop();
-        _chatCts?.Cancel();
-        _chatCts?.Dispose();
-        _chatCts = null;
+        CancelActiveChatRequest();
         _peekPopup.HidePopup();
         _toastPopup.HideToast();
         _shortcuts.ApplyRuntimeState(false, null);
@@ -3957,18 +4016,14 @@ public sealed class MainForm : Form
         }
 
         _statusTimer.Stop();
-        _eventStreamCts?.Cancel();
-        _eventStreamCts?.Dispose();
-        _eventStreamCts = null;
+        SafeCancelAndDispose(ref _eventStreamCts);
         _fullscreenTimer.Stop();
         _transitionTimer.Stop();
         _retuckTimer.Stop();
         _approvalCountdownTimer.Stop();
         _washBreathTimer.Stop();
         _streamFlushTimer.Stop();
-        _chatCts?.Cancel();
-        _chatCts?.Dispose();
-        _chatCts = null;
+        CancelActiveChatRequest();
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         SavePlacement();
         _backdrop?.Close();

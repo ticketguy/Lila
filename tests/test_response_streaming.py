@@ -588,6 +588,137 @@ class TestLilaCoreAndDaemonStreaming(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
 
+    def test_daemon_http_chat_cancel_and_interrupt(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp_path = Path(td)
+            turn1_started = threading.Event()
+            release_turn1_if_not_cancelled = threading.Event()
+
+            class _InterruptibleMockLlm:
+                def create_chat_completion(self, messages, cancel_event=None, **_kwargs) -> Iterator[Dict]:
+                    user_msg = str(messages[-1].get("content", ""))
+
+                    def _gen():
+                        if "slow1" in user_msg:
+                            yield {"choices": [{"delta": {"content": "Slow start"}}]}
+                            turn1_started.set()
+                            for _ in range(100):
+                                if cancel_event is not None and cancel_event.is_set():
+                                    return
+                                if release_turn1_if_not_cancelled.wait(timeout=0.05):
+                                    break
+                            yield {"choices": [{"delta": {"content": " should not appear"}}]}
+                        else:
+                            yield {"choices": [{"delta": {"content": f"Fast: {user_msg}"}}]}
+
+                    return _gen()
+
+            core = self._make_stub_core(tmp_path, _InterruptibleMockLlm())
+            daemon = LilaDaemon.__new__(LilaDaemon)
+            daemon.lila = core
+            daemon._core = core
+            daemon._interaction_lock = threading.Lock()
+            daemon._service_state = "running"
+            daemon._service_error = None
+            daemon._running = True
+            daemon.voice_enabled = False
+            daemon.model_path = "mock"
+            daemon.task_center = None
+
+            token = "test-secret-token-cancel-1234567890"
+            handler_cls = _make_api_handler(daemon, token)
+            server = ThreadingHTTPServer(("127.0.0.1", 0), handler_cls)
+            port = server.server_address[1]
+            server_thread = threading.Thread(target=server.serve_forever, daemon=True)
+            server_thread.start()
+
+            try:
+                # 1. Start slow streaming turn, wait until first chunk emitted, then hit POST /chat/cancel.
+                c1 = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                b1 = json.dumps({"text": "slow1 first", "stream": True}).encode("utf-8")
+                c1.request(
+                    "POST",
+                    "/chat",
+                    body=b1,
+                    headers={
+                        "Authorization": f"Bearer {token}",
+                        "Content-Type": "application/json",
+                        "Content-Length": str(len(b1)),
+                    },
+                )
+                r1 = c1.getresponse()
+                self.assertEqual(r1.status, 200)
+                self.assertTrue(turn1_started.wait(timeout=3.0))
+
+                c_cancel = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                c_cancel.request(
+                    "POST",
+                    "/chat/cancel",
+                    body=b"{}",
+                    headers={
+                        "Authorization": f"Bearer {token}",
+                        "Content-Type": "application/json",
+                        "Content-Length": "2",
+                    },
+                )
+                rc = c_cancel.getresponse()
+                self.assertEqual(rc.status, 200)
+                self.assertEqual(json.loads(rc.read().decode("utf-8")), {"cancelled": True})
+                c_cancel.close()
+
+                # Read remaining SSE frames on c1; must terminate promptly without answer_done.
+                evs1 = []
+                while True:
+                    raw = r1.fp.readline()
+                    if not raw:
+                        break
+                    ln = raw.decode("utf-8").strip()
+                    if ln.startswith("data:"):
+                        evs1.append(json.loads(ln[5:].strip()))
+                c1.close()
+                self.assertFalse(any(e.get("type") == "answer_done" for e in evs1))
+
+                # 2. Start another slow streaming turn, then send a second request with interrupt=true.
+                turn1_started.clear()
+                c2 = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                b2 = json.dumps({"text": "slow1 second", "stream": True}).encode("utf-8")
+                c2.request(
+                    "POST",
+                    "/chat",
+                    body=b2,
+                    headers={
+                        "Authorization": f"Bearer {token}",
+                        "Content-Type": "application/json",
+                        "Content-Length": str(len(b2)),
+                    },
+                )
+                r2 = c2.getresponse()
+                self.assertEqual(r2.status, 200)
+                self.assertTrue(turn1_started.wait(timeout=3.0))
+
+                c3 = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                b3 = json.dumps({"text": "override now", "interrupt": True}).encode("utf-8")
+                c3.request(
+                    "POST",
+                    "/chat",
+                    body=b3,
+                    headers={
+                        "Authorization": f"Bearer {token}",
+                        "Content-Type": "application/json",
+                        "Content-Length": str(len(b3)),
+                    },
+                )
+                r3 = c3.getresponse()
+                self.assertEqual(r3.status, 200)
+                d3 = json.loads(r3.read().decode("utf-8"))
+                self.assertEqual(d3["response"], "Fast: override now")
+                c3.close()
+                c2.close()
+            finally:
+                release_turn1_if_not_cancelled.set()
+                server.shutdown()
+                server.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

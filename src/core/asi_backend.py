@@ -1394,6 +1394,8 @@ class AsiRuntime:
                 self._lib.e05_hook_configure(0, None, V, H)
 
             rem_ids = prompt_ids[prefix_len:]
+            if cancel_event is not None and cancel_event.is_set():
+                return
             if rem_ids:
                 arr = (ctypes.c_int32 * len(rem_ids))(*rem_ids)
                 if self._lib.lila_asi_eval_batch(self._session, arr, len(rem_ids), prefix_len, self._logits) != 0:

@@ -378,6 +378,48 @@ public sealed class ApiAndWslTests
             runner.Calls[0].Arguments);
     }
 
+    [Fact]
+    public async Task CancelActiveChatPostsToCancelEndpointAndReturnsFlag()
+    {
+        string? method = null;
+        string? path = null;
+        var handler = new StubHandler((request, _) =>
+        {
+            method = request.Method.Method;
+            path = request.RequestUri!.AbsolutePath;
+            return Task.FromResult(JsonResponse("{\"cancelled\":true}"));
+        });
+        using var http = NewHttpClient(handler);
+        var api = new LilaApiClient(http, new FakeCredentialStore("test-token"));
+
+        var cancelled = await api.CancelActiveChatAsync();
+
+        Assert.True(cancelled);
+        Assert.Equal("POST", method);
+        Assert.Equal("/chat/cancel", path);
+    }
+
+    [Fact]
+    public async Task SendTextWithInterruptSetsInterruptFlagInPayload()
+    {
+        string? body = null;
+        var handler = new StubHandler(async (request, token) =>
+        {
+            body = await request.Content!.ReadAsStringAsync(token);
+            return JsonResponse("{\"response\":\"ok\"}");
+        });
+        using var http = NewHttpClient(handler);
+        var api = new LilaApiClient(http, new FakeCredentialStore("test-token"));
+
+        var result = await api.SendTextAsync("override", null, null, null, CancellationToken.None, interrupt: true);
+
+        Assert.Equal("ok", result.Response);
+        Assert.NotNull(body);
+        using var doc = JsonDocument.Parse(body);
+        Assert.True(doc.RootElement.GetProperty("interrupt").GetBoolean());
+        Assert.Equal("override", doc.RootElement.GetProperty("text").GetString());
+    }
+
     private static LilaApiClient NewApi(HttpResponseMessage response)
     {
         var handler = new StubHandler((_, _) => Task.FromResult(response));

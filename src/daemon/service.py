@@ -406,6 +406,8 @@ class LilaDaemon:
         self._service_error: str | None = None
         self._shutdown_event = threading.Event()
         self._interaction_lock = threading.RLock()
+        self._chat_cancel_lock = threading.Lock()
+        self._active_chat_cancel_event: threading.Event | None = None
         self._voice_request_lock = threading.Lock()
         self._oia_voice_session_id: str | None = None
         self._oia_voice_invocation_id: str | None = None
@@ -752,6 +754,33 @@ class LilaDaemon:
         response = self.process_input(init_prompt)
         print(f"Lila: {response}\n")
     
+    def _get_chat_cancel_lock(self) -> threading.Lock:
+        lock = getattr(self, "_chat_cancel_lock", None)
+        if lock is None:
+            lock = threading.Lock()
+            self._chat_cancel_lock = lock
+        return lock
+
+    def register_active_chat_cancel(self, ev: threading.Event | None) -> None:
+        """Record the currently executing chat cancellation event."""
+        with self._get_chat_cancel_lock():
+            self._active_chat_cancel_event = ev
+
+    def clear_active_chat_cancel(self, ev: threading.Event | None) -> None:
+        """Clear the tracked chat cancellation event if it matches ev."""
+        with self._get_chat_cancel_lock():
+            if getattr(self, "_active_chat_cancel_event", None) is ev:
+                self._active_chat_cancel_event = None
+
+    def cancel_active_chat(self) -> bool:
+        """Signal any currently executing chat turn to stop immediately."""
+        with self._get_chat_cancel_lock():
+            ev = getattr(self, "_active_chat_cancel_event", None)
+            if ev is not None and not ev.is_set():
+                ev.set()
+                return True
+            return False
+
     def process_interaction(
         self,
         text: str,
@@ -762,6 +791,15 @@ class LilaDaemon:
     ):
         """Return the full backward-compatible LilaResponse for one input."""
         with self._interaction_lock:
+            if cancel_event is not None and cancel_event.is_set():
+                from src.core.lilacore import LilaResponse
+
+                return LilaResponse(
+                    text="",
+                    memory_ops=[],
+                    actions=[],
+                    confidence=0.0,
+                )
             if not self.lila:
                 raise RuntimeError("Lila model is not ready.")
             kwargs = {}
@@ -772,16 +810,20 @@ class LilaDaemon:
                 kwargs["stream_callback"] = stream_callback
             if cancel_event is not None:
                 kwargs["cancel_event"] = cancel_event
-            if not kwargs:
-                return self.lila.think(text)
+            self.register_active_chat_cancel(cancel_event)
             try:
-                return self.lila.think(text, **kwargs)
-            except TypeError:
-                kwargs.pop("stream_callback", None)
-                kwargs.pop("cancel_event", None)
                 if not kwargs:
                     return self.lila.think(text)
-                return self.lila.think(text, **kwargs)
+                try:
+                    return self.lila.think(text, **kwargs)
+                except TypeError:
+                    kwargs.pop("stream_callback", None)
+                    kwargs.pop("cancel_event", None)
+                    if not kwargs:
+                        return self.lila.think(text)
+                    return self.lila.think(text, **kwargs)
+            finally:
+                self.clear_active_chat_cancel(cancel_event)
 
     def process_input(self, text: str) -> str:
         """Legacy text-only interface retained for terminal and callers."""
@@ -1935,7 +1977,7 @@ def _make_api_handler(daemon: LilaDaemon, expected_token: str, *,
             task_cancel_match = re.fullmatch(r"/tasks/([A-Za-z0-9][A-Za-z0-9._-]{0,127})/cancel", self.path)
             cap_promote_match = re.fullmatch(r"/capabilities/candidates/([A-Za-z0-9][A-Za-z0-9._-]{0,127})/promote", self.path)
             if self.path not in {
-                "/chat", "/chat/stream", "/voice/start", "/voice/stop", "/voice/cancel",
+                "/chat", "/chat/stream", "/chat/cancel", "/voice/start", "/voice/stop", "/voice/cancel",
                 "/owner/enroll",
                 "/sentinel/triage",
                 "/perception/gesture", "/perception/capture", "/perception/observe",
@@ -2335,6 +2377,10 @@ def _make_api_handler(daemon: LilaDaemon, expected_token: str, *,
                 except (KeyError, ValueError) as exc:
                     self._send_json(400, {"error": str(exc), "code": "rollback_failed"})
                 return
+            if self.path == "/chat/cancel":
+                cancelled = daemon.cancel_active_chat()
+                self._send_json(200, {"cancelled": bool(cancelled)})
+                return
             if self.path in {"/chat", "/chat/stream"}:
                 if "text" not in payload:
                     self._send_json(400, {
@@ -2360,6 +2406,14 @@ def _make_api_handler(daemon: LilaDaemon, expected_token: str, *,
                         "code": "invalid_field_value",
                     })
                     return
+                if "interrupt" in payload and not isinstance(payload["interrupt"], bool):
+                    self._send_json(400, {
+                        "error": "Field 'interrupt' must be a boolean.",
+                        "code": "invalid_field_value",
+                    })
+                    return
+                if payload.get("interrupt") is True:
+                    daemon.cancel_active_chat()
                 images = payload.get("images")
                 image_paths = payload.get("image_paths")
                 video_paths = payload.get("video_paths")
@@ -2470,12 +2524,14 @@ def _make_api_handler(daemon: LilaDaemon, expected_token: str, *,
                     cancel_event.set()
                     return
 
+                sync_cancel_event = threading.Event()
                 operation = lambda: _chat_payload(
                     daemon,
                     payload["text"],
                     images=images,
                     image_paths=image_paths,
                     video_paths=video_paths,
+                    cancel_event=sync_cancel_event,
                 )
             elif self.path == "/voice/start":
                 if payload != {}:
