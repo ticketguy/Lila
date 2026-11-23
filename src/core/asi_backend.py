@@ -10,17 +10,40 @@ from collections import deque
 import ctypes
 import hashlib
 import json
+import logging
 import os
 import re
 import struct
 import threading
 from pathlib import Path
-from typing import Dict, Iterator, List, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple, Union
+
+logger = logging.getLogger(__name__)
 
 try:
     from .private_storage import restrictive_umask, secure_private_directory
 except ImportError:
-    from src.core.private_storage import restrictive_umask, secure_private_directory
+    try:
+        from src.core.private_storage import restrictive_umask, secure_private_directory
+    except ImportError:
+        from contextlib import contextmanager
+
+        @contextmanager
+        def restrictive_umask():
+            prev = os.umask(0o077)
+            try:
+                yield
+            finally:
+                os.umask(prev)
+
+        def secure_private_directory(path: Path) -> Path:
+            d = Path(path)
+            if d.is_symlink():
+                raise PermissionError(f"Private directory must not be a symlink: {d}")
+            with restrictive_umask():
+                d.mkdir(parents=True, exist_ok=True, mode=0o700)
+                os.chmod(d, 0o700)
+            return d
 
 _SEC_TOKENIZER = 0x04
 _SEC_CHAT_TEMPLATE = 0x09
@@ -118,6 +141,27 @@ def resolve_asi_mode(mode: Optional[str] = None) -> str:
         return "balanced"
     return "fast"
 
+
+def get_asi_mode_preset(mode: Optional[str] = None) -> Dict[str, object]:
+    """Return the dictionary description and environment variables for a preset ('fast', 'balanced', 'exact')."""
+    resolved = resolve_asi_mode(mode)
+    return dict(ASI_MODE_PRESETS[resolved])
+
+
+def apply_asi_mode_preset(mode: str = "fast") -> str:
+    """Apply the environment variables for a plain-English preset ('fast', 'balanced', or 'exact')."""
+    resolved = resolve_asi_mode(mode)
+    env_map = ASI_MODE_PRESETS[resolved].get("env", {})
+    if isinstance(env_map, dict):
+        for k, v in env_map.items():
+            os.environ[str(k)] = str(v)
+    return resolved
+
+
+def describe_asi_modes() -> Dict[str, Dict[str, object]]:
+    """Return a copy of all plain-English ASI mode presets."""
+    return {k: dict(v) for k, v in ASI_MODE_PRESETS.items()}
+
 ASI_VERSION_CATALOG: Dict[str, Dict[str, Optional[object]]] = {
     "ASI v2.0": {
         "codename": None,
@@ -172,14 +216,14 @@ ASI_VERSION_CATALOG: Dict[str, Dict[str, Optional[object]]] = {
     },
     "Exp E05 (grammar_sparse_head)": {
         "codename": None,
-        "status": "candidate_pending_gates",
-        "location": "engine/asi/liblila_asi_candidate.so (asi_grammar_sparse.c + e05_bridge.c)",
-        "summary": "Model-triggered C11 DFA <tool_call> format guardrails + Grammar-Aware Sparse lm_head + forced-token fast-forward.",
+        "status": "active_promoted_source",
+        "location": "engine/asi/liblila_asi.so (asi_grammar_sparse.c + e05_bridge.c)",
+        "summary": "Model-triggered C11 DFA <tool_call> format guardrails + Grammar-Aware Sparse lm_head + forced-token fast-forward (v2: 512 tools, optional args, RFC-8259 UTF-8 strings).",
     },
     "Exp E06 (state_centric_c)": {
         "codename": None,
-        "status": "candidate_pending_gates",
-        "location": "engine/asi/liblila_asi_candidate.so (asi_state_centric.c)",
+        "status": "active_promoted_source",
+        "location": "engine/asi/liblila_asi.so (asi_state_centric.c)",
         "summary": "C Forkable CoW State Tree (ASITREE1) + per-branch provenance + WAL SIGKILL recovery + Confidence API.",
     },
 }
@@ -494,7 +538,15 @@ def _default_lib_path() -> Path:
     env_path = os.environ.get("LILA_ASI_LIB")
     if env_path:
         return Path(env_path)
-    return Path(__file__).resolve().parents[2] / "engine" / "asi" / "liblila_asi.so"
+    here = Path(__file__).resolve().parent
+    for candidate in (
+        here / "liblila_asi.so",
+        here.parent / "lib" / "liblila_asi.so",
+        here.parents[1] / "engine" / "asi" / "liblila_asi.so",
+    ):
+        if candidate.exists():
+            return candidate
+    return here.parents[1] / "engine" / "asi" / "liblila_asi.so"
 
 
 class AsiRuntime:
@@ -722,6 +774,8 @@ class AsiRuntime:
                     register_extended_tools()
                 raw_tools = reg.all() if hasattr(reg, "all") else reg.list_tools()
             all_tools = sorted(raw_tools, key=lambda t: t.name)[:512]
+        except ImportError:
+            return False
         except Exception as exc:
             logger.warning("E05 tool discovery failed: %s", exc)
             return False

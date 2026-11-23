@@ -28,4 +28,5 @@ archive/
 /engine/experiments/*/build/
 # Pinned third-party sources and replaceable native benchmark build outputs.
 /engine/bench/build/
+/dist/
 *:Zone.Identifier
