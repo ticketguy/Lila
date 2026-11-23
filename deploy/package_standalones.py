@@ -240,8 +240,100 @@ Works with 1 module, 2 modules, or all 5 modules installed.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import os
 from pathlib import Path
+import sys
 from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence
+
+
+def _auto_extend_sys_path(extra_search_dirs: Optional[Sequence[str | Path]] = None) -> List[str]:
+    """
+    Search common sibling, dist/, home, and LILA_PACKAGES_DIR locations on the device
+    so TicketLabs standalone folders are found even if the user only downloaded/cloned
+    them without running `pip install`.
+    """
+    candidates: List[Path] = []
+    if extra_search_dirs:
+        for d in extra_search_dirs:
+            if d:
+                candidates.append(Path(d).expanduser())
+
+    env_dirs = os.environ.get("LILA_PACKAGES_DIR", "").strip()
+    if env_dirs:
+        for part in env_dirs.split(os.pathsep):
+            if part.strip():
+                candidates.append(Path(part.strip()).expanduser())
+
+    here = Path(__file__).resolve().parent
+    # Relative to lila_hub/connector.py (e.g. inside dist/lila-hub/src/lila_hub)
+    for root in (
+        here.parents[2],              # e.g. dist/ or parent directory of cloned repos
+        here.parents[3],              # e.g. repo root above dist/
+        Path.cwd(),
+        Path.cwd() / "dist",
+        Path.home() / "ticketlabs",
+        Path.home() / ".local" / "share" / "lila" / "packages",
+    ):
+        if not root.is_dir():
+            continue
+        candidates.extend([
+            root,
+            root / "lila-asi-linux-x86_64" / "python",
+            root / "lila-asi" / "python",
+            root / "lila-capability-engine" / "src",
+            root / "lila-vtalks" / "src",
+            root / "lila-oia" / "src",
+        ])
+
+    added: List[str] = []
+    for c in candidates:
+        try:
+            resolved = str(c.resolve())
+        except OSError:
+            continue
+        if os.path.isdir(resolved) and resolved not in sys.path:
+            sys.path.insert(0, resolved)
+            added.append(resolved)
+    return added
+
+
+def _auto_find_asi_model(explicit_path: Optional[str] = None) -> Optional[str]:
+    """Locate an .asi cartridge from an explicit path, LILA_ASI_PATH, or standard device folders."""
+    search_files: List[Path] = []
+    if explicit_path:
+        p = Path(explicit_path).expanduser()
+        if p.is_file():
+            return str(p.resolve())
+        search_files.append(p)
+
+    env_model = os.environ.get("LILA_ASI_PATH", "").strip()
+    if env_model:
+        p = Path(env_model).expanduser()
+        if p.is_file():
+            return str(p.resolve())
+
+    search_dirs = [
+        Path.cwd(),
+        Path.cwd() / "models",
+        Path.home() / ".lila" / "models",
+        Path.home() / ".lila",
+        Path.home() / "models",
+        Path("/tmp"),
+    ]
+    if explicit_path:
+        fname = Path(explicit_path).name
+        for d in search_dirs:
+            cand = d / fname
+            if cand.is_file():
+                return str(cand.resolve())
+
+    for d in search_dirs:
+        if not d.is_dir():
+            continue
+        for cand in sorted(d.glob("*.asi")):
+            if cand.is_file():
+                return str(cand.resolve())
+    return explicit_path
 
 
 @dataclass
@@ -277,6 +369,7 @@ class LilaHub:
         asi_mode: str = "fast",
         custom_llm_fn: Optional[Callable[[List[Dict[str, str]]], str]] = None,
         session_id: str = "hub-default",
+        search_dirs: Optional[Sequence[str | Path]] = None,
     ) -> None:
         self.asi_model_path = asi_model_path
         self.n_ctx = n_ctx
@@ -284,6 +377,7 @@ class LilaHub:
         self.asi_mode = asi_mode
         self.custom_llm_fn = custom_llm_fn
         self.session_id = session_id
+        self.search_dirs = list(search_dirs) if search_dirs else []
         self.components = ConnectedComponents()
         self._tools: Dict[str, Any] = {}
         self._history: List[Dict[str, str]] = []
@@ -298,7 +392,11 @@ class LilaHub:
                 pass
 
     def connect(self) -> ConnectedComponents:
-        """Auto-discover and wire all installed TicketLabs standalone packages."""
+        """Auto-discover and wire all installed or downloaded TicketLabs standalone packages."""
+        _auto_extend_sys_path(self.search_dirs)
+        resolved_model = _auto_find_asi_model(self.asi_model_path)
+        if resolved_model:
+            self.asi_model_path = resolved_model
         c = ConnectedComponents()
 
         # 1. Discover & wire lila-capability-engine
@@ -377,7 +475,7 @@ class LilaHub:
             "asi_label": getattr(c.asi_runtime, "runtime_label", None),
             "capability_engine_active": c.capability_engine is not None,
             "capability_bundles_count": (
-                len(c.capability_engine.catalog.list_bundles())
+                len(c.capability_engine.catalog.all_bundles())
                 if c.capability_engine is not None
                 else 0
             ),
