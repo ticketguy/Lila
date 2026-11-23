@@ -314,9 +314,21 @@ lila_asi = ["*.so"]
 
 
 CSRC_MAKEFILE = '''# Standalone Makefile for Lila ASI v2.4 C11 Engine (TicketLabs Open-Source Bundle)
+UNAME_M := $(shell uname -m)
+UNAME_S := $(shell uname -s)
 CC := gcc
-CFLAGS := -O3 -march=native -Wall -Wextra -std=c11 -pthread -fopenmp -mavx2 -mfma -mf16c -D_GNU_SOURCE
-LDFLAGS := -lm -lpthread -fopenmp -Wl,-z,noexecstack
+CFLAGS := -O3 -Wall -Wextra -std=c11 -pthread -fopenmp -D_GNU_SOURCE
+LDFLAGS := -lm -lpthread -fopenmp
+
+ifeq ($(UNAME_S),Linux)
+    LDFLAGS += -Wl,-z,noexecstack
+endif
+
+ifeq ($(UNAME_M),x86_64)
+    CFLAGS += -march=native -mavx2 -mfma -mf16c
+else ifneq ($(filter $(UNAME_M),aarch64 arm64),)
+    CFLAGS += -march=native
+endif
 
 LIB_SRC := asi_v2.c asi_arch.c asi_dense.c lila_lm_head_candidate.c lila_asi.c asi_grammar_sparse.c e05_bridge.c asi_state_centric.c
 

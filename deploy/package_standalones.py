@@ -75,6 +75,13 @@ MODULES: Dict[str, Dict[str, str]] = {
         "standalone_dist": "dist/LilaIsland-win-x64 (via deploy/windows/Package-LilaIsland.ps1)",
         "description": "Translucent Windows Dynamic Island, click-through screen cards, work drawer, and global push-to-talk hotkey listener.",
     },
+    "lila-hub": {
+        "title": "Lila Hub Connector Board (Snap-Together Spine for TicketLabs Standalones)",
+        "source_path": "deploy/package_standalones.py (generates lila_hub/connector.py)",
+        "connected_via": "LilaHub.connect() -> auto-discovers lila_asi, capability_engine, vtalks, oia",
+        "standalone_dist": "dist/lila-hub",
+        "description": "Zero-dependency open-source connector board so TicketLabs users can snap any combination of standalone packages into one unified runtime.",
+    },
 }
 
 
@@ -208,6 +215,291 @@ def package_oia() -> Path:
     return out_dir
 
 
+LILA_HUB_INIT_PY = '''"""
+lila_hub — The Open-Source Connector Board for TicketLabs Standalone Packages
+
+Snaps together any installed combination of TicketLabs packages into one unified runtime:
+  - `lila-asi`               (ASI v2.4 C11 + Python inference engine)
+  - `lila-capability-engine` (Skills, CapabilityBundles, lazy tool schemas, A/B evolution)
+  - `lila-vtalks`            (Local Parakeet speech-to-text)
+  - `lila-oia`               (Argon2id + AES-256-GCM Owner Identity & Auth)
+  - Any custom LLM callable or OpenAI/llama-cpp-python backend
+"""
+
+from .connector import ConnectedComponents, LilaHub
+
+__all__ = ["ConnectedComponents", "LilaHub"]
+'''
+
+
+LILA_HUB_CONNECTOR_PY = '''"""
+LilaHub Connector Board — auto-discovers and wires TicketLabs standalone modules together.
+Works with 1 module, 2 modules, or all 5 modules installed.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence
+
+
+@dataclass
+class ConnectedComponents:
+    asi_runtime: Optional[Any] = None
+    capability_engine: Optional[Any] = None
+    core_capability_adapter: Optional[Any] = None
+    harness_capability_adapter: Optional[Any] = None
+    voice_transcriber: Optional[Any] = None
+    owner_auth_service: Optional[Any] = None
+    discovered_modules: List[str] = field(default_factory=list)
+
+
+class LilaHub:
+    """
+    Plug-and-Play Connector Board for TicketLabs Standalone Repositories.
+
+    Example:
+        from lila_hub import LilaHub
+
+        hub = LilaHub(asi_model_path="model.asi")
+        hub.connect()
+        print(hub.status())
+        print(hub.chat("Hello!"))
+    """
+
+    def __init__(
+        self,
+        *,
+        asi_model_path: Optional[str] = None,
+        n_ctx: int = 8192,
+        n_threads: int = 2,
+        asi_mode: str = "fast",
+        custom_llm_fn: Optional[Callable[[List[Dict[str, str]]], str]] = None,
+        session_id: str = "hub-default",
+    ) -> None:
+        self.asi_model_path = asi_model_path
+        self.n_ctx = n_ctx
+        self.n_threads = n_threads
+        self.asi_mode = asi_mode
+        self.custom_llm_fn = custom_llm_fn
+        self.session_id = session_id
+        self.components = ConnectedComponents()
+        self._tools: Dict[str, Any] = {}
+        self._history: List[Dict[str, str]] = []
+
+    def register_tool(self, tool_obj: Any) -> None:
+        """Register a tool object (with .name, .args, .execute) on the connector board."""
+        self._tools[tool_obj.name] = tool_obj
+        if self.components.capability_engine is not None:
+            try:
+                self.components.capability_engine.catalog.register_callable_tool(tool_obj)
+            except Exception:
+                pass
+
+    def connect(self) -> ConnectedComponents:
+        """Auto-discover and wire all installed TicketLabs standalone packages."""
+        c = ConnectedComponents()
+
+        # 1. Discover & wire lila-capability-engine
+        try:
+            try:
+                from capability_engine import (
+                    CapabilityEngine,
+                    CoreCapabilityAdapter,
+                    HarnessCapabilityAdapter,
+                    register_builtin_capabilities,
+                )
+            except ImportError:
+                from src.capability_engine import (
+                    CapabilityEngine,
+                    CoreCapabilityAdapter,
+                    HarnessCapabilityAdapter,
+                    register_builtin_capabilities,
+                )
+            eng = CapabilityEngine()
+            register_builtin_capabilities(eng.skills, eng.catalog)
+            c.capability_engine = eng
+            c.core_capability_adapter = CoreCapabilityAdapter(eng)
+            c.harness_capability_adapter = HarnessCapabilityAdapter(eng, strict_enforcement=True)
+            c.discovered_modules.append("lila-capability-engine")
+        except ImportError:
+            pass
+
+        # 2. Discover & wire lila-asi
+        try:
+            try:
+                from lila_asi import AsiRuntime, apply_asi_mode_preset
+            except ImportError:
+                from src.core.asi_backend import AsiRuntime, apply_asi_mode_preset
+            apply_asi_mode_preset(self.asi_mode)
+            c.discovered_modules.append("lila-asi")
+            if self.asi_model_path and Path(self.asi_model_path).is_file():
+                c.asi_runtime = AsiRuntime(
+                    self.asi_model_path,
+                    n_ctx=self.n_ctx,
+                    n_threads=self.n_threads,
+                )
+        except ImportError:
+            pass
+
+        # 3. Discover & wire lila-vtalks
+        try:
+            try:
+                from vtalks.asr import ParakeetTranscriber
+            except ImportError:
+                from src.vtalks.asr import ParakeetTranscriber
+            c.voice_transcriber = ParakeetTranscriber
+            c.discovered_modules.append("lila-vtalks")
+        except ImportError:
+            pass
+
+        # 4. Discover & wire lila-oia
+        try:
+            try:
+                from oia import OwnerAuthenticationService, OwnerProfileStore
+            except ImportError:
+                from src.oia import OwnerAuthenticationService, OwnerProfileStore
+            c.owner_auth_service = (OwnerAuthenticationService, OwnerProfileStore)
+            c.discovered_modules.append("lila-oia")
+        except ImportError:
+            pass
+
+        self.components = c
+        return c
+
+    def status(self) -> Dict[str, Any]:
+        """Return a summary of all plugged-in TicketLabs modules."""
+        c = self.components
+        return {
+            "discovered_modules": list(c.discovered_modules),
+            "asi_loaded": c.asi_runtime is not None,
+            "asi_label": getattr(c.asi_runtime, "runtime_label", None),
+            "capability_engine_active": c.capability_engine is not None,
+            "capability_bundles_count": (
+                len(c.capability_engine.catalog.list_bundles())
+                if c.capability_engine is not None
+                else 0
+            ),
+            "vtalks_available": c.voice_transcriber is not None,
+            "oia_available": c.owner_auth_service is not None,
+            "registered_tools_count": len(self._tools),
+        }
+
+    def build_system_prompt(self, base_system: str, user_message: str = "") -> str:
+        """If lila-capability-engine is plugged in, automatically assist-match and append compact capability index."""
+        c = self.components
+        if c.core_capability_adapter is None:
+            return base_system
+        block = c.core_capability_adapter.build_turn_capability_context(
+            session_id=self.session_id,
+            user_query=user_message,
+        )
+        if not block:
+            return base_system
+        return f"{base_system.rstrip()}\\n\\n{block}"
+
+    def chat(
+        self,
+        user_message: str,
+        *,
+        system_prompt: str = "You are a helpful assistant.",
+        max_tokens: int = 512,
+        temperature: float = 0.2,
+    ) -> str:
+        """Run a full turn through the connected modules (CapabilityEngine -> ASI E05/E06 or custom LLM)."""
+        full_system = self.build_system_prompt(system_prompt, user_message)
+        messages = [{"role": "system", "content": full_system}, *self._history, {"role": "user", "content": user_message}]
+
+        if self.components.asi_runtime is not None:
+            active_tools = list(self._tools.values()) if self._tools else None
+            resp = self.components.asi_runtime.create_chat_completion(
+                messages,
+                max_tokens=max_tokens,
+                temperature=temperature,
+                stream=False,
+                active_tools=active_tools,
+            )
+            reply = resp["choices"][0]["message"]["content"]
+        elif self.custom_llm_fn is not None:
+            reply = self.custom_llm_fn(messages)
+        else:
+            raise RuntimeError("No inference backend connected (provide asi_model_path or custom_llm_fn).")
+
+        self._history.append({"role": "user", "content": user_message})
+        self._history.append({"role": "assistant", "content": reply})
+        return reply
+
+    def close(self) -> None:
+        if self.components.asi_runtime is not None:
+            self.components.asi_runtime.close()
+            self.components.asi_runtime = None
+'''
+
+
+LILA_HUB_README = '''# Lila Hub (`lila-hub`) — Plug-and-Play Connector Board for TicketLabs Standalones
+
+`lila-hub` is the open-source connector board that lets anyone snap together any combination of TicketLabs standalone packages (`lila-asi`, `lila-capability-engine`, `lila-vtalks`, `lila-oia`, or their own `llama.cpp` / OpenAI backend) into **one unified system** in 5 lines of Python.
+
+## How It Works
+
+Each TicketLabs package works 100% standalone. When you install two or more of them in the same Python environment and run `LilaHub.connect()`, `lila-hub` automatically discovers which modules are installed and wires their bridges together:
+
+1. **`lila-capability-engine` + `lila-asi` (or `custom_llm_fn`):**
+   - Automatically matches user queries to active `CapabilityBundle`s and injects the compact capability index + active tool schemas into the system prompt.
+   - Feeds active tools directly into `AsiRuntime(..., active_tools=...)` so **E05 v2 Grammar-Aware Sparse `lm_head`** hardware-locks valid `<tool_call>` JSON.
+2. **`lila-vtalks`:**
+   - Exposes `ParakeetTranscriber` on `hub.components.voice_transcriber` when installed.
+3. **`lila-oia`:**
+   - Exposes `OwnerAuthenticationService` and `OwnerProfileStore` on `hub.components.owner_auth_service` when installed.
+
+## Quickstart (3 Lines to Connect Everything Installed)
+
+```python
+from lila_hub import LilaHub
+
+hub = LilaHub(asi_model_path="model.asi", asi_mode="fast")
+hub.connect()
+
+print("Connected modules:", hub.status())
+print(hub.chat("Hello! What can you help me with?"))
+hub.close()
+```
+
+## Using With `llama.cpp` or OpenAI Instead of `lila-asi`
+
+```python
+from lila_hub import LilaHub
+
+hub = LilaHub(custom_llm_fn=lambda messages: my_llama_cpp_chat(messages))
+hub.connect()  # Still wires lila-capability-engine, lila-vtalks, and lila-oia!
+print(hub.chat("Check the system health diagnostics."))
+```
+'''
+
+
+def package_lila_hub() -> Path:
+    out_dir = DIST_ROOT / "lila-hub"
+    if out_dir.exists():
+        shutil.rmtree(out_dir)
+    pkg_dir = out_dir / "src" / "lila_hub"
+    pkg_dir.mkdir(parents=True, exist_ok=True)
+    (pkg_dir / "__init__.py").write_text(LILA_HUB_INIT_PY, encoding="utf-8")
+    (pkg_dir / "connector.py").write_text(LILA_HUB_CONNECTOR_PY, encoding="utf-8")
+    (out_dir / "pyproject.toml").write_text(
+        '[build-system]\nrequires = ["setuptools>=64"]\nbuild-backend = "setuptools.build_meta"\n\n'
+        '[project]\nname = "lila-hub"\nversion = "1.0.0"\n'
+        'description = "Plug-and-Play Connector Board for TicketLabs Standalone Packages (lila-asi, lila-capability-engine, lila-vtalks, lila-oia)"\n'
+        'readme = "README.md"\nrequires-python = ">=3.10"\nlicense = {text = "Apache-2.0"}\n'
+        'authors = [{name = "TicketLabs"}]\ndependencies = []\n\n'
+        '[tool.setuptools.packages.find]\nwhere = ["src"]\n',
+        encoding="utf-8",
+    )
+    (out_dir / "README.md").write_text(LILA_HUB_README, encoding="utf-8")
+    print(f"✅ Packaged standalone Lila Hub Connector Board to: {out_dir}")
+    return out_dir
+
+
 def build_target(target: str) -> None:
     if target == "lila-asi":
         from asi.package_lila_asi import build_package
@@ -219,8 +511,10 @@ def build_target(target: str) -> None:
         package_vtalks()
     elif target == "lila-oia":
         package_oia()
+    elif target == "lila-hub":
+        package_lila_hub()
     elif target == "all":
-        for t in ("lila-asi", "lila-capability-engine", "lila-vtalks", "lila-oia"):
+        for t in ("lila-asi", "lila-capability-engine", "lila-vtalks", "lila-oia", "lila-hub"):
             build_target(t)
     else:
         raise ValueError(f"Unknown target: {target}")
@@ -232,7 +526,7 @@ def main() -> int:
     ap.add_argument("--status", action="store_true", help="Show unified system wiring & standalone package status")
     ap.add_argument(
         "--target",
-        choices=["lila-asi", "lila-capability-engine", "lila-vtalks", "lila-oia", "all"],
+        choices=["lila-asi", "lila-capability-engine", "lila-vtalks", "lila-oia", "lila-hub", "all"],
         default=None,
         help="Export one or all standalone packages into dist/ for ticketlabs open-source publishing",
     )
