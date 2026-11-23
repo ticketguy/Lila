@@ -31,6 +31,7 @@ public sealed class KeyboardDiagnosticForm : Form
     private readonly InteractionDiagnostics _diagnostics;
     private readonly Func<VoiceInteractionState> _currentState;
     private readonly Label _statePill = new();
+    private Label? _noteLabel;
     private bool _dragging;
     private Point _dragStartPointer;
     private Point _dragStartLocation;
@@ -59,7 +60,12 @@ public sealed class KeyboardDiagnosticForm : Form
         BuildUi();
 
         _listener.DiagnosticKeyEvent += OnDiagnosticKey;
-        FormClosed += (_, _) => _listener.DiagnosticKeyEvent -= OnDiagnosticKey;
+        _listener.DiagnosticNotice += OnDiagnosticNotice;
+        FormClosed += (_, _) =>
+        {
+            _listener.DiagnosticKeyEvent -= OnDiagnosticKey;
+            _listener.DiagnosticNotice -= OnDiagnosticNotice;
+        };
         KeyDown += (_, e) =>
         {
             if (e.KeyCode == Keys.Escape)
@@ -167,8 +173,9 @@ public sealed class KeyboardDiagnosticForm : Form
             BackColor = SurfaceBg,
             Font = new Font("Segoe UI", 8.5f),
             TextAlign = ContentAlignment.MiddleLeft,
-            Text = "Only configured shortcuts and Escape are recorded. Right Ctrl uses hold-to-talk; Pause (Fn + P) toggles."
+            Text = "Only configured shortcuts (Right Ctrl / Pause) and Escape are logged; other keys show status only."
         };
+        _noteLabel = note;
 
         var listHost = new Panel
         {
@@ -321,6 +328,18 @@ public sealed class KeyboardDiagnosticForm : Form
         path.AddArc(arc, 90, 90);
         path.CloseFigure();
         return path;
+    }
+
+    private void OnDiagnosticNotice(string notice)
+    {
+        if (IsDisposed || !IsHandleCreated || _noteLabel is null || _noteLabel.IsDisposed)
+            return;
+        if (InvokeRequired)
+        {
+            BeginInvoke(new Action(() => OnDiagnosticNotice(notice)));
+            return;
+        }
+        _noteLabel.Text = $"{DateTime.Now:HH:mm:ss} · {notice}";
     }
 
     private void OnDiagnosticKey(RawKeyEvent input)

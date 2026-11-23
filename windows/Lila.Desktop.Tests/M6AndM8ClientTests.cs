@@ -525,4 +525,124 @@ public sealed class M6AndM8ClientTests
             tempDir.Delete(recursive: true);
         }
     }
+
+    [Fact]
+    public void HarnessInspector_CapabilitiesTab_BrowsesAndExecutesDiscoverActivateDeactivate()
+    {
+        var seenCalls = new List<string>();
+        using var http = new HttpClient(new StubHandler(req =>
+        {
+            var path = req.RequestUri!.PathAndQuery;
+            seenCalls.Add($"{req.Method} {path}");
+            return path switch
+            {
+                "/tasks" => new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"tasks":[]}""", Encoding.UTF8, "application/json")
+                },
+                "/tasks/schedules" => new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"schedules":[]}""", Encoding.UTF8, "application/json")
+                },
+                "/environment" => new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"world_model":{"nodes":[]}}""", Encoding.UTF8, "application/json")
+                },
+                "/eval" => new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"summary":{}}""", Encoding.UTF8, "application/json")
+                },
+                "/traces?limit=50" => new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"traces":[]}""", Encoding.UTF8, "application/json")
+                },
+                "/experiences" => new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"experiences":[]}""", Encoding.UTF8, "application/json")
+                },
+                "/capabilities/engine" => new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(
+                        """{"session_id":"s1","summary":{"bundles":11,"skills":11,"callable_tools":50,"active_capabilities":["cap.sandbox-lab"],"active_tokens":140,"audit_integrity_ok":true},"bundles":[{"capability_id":"cap.sandbox-lab","version":"1.0.0","title":"Isolated Sandbox Test Lab"}],"skills":[{"skill_id":"skill.sandbox-build-and-test","version":"1.0.0"}],"providers":[],"creation_requests":[]}""",
+                        Encoding.UTF8, "application/json")
+                },
+                "/capabilities/gaps" => new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"gaps":[]}""", Encoding.UTF8, "application/json")
+                },
+                "/capabilities/candidates" => new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"catalog_version":{"version":1},"candidates":[]}""", Encoding.UTF8, "application/json")
+                },
+                "/capabilities/audit?limit=25" => new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"integrity_ok":true,"issues":[],"entries":[{"seq":1,"action":"bundle_registered","target_id":"cap.sandbox-lab"}]}""", Encoding.UTF8, "application/json")
+                },
+                "/capabilities/discover" => new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"output":"Found 1 match(es) for 'sandbox':\n- cap.sandbox-lab","matches":[{"id":"cap.sandbox-lab"}]}""", Encoding.UTF8, "application/json")
+                },
+                "/capabilities/activate" => new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"output":"Activated capability 'cap.sandbox-lab'","capability_id":"cap.sandbox-lab"}""", Encoding.UTF8, "application/json")
+                },
+                "/capabilities/deactivate" => new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"output":"Deactivated 'cap.sandbox-lab'","deactivated":true}""", Encoding.UTF8, "application/json")
+                },
+                _ => new HttpResponseMessage(HttpStatusCode.NotFound)
+            };
+        }))
+        {
+            BaseAddress = LilaApiClient.BaseAddress
+        };
+
+        Exception? failure = null;
+        var t = new Thread(() =>
+        {
+            try
+            {
+                using var form = new Lila.Desktop.HarnessInspectorForm(http, new FixedCreds());
+                form.RefreshAllAsync().GetAwaiter().GetResult();
+
+                var capTabBtn = Assert.IsType<Button>(
+                    Assert.Single(form.Controls.Find("TabButton:Capabilities", true)));
+                capTabBtn.PerformClick();
+
+                var summaryLbl = Assert.IsType<Label>(
+                    Assert.Single(form.Controls.Find("TabSummary:Capabilities", true)));
+                Assert.Contains("Bundles: 1", summaryLbl.Text);
+                Assert.Contains("Active: cap.sandbox-lab", summaryLbl.Text);
+                Assert.Contains("Audit: OK", summaryLbl.Text);
+
+                var queryBox = Assert.IsType<TextBox>(
+                    Assert.Single(form.Controls.Find("CapabilityQueryBox", true)));
+                queryBox.Text = "cap.sandbox-lab";
+
+                form.RunCapabilityActionAsync("discover").GetAwaiter().GetResult();
+                form.RunCapabilityActionAsync("activate").GetAwaiter().GetResult();
+                form.RunCapabilityActionAsync("deactivate").GetAwaiter().GetResult();
+
+                var outputBox = Assert.IsType<TextBox>(
+                    Assert.Single(form.Controls.Find("TabOutput:Capabilities", true)));
+                Assert.Contains("LAST ACTION (DEACTIVATE: cap.sandbox-lab)", outputBox.Text);
+                Assert.Contains("=== GET /capabilities/engine ===", outputBox.Text);
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+        t.SetApartmentState(ApartmentState.STA);
+        t.Start();
+        t.Join();
+
+        Assert.Null(failure);
+        Assert.Contains("GET /capabilities/engine", seenCalls);
+        Assert.Contains("GET /capabilities/gaps", seenCalls);
+        Assert.Contains("GET /capabilities/audit?limit=25", seenCalls);
+        Assert.Contains("POST /capabilities/discover", seenCalls);
+        Assert.Contains("POST /capabilities/activate", seenCalls);
+        Assert.Contains("POST /capabilities/deactivate", seenCalls);
+    }
 }

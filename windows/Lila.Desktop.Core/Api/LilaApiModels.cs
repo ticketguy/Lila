@@ -103,6 +103,32 @@ public sealed record PerceptionCaptureResult(string CaptureId, string Scope, str
 
 public sealed record CapabilityCandidateListResult(JsonElement CatalogVersion, IReadOnlyList<JsonElement> Candidates);
 
+public sealed record CapabilityEngineSnapshotResult(
+    string? SessionId,
+    JsonElement Summary,
+    IReadOnlyList<JsonElement> Bundles,
+    IReadOnlyList<JsonElement> Skills,
+    IReadOnlyList<JsonElement> Providers,
+    IReadOnlyList<JsonElement> CreationRequests);
+
+public sealed record CapabilityAuditSnapshotResult(
+    bool IntegrityOk,
+    IReadOnlyList<string> Issues,
+    IReadOnlyList<JsonElement> Entries);
+
+public sealed record CapabilityGapsSnapshotResult(IReadOnlyList<JsonElement> Gaps);
+
+public sealed record CapabilityControlResult(string Output)
+{
+    public IReadOnlyList<JsonElement>? Matches { get; init; }
+    public string? CapabilityId { get; init; }
+    public string? TaskId { get; init; }
+    public IReadOnlyList<string>? Tools { get; init; }
+    public IReadOnlyList<string>? Skills { get; init; }
+    public bool? Deactivated { get; init; }
+    public string? TaskRecord { get; init; }
+}
+
 public sealed record ToolResultView
 {
     public string Tool { get; init; } = "";

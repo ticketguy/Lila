@@ -41,8 +41,10 @@ public sealed class RawKeyboardListener : NativeWindow, IDisposable
 
     public event Action<InterpretedKeyEvent>? RelevantKeyEvent;
     public event Action<RawKeyEvent>? DiagnosticKeyEvent;
+    public event Action<string>? DiagnosticNotice;
     public event Action<ushort>? NonModifierKeyDown;
     public event Action<nint>? KeyboardDeviceRemoved;
+    private long _lastDiagnosticNoticeTicks;
 
     public ushort ShortcutVirtualKey
     {
@@ -83,6 +85,10 @@ public sealed class RawKeyboardListener : NativeWindow, IDisposable
             if (header.Type != 1) // RIM_TYPEKEYBOARD
                 return;
             var key = Marshal.PtrToStructure<RawKeyboard>(IntPtr.Add(buffer, (int)headerSize));
+            // Windows emits a synthetic E1 VK_CONTROL pulse right before Pause (0x13); drop it here.
+            if (key.VirtualKey == 0x11 && (key.Flags & 0x04) != 0)
+                return;
+
             var virtualKey = key.VirtualKey == 0x11
                 ? (ushort)((key.Flags & 0x02) != 0 ? 0xA3 : 0xA2)
                 : key.VirtualKey;
@@ -90,10 +96,27 @@ public sealed class RawKeyboardListener : NativeWindow, IDisposable
             if (!isUp && !IsModifier(virtualKey))
                 NonModifierKeyDown?.Invoke(virtualKey);
 
+            var liveModifiers = QueryLiveModifiers(virtualKey);
             var interpreted = _interpreter.Interpret(virtualKey, key.MakeCode,
-                key.Flags, isUp, header.Device);
+                key.Flags, isUp, header.Device, liveModifiers: liveModifiers);
             if (interpreted is null)
+            {
+                if (!isUp && DiagnosticNotice is not null)
+                {
+                    var now = Environment.TickCount64;
+                    if (_interpreter.Shortcuts.ContainsKey(virtualKey) && liveModifiers != ShortcutModifiers.None)
+                    {
+                        _lastDiagnosticNoticeTicks = now;
+                        DiagnosticNotice.Invoke($"Shortcut key arrived while modifier(s) held: {liveModifiers}");
+                    }
+                    else if (now - _lastDiagnosticNoticeTicks >= 500)
+                    {
+                        _lastDiagnosticNoticeTicks = now;
+                        DiagnosticNotice.Invoke("Raw keyboard active (non-shortcut keys filtered for privacy).");
+                    }
+                }
                 return;
+            }
 
             DiagnosticKeyEvent?.Invoke(interpreted.RawEvent);
             RelevantKeyEvent?.Invoke(interpreted);
@@ -116,6 +139,24 @@ public sealed class RawKeyboardListener : NativeWindow, IDisposable
         if (!RegisterRawInputDevices([device], 1, (uint)Marshal.SizeOf<RawInputDevice>()))
             throw new InvalidOperationException(
                 $"Windows Raw Input registration failed ({Marshal.GetLastWin32Error()}).");
+    }
+
+    private static ShortcutModifiers QueryLiveModifiers(ushort pressedVirtualKey)
+    {
+        var mods = ShortcutModifiers.None;
+        if ((GetAsyncKeyState(0x10) & 0x8000) != 0)
+            mods |= ShortcutModifiers.Shift;
+        bool ctrlDown = pressedVirtualKey switch
+        {
+            0xA3 => (GetAsyncKeyState(0xA2) & 0x8000) != 0,
+            0xA2 => (GetAsyncKeyState(0xA3) & 0x8000) != 0,
+            _ => (GetAsyncKeyState(0x11) & 0x8000) != 0
+        };
+        if (ctrlDown)
+            mods |= ShortcutModifiers.Control;
+        if ((GetAsyncKeyState(0x12) & 0x8000) != 0)
+            mods |= ShortcutModifiers.Alt;
+        return mods;
     }
 
     private static bool IsModifier(ushort key) => key is
@@ -170,4 +211,7 @@ public sealed class RawKeyboardListener : NativeWindow, IDisposable
     [DllImport("user32.dll", SetLastError = true)]
     private static extern uint GetRawInputData(IntPtr rawInput, uint command,
         IntPtr data, ref uint size, uint headerSize);
+
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int vKey);
 }

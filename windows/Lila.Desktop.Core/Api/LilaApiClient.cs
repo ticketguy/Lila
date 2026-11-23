@@ -29,16 +29,60 @@ public sealed class LilaApiClient(HttpClient http, ICredentialStore credentials)
         return await ReadAsync<LilaHealth>(response, cancellationToken).ConfigureAwait(false);
     }
 
+    public Task<ChatResult> SendTextAsync(string text,
+        CancellationToken cancellationToken = default) =>
+        SendTextAsync(text, onPartialResponse: null, images: null, videoPaths: null, cancellationToken);
+
+    public Task<ChatResult> SendTextAsync(string text,
+        Action<string>? onPartialResponse,
+        CancellationToken cancellationToken = default) =>
+        SendTextAsync(text, onPartialResponse, images: null, videoPaths: null, cancellationToken);
+
+    public Task<ChatResult> SendTextAsync(string text,
+        Action<string>? onPartialResponse,
+        IReadOnlyList<string>? images,
+        CancellationToken cancellationToken = default) =>
+        SendTextAsync(text, onPartialResponse, images, videoPaths: null, cancellationToken);
+
     public async Task<ChatResult> SendTextAsync(string text,
+        Action<string>? onPartialResponse,
+        IReadOnlyList<string>? images,
+        IReadOnlyList<string>? videoPaths,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(text);
         if (Encoding.UTF8.GetByteCount(text) > 900_000)
             throw new ArgumentOutOfRangeException(nameof(text), "Text exceeds the client request limit.");
 
-        using var response = await SendAsync(HttpMethod.Post, "chat", new { text },
+        var hasImages = images is { Count: > 0 };
+        var hasVideos = videoPaths is { Count: > 0 };
+        var payload = new Dictionary<string, object?> { ["text"] = text };
+        if (hasImages)
+            payload["images"] = images;
+        if (hasVideos)
+            payload["video_paths"] = videoPaths;
+
+        if (onPartialResponse is null)
+        {
+            using var response = await SendAsync(HttpMethod.Post, "chat", payload,
+                TimeSpan.FromSeconds(180), cancellationToken).ConfigureAwait(false);
+            return await ReadAsync<ChatResult>(response, cancellationToken).ConfigureAwait(false);
+        }
+
+        payload["stream"] = true;
+        using var streamResponse = await SendAsync(HttpMethod.Post, "chat", payload,
             TimeSpan.FromSeconds(180), cancellationToken).ConfigureAwait(false);
-        return await ReadAsync<ChatResult>(response, cancellationToken).ConfigureAwait(false);
+        var mediaType = streamResponse.Content.Headers.ContentType?.MediaType;
+        if (!string.Equals(mediaType, "text/event-stream", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(mediaType, "application/x-ndjson", StringComparison.OrdinalIgnoreCase))
+        {
+            var completed = await ReadAsync<ChatResult>(streamResponse, cancellationToken).ConfigureAwait(false);
+            if (!string.IsNullOrEmpty(completed.Response))
+                onPartialResponse(completed.Response);
+            return completed;
+        }
+
+        return await ReadChatStreamAsync(streamResponse, onPartialResponse, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<ApprovalListResult> GetPendingApprovalsAsync(
@@ -154,6 +198,14 @@ public sealed class LilaApiClient(HttpClient http, ICredentialStore credentials)
         if (string.IsNullOrWhiteSpace(invocationId) || invocationId.Length > 128 ||
             !invocationId.All(character => char.IsAsciiLetterOrDigit(character) || character is '.' or '_' or '-'))
             throw new ArgumentException("Invalid approval identifier.", nameof(invocationId));
+    }
+
+    public async Task<JsonElement> EnrollOwnerPhraseAsync(string phrase, string confirmation,
+        CancellationToken cancellationToken = default)
+    {
+        using var response = await SendAsync(HttpMethod.Post, "owner/enroll",
+            new { phrase, confirmation }, TimeSpan.FromSeconds(10), cancellationToken).ConfigureAwait(false);
+        return await ReadAsync<JsonElement>(response, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<VoiceStartResult> StartSpokenEnrollmentAsync(CancellationToken cancellationToken = default)
@@ -289,6 +341,14 @@ public sealed class LilaApiClient(HttpClient http, ICredentialStore credentials)
         return await ReadAsync<JsonElement>(response, cancellationToken).ConfigureAwait(false);
     }
 
+    public async Task<JsonElement> ExtractPerceptionOcrAsync(string captureId, string? uiaText = null,
+        CancellationToken cancellationToken = default)
+    {
+        using var response = await SendAsync(HttpMethod.Post, "perception/ocr",
+            new { capture_id = captureId, uia_text = uiaText ?? "" }, TimeSpan.FromSeconds(8), cancellationToken).ConfigureAwait(false);
+        return await ReadAsync<JsonElement>(response, cancellationToken).ConfigureAwait(false);
+    }
+
     public async Task DiscardPerceptionAsync(string captureId,
         CancellationToken cancellationToken = default)
     {
@@ -320,6 +380,84 @@ public sealed class LilaApiClient(HttpClient http, ICredentialStore credentials)
         using var response = await SendAsync(HttpMethod.Post, "capabilities/rollback",
             new { target_version = targetVersion }, TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);
         return await ReadAsync<JsonElement>(response, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<CapabilityEngineSnapshotResult> GetCapabilityEngineAsync(string? sessionId = null,
+        CancellationToken cancellationToken = default)
+    {
+        var route = string.IsNullOrWhiteSpace(sessionId)
+            ? "capabilities/engine"
+            : $"capabilities/engine?session_id={Uri.EscapeDataString(sessionId)}";
+        using var response = await SendAsync(HttpMethod.Get, route, null,
+            TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);
+        return await ReadAsync<CapabilityEngineSnapshotResult>(response, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<CapabilityAuditSnapshotResult> GetCapabilityAuditAsync(int limit = 50,
+        CancellationToken cancellationToken = default)
+    {
+        using var response = await SendAsync(HttpMethod.Get, $"capabilities/audit?limit={limit}", null,
+            TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);
+        return await ReadAsync<CapabilityAuditSnapshotResult>(response, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<CapabilityGapsSnapshotResult> GetCapabilityGapsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        using var response = await SendAsync(HttpMethod.Get, "capabilities/gaps", null,
+            TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);
+        return await ReadAsync<CapabilityGapsSnapshotResult>(response, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<CapabilityControlResult> DiscoverCapabilitiesAsync(
+        string query,
+        string kind = "all",
+        int limit = 5,
+        string? sessionId = null,
+        CancellationToken cancellationToken = default)
+    {
+        using var response = await SendAsync(HttpMethod.Post, "capabilities/discover", new
+        {
+            query,
+            kind,
+            limit,
+            session_id = sessionId
+        }, TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);
+        return await ReadAsync<CapabilityControlResult>(response, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<CapabilityControlResult> ActivateCapabilityAsync(
+        string capabilityId,
+        string? reason = null,
+        string? sessionId = null,
+        string? taskId = null,
+        int? ttlTurns = null,
+        CancellationToken cancellationToken = default)
+    {
+        using var response = await SendAsync(HttpMethod.Post, "capabilities/activate", new
+        {
+            capability_id = capabilityId,
+            reason,
+            session_id = sessionId,
+            task_id = taskId,
+            ttl_turns = ttlTurns
+        }, TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);
+        return await ReadAsync<CapabilityControlResult>(response, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<CapabilityControlResult> DeactivateCapabilityAsync(
+        string capabilityId,
+        string? outcomeSummary = null,
+        string? sessionId = null,
+        CancellationToken cancellationToken = default)
+    {
+        using var response = await SendAsync(HttpMethod.Post, "capabilities/deactivate", new
+        {
+            capability_id = capabilityId,
+            outcome_summary = outcomeSummary,
+            session_id = sessionId
+        }, TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);
+        return await ReadAsync<CapabilityControlResult>(response, cancellationToken).ConfigureAwait(false);
     }
 
     public async IAsyncEnumerable<DaemonEventDto> StreamEventsAsync(long sinceCursor = 0,
@@ -498,6 +636,91 @@ public sealed class LilaApiClient(HttpClient http, ICredentialStore credentials)
         catch (Exception ex) when (ex is JsonException or IOException or InvalidOperationException)
         {
             return null;
+        }
+    }
+
+    private static async Task<ChatResult> ReadChatStreamAsync(HttpResponseMessage response,
+        Action<string> onPartialResponse, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            using var reader = new StreamReader(stream, Encoding.UTF8);
+            var accumulated = new StringBuilder();
+            ChatResult? finalResult = null;
+
+            while (true)
+            {
+                var line = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+                if (line is null)
+                    break;
+                var trimmed = line.Trim();
+                if (trimmed.Length == 0 || trimmed.StartsWith(':'))
+                    continue;
+                var json = trimmed.StartsWith("data:", StringComparison.Ordinal)
+                    ? trimmed[5..].TrimStart()
+                    : trimmed;
+                if (json.Length == 0)
+                    continue;
+
+                using var doc = JsonDocument.Parse(json);
+                var root = doc.RootElement;
+                if (root.ValueKind != JsonValueKind.Object)
+                    continue;
+
+                var eventType = root.TryGetProperty("type", out var typeProp) && typeProp.ValueKind == JsonValueKind.String
+                    ? typeProp.GetString()
+                    : null;
+
+                if (string.Equals(eventType, "answer_delta", StringComparison.Ordinal))
+                {
+                    if (root.TryGetProperty("text", out var textProp) && textProp.ValueKind == JsonValueKind.String)
+                    {
+                        var fullPreview = textProp.GetString() ?? string.Empty;
+                        accumulated.Clear();
+                        accumulated.Append(fullPreview);
+                    }
+                    else if (root.TryGetProperty("delta", out var deltaProp) && deltaProp.ValueKind == JsonValueKind.String)
+                    {
+                        accumulated.Append(deltaProp.GetString());
+                    }
+                    if (accumulated.Length > 0)
+                        onPartialResponse(accumulated.ToString());
+                }
+                else if (string.Equals(eventType, "answer_reset", StringComparison.Ordinal))
+                {
+                    accumulated.Clear();
+                    onPartialResponse(string.Empty);
+                }
+                else if (string.Equals(eventType, "answer_done", StringComparison.Ordinal) ||
+                         string.Equals(eventType, "done", StringComparison.Ordinal) ||
+                         string.Equals(eventType, "result", StringComparison.Ordinal) ||
+                         (eventType is null && root.TryGetProperty("response", out _)))
+                {
+                    finalResult = JsonSerializer.Deserialize<ChatResult>(json, JsonOptions);
+                }
+                else if (string.Equals(eventType, "error", StringComparison.Ordinal))
+                {
+                    var errMsg = root.TryGetProperty("error", out var errProp) && errProp.ValueKind == JsonValueKind.String
+                        ? errProp.GetString()
+                        : "Lila reported an error while streaming the response.";
+                    throw new LilaApiException(LilaApiFailureKind.Service,
+                        string.IsNullOrWhiteSpace(errMsg) ? "Lila reported a streaming error." : errMsg,
+                        response.StatusCode);
+                }
+            }
+
+            if (finalResult is not null)
+                return finalResult;
+            if (accumulated.Length > 0)
+                return new ChatResult(accumulated.ToString());
+            throw new LilaApiException(LilaApiFailureKind.InvalidResponse,
+                "Lila ended the response stream before delivering a result.", response.StatusCode);
+        }
+        catch (JsonException ex)
+        {
+            throw new LilaApiException(LilaApiFailureKind.InvalidResponse,
+                "Lila returned an invalid streaming frame.", response.StatusCode, ex);
         }
     }
 

@@ -107,6 +107,28 @@ public sealed class ApiAndWslTests
     }
 
     [Fact]
+    public async Task IslandSendTextIncludesVideoPathsOnlyWhenAttached()
+    {
+        string? body = null;
+        var handler = new StubHandler(async (request, token) =>
+        {
+            body = await request.Content!.ReadAsStringAsync(token);
+            return JsonResponse("{\"response\":\"ok\"}");
+        });
+        using var http = NewHttpClient(handler);
+        var api = new LilaApiClient(http, new FakeCredentialStore("test-token"));
+
+        await api.SendTextAsync("inspect clip", null, null, new[] { @"C:\Users\USER\Videos\clip.mp4" });
+
+        Assert.NotNull(body);
+        using var doc = JsonDocument.Parse(body!);
+        Assert.Equal("inspect clip", doc.RootElement.GetProperty("text").GetString());
+        Assert.Equal(@"C:\Users\USER\Videos\clip.mp4", doc.RootElement.GetProperty("video_paths")[0].GetString());
+        Assert.False(doc.RootElement.TryGetProperty("images", out _));
+        Assert.False(doc.RootElement.TryGetProperty("stream", out _));
+    }
+
+    [Fact]
     public async Task IslandLoadsPendingApprovalFromAuthoritativeDaemonState()
     {
         var handler = new StubHandler((_, _) => Task.FromResult(JsonResponse(

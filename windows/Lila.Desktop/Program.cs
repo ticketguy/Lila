@@ -11,6 +11,8 @@ internal static class Program
     private static void Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
+        if (NativeBridgeCli.TryHandleArgs(args))
+            return;
         var settings = AppSettings.Load();
         var userIdentity = WindowsIdentity.GetCurrent().User?.Value ?? Environment.UserName;
         using var singleInstance = SingleInstanceGuard.Acquire(userIdentity);

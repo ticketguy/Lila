@@ -1,4 +1,5 @@
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using Lila.Desktop.Core.Api;
 using Lila.Desktop.Core.Island;
 using Lila.Desktop.Core.Keyboard;
@@ -34,7 +35,8 @@ public sealed class MainForm : Form
     private readonly System.Windows.Forms.Timer _transitionTimer = new() { Interval = 15 };
     private readonly System.Windows.Forms.Timer _retuckTimer = new() { Interval = 100 };
     private readonly System.Windows.Forms.Timer _approvalCountdownTimer = new() { Interval = 250 };
-    private readonly System.Windows.Forms.Timer _washBreathTimer = new() { Interval = 120 };
+    private readonly System.Windows.Forms.Timer _washBreathTimer = new() { Interval = 350 };
+    private readonly System.Windows.Forms.Timer _streamFlushTimer = new() { Interval = 40 };
     private IslandBackdropForm? _backdrop;
 
     private readonly Label _connection = new()
@@ -232,6 +234,7 @@ public sealed class MainForm : Form
     private string? _spokenEnrollSessionId;
     private readonly ToolStripMenuItem _overflowStopItem;
     private readonly ToolStripMenuItem _overflowDiagnosticItem;
+    private readonly ToolStripMenuItem _overflowInspectorItem;
     private readonly SettingsSheetControl _settingsSheet;
     private readonly IslandPeekPopup _peekPopup = new();
     private readonly IslandApprovalToastPopup _toastPopup = new();
@@ -255,6 +258,11 @@ public sealed class MainForm : Form
     private readonly Button _startButton = new() { Text = "Retry Lila", AutoSize = true, Visible = false };
     private readonly Button _stopButton = new() { Text = "Stop Lila", AutoSize = true, Enabled = false, Visible = false };
     private readonly Button _cancelButton = new() { Text = "Cancel", AutoSize = false, Enabled = false, Visible = false };
+    private readonly IslandIconButton _attachButton = new()
+    {
+        Icon = IslandIcon.Attach,
+        AccessibleName = "Attach image or video for Lila"
+    };
     private readonly IslandIconButton _highlightButton = new()
     {
         Icon = IslandIcon.ScreenHighlight,
@@ -293,11 +301,19 @@ public sealed class MainForm : Form
         AccessibleName = "Discard attached screen highlight"
     };
     private TransientScreenHighlight? _attachedHighlight;
+    private string? _attachedImageDataUri;
+    private string? _attachedImageLabel;
+    private string? _attachedVideoPath;
+    private string? _attachedVideoLabel;
     private bool _highlightOverlayOpen;
 
     private readonly SemaphoreSlim _connectionGate = new(1, 1);
     private readonly HashSet<string> _knownApprovalIds = new(StringComparer.Ordinal);
     private bool _textBusy;
+    private CancellationTokenSource? _chatCts;
+    private long _chatGeneration;
+    private Panel? _pendingStreamRow;
+    private string? _pendingStreamText;
     private bool _serviceManuallyStopped;
     private bool _isReady;
     private bool _expanded;
@@ -307,6 +323,11 @@ public sealed class MainForm : Form
     private long _lastTuckedTicks;
     private long _lastEdgeAutoRestoreTicks;
     private string? _liveTranscriptText;
+    private string? _thinkingHint;
+    private bool _liveTranscriptOwnsInput;
+    private bool _ownerEnrolled;
+    private bool _noOwnerNotified;
+    private bool _approvalReviewRequested;
     private long? _hoverOutsideSinceTicks;
     private bool _settingsOpen;
     private bool _fullscreenActive;
@@ -333,6 +354,8 @@ public sealed class MainForm : Form
     private bool _diagnosticOpen;
     private InteractionDiagnostics? _interactionDiagnostics;
     private KeyboardDiagnosticForm? _diagnosticForm;
+    private HarnessInspectorForm? _inspectorForm;
+    private IDisposable? _nativeBridgeServer;
     private bool _exitRequested;
     private readonly bool _startMinimized;
 
@@ -427,10 +450,11 @@ public sealed class MainForm : Form
             CheckOnClick = false
         };
         _overflowSettingsItem = new ToolStripMenuItem("Settings", null, (_, _) => ShowSettings());
-        _overflowSpokenEnrollItem = new ToolStripMenuItem("Enroll voice approval", null, async (_, _) => await ToggleSpokenEnrollmentAsync());
+        _overflowSpokenEnrollItem = new ToolStripMenuItem("Ownership enrollment", null, async (_, _) => await OpenOwnershipEnrollmentDialogAsync());
         _overflowRetryItem = new ToolStripMenuItem("Retry connection", null, async (_, _) => await StartLilaAsync());
         _overflowStopItem = new ToolStripMenuItem("Stop Lila", null, async (_, _) => await StopLilaAsync());
         _overflowDiagnosticItem = new ToolStripMenuItem("Keyboard diagnostic", null, (_, _) => ShowDiagnostic());
+        _overflowInspectorItem = new ToolStripMenuItem("Harness Inspector…", null, (_, _) => ShowHarnessInspector());
         StyleOverflowMenu();
 
         Text = "Lila";
@@ -438,6 +462,7 @@ public sealed class MainForm : Form
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         TopMost = true;
+        KeyPreview = true;
         AutoScaleDimensions = new SizeF(96f, 96f);
         AutoScaleMode = AutoScaleMode.Dpi;
         BackColor = Color.FromArgb(20, 24, 32);
@@ -476,6 +501,7 @@ public sealed class MainForm : Form
         _startButton.Click += async (_, _) => await StartLilaAsync();
         _stopButton.Click += async (_, _) => await StopLilaAsync();
         _cancelButton.Click += (_, _) => _voice.CancelActive();
+        _attachButton.Click += (_, _) => AttachMediaFromPicker();
         _highlightButton.Click += async (_, _) => await StartScreenHighlightFlowAsync();
         _discardHighlightButton.Click += (_, _) => DiscardAttachedHighlight();
         WireMicButtonHoldAndTap();
@@ -572,10 +598,38 @@ public sealed class MainForm : Form
             _washPhase = (_washPhase + 0.03f) % 1f;
             _surface.Invalidate();
         };
+        _streamFlushTimer.Tick += (_, _) => FlushPendingStreamBubble();
         _fullscreenTimer.Tick += (_, _) => CheckFullscreenState();
+        KeyDown += async (_, e) =>
+        {
+            if (e.KeyCode != Keys.Escape)
+                return;
+            if (_textBusy && _chatCts is not null)
+            {
+                e.SuppressKeyPress = true;
+                _chatCts.Cancel();
+                return;
+            }
+            if (_ownerPttSessionId is not null && _ownerPttRequest is not null)
+            {
+                e.SuppressKeyPress = true;
+                var req = _ownerPttRequest;
+                var sid = _ownerPttSessionId;
+                _ownerPttRequest = null;
+                _ownerPttSessionId = null;
+                try { await _api.CancelOwnerVoiceAsync(req, sid); } catch { }
+                RefreshVoiceIndicator(_voice.Snapshot);
+                return;
+            }
+            if (_voice.Snapshot.State is VoiceInteractionState.Starting or VoiceInteractionState.Recording)
+            {
+                e.SuppressKeyPress = true;
+                _voice.CancelActive();
+            }
+        };
         _transitionTimer.Tick += (_, _) => AdvanceWindowTransition();
         _conversation.SizeChanged += (_, _) => LayoutConversationBubbles();
-        _sendButton.Click += async (_, _) => await SendTextAsync();
+        _sendButton.Click += async (_, _) => await HandleComposerPrimaryActionAsync();
         _approveButton.Click += async (_, _) => await SubmitApprovalAsync("approve");
         _rejectButton.Click += async (_, _) => await SubmitApprovalAsync("reject");
         _voiceApprovalButton.Click += async (_, _) => await SubmitSpokenApprovalAsync();
@@ -589,6 +643,11 @@ public sealed class MainForm : Form
                 _toastPopup.ShowOrUpdateToast(_shownApproval, current, _approvalInitialSeconds,
                     Bounds, Screen.FromRectangle(Bounds), _voiceApprovalButton.Enabled, forceShow: true);
                 return;
+            }
+            if (_shownApproval is not null && _ownerEnrolled)
+            {
+                _approvalReviewRequested = true;
+                _approvalCard.Visible = true;
             }
             ShowWindow();
         };
@@ -617,12 +676,21 @@ public sealed class MainForm : Form
         };
         _textInput.GotFocus += (_, _) => _inputPill.Invalidate();
         _textInput.LostFocus += (_, _) => _inputPill.Invalidate();
+        _textInput.TextChanged += (_, _) => UpdateComposerActionButton();
         _textInput.KeyDown += async (_, e) =>
         {
+            if (e.Control && e.KeyCode == Keys.V && Clipboard.ContainsImage())
+            {
+                if (TryAttachClipboardImage())
+                {
+                    e.SuppressKeyPress = true;
+                    return;
+                }
+            }
             if (e.KeyCode == Keys.Enter && !e.Shift)
             {
                 e.SuppressKeyPress = true;
-                await SendTextAsync();
+                await HandleComposerPrimaryActionAsync();
             }
         };
         _statusTimer.Tick += async (_, _) =>
@@ -651,7 +719,13 @@ public sealed class MainForm : Form
             _ = RunOptedInSentinelAsync();
         };
 
-        var menu = new ContextMenuStrip();
+        var menu = new ContextMenuStrip
+        {
+            Renderer = new DarkMenuRenderer(),
+            ShowImageMargin = false,
+            Font = new Font("Segoe UI", 9.5f),
+            Padding = new Padding(6)
+        };
         menu.Items.Add("Show Lila", null, (_, _) => ShowWindow());
         menu.Items.Add("Highlight screen / comment", null, async (_, _) => await StartScreenHighlightFlowAsync());
         menu.Items.Add("Start Lila", null, async (_, _) => await StartLilaAsync());
@@ -691,7 +765,10 @@ public sealed class MainForm : Form
         _overflowMenu.BackColor = Color.FromArgb(24, 29, 40);
         _overflowMenu.ForeColor = Color.FromArgb(245, 247, 250);
         _overflowMenu.ShowImageMargin = false;
-        _overflowMenu.Font = new Font("Segoe UI", 9f);
+        _overflowMenu.Font = new Font("Segoe UI", 9.5f);
+        _overflowMenu.BackColor = Color.FromArgb(20, 25, 38);
+        _overflowMenu.Padding = new Padding(6);
+        _overflowMenu.ShowImageMargin = false;
         _overflowMenu.Renderer = new DarkMenuRenderer();
         _overflowMenu.Items.AddRange([
             _overflowHighlightItem,
@@ -705,15 +782,50 @@ public sealed class MainForm : Form
             _overflowRetryItem,
             _overflowStopItem,
             new ToolStripSeparator(),
-            _overflowDiagnosticItem
+            _overflowDiagnosticItem,
+            _overflowInspectorItem
         ]);
         foreach (ToolStripItem item in _overflowMenu.Items)
+        {
             item.ForeColor = Color.FromArgb(245, 247, 250);
+            if (item is ToolStripMenuItem mi)
+                mi.Padding = new Padding(8, 5, 10, 5);
+        }
     }
 
     private sealed class DarkMenuRenderer : ToolStripProfessionalRenderer
     {
-        public DarkMenuRenderer() : base(new DarkColorTable()) { }
+        public DarkMenuRenderer() : base(new DarkColorTable()) { RoundedEdges = true; }
+
+        protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e)
+        {
+            using var brush = new SolidBrush(Color.FromArgb(20, 25, 38));
+            e.Graphics.FillRectangle(brush, e.AffectedBounds);
+        }
+
+        protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
+        {
+            var y = e.Item.Height / 2;
+            using var pen = new Pen(Color.FromArgb(42, 50, 72));
+            e.Graphics.DrawLine(pen, 10, y, e.Item.Width - 10, y);
+        }
+
+        protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
+        {
+            using var pen = new Pen(Color.FromArgb(52, 62, 86));
+            var r = new Rectangle(0, 0, e.ToolStrip.Width - 1, e.ToolStrip.Height - 1);
+            e.Graphics.DrawRectangle(pen, r);
+        }
+
+        protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+        {
+            if (!e.Item.Selected)
+                return;
+            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using var brush = new SolidBrush(Color.FromArgb(42, 50, 74));
+            var rect = new Rectangle(3, 1, e.Item.Width - 6, e.Item.Height - 2);
+            e.Graphics.FillRectangle(brush, rect);
+        }
 
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
         {
@@ -726,7 +838,7 @@ public sealed class MainForm : Form
 
     private sealed class DarkColorTable : ProfessionalColorTable
     {
-        public override Color ToolStripDropDownBackground => Color.FromArgb(24, 29, 40);
+        public override Color ToolStripDropDownBackground => Color.FromArgb(20, 25, 38);
         public override Color MenuBorder => Color.FromArgb(65, 255, 255, 255);
         public override Color MenuItemBorder => Color.FromArgb(90, 124, 156, 255);
         public override Color MenuItemSelected => Color.FromArgb(45, 124, 156, 255);
@@ -748,7 +860,8 @@ public sealed class MainForm : Form
             }
             if (!_isReady)
                 return;
-            if (_shownApproval is { ApprovalReady: true } pendingApproval &&
+            if (_approvalCard.Visible &&
+                _shownApproval is { ApprovalReady: true } pendingApproval &&
                 _voiceApprovalButton.Enabled && !_approvalBusy)
             {
                 _ = StartOwnerPttAsync(pendingApproval);
@@ -886,6 +999,7 @@ public sealed class MainForm : Form
         _muteButton.Size = new Size(32, 32);
         _moreButton.Size = new Size(32, 32);
         _tuckButton.Size = new Size(32, 32);
+        _attachButton.Size = new Size(34, 34);
         _highlightButton.Size = new Size(34, 34);
         _voiceToggleButton.Size = new Size(34, 34);
         _sendButton.Size = new Size(34, 34);
@@ -909,6 +1023,7 @@ public sealed class MainForm : Form
         _toolTip.SetToolTip(_muteButton, "Mute microphone");
         _toolTip.SetToolTip(_moreButton, "More (Highlight screen, Settings, Retry, Stop, Diagnostic)");
         _toolTip.SetToolTip(_tuckButton, "Tuck to screen edge");
+        _toolTip.SetToolTip(_attachButton, "Attach image or video (or Ctrl+V screenshot)");
         _toolTip.SetToolTip(_highlightButton, "Highlight part of screen or full screen to comment / ask Lila");
         _toolTip.SetToolTip(_voiceToggleButton, "Hold to talk, or click to keep voice on");
         _toolTip.SetToolTip(_sendButton, "Send");
@@ -957,9 +1072,10 @@ public sealed class MainForm : Form
         _approvalCard.Controls.Add(_approvalPicker);
         _approvalCard.Controls.Add(_approvalHeaderLabel);
 
-        // Separate composer controls: pill input (#msg) + circular highlight + circular mic (#mic) + circular send (#send)
+        // Separate composer controls: pill input (#msg) + attach + highlight + mic (#mic) + send (#send)
         _inputPill.Controls.Add(_textInput);
         _composerRow.Controls.Add(_inputPill);
+        _composerRow.Controls.Add(_attachButton);
         _composerRow.Controls.Add(_highlightButton);
         _composerRow.Controls.Add(_voiceToggleButton);
         _composerRow.Controls.Add(_sendButton);
@@ -1017,9 +1133,11 @@ public sealed class MainForm : Form
         var sendX = _composerRow.ClientSize.Width - btnSize;
         var micX = sendX - gap - btnSize;
         var highlightX = micX - gap - btnSize;
-        var pillW = Math.Max(ScaleLogical(80), highlightX - gap);
+        var attachX = highlightX - gap - btnSize;
+        var pillW = Math.Max(ScaleLogical(80), attachX - gap);
 
         _inputPill.Bounds = new Rectangle(0, top, pillW, h);
+        _attachButton.Bounds = new Rectangle(attachX, top, btnSize, btnSize);
         _highlightButton.Bounds = new Rectangle(highlightX, top, btnSize, btnSize);
         _voiceToggleButton.Bounds = new Rectangle(micX, top, btnSize, btnSize);
         _sendButton.Bounds = new Rectangle(sendX, top, btnSize, btnSize);
@@ -1749,6 +1867,7 @@ public sealed class MainForm : Form
         }
         IslandNativeWindow.ApplyGlassBackdrop(Handle);
         Opacity = ActiveGlassOpacity;
+        _nativeBridgeServer ??= NativeBridgeCli.StartPipeServer(this);
     }
 
     protected override void OnVisibleChanged(EventArgs e)
@@ -1942,26 +2061,52 @@ public sealed class MainForm : Form
             var kind = ev.Payload.TryGetProperty("kind", out var kProp) ? kProp.GetString() ?? "" : "";
             if (string.Equals(kind, "chat", StringComparison.OrdinalIgnoreCase))
                 return;
-            // Only surface a result/outcome card when the task has finished, never when first submitted.
-            if (ev.EventType is not ("task.completed" or "task.failed" or "task.uncertain"))
-                return;
             var taskId = ev.Payload.TryGetProperty("task_id", out var tid) ? tid.GetString() ?? $"task-{ev.EventId}" : $"task-{ev.EventId}";
             var desc = ev.Payload.TryGetProperty("description", out var d) ? d.GetString() ?? ev.EventType : ev.EventType;
             var status = ev.Payload.TryGetProperty("status", out var st) ? st.GetString() ?? "" : "";
+            var errText = ev.Payload.TryGetProperty("error", out var errProp) ? errProp.GetString() : null;
+            string? reviewText = null;
+            if (ev.Payload.TryGetProperty("review", out var revProp) && revProp.ValueKind == System.Text.Json.JsonValueKind.String)
+                reviewText = revProp.GetString();
+            else if (ev.Payload.TryGetProperty("result", out var resProp) &&
+                     resProp.ValueKind == System.Text.Json.JsonValueKind.Object &&
+                     resProp.TryGetProperty("review", out var nestedRev) &&
+                     nestedRev.ValueKind == System.Text.Json.JsonValueKind.String)
+                reviewText = nestedRev.GetString();
+
+            var stage = ev.EventType switch
+            {
+                "task.completed" => ScreenTaskStage.CompletedNotVerified,
+                "task.cancelled" => ScreenTaskStage.Cancelled,
+                "task.failed" or "task.uncertain" => ScreenTaskStage.Failed,
+                _ => string.Equals(status, "waiting_approval", StringComparison.OrdinalIgnoreCase)
+                    ? ScreenTaskStage.WaitingForApproval
+                    : ScreenTaskStage.Dispatched
+            };
+            var sourceLabel = ev.EventType switch
+            {
+                "task.completed" => "Completed task",
+                "task.cancelled" => "Cancelled task",
+                "task.failed" or "task.uncertain" => "Task needs review",
+                _ => "Active task"
+            };
+            var summary = !string.IsNullOrWhiteSpace(errText)
+                ? $"Status: {status} ({errText})"
+                : (string.IsNullOrEmpty(status) ? ev.EventType : $"Status: {status}");
             var item = new ScreenItem
             {
                 Id = taskId,
-                Kind = ev.EventType == "task.completed" ? ScreenItemKind.Research : ScreenItemKind.Task,
+                Kind = ScreenItemKind.Task,
                 Title = desc,
-                SourceLabel = ev.EventType == "task.completed" ? "Result ready" : "Task status",
-                TaskStage = ev.EventType == "task.completed"
-                    ? ScreenTaskStage.CompletedNotVerified
-                    : ScreenTaskStage.Dispatched,
-                Summary = string.IsNullOrEmpty(status) ? ev.EventType : $"Status: {status}"
+                SourceLabel = sourceLabel,
+                TaskStage = stage,
+                Summary = summary,
+                ReviewSummary = reviewText
             };
             if (IsHandleCreated)
                 BeginInvoke(() => _screenStore.Upsert(item));
-            _ = AttachLatestTraceEvidenceAsync(taskId, desc, status);
+            if (ev.EventType is "task.completed" or "task.failed" or "task.uncertain")
+                _ = AttachLatestTraceEvidenceAsync(taskId, desc, status, reviewText);
             return;
         }
         if (ev.EventType == "voice.transcript")
@@ -1972,13 +2117,37 @@ public sealed class MainForm : Form
             var isFinal = ev.Payload.TryGetProperty("is_final", out var fin) &&
                           fin.ValueKind == System.Text.Json.JsonValueKind.True;
             _liveTranscriptText = isFinal ? null : (string.IsNullOrWhiteSpace(text) ? _liveTranscriptText : text);
-            if (!string.IsNullOrWhiteSpace(text))
+            if (isFinal)
             {
-                _screenOverlay.PushCaption("You", text, isFinal: isFinal);
+                if (_liveTranscriptOwnsInput)
+                {
+                    _textInput.Clear();
+                    _liveTranscriptOwnsInput = false;
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(text))
+            {
+                if (string.IsNullOrWhiteSpace(_textInput.Text) || _liveTranscriptOwnsInput)
+                {
+                    _liveTranscriptOwnsInput = true;
+                    _textInput.Text = text;
+                    _textInput.SelectionStart = _textInput.Text.Length;
+                }
+                _screenOverlay.PushCaption("You", text, isFinal: false);
                 if (_tucked || !_expanded)
                     ShowPeekMessage(text);
             }
             RefreshVoiceIndicator(_voice.Snapshot);
+            return;
+        }
+        if (ev.EventType == "lila.activity")
+        {
+            var hint = ev.Payload.TryGetProperty("hint", out var h) ? h.GetString() ?? "" : "";
+            if (!string.IsNullOrWhiteSpace(hint))
+            {
+                _thinkingHint = hint;
+                RefreshVoiceIndicator(_voice.Snapshot);
+            }
             return;
         }
         if (ev.EventType == "notification.posted")
@@ -1997,7 +2166,7 @@ public sealed class MainForm : Form
         }
     }
 
-    private async Task AttachLatestTraceEvidenceAsync(string taskId, string desc, string status)
+    private async Task AttachLatestTraceEvidenceAsync(string taskId, string desc, string status, string? reviewText = null)
     {
         try
         {
@@ -2013,21 +2182,23 @@ public sealed class MainForm : Form
                 return;
             var evidence = $"Verification: {verStatus ?? "unknown"}" +
                            (exitCode is not null ? $" · Exit: {exitCode}" : "");
+            var stage = string.Equals(status, "cancelled", StringComparison.OrdinalIgnoreCase)
+                ? ScreenTaskStage.Cancelled
+                : string.Equals(status, "failed", StringComparison.OrdinalIgnoreCase)
+                    ? ScreenTaskStage.Failed
+                    : string.Equals(verStatus, "passed", StringComparison.OrdinalIgnoreCase)
+                        ? ScreenTaskStage.Verified
+                        : ScreenTaskStage.CompletedNotVerified;
             BeginInvoke(() => _screenStore.Upsert(new ScreenItem
             {
                 Id = taskId,
-                Kind = string.Equals(status, "completed", StringComparison.OrdinalIgnoreCase)
-                    ? ScreenItemKind.Research
-                    : ScreenItemKind.Task,
+                Kind = ScreenItemKind.Task,
                 Title = desc,
-                SourceLabel = string.Equals(status, "completed", StringComparison.OrdinalIgnoreCase)
-                    ? "Result ready"
-                    : "Task · states from Harness",
-                TaskStage = string.Equals(verStatus, "passed", StringComparison.OrdinalIgnoreCase)
-                    ? ScreenTaskStage.Verified
-                    : ScreenTaskStage.CompletedNotVerified,
+                SourceLabel = stage == ScreenTaskStage.Verified ? "Verified task" : "Task · states from Harness",
+                TaskStage = stage,
                 Summary = string.IsNullOrEmpty(status) ? "Trace attached" : $"Status: {status}",
-                EvidenceSummary = evidence
+                EvidenceSummary = evidence,
+                ReviewSummary = reviewText
             }));
         }
         catch { /* Best-effort evidence enrichment; never block UI event loop. */ }
@@ -2072,6 +2243,10 @@ public sealed class MainForm : Form
                 provider.ProviderId == "typed_owner_phrase" && provider.Available && provider.Enrolled);
             var spokenAvailable = ownerStatus.Providers.Any(provider =>
                 provider.ProviderId == "spoken_owner_phrase" && provider.Available && provider.Enrolled);
+            _ownerEnrolled = typedAvailable || spokenAvailable;
+            _overflowSpokenEnrollItem.Visible = !_ownerEnrolled;
+            if (_ownerEnrolled)
+                _noOwnerNotified = false;
             _approvalStateUnavailable = false;
             var currentIds = list.Requests.Select(item => item.InvocationId).ToHashSet(StringComparer.Ordinal);
             var newCount = _approvalSnapshotLoaded
@@ -2083,14 +2258,28 @@ public sealed class MainForm : Form
             _approvalSnapshotLoaded = true;
             if (newCount > 0)
             {
-                NotifyUser("Lila approval required",
-                    $"{newCount} pending Harness approval request(s) require your explicit decision.",
-                    ToolTipIcon.Warning);
+                if (!_ownerEnrolled)
+                {
+                    if (!_noOwnerNotified)
+                    {
+                        _noOwnerNotified = true;
+                        NotifyUser("No owner enrolled",
+                            "No owner is currently enrolled. Open Menu (⋯) → Ownership enrollment to register.",
+                            ToolTipIcon.Info);
+                    }
+                }
+                else
+                {
+                    NotifyUser("Lila approval required",
+                        $"{newCount} pending Harness approval request(s). Click here or open Lila to review.",
+                        ToolTipIcon.Warning);
+                }
             }
 
             if (list.Requests.Count == 0)
             {
                 _shownApproval = null;
+                _approvalReviewRequested = false;
                 _approvalCountdownTimer.Stop();
                 _approvalPicker.Items.Clear();
                 _approvalPicker.Visible = false;
@@ -2132,19 +2321,28 @@ public sealed class MainForm : Form
             _lastApprovalId = _shownApproval.InvocationId;
             _lastObservedApprovalStatus = _shownApproval.Status;
             ResetApprovalCountdown(_shownApproval.ExpiresInSeconds);
-            _approvalCard.Visible = true;
+            if (!_ownerEnrolled)
+            {
+                _approvalCard.Visible = false;
+                if (!_noOwnerNotified)
+                {
+                    _noOwnerNotified = true;
+                    ShowPeekMessage("No owner enrolled. Open Menu (⋯) → Ownership enrollment to register.");
+                }
+            }
+            else
+            {
+                // Auto-surface pending OIA approval card immediately so the owner sees it right away.
+                if (newCount > 0 || !_approvalReviewRequested)
+                    _approvalReviewRequested = true;
+                _approvalCard.Visible = true;
+                if (newCount > 0 && Visible)
+                    ShowPeekMessage($"Approval needed: {_shownApproval.DisplayAction ?? _shownApproval.CapabilityId}");
+            }
             _approveButton.Enabled = _rejectButton.Enabled =
                 typedAvailable && _shownApproval.ApprovalReady;
             _voiceApprovalButton.Enabled = spokenAvailable && _shownApproval.ApprovalReady;
             ShowApprovalDetails(_shownApproval, list.Requests.Count);
-            if (!typedAvailable)
-            {
-                _approvalDetails.Text += "\r\nOwner authentication is not enrolled locally. Enroll with python -m src.oia.cli init in WSL.";
-            }
-            else if (!spokenAvailable)
-            {
-                _approvalDetails.Text += "\r\nVoice approval not enrolled yet: open Menu (⋯) -> Enroll voice approval.";
-            }
             UpdateSatellitePopups();
             RefreshVoiceIndicator(_voice.Snapshot);
         }
@@ -2155,7 +2353,7 @@ public sealed class MainForm : Form
             _approvalCountdownTimer.Stop();
             _approvalPicker.Items.Clear();
             _approvalPicker.Visible = false;
-            _approvalCard.Visible = true;
+            _approvalCard.Visible = false;
             _approvalDetails.Text = "Approval or owner-authentication state unavailable. No decision is assumed. " +
                                     SafeUiError(ex);
             _approveButton.Enabled = _rejectButton.Enabled = false;
@@ -2557,21 +2755,227 @@ public sealed class MainForm : Form
 
     private void AttachScreenHighlight(TransientScreenHighlight highlight)
     {
-        _attachedHighlight?.Dispose();
+        DiscardAttachedMedia(discardHighlight: true, clearImage: true);
         _attachedHighlight = highlight;
         _highlightBannerLabel.Text = $"Highlight: {highlight.ScopeSummary} · Transient";
         _highlightBanner.Visible = true;
         _highlightButton.ActivityState = IslandVisualState.Listening;
+        UpdateComposerActionButton();
     }
 
-    private void DiscardAttachedHighlight()
+    private void AttachImageDataUri(string dataUri, string label)
     {
-        if (_attachedHighlight?.DaemonCaptureId is { } cid)
-            _ = _api.DiscardPerceptionAsync(cid);
-        _attachedHighlight?.Dispose();
-        _attachedHighlight = null;
-        _highlightBanner.Visible = false;
-        _highlightButton.ActivityState = IslandVisualState.Idle;
+        DiscardAttachedMedia(discardHighlight: true, clearImage: true);
+        _attachedImageDataUri = dataUri;
+        _attachedImageLabel = label;
+        _highlightBannerLabel.Text = $"Image: {label}";
+        _highlightBanner.Visible = true;
+        _attachButton.ActivityState = IslandVisualState.Listening;
+        UpdateComposerActionButton();
+    }
+
+    private void AttachVideoPath(string filePath, string label)
+    {
+        DiscardAttachedMedia(discardHighlight: true, clearImage: true);
+        _attachedVideoPath = filePath;
+        _attachedVideoLabel = label;
+        _highlightBannerLabel.Text = $"Video: {label}";
+        _highlightBanner.Visible = true;
+        _attachButton.ActivityState = IslandVisualState.Listening;
+        UpdateComposerActionButton();
+    }
+
+    private static readonly HashSet<string> SupportedVideoExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"
+    };
+
+    private void AttachMediaFromPicker()
+    {
+        using var dialog = new OpenFileDialog
+        {
+            Title = "Attach image or video for Lila",
+            Filter = "Images & Videos (*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.mp4;*.mov;*.mkv;*.webm;*.avi;*.m4v)|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.mp4;*.mov;*.mkv;*.webm;*.avi;*.m4v|Images (*.png;*.jpg;*.jpeg;*.bmp;*.gif)|*.png;*.jpg;*.jpeg;*.bmp;*.gif|Videos (*.mp4;*.mov;*.mkv;*.webm;*.avi;*.m4v)|*.mp4;*.mov;*.mkv;*.webm;*.avi;*.m4v|All files (*.*)|*.*",
+            Multiselect = false
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK || string.IsNullOrWhiteSpace(dialog.FileName))
+            return;
+
+        var ext = Path.GetExtension(dialog.FileName);
+        if (SupportedVideoExtensions.Contains(ext))
+        {
+            try
+            {
+                var info = new FileInfo(dialog.FileName);
+                if (!info.Exists || info.Length <= 0)
+                {
+                    ShowPeekMessage("That video file could not be read.");
+                    return;
+                }
+                if (info.Length > 250L * 1024 * 1024)
+                {
+                    ShowPeekMessage("Video exceeds the 250 MB local inspection limit.");
+                    return;
+                }
+                AttachVideoPath(dialog.FileName, Path.GetFileName(dialog.FileName));
+            }
+            catch
+            {
+                ShowPeekMessage("Could not inspect that video file.");
+            }
+            return;
+        }
+
+        try
+        {
+            using var img = Image.FromFile(dialog.FileName);
+            var encoded = EncodeImageUnderBudget(img);
+            AttachImageDataUri(encoded, Path.GetFileName(dialog.FileName));
+        }
+        catch
+        {
+            ShowPeekMessage("Could not read that media file. Try PNG, JPG, or MP4.");
+        }
+    }
+
+    private bool TryAttachClipboardImage()
+    {
+        try
+        {
+            using var img = Clipboard.GetImage();
+            if (img is null)
+                return false;
+            var encoded = EncodeImageUnderBudget(img);
+            AttachImageDataUri(encoded, "Clipboard screenshot");
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static string EncodeImageUnderBudget(Image source, int maxDimension = 1280, int maxBinaryBytes = 420_000)
+    {
+        var w = Math.Max(1, source.Width);
+        var h = Math.Max(1, source.Height);
+        var scale = Math.Min(1.0, (double)maxDimension / Math.Max(w, h));
+        var targetW = Math.Max(1, (int)Math.Round(w * scale));
+        var targetH = Math.Max(1, (int)Math.Round(h * scale));
+
+        using var resized = new Bitmap(targetW, targetH);
+        using (var g = Graphics.FromImage(resized))
+        {
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.DrawImage(source, 0, 0, targetW, targetH);
+        }
+
+        using (var pngMs = new MemoryStream())
+        {
+            resized.Save(pngMs, ImageFormat.Png);
+            if (pngMs.Length <= maxBinaryBytes)
+                return "data:image/png;base64," + Convert.ToBase64String(pngMs.ToArray());
+        }
+
+        var jpegCodec = ImageCodecInfo.GetImageEncoders()
+            .FirstOrDefault(c => c.FormatID == ImageFormat.Jpeg.Guid);
+        if (jpegCodec is not null)
+        {
+            foreach (var quality in new long[] { 85, 68, 50 })
+            {
+                using var jpgMs = new MemoryStream();
+                using var encParams = new EncoderParameters(1);
+                encParams.Param[0] = new EncoderParameter(Encoder.Quality, quality);
+                resized.Save(jpgMs, jpegCodec, encParams);
+                if (jpgMs.Length <= maxBinaryBytes || quality == 50)
+                    return "data:image/jpeg;base64," + Convert.ToBase64String(jpgMs.ToArray());
+            }
+        }
+
+        using var fallbackMs = new MemoryStream();
+        resized.Save(fallbackMs, ImageFormat.Png);
+        return "data:image/png;base64," + Convert.ToBase64String(fallbackMs.ToArray());
+    }
+
+    private static string EnsureHighlightImageDataUri(TransientScreenHighlight highlight)
+    {
+        var rawB64 = highlight.ToBase64Png();
+        if (rawB64.Length <= 560_000)
+            return "data:image/png;base64," + rawB64;
+        var bytes = Convert.FromBase64String(rawB64);
+        using var ms = new MemoryStream(bytes);
+        using var img = Image.FromStream(ms);
+        return EncodeImageUnderBudget(img);
+    }
+
+    private void DiscardAttachedMedia(bool discardHighlight, bool clearImage)
+    {
+        if (discardHighlight)
+        {
+            if (_attachedHighlight?.DaemonCaptureId is { } cid)
+                _ = _api.DiscardPerceptionAsync(cid);
+            _attachedHighlight?.Dispose();
+            _attachedHighlight = null;
+            _highlightButton.ActivityState = IslandVisualState.Idle;
+        }
+        if (clearImage)
+        {
+            _attachedImageDataUri = null;
+            _attachedImageLabel = null;
+            _attachedVideoPath = null;
+            _attachedVideoLabel = null;
+            _attachButton.ActivityState = IslandVisualState.Idle;
+        }
+        if (_attachedHighlight is null && _attachedImageDataUri is null && _attachedVideoPath is null)
+            _highlightBanner.Visible = false;
+        UpdateComposerActionButton();
+    }
+
+    private void DiscardAttachedHighlight() => DiscardAttachedMedia(discardHighlight: true, clearImage: true);
+
+    private void UpdateComposerActionButton()
+    {
+        if (IsDisposed || _sendButton.IsDisposed)
+            return;
+        var hasTextOrMedia = !string.IsNullOrWhiteSpace(_textInput.Text)
+            || _attachedHighlight is not null
+            || _attachedImageDataUri is not null
+            || _attachedVideoPath is not null;
+        if (_textBusy && !hasTextOrMedia)
+        {
+            _sendButton.Icon = IslandIcon.Stop;
+            _sendButton.Enabled = true;
+            _sendButton.AccessibleName = "Stop Lila";
+            _toolTip.SetToolTip(_sendButton, "Stop (Esc)");
+        }
+        else
+        {
+            _sendButton.Icon = IslandIcon.Send;
+            _sendButton.Enabled = true;
+            _sendButton.AccessibleName = _textBusy ? "Interrupt and send message" : "Send message to Lila";
+            _toolTip.SetToolTip(_sendButton, _textBusy ? "Interrupt and send" : "Send");
+        }
+    }
+
+    private async Task HandleComposerPrimaryActionAsync()
+    {
+        if (_textBusy)
+        {
+            var hasNextPayload = !string.IsNullOrWhiteSpace(_textInput.Text)
+                || _attachedHighlight is not null
+                || _attachedImageDataUri is not null
+                || _attachedVideoPath is not null;
+            var ctsToCancel = _chatCts;
+            _chatGeneration++;
+            ctsToCancel?.Cancel();
+            if (!hasNextPayload)
+                return;
+            var waitStart = Environment.TickCount64;
+            while (_textBusy && Environment.TickCount64 - waitStart < 350)
+                await Task.Delay(25);
+            _textBusy = false;
+        }
+        await SendTextAsync();
     }
 
     private async Task SendTextAsync()
@@ -2580,34 +2984,136 @@ public sealed class MainForm : Form
         var highlight = _attachedHighlight;
         if (highlight is { IsExpired: true })
         {
-            DiscardAttachedHighlight();
+            DiscardAttachedMedia(discardHighlight: true, clearImage: false);
             highlight = null;
         }
+        var attachedImageUri = _attachedImageDataUri;
+        var attachedImageLabel = _attachedImageLabel;
+        var attachedVideoPath = _attachedVideoPath;
+        var attachedVideoLabel = _attachedVideoLabel;
 
-        if (_textBusy || (string.IsNullOrWhiteSpace(text) && highlight is null))
+        if (_textBusy || (string.IsNullOrWhiteSpace(text) && highlight is null && attachedImageUri is null && attachedVideoPath is null))
             return;
 
+        var myGen = ++_chatGeneration;
+        _chatCts?.Cancel();
+        _chatCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _chatCts = cts;
         _textBusy = true;
-        _sendButton.Enabled = false;
+
+        List<string>? imagesPayload = null;
+        if (highlight is not null)
+        {
+            imagesPayload ??= [];
+            imagesPayload.Add(EnsureHighlightImageDataUri(highlight));
+        }
+        if (!string.IsNullOrEmpty(attachedImageUri))
+        {
+            imagesPayload ??= [];
+            imagesPayload.Add(attachedImageUri);
+        }
+
+        List<string>? videoPathsPayload = null;
+        if (!string.IsNullOrEmpty(attachedVideoPath))
+        {
+            videoPathsPayload = [attachedVideoPath];
+        }
+
         var displayMessage = highlight is not null
             ? $"[{highlight.ScopeSummary}] {(string.IsNullOrWhiteSpace(text) ? (highlight.Comment ?? "Inspect highlighted screen area") : text)}"
-            : text;
+            : !string.IsNullOrEmpty(attachedImageUri)
+                ? $"[Image: {attachedImageLabel ?? "attachment"}] {(string.IsNullOrWhiteSpace(text) ? "Inspect attached image" : text)}"
+                : !string.IsNullOrEmpty(attachedVideoPath)
+                    ? $"[Video: {attachedVideoLabel ?? "attachment"}] {(string.IsNullOrWhiteSpace(text) ? "Inspect attached video" : text)}"
+                    : text;
         var payloadText = highlight is not null
             ? highlight.BuildPromptContext(text)
-            : text;
+            : (string.IsNullOrWhiteSpace(text) && !string.IsNullOrEmpty(attachedImageUri)
+                ? "Please inspect the attached image and help me with what is shown."
+                : (string.IsNullOrWhiteSpace(text) && !string.IsNullOrEmpty(attachedVideoPath)
+                    ? "Please inspect the attached video and help me with what is shown."
+                    : text));
 
         AppendConversation("You", displayMessage);
         _textInput.Clear();
         DiscardAttachedHighlight();
+        UpdateComposerActionButton();
         RefreshVoiceIndicator(_voice.Snapshot);
+        Panel? streamingRow = null;
+        string latestStreamText = string.Empty;
         try
         {
-            var result = await _api.SendTextAsync(payloadText);
-            AppendConversation("Lila", result.Response);
+            var result = await _api.SendTextAsync(payloadText, partialText =>
+            {
+                if (IsDisposed || cts.IsCancellationRequested || myGen != _chatGeneration)
+                    return;
+                void QueuePartial()
+                {
+                    if (IsDisposed || cts.IsCancellationRequested || myGen != _chatGeneration)
+                        return;
+                    var effective = string.IsNullOrEmpty(partialText) ? "…" : partialText;
+                    latestStreamText = effective;
+                    if (streamingRow is null)
+                    {
+                        streamingRow = AppendConversationRow("Lila", effective, suppressNotifications: true);
+                        _pendingStreamRow = streamingRow;
+                        _pendingStreamText = null;
+                    }
+                    else
+                    {
+                        _pendingStreamRow = streamingRow;
+                        _pendingStreamText = effective;
+                        if (!_streamFlushTimer.Enabled)
+                            _streamFlushTimer.Start();
+                    }
+                    if (!string.IsNullOrEmpty(partialText))
+                        _screenOverlay.PushCaption("Lila", partialText, isFinal: false);
+                }
+                if (InvokeRequired)
+                    BeginInvoke((Action)QueuePartial);
+                else
+                    QueuePartial();
+            }, imagesPayload, videoPathsPayload, cts.Token);
+            FlushPendingStreamBubble();
+            if (myGen != _chatGeneration)
+                return;
+            if (streamingRow is not null)
+            {
+                FinalizeStreamingConversationRow(streamingRow, "Lila", result.Response);
+            }
+            else
+            {
+                AppendConversation("Lila", result.Response);
+            }
             AppendToolEvidence(result.ToolResults, result.ToolResultsOmitted);
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            if (_pendingStreamRow == streamingRow)
+                FlushPendingStreamBubble();
+            if (!IsDisposed)
+            {
+                var stoppedText = string.IsNullOrWhiteSpace(latestStreamText) || latestStreamText == "…"
+                    ? "[Stopped]"
+                    : latestStreamText.TrimEnd() + "\r\n\r\n[Stopped]";
+                if (streamingRow is not null)
+                    FinalizeStreamingConversationRow(streamingRow, "Lila", stoppedText);
+                else if (myGen == _chatGeneration)
+                    AppendConversation("Lila", stoppedText);
+            }
         }
         catch (Exception ex)
         {
+            if (_pendingStreamRow == streamingRow)
+                FlushPendingStreamBubble();
+            if (streamingRow is not null && !IsDisposed)
+            {
+                _conversation.Controls.Remove(streamingRow);
+                streamingRow.Dispose();
+                _conversationMessageCount = Math.Max(0, _conversationMessageCount - 1);
+                LayoutConversationBubbles();
+            }
             AppendConversation("Connection", SafeUiError(ex));
             if (ex is LilaApiException { Kind: LilaApiFailureKind.Connection or LilaApiFailureKind.Timeout })
             {
@@ -2619,9 +3125,22 @@ public sealed class MainForm : Form
         }
         finally
         {
-            _textBusy = false;
-            _sendButton.Enabled = true;
-            RefreshVoiceIndicator(_voice.Snapshot);
+            if (_pendingStreamRow == streamingRow)
+            {
+                FlushPendingStreamBubble();
+                _streamFlushTimer.Stop();
+                _pendingStreamRow = null;
+                _pendingStreamText = null;
+            }
+            if (myGen == _chatGeneration)
+            {
+                _textBusy = false;
+                if (ReferenceEquals(_chatCts, cts))
+                    _chatCts = null;
+                UpdateComposerActionButton();
+                RefreshVoiceIndicator(_voice.Snapshot);
+            }
+            cts.Dispose();
         }
     }
 
@@ -2664,11 +3183,24 @@ public sealed class MainForm : Form
 
         if (state.State == VoiceInteractionState.Response)
         {
+            var hasReply = !string.IsNullOrWhiteSpace(state.Response);
             if (!string.IsNullOrWhiteSpace(state.Transcript))
                 AppendConversation("You (voice)", state.Transcript);
-            if (!string.IsNullOrWhiteSpace(state.Response))
-                AppendConversation("Lila", state.Response);
+            if (hasReply)
+                AppendConversation("Lila", state.Response!);
+            else
+                _screenOverlay.ClearCaptions();
             AppendToolEvidence(state.ToolResults, state.ToolResultsOmitted);
+        }
+        else if (state.State is VoiceInteractionState.Idle or VoiceInteractionState.Cancelling || state.Error is not null)
+        {
+            _liveTranscriptText = null;
+            _screenOverlay.ClearCaptions();
+            if (_liveTranscriptOwnsInput)
+            {
+                _textInput.Clear();
+                _liveTranscriptOwnsInput = false;
+            }
         }
         if (state.Error is not null)
         {
@@ -2731,6 +3263,11 @@ public sealed class MainForm : Form
     }
 
     private void AppendConversation(string speaker, string text, bool suppressNotifications = false)
+    {
+        _ = AppendConversationRow(speaker, text, suppressNotifications);
+    }
+
+    private Panel AppendConversationRow(string speaker, string text, bool suppressNotifications = false)
     {
         var userMessage = speaker.StartsWith("You", StringComparison.Ordinal);
         var warning = speaker is "Connection" or "Voice error";
@@ -2820,37 +3357,88 @@ public sealed class MainForm : Form
                     NotifyUser("Lila needs attention", text, ToolTipIcon.Warning);
             }
         }
+        return row;
+    }
+
+    private void FlushPendingStreamBubble()
+    {
+        if (_pendingStreamRow is null || string.IsNullOrEmpty(_pendingStreamText))
+        {
+            _streamFlushTimer.Stop();
+            return;
+        }
+        var row = _pendingStreamRow;
+        var text = _pendingStreamText;
+        _pendingStreamText = null;
+        UpdateConversationBubbleText(row, text);
+        _streamFlushTimer.Stop();
+    }
+
+    private void UpdateConversationBubbleText(Panel row, string text)
+    {
+        if (row.IsDisposed || row.Tag is not BubbleLayout bubble || bubble.Text.IsDisposed)
+            return;
+        var normalizedText = text.Replace("\r\n", "\n").Replace("\n", Environment.NewLine);
+        if (string.Equals(bubble.Text.Text, normalizedText, StringComparison.Ordinal))
+            return;
+        _conversation.SuspendLayout();
+        bubble.Text.Text = normalizedText;
+        LayoutSingleBubble(row);
+        _conversation.ResumeLayout(true);
+        _conversation.ScrollControlIntoView(row);
+    }
+
+    private void FinalizeStreamingConversationRow(Panel row, string speaker, string finalText)
+    {
+        UpdateConversationBubbleText(row, finalText);
+        if (speaker == "You" || speaker == "Lila")
+            _screenOverlay.PushCaption(speaker, finalText, isFinal: true);
+        if (speaker == "Lila" && (_tucked || !_expanded))
+        {
+            if (Visible)
+                ShowPeekMessage(finalText);
+            else
+                NotifyUser("Lila replied", "A new Lila response is available in the Island.", ToolTipIcon.Info);
+        }
     }
 
     private sealed record BubbleLayout(Panel Bubble, TextBox Text, bool RightAligned, int PadX, int PadY);
 
-    private void LayoutConversationBubbles()
+    private void LayoutSingleBubble(Panel row)
     {
         if (_conversation.ClientSize.Width <= 0)
             return;
         var rowWidth = Math.Max(ScaleLogical(96),
             _conversation.ClientSize.Width - _conversation.Padding.Horizontal - ScaleLogical(8));
-        foreach (var row in _conversation.Controls.OfType<Panel>())
-        {
+        if (row.Width != rowWidth)
             row.Width = rowWidth;
-            if (row.Tag is not BubbleLayout bubble)
-                continue;
-            var maximumWidth = Math.Max(ScaleLogical(120), rowWidth * 4 / 5);
-            var maxTextW = Math.Max(60, maximumWidth - bubble.PadX * 2);
-            var textSize = MeasureBubbleText(bubble.Text.Text, bubble.Text.Font, maxTextW);
-            var bubbleSize = new Size(textSize.Width + bubble.PadX * 2, textSize.Height + bubble.PadY * 2);
-            if (bubble.Text.Size != textSize)
-                bubble.Text.Size = textSize;
-            var sizeChanged = bubble.Bubble.Size != bubbleSize;
-            if (sizeChanged)
-                bubble.Bubble.Size = bubbleSize;
-            bubble.Bubble.Left = bubble.RightAligned
-                ? Math.Max(0, row.ClientSize.Width - bubble.Bubble.Width)
-                : 0;
-            row.Height = bubble.Bubble.Height + ScaleLogical(4);
-            if (sizeChanged)
-                UpdateBubbleRegion(bubble.Bubble);
-        }
+        if (row.Tag is not BubbleLayout bubble)
+            return;
+        var maximumWidth = Math.Max(ScaleLogical(120), rowWidth * 4 / 5);
+        var maxTextW = Math.Max(60, maximumWidth - bubble.PadX * 2);
+        var textSize = MeasureBubbleText(bubble.Text.Text, bubble.Text.Font, maxTextW);
+        var bubbleSize = new Size(textSize.Width + bubble.PadX * 2, textSize.Height + bubble.PadY * 2);
+        if (bubble.Text.Size != textSize)
+            bubble.Text.Size = textSize;
+        var sizeChanged = bubble.Bubble.Size != bubbleSize;
+        if (sizeChanged)
+            bubble.Bubble.Size = bubbleSize;
+        bubble.Bubble.Left = bubble.RightAligned
+            ? Math.Max(0, row.ClientSize.Width - bubble.Bubble.Width)
+            : 0;
+        var targetRowH = bubble.Bubble.Height + ScaleLogical(4);
+        if (row.Height != targetRowH)
+            row.Height = targetRowH;
+        if (sizeChanged)
+            UpdateBubbleRegion(bubble.Bubble);
+    }
+
+    private void LayoutConversationBubbles()
+    {
+        if (_conversation.ClientSize.Width <= 0)
+            return;
+        foreach (var row in _conversation.Controls.OfType<Panel>())
+            LayoutSingleBubble(row);
     }
 
     private void UpdateBubbleRegion(Panel bubble)
@@ -2878,21 +3466,6 @@ public sealed class MainForm : Form
             if (TryApplyToolUiEffects(result, evidence))
                 continue;
 
-            var stage = string.Equals(verification, "verified", StringComparison.OrdinalIgnoreCase)
-                ? ScreenTaskStage.Verified
-                : result.Success
-                    ? ScreenTaskStage.CompletedNotVerified
-                    : ScreenTaskStage.Dispatched;
-            _screenStore.Upsert(new ScreenItem
-            {
-                Id = $"tool-{result.Tool}-{Environment.TickCount64}",
-                Kind = ScreenItemKind.Task,
-                Title = label,
-                SourceLabel = "Task · states from Harness",
-                TaskStage = stage,
-                EvidenceSummary = evidence,
-                Summary = string.IsNullOrWhiteSpace(result.Output) ? evidence : result.Output
-            });
             if (_tucked && Visible)
                 ShowPeekMessage(evidence);
         }
@@ -3113,17 +3686,29 @@ public sealed class MainForm : Form
             visual = IslandVisualState.Thinking;
         }
 
+        if (visual != IslandVisualState.Thinking)
+            _thinkingHint = null;
+
         if (visual != IslandVisualState.Listening)
+        {
             _liveTranscriptText = null;
+            if (_liveTranscriptOwnsInput)
+            {
+                _textInput.Clear();
+                _liveTranscriptOwnsInput = false;
+            }
+        }
 
         // Update header status text & dot color when ready so header reflects authoritative state
         if (_isReady)
         {
             _connection.Text = visual == IslandVisualState.Listening && !string.IsNullOrWhiteSpace(_liveTranscriptText)
                 ? _liveTranscriptText
-                : (_keyboard is null && visual == IslandVisualState.Idle)
-                    ? "Connected · keyboard unavailable"
-                    : text;
+                : (visual == IslandVisualState.Thinking && !string.IsNullOrWhiteSpace(_thinkingHint))
+                    ? _thinkingHint
+                    : (_keyboard is null && visual == IslandVisualState.Idle)
+                        ? "Connected · keyboard unavailable"
+                        : text;
             _connectionDotColor = visual switch
             {
                 IslandVisualState.Listening => Color.FromArgb(124, 156, 255),
@@ -3301,6 +3886,21 @@ public sealed class MainForm : Form
 
     public void OpenDiagnosticMode() => ShowDiagnostic();
 
+    private void ShowHarnessInspector()
+    {
+        if (_inspectorForm is { IsDisposed: false })
+        {
+            _inspectorForm.Show();
+            _inspectorForm.BringToFront();
+            _inspectorForm.Activate();
+            return;
+        }
+        var form = new HarnessInspectorForm(_http, _credentials);
+        form.FormClosed += (_, _) => _inspectorForm = null;
+        _inspectorForm = form;
+        form.Show(this);
+    }
+
     private void ShowWindow()
     {
         _manualRestoreUntilTicks = Environment.TickCount64 + 4000;
@@ -3331,6 +3931,10 @@ public sealed class MainForm : Form
         _retuckTimer.Stop();
         _approvalCountdownTimer.Stop();
         _washBreathTimer.Stop();
+        _streamFlushTimer.Stop();
+        _chatCts?.Cancel();
+        _chatCts?.Dispose();
+        _chatCts = null;
         _peekPopup.HidePopup();
         _toastPopup.HideToast();
         _shortcuts.ApplyRuntimeState(false, null);
@@ -3361,6 +3965,10 @@ public sealed class MainForm : Form
         _retuckTimer.Stop();
         _approvalCountdownTimer.Stop();
         _washBreathTimer.Stop();
+        _streamFlushTimer.Stop();
+        _chatCts?.Cancel();
+        _chatCts?.Dispose();
+        _chatCts = null;
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         SavePlacement();
         _backdrop?.Close();
@@ -3376,43 +3984,241 @@ public sealed class MainForm : Form
         _tray.Dispose();
         _keyboard?.Dispose();
         _shortcuts.Dispose();
+        _nativeBridgeServer?.Dispose();
+        _nativeBridgeServer = null;
         _http.Dispose();
         base.OnFormClosing(e);
     }
 
-    private async Task ToggleSpokenEnrollmentAsync()
+    private async Task OpenOwnershipEnrollmentDialogAsync()
     {
         if (IsDisposed)
             return;
-        try
+        using var dialog = new Form
         {
-            if (_spokenEnrollSessionId is null)
+            Text = "Ownership enrollment",
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            StartPosition = FormStartPosition.CenterParent,
+            MinimizeBox = false,
+            MaximizeBox = false,
+            ShowInTaskbar = false,
+            KeyPreview = true,
+            BackColor = Color.FromArgb(17, 21, 32),
+            ForeColor = Color.FromArgb(243, 245, 250),
+            Width = 460,
+            Height = 420,
+            Padding = new Padding(18)
+        };
+
+        var title = new Label
+        {
+            Text = "Ownership enrollment",
+            Font = new Font("Segoe UI", 12f, FontStyle.Bold),
+            ForeColor = Color.FromArgb(243, 245, 250),
+            AutoSize = true,
+            Location = new Point(18, 16)
+        };
+        var subtitle = new Label
+        {
+            Text = "Enroll using your Owner Phrase or Voice Enrollment. Nothing records automatically.",
+            Font = new Font("Segoe UI", 8.5f),
+            ForeColor = Color.FromArgb(154, 163, 184),
+            MaximumSize = new Size(410, 0),
+            AutoSize = true,
+            Location = new Point(18, 42)
+        };
+
+        // Option 1: Typed Owner Phrase
+        var phraseBox = new Panel
+        {
+            Location = new Point(18, 78),
+            Size = new Size(408, 146),
+            BackColor = Color.FromArgb(23, 28, 43),
+            Padding = new Padding(12)
+        };
+        var phraseTitle = new Label
+        {
+            Text = "1. Owner Phrase",
+            Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+            ForeColor = Color.FromArgb(243, 245, 250),
+            AutoSize = true,
+            Location = new Point(12, 10)
+        };
+        var phrase1 = new TextBox
+        {
+            UseSystemPasswordChar = true,
+            PlaceholderText = "Enter private owner phrase (min 6 chars)",
+            BackColor = Color.FromArgb(13, 16, 24),
+            ForeColor = Color.White,
+            BorderStyle = BorderStyle.FixedSingle,
+            Location = new Point(12, 36),
+            Width = 384
+        };
+        var phrase2 = new TextBox
+        {
+            UseSystemPasswordChar = true,
+            PlaceholderText = "Confirm owner phrase",
+            BackColor = Color.FromArgb(13, 16, 24),
+            ForeColor = Color.White,
+            BorderStyle = BorderStyle.FixedSingle,
+            Location = new Point(12, 68),
+            Width = 384
+        };
+        var phraseStatus = new Label
+        {
+            Text = "",
+            Font = new Font("Segoe UI", 8.5f),
+            ForeColor = Color.FromArgb(154, 163, 184),
+            AutoSize = true,
+            Location = new Point(12, 106)
+        };
+        var savePhraseBtn = new Button
+        {
+            Text = "Save phrase",
+            AutoSize = true,
+            Location = new Point(292, 102)
+        };
+        StyleButton(savePhraseBtn, primary: true);
+        phraseBox.Controls.AddRange([phraseTitle, phrase1, phrase2, phraseStatus, savePhraseBtn]);
+
+        // Option 2: Voice Enrollment
+        var voiceBox = new Panel
+        {
+            Location = new Point(18, 236),
+            Size = new Size(408, 126),
+            BackColor = Color.FromArgb(23, 28, 43),
+            Padding = new Padding(12)
+        };
+        var voiceTitle = new Label
+        {
+            Text = "2. Voice Enrollment",
+            Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+            ForeColor = Color.FromArgb(243, 245, 250),
+            AutoSize = true,
+            Location = new Point(12, 10)
+        };
+        var voiceStatus = new Label
+        {
+            Text = "Click Voice (or press Right Ctrl / Fn+P), speak clearly, then Save. Esc cancels.",
+            Font = new Font("Segoe UI", 8.5f),
+            ForeColor = Color.FromArgb(154, 163, 184),
+            MaximumSize = new Size(384, 0),
+            AutoSize = true,
+            Location = new Point(12, 34)
+        };
+        var startVoiceBtn = new Button { Text = "🎙 Voice", AutoSize = true, Location = new Point(12, 82) };
+        var saveVoiceBtn = new Button { Text = "Save enrollment", AutoSize = true, Enabled = false, Location = new Point(112, 82) };
+        var cancelVoiceBtn = new Button { Text = "Cancel (Esc)", AutoSize = true, Enabled = false, Location = new Point(252, 82) };
+        StyleButton(startVoiceBtn, primary: false);
+        StyleButton(saveVoiceBtn, primary: true);
+        StyleButton(cancelVoiceBtn, primary: false);
+        voiceBox.Controls.AddRange([voiceTitle, voiceStatus, startVoiceBtn, saveVoiceBtn, cancelVoiceBtn]);
+
+        dialog.Controls.AddRange([title, subtitle, phraseBox, voiceBox]);
+
+        async Task BeginVoiceEnrollAsync()
+        {
+            if (_spokenEnrollSessionId is not null)
+                return;
+            try
             {
                 var started = await _api.StartSpokenEnrollmentAsync();
                 _spokenEnrollSessionId = started.SessionId;
-                _overflowSpokenEnrollItem.Text = "Finish voice enrollment";
-                NotifyUser("Spoken approval enrollment",
-                    "Speak your enrolled Private Owner Phrase now, then click 'Finish voice enrollment' in the menu.",
-                    ToolTipIcon.Info);
+                startVoiceBtn.Enabled = false;
+                saveVoiceBtn.Enabled = true;
+                cancelVoiceBtn.Enabled = true;
+                voiceStatus.Text = "Listening… speak your owner passphrase now, then click Save enrollment (or Esc to cancel).";
             }
-            else
+            catch (Exception ex)
             {
-                var sessionId = _spokenEnrollSessionId;
-                _spokenEnrollSessionId = null;
-                _overflowSpokenEnrollItem.Text = "Enroll voice approval";
-                await _api.StopSpokenEnrollmentAsync(sessionId);
-                await RefreshApprovalsAsync();
-                NotifyUser("Spoken approval enrolled",
-                    "Your spoken owner passphrase was verified. Voice approval is now enabled.",
-                    ToolTipIcon.Info);
+                voiceStatus.Text = "Voice enrollment failed: " + SafeUiError(ex);
             }
         }
-        catch (Exception ex)
+
+        async Task SaveVoiceEnrollAsync()
         {
+            var sid = _spokenEnrollSessionId;
+            if (sid is null)
+                return;
             _spokenEnrollSessionId = null;
-            _overflowSpokenEnrollItem.Text = "Enroll voice approval";
-            NotifyUser("Spoken enrollment failed", SafeUiError(ex), ToolTipIcon.Warning);
+            saveVoiceBtn.Enabled = false;
+            cancelVoiceBtn.Enabled = false;
+            try
+            {
+                await _api.StopSpokenEnrollmentAsync(sid);
+                voiceStatus.Text = "Voice enrollment saved.";
+                await RefreshApprovalsAsync();
+                dialog.Close();
+            }
+            catch (Exception ex)
+            {
+                startVoiceBtn.Enabled = true;
+                voiceStatus.Text = "Voice enrollment failed: " + SafeUiError(ex);
+            }
         }
+
+        async Task CancelVoiceEnrollAsync()
+        {
+            var sid = _spokenEnrollSessionId;
+            _spokenEnrollSessionId = null;
+            saveVoiceBtn.Enabled = false;
+            cancelVoiceBtn.Enabled = false;
+            startVoiceBtn.Enabled = true;
+            if (sid is not null)
+            {
+                try { await _api.CancelSpokenEnrollmentAsync(sid); } catch { }
+            }
+            voiceStatus.Text = "Cancelled.";
+        }
+
+        savePhraseBtn.Click += async (_, _) =>
+        {
+            var p1 = phrase1.Text;
+            var p2 = phrase2.Text;
+            if (string.IsNullOrWhiteSpace(p1) || p1.Length < 6 || p1 != p2)
+            {
+                phraseStatus.Text = "Enter matching phrases (min 6 characters).";
+                return;
+            }
+            savePhraseBtn.Enabled = false;
+            try
+            {
+                await _api.EnrollOwnerPhraseAsync(p1, p2);
+                phrase1.Clear();
+                phrase2.Clear();
+                phraseStatus.Text = "Owner phrase saved.";
+                await RefreshApprovalsAsync();
+                dialog.Close();
+            }
+            catch (Exception ex)
+            {
+                phraseStatus.Text = "Save failed: " + SafeUiError(ex);
+            }
+            finally
+            {
+                savePhraseBtn.Enabled = true;
+            }
+        };
+
+        startVoiceBtn.Click += async (_, _) => await BeginVoiceEnrollAsync();
+        saveVoiceBtn.Click += async (_, _) => await SaveVoiceEnrollAsync();
+        cancelVoiceBtn.Click += async (_, _) => await CancelVoiceEnrollAsync();
+        dialog.KeyDown += async (_, e) =>
+        {
+            if (e.KeyCode == Keys.Escape && _spokenEnrollSessionId is not null)
+            {
+                e.SuppressKeyPress = true;
+                await CancelVoiceEnrollAsync();
+            }
+        };
+        dialog.FormClosing += async (_, _) =>
+        {
+            if (_spokenEnrollSessionId is not null)
+                await CancelVoiceEnrollAsync();
+        };
+
+        dialog.ShowDialog(this);
+        await RefreshApprovalsAsync();
     }
 
     private async Task RefreshCapabilityCandidatesAsync()
