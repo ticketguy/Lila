@@ -876,9 +876,13 @@ class LilaCore:
 
     @staticmethod
     def _strip_thinking(text: str) -> str:
-        """Remove both closed and unclosed <think> blocks."""
+        """Remove both closed, unclosed, and stray closing <think> blocks."""
         stripped = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL)
         stripped = re.sub(r"<think>.*\Z", "", stripped, flags=re.DOTALL)
+        if "</think>" in stripped:
+            last_close = stripped.rfind("</think>")
+            after = stripped[last_close + len("</think>") :]
+            stripped = after if after.strip() else stripped.replace("</think>", "")
         return stripped
 
     @classmethod

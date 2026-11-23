@@ -80,6 +80,14 @@ class Phase1CoreIntelligenceTests(unittest.TestCase):
             'Hello <|tool_call|>self_status()<|/tool_call|> <tool_call>{"name":"self_status","arguments":{}}</tool_call> <think>secret'
         )
         self.assertEqual(cleaned, "Hello")
+        self.assertEqual(
+            core._clean_response("<think>first</think>leaked thought</think>\nClean reply."),
+            "Clean reply.",
+        )
+        self.assertEqual(
+            core._clean_response("</think>\nClean reply."),
+            "Clean reply.",
+        )
 
     def test_harness_cycle_strips_unclosed_think_before_parsing(self) -> None:
         core = LilaCore(api_mode=True)
