@@ -156,6 +156,8 @@ class FileListScopeError(ValueError):
 
 def resolve_file_list_scope(path, pattern):
     """Resolve and freeze the exact file-list result set for authorization."""
+    from .world_model import translate_user_path
+
     if not isinstance(pattern, str) or not pattern or "\x00" in pattern:
         raise FileListScopeError("The file-list pattern is invalid.")
     if "\\" in pattern:
@@ -166,11 +168,22 @@ def resolve_file_list_scope(path, pattern):
         raise FileListScopeError("Absolute file-list patterns are not allowed.")
     if ".." in posix_pattern.parts:
         raise FileListScopeError("Traversal in file-list patterns is not allowed.")
+    if not isinstance(path, (str, Path)) or "\x00" in str(path):
+        raise FileListScopeError("The file-list path is invalid.")
+    raw_str = str(path)
+    if ".." in Path(raw_str.replace("\\", "/")).parts:
+        raise FileListScopeError("Traversal in file-list path is not allowed.")
 
+    normalized_path = translate_user_path(raw_str) if isinstance(path, str) else str(path)
     try:
-        root = Path(path).expanduser().resolve(strict=True)
+        try:
+            root = Path(normalized_path).expanduser().resolve(strict=True)
+        except FileNotFoundError as exc:
+            raise FileListScopeError(f"Directory does not exist: {normalized_path}") from exc
+        except PermissionError as exc:
+            raise FileListScopeError(f"Permission denied accessing directory: {normalized_path}") from exc
         if not root.is_dir():
-            raise FileListScopeError("The file-list path is not a directory.")
+            raise FileListScopeError(f"The file-list path is not a directory: {root}")
         parts = posix_pattern.parts
         found = set()
 
@@ -229,9 +242,12 @@ def resolve_file_list_scope(path, pattern):
 
 # Modes: auto, approval, disabled.
 POLICIES = {
-    # Read-only operational tools
+    # Read-only operational & inspection tools
     "file_read": ("low", "auto"),
     "file_list": ("low", "auto"),
+    "file_search": ("low", "auto"),
+    "web_search": ("low", "auto"),
+    "web_fetch": ("low", "auto"),
     "schedule_list": ("low", "auto"),
     "dns_lookup": ("low", "auto"),
     "ping": ("low", "auto"),
@@ -240,6 +256,15 @@ POLICIES = {
     "self_status": ("low", "auto"),
     "current_time": ("low", "auto"),
     "self_log": ("low", "auto"),
+    "environment_info": ("low", "auto"),
+    "island_control": ("low", "auto"),
+    "screen_present": ("low", "auto"),
+    "task_create": ("low", "auto"),
+    "task_update": ("low", "auto"),
+    "task_cancel": ("low", "auto"),
+    "task_list": ("low", "auto"),
+    "delegate_subtasks": ("low", "auto"),
+    "sandbox_run": ("low", "auto"),
     "workstation_overview": ("low", "auto"),
     "workstation_list_categories": ("low", "auto"),
     "workstation_list_workspaces": ("low", "auto"),
@@ -247,14 +272,17 @@ POLICIES = {
     "workstation_intake_overview": ("low", "auto"),
     "workstation_software_overview": ("low", "auto"),
 
-    # Ordinary changes and external requests
+    # Ordinary changes, owner-requested approvals, and external requests
     "file_write": ("moderate", "approval"),
+    "file_patch": ("moderate", "approval"),
     "file_append": ("moderate", "approval"),
+    "rollback_file_backup": ("moderate", "approval"),
     "schedule_add": ("moderate", "approval"),
-    "web_fetch": ("moderate", "approval"),
     "notify_user": ("moderate", "approval"),
     "set_volume": ("moderate", "approval"),
     "clipboard_set": ("moderate", "approval"),
+    "request_owner_approval": ("moderate", "approval"),
+    "compose_workflow": ("moderate", "approval"),
 
     # Sensitive or potentially destructive operations
     "file_delete": ("high", "approval"),
@@ -274,6 +302,8 @@ POLICIES = {
     "power_action": ("high", "approval"),
     "clipboard_get": ("high", "approval"),
     "screen_capture": ("high", "approval"),
+    "computer_observe": ("high", "approval"),
+    "computer_act": ("high", "approval"),
 
     # Not implemented in the active runtime.
     "memory_store": ("restricted", "disabled"),
@@ -519,7 +549,10 @@ class PermissionManager:
                 for part in entry.parts
             ) or any(Path(match).name.lower().startswith(".env") for match in matches)
         elif tool.name == "file_read":
-            raw_path = Path(args.get("path", ".")).expanduser()
+            from .world_model import translate_user_path
+
+            norm_read_path = translate_user_path(str(args.get("path", ".")))
+            raw_path = Path(norm_read_path).expanduser()
             if not raw_path.is_absolute():
                 raw_path = Path.cwd() / raw_path
             try:

@@ -13,6 +13,7 @@ She's the household intelligence — she acts autonomously.
 """
 
 from __future__ import annotations
+import ast
 import re
 import json
 import xml.etree.ElementTree as ET
@@ -191,31 +192,80 @@ def _parse_argument_string(args_str: str) -> Dict[str, Any]:
     return args
 
 
+def _has_duplicate_dict_keys_in_ast(node: ast.AST) -> bool:
+    """Reject duplicate dictionary keys before ast.literal_eval can overwrite them."""
+    for child in ast.walk(node):
+        if isinstance(child, ast.Dict):
+            seen = set()
+            for key_node in child.keys:
+                if key_node is None:
+                    return True
+                try:
+                    key_val = ast.literal_eval(key_node)
+                except Exception:
+                    return True
+                if key_val in seen:
+                    return True
+                seen.add(key_val)
+    return False
+
+
+def _try_parse_json_with_auto_repair(body: str) -> Optional[Dict[str, Any]]:
+    """Parse tool-call JSON with auto-repair for common 0.8B formatting slips
+    (trailing commas, single-quoted dict keys/strings, markdown code fences)
+    while strictly rejecting duplicate keys and malformed syntax.
+    """
+    candidates = [body]
+    repaired = re.sub(r",\s*([}\]])", r"\1", body)
+    if repaired != body:
+        candidates.append(repaired)
+
+    for cand in candidates:
+        try:
+            payload = json.loads(cand, object_pairs_hook=_unique_json_object)
+            if isinstance(payload, dict) and isinstance(payload.get("name"), str):
+                arguments = payload.get("arguments", payload.get("parameters", {}))
+                if isinstance(arguments, dict):
+                    return {"name": payload["name"], "args": arguments}
+        except ValueError as exc:
+            if "Duplicate JSON key" in str(exc):
+                return None
+        except TypeError:
+            pass
+
+    # Fallback: single-quoted Python/JSON dict literals via safe ast.parse + literal_eval
+    py_cand = re.sub(r"\btrue\b", "True", repaired)
+    py_cand = re.sub(r"\bfalse\b", "False", py_cand)
+    py_cand = re.sub(r"\bnull\b", "None", py_cand)
+    try:
+        tree = ast.parse(py_cand, mode="eval")
+        if _has_duplicate_dict_keys_in_ast(tree):
+            return None
+        payload = ast.literal_eval(tree)
+        if isinstance(payload, dict) and isinstance(payload.get("name"), str):
+            arguments = payload.get("arguments", payload.get("parameters", {}))
+            if isinstance(arguments, dict):
+                return {"name": payload["name"], "args": arguments}
+    except Exception:
+        pass
+    return None
+
+
 def _xml_tool_calls(body: str) -> List[Dict[str, Any]]:
-    """Parse Qwen-style XML tool calls, including nested argument tags."""
+    """Parse Qwen-style XML tool calls, including nested argument tags and auto-repaired JSON."""
     calls = []
 
     body = re.sub(
-        r"^\s*```(?:xml|json)?\s*|\s*```\s*$",
+        r"^\s*```(?:xml|json|python)?\s*|\s*```\s*$",
         "",
         body.strip(),
         flags=re.IGNORECASE,
     ).strip()
 
-    # Qwen's JSON tool-call representation.
-    try:
-        payload = json.loads(body, object_pairs_hook=_unique_json_object)
-        if isinstance(payload, dict) and isinstance(payload.get("name"), str):
-            arguments = payload.get(
-                "arguments", payload.get("parameters", {})
-            )
-            if isinstance(arguments, dict):
-                return [{
-                    "name": payload["name"],
-                    "args": arguments,
-                }]
-    except (ValueError, TypeError):
-        pass
+    # Qwen's JSON tool-call representation (with safe auto-repair for trailing commas / single quotes).
+    parsed_json = _try_parse_json_with_auto_repair(body)
+    if parsed_json is not None:
+        return [parsed_json]
 
     # Also support a function expression inside <tool_call>.
     function = re.fullmatch(
@@ -274,8 +324,33 @@ def _unique_json_object(pairs):
     return result
 
 
+def rescue_trailing_tool_calls_from_unclosed_think(text: str) -> str:
+    """Rescue trailing <tool_call> or <load_tools> blocks at the very end of an unclosed <think> block
+    ONLY when there is no visible text outside <think>.
+    """
+    stripped = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL)
+    outside = re.sub(r"<think>.*\Z", "", stripped, flags=re.DOTALL)
+    if outside.strip():
+        return outside
+    m = re.search(r"<think>(.*)\Z", stripped, flags=re.DOTALL)
+    if not m:
+        return outside
+    unclosed_body = m.group(1)
+    # Match only if the unclosed <think> body ends with one or more complete <tool_call> or <load_tools> blocks
+    tail_match = re.search(
+        r"((?:<(?:tool_call|load_tools)\b[^>]*>.*?</(?:tool_call|load_tools)\s*>\s*)+)\Z",
+        unclosed_body,
+        flags=re.DOTALL | re.IGNORECASE,
+    )
+    if tail_match:
+        return tail_match.group(1).strip()
+    return outside
+
+
 def parse_tool_calls(text: str) -> List[Dict[str, Any]]:
     """Parse legacy, Qwen JSON and XML-style tool calls."""
+    if "<think>" in text and "</think>" not in text[text.rfind("<think>"):]:
+        text = rescue_trailing_tool_calls_from_unclosed_think(text)
     calls = []
 
     # Original Lila format.
@@ -318,6 +393,57 @@ def parse_tool_calls(text: str) -> List[Dict[str, Any]]:
         })
 
     return calls
+
+
+def parse_load_tools_requests(text: str) -> List[str]:
+    """Extract requested tool names from <load_tools>...</load_tools> and load_tool_schema tool calls."""
+    requested: List[str] = []
+
+    def _add(raw_name: Any) -> None:
+        if not isinstance(raw_name, str):
+            return
+        for part in re.split(r"[,;\s]+", raw_name.strip()):
+            clean = part.strip(" \"'`[]()")
+            if clean and clean not in requested:
+                requested.append(clean)
+
+    for match in re.finditer(
+        r"<load_tools\b[^>]*>(.*?)</load_tools\s*>",
+        text,
+        flags=re.DOTALL | re.IGNORECASE,
+    ):
+        body = match.group(1).strip()
+        if not body:
+            continue
+        try:
+            parsed = json.loads(body)
+            if isinstance(parsed, list):
+                for item in parsed:
+                    _add(item)
+                continue
+            elif isinstance(parsed, dict):
+                tools_val = parsed.get("tools") or parsed.get("tool") or parsed.get("name")
+                if isinstance(tools_val, list):
+                    for item in tools_val:
+                        _add(item)
+                else:
+                    _add(tools_val)
+                continue
+        except (ValueError, TypeError):
+            pass
+        _add(body)
+
+    for call in parse_tool_calls(text):
+        if call.get("name") == "load_tool_schema":
+            args = call.get("args") or {}
+            tools_arg = args.get("tools") if "tools" in args else (args.get("tool") or args.get("name"))
+            if isinstance(tools_arg, list):
+                for item in tools_arg:
+                    _add(item)
+            elif isinstance(tools_arg, str):
+                _add(tools_arg)
+
+    return requested
 
 
 def format_tool_result(name: str, result: ToolResult) -> str:

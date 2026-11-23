@@ -274,7 +274,12 @@ class ServiceVoiceApiTests(unittest.TestCase):
                         daemon.start()
 
         factory.assert_called_once_with(
-            gguf_path=model, approval_callback=None, allow_remote_model=False,
+            gguf_path=model,
+            approval_callback=None,
+            allow_remote_model=False,
+            visual_broker=daemon.visual_perception,
+            lazy_tools=True,
+            capability_engine=daemon.capability_engine,
             approval_service_factory=ANY,
         )
         core.boot.assert_called_once()

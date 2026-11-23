@@ -11,6 +11,8 @@ import unittest
 from pathlib import Path
 
 from src.harness.orchestration import (
+    ApprovalPending,
+    ApprovalRequiredError,
     BoundedTaskOrchestrator,
     CanonicalResourceLockManager,
     DurableCheckpointStore,
@@ -240,6 +242,170 @@ class M5DurableOrchestrationTests(unittest.TestCase):
             self.assertEqual(nodes["s1"].state, TaskState.COMPLETED)
             self.assertEqual(nodes["s2"].state, TaskState.FAILED)
             self.assertEqual(nodes["s3"].state, TaskState.CANCELLED)
+
+    def test_task_node_serializable_round_trip_and_backward_compatibility(self) -> None:
+        node = TaskNode(
+            task_id="n1",
+            name="write_note",
+            dependencies=("n0",),
+            resource_keys=("file:/tmp/note.txt",),
+            idempotent=False,
+            state=TaskState.WAITING_APPROVAL,
+            attempts=2,
+            tool_name="write_file",
+            tool_args={"path": "/tmp/note.txt", "content": "hello"},
+            invocation_id="inv-42",
+            max_attempts=3,
+        )
+        encoded = node.to_dict()
+        restored = TaskNode.from_dict(encoded)
+        self.assertEqual(restored, node)
+        self.assertEqual(restored.tool_name, "write_file")
+        self.assertEqual(restored.tool_args, {"path": "/tmp/note.txt", "content": "hello"})
+        self.assertEqual(restored.invocation_id, "inv-42")
+        self.assertEqual(restored.max_attempts, 3)
+
+        # Legacy payload without the new optional fields
+        legacy = {
+            "task_id": "legacy-1",
+            "name": "legacy_step",
+            "state": "pending",
+        }
+        legacy_node = TaskNode.from_dict(legacy)
+        self.assertEqual(legacy_node.tool_name, "")
+        self.assertEqual(legacy_node.tool_args, {})
+        self.assertEqual(legacy_node.invocation_id, "")
+        self.assertEqual(legacy_node.max_attempts, 1)
+
+    def test_multi_run_checkpoint_save_load_and_list(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = DurableCheckpointStore(Path(tmp) / "multi_runs.json")
+            run1_nodes = {"a": TaskNode("a", "step_a", state=TaskState.COMPLETED)}
+            run2_nodes = {"b": TaskNode("b", "step_b", state=TaskState.WAITING_APPROVAL, invocation_id="inv-b")}
+
+            store.save_run("run-1", run1_nodes)
+            store.save_run("run-2", run2_nodes)
+
+            self.assertEqual(store.list_runs(), ["run-1", "run-2"])
+            loaded_1 = store.load_run("run-1")
+            loaded_2 = store.load_run("run-2")
+            self.assertEqual(loaded_1["a"].state, TaskState.COMPLETED)
+            self.assertEqual(loaded_2["b"].state, TaskState.WAITING_APPROVAL)
+            self.assertEqual(loaded_2["b"].invocation_id, "inv-b")
+            self.assertEqual(store.load_run("missing"), {})
+
+            # Backward-compatible load() returns latest saved run
+            latest_id, latest_nodes = store.load()
+            self.assertEqual(latest_id, "run-2")
+            self.assertIn("b", latest_nodes)
+
+    def test_waiting_approval_releases_locks_exits_cleanly_and_resumes_from_checkpoint(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = DurableCheckpointStore(Path(tmp) / "approval_ckpt.json")
+            orch = BoundedTaskOrchestrator(checkpoint_store=store, max_workers=2)
+
+            approved_flag = {"ok": False}
+
+            def make_handler(node: TaskNode):
+                if node.task_id == "t1":
+                    def _h1(n: TaskNode) -> str:
+                        if not approved_flag["ok"]:
+                            raise ApprovalRequiredError("inv-t1", "Needs user approval")
+                        return f"ran:{n.tool_name}"
+                    return _h1
+                return lambda n: f"downstream:{n.task_id}"
+
+            nodes = [
+                TaskNode(
+                    "t1",
+                    "dangerous_write",
+                    resource_keys=("res-shared",),
+                    tool_name="write_file",
+                    tool_args={"path": "x.txt"},
+                ),
+                TaskNode("t2", "verify_write", dependencies=("t1",), resource_keys=("res-shared",)),
+            ]
+
+            summary1 = orch.run("run-approval", nodes, handler_factory=make_handler)
+            self.assertFalse(summary1.all_succeeded)
+            self.assertEqual(summary1.tasks["t1"].state, TaskState.WAITING_APPROVAL)
+            self.assertEqual(summary1.tasks["t1"].invocation_id, "inv-t1")
+            self.assertEqual(summary1.tasks["t2"].state, TaskState.PENDING)
+            self.assertEqual(summary1.failure_reports, ())
+
+            # Resource lock must be released while WAITING_APPROVAL
+            acquired, held = orch._locks.try_acquire_all(["res-shared"])
+            self.assertTrue(acquired)
+            orch._locks.release_all(held)
+
+            # Simulate approval granted and resume via new orchestrator instance + handler_factory
+            approved_flag["ok"] = True
+            resumed_orch = BoundedTaskOrchestrator(checkpoint_store=store, max_workers=2)
+            summary2 = resumed_orch.resume_node("run-approval", "t1", handler_factory=make_handler)
+            self.assertTrue(summary2.all_succeeded)
+            self.assertEqual(summary2.tasks["t1"].state, TaskState.COMPLETED)
+            self.assertEqual(summary2.tasks["t1"].result_summary, "ran:write_file")
+            self.assertEqual(summary2.tasks["t2"].state, TaskState.COMPLETED)
+
+            # Also verify suspend_for_approval + ApprovalPending + re-running run() from checkpoint
+            t_pause = TaskNode("p1", "pause_step", resource_keys=("res-p",))
+            t_next = TaskNode("p2", "next_step", dependencies=("p1",))
+            p_calls = {"n": 0}
+
+            def p_factory(node: TaskNode):
+                if node.task_id == "p1":
+                    def _p1(n: TaskNode):
+                        p_calls["n"] += 1
+                        if p_calls["n"] == 1:
+                            orch.suspend_for_approval(n.task_id, "inv-p1")
+                            return ApprovalPending("inv-p1")
+                        return "p1-ok"
+                    return _p1
+                return lambda _: "p2-ok"
+
+            sum_p1 = orch.run("run-pause-2", [t_pause, t_next], handler_factory=p_factory)
+            self.assertEqual(sum_p1.tasks["p1"].state, TaskState.WAITING_APPROVAL)
+            self.assertEqual(sum_p1.tasks["p1"].invocation_id, "inv-p1")
+            orch.resume_node("run-pause-2", "p1")  # marks PENDING in checkpoint
+            sum_p2 = orch.run("run-pause-2", handler_factory=p_factory)
+            self.assertTrue(sum_p2.all_succeeded)
+            self.assertEqual(sum_p2.tasks["p2"].result_summary, "p2-ok")
+
+    def test_in_run_retry_on_idempotent_node_and_no_retry_on_non_idempotent(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = DurableCheckpointStore(Path(tmp) / "retry_ckpt.json")
+            orch = BoundedTaskOrchestrator(checkpoint_store=store, max_workers=2)
+
+            attempts = {"idem": 0, "non_idem": 0}
+
+            def idem_handler(_node: TaskNode) -> str:
+                attempts["idem"] += 1
+                if attempts["idem"] < 3:
+                    raise RuntimeError("transient network error")
+                return "recovered-on-3rd"
+
+            def non_idem_handler(_node: TaskNode) -> str:
+                attempts["non_idem"] += 1
+                raise RuntimeError("side effect failed")
+
+            nodes = [
+                TaskNode("idem", "fetch_data", idempotent=True, max_attempts=3),
+                TaskNode("non_idem", "charge_card", idempotent=False, max_attempts=3),
+            ]
+            summary = orch.run(
+                "run-retry",
+                nodes,
+                {"idem": idem_handler, "non_idem": non_idem_handler},
+            )
+            self.assertEqual(attempts["idem"], 3)
+            self.assertEqual(summary.tasks["idem"].state, TaskState.COMPLETED)
+            self.assertEqual(summary.tasks["idem"].attempts, 3)
+            self.assertEqual(summary.tasks["idem"].result_summary, "recovered-on-3rd")
+            self.assertIsNone(summary.tasks["idem"].error)
+
+            self.assertEqual(attempts["non_idem"], 1)
+            self.assertEqual(summary.tasks["non_idem"].state, TaskState.FAILED)
+            self.assertEqual(summary.tasks["non_idem"].attempts, 1)
 
 
 if __name__ == "__main__":

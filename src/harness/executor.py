@@ -170,6 +170,9 @@ class HarnessExecutor:
         shadow_context_issuer=None,
         shadow_observation_enabled: bool = False,
         approval_continuation_service=None,
+        capability_adapter=None,
+        capability_session_id: str = "default",
+        capability_task_id: Optional[str] = None,
     ):
         self.log_dir = log_dir or os.path.expanduser("~/.lila/harness_logs/")
         self.history: List[ExecutionRecord] = []
@@ -181,6 +184,9 @@ class HarnessExecutor:
             workspace_root=workspace_root,
         )
         self._approval_continuation_service = approval_continuation_service
+        self._capability_adapter = capability_adapter
+        self._capability_session_id = str(capability_session_id or "default")
+        self._capability_task_id = capability_task_id
         self._shadow_observation_enabled = bool(shadow_observation_enabled)
         self._shadow_capability_registry = shadow_capability_registry
         self._shadow_context_issuer = shadow_context_issuer
@@ -229,6 +235,17 @@ class HarnessExecutor:
             except Exception:
                 pass
 
+    def set_capability_context(
+        self,
+        *,
+        session_id: Optional[str] = None,
+        task_id: Optional[str] = None,
+    ) -> None:
+        """Update the active Capability Engine session and optional task scope."""
+        if session_id is not None:
+            self._capability_session_id = str(session_id or "default")
+        self._capability_task_id = task_id
+
     def process(self, lila_output: str) -> List[Dict[str, Any]]:
         """Parse, validate, authorize and execute each tool call."""
         results = []
@@ -256,12 +273,35 @@ class HarnessExecutor:
                     output="",
                     error=raw_args["__invalid_tool_call__"],
                 )
+            elif (
+                self._capability_adapter is not None
+                and self._capability_adapter.is_meta_control_tool(name)
+            ):
+                permission_decision = "capability_control"
+                audit_reason_code = "capability.control"
+                result = self._capability_adapter.execute_meta_tool(
+                    self._capability_session_id,
+                    name,
+                    raw_args if isinstance(raw_args, dict) else {},
+                    task_id=self._capability_task_id,
+                )
+                lifecycle_stage = "completed" if result.success else "failed"
             elif tool is None:
                 lifecycle_stage = "denied"
                 audit_reason_code = "capability.unknown"
                 result = ToolResult(
                     success=False, output="", error=f"Unknown tool: {name}"
                 )
+            elif (
+                self._capability_adapter is not None
+                and not (gate := self._capability_adapter.check_tool_active(
+                    self._capability_session_id, tool.name
+                ))[0]
+            ):
+                permission_decision = "denied"
+                lifecycle_stage = "denied"
+                audit_reason_code = "capability.inactive"
+                result = ToolResult(success=False, output="", error=gate[1])
             else:
                 try:
                     validated_args = validate_tool_arguments(tool, raw_args)
@@ -345,6 +385,10 @@ class HarnessExecutor:
                         result = ToolResult(success=False, output="", error=permission_result[1])
                     else:
                         permission_decision = "automatic"
+                        if self._capability_adapter is not None:
+                            self._capability_adapter.mark_executing(
+                                self._capability_session_id, tool.name, True
+                            )
                         try:
                             if tool.name == "file_read":
                                 from .file_targets import describe_file_target, open_verified_file
@@ -372,6 +416,11 @@ class HarnessExecutor:
                                     f"({type(exc).__name__})."
                                 ),
                             )
+                        finally:
+                            if self._capability_adapter is not None:
+                                self._capability_adapter.mark_executing(
+                                    self._capability_session_id, tool.name, False
+                                )
                         lifecycle_stage = "completed" if result.success else "failed"
 
             duration = (time.perf_counter() - started) * 1000
@@ -716,31 +765,23 @@ class HarnessExecutor:
         ])
         return "\n".join(lines)
 
-    @staticmethod
-    def _short_tool_summary(description: str, max_words: int = 10) -> str:
-        first_clause = re.split(r"[.;\n]", (description or "").strip())[0].strip()
-        words = first_clause.split()
-        if len(words) <= max_words:
-            return " ".join(words)
-        return " ".join(words[:max_words]) + "…"
-
     def get_compact_tool_index(self) -> str:
-        """Build a compact capability index (~180 tokens) with argument names for 1-turn E05 tool calling."""
+        """Build a compact category-grouped capability index for lazy schema loading and E05 tool calling."""
         automatic, approval, _unavailable = self._classify_callable_tools()
         callable_tools = sorted(automatic + approval, key=lambda item: (item.category, item.name))
+        by_category: Dict[str, List[str]] = {}
+        for tool in callable_tools:
+            category = (tool.category or "general").strip() or "general"
+            by_category.setdefault(category, []).append(tool.name)
         lines = [
             "RUNTIME CAPABILITIES (COMPACT INDEX — LAZY SCHEMA LOADING)",
             "Schema visibility does not grant execution authority.",
-            "Callable tools:",
+            "Load full schemas before calling (1-3 tools): <load_tools>tool_a, tool_b</load_tools>",
+            'Call syntax: <tool_call>{"name": "tool_name", "arguments": {...}}</tool_call>',
+            "Callable tools by category:",
         ]
-        for tool in callable_tools:
-            summary = self._short_tool_summary(tool.description, max_words=7)
-            arg_list = ", ".join(a.name for a in tool.args) if tool.args else "none"
-            lines.append(f"- {tool.name} ({arg_list}): {summary}")
-        lines.extend([
-            "To fetch 1-3 full tool schemas before calling, emit: <load_tools>tool_a, tool_b</load_tools>",
-            'Otherwise call directly: <tool_call>{"name": "ping", "arguments": {"host": "198.51.100.1"}}</tool_call>',
-        ])
+        for category in sorted(by_category):
+            lines.append(f"- {category}: {', '.join(by_category[category])}")
         return "\n".join(lines)
 
     def get_tool_schemas(self, tool_names: List[str], *, max_tools: int = 3) -> str:

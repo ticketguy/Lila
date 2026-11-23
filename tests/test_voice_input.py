@@ -555,6 +555,82 @@ class VoiceInputTests(unittest.TestCase):
 
         self.assertEqual(result, "secret passphrase")
 
+    def test_vtalks_edge_guard_stabilizes_right_edge_and_flushes(self):
+        from src.vtalks.asr import VTalksToken
+        from src.vtalks.session import VTalksEdgeGuard
+
+        guard = VTalksEdgeGuard(guard_ms=350, left_context_ms=1200)
+        # First stride (0..1200ms): "testing" is safe (ends 600ms), "now" is inside 350ms guard (ends 1100ms)
+        t1 = [
+            VTalksToken(" testing", 100, 600, True),
+            VTalksToken(" now", 700, 1100, True),
+        ]
+        committed1, live1 = guard.update(t1, window_start_ms=0, window_end_ms=1200, flush=False)
+        self.assertEqual(committed1, "")
+        self.assertEqual(live1, "testing now")
+
+        # Second stride (0..2000ms): "testing" agrees -> committed; "working" is inside guard (ends 1900ms)
+        t2 = [
+            VTalksToken(" testing", 100, 600, True),
+            VTalksToken(" now", 700, 1050, True),
+            VTalksToken(" work", 1200, 1500, True),
+            VTalksToken("ing", 1500, 1900, False),
+        ]
+        committed2, live2 = guard.update(t2, window_start_ms=0, window_end_ms=2000, flush=False)
+        self.assertEqual(committed2, "testing")
+        self.assertEqual(live2, "testing now working")
+
+        # Flush at EOS commits remaining tentative words
+        committed3, live3 = guard.update(t2, window_start_ms=0, window_end_ms=2000, flush=True)
+        self.assertEqual(committed3, "testing now working")
+        self.assertEqual(live3, "testing now working")
+
+    def test_live_voice_stream_uses_vtalks_pulsestream_when_available(self):
+        import io
+        import wave
+        import numpy as np
+        from src.vtalks.asr import VTalksToken
+        from src.vtalks.session import _LiveVoiceStream
+
+        sr = 16000
+        t = np.linspace(0, 1.0, sr, endpoint=False, dtype=np.float32)
+        tone = (np.sin(2 * np.pi * 440 * t) * 12000).astype(np.int16)
+        pcm_stream = io.BytesIO(tone.tobytes())
+
+        fake_proc = Mock()
+        fake_proc.stdout = pcm_stream
+
+        class PulseTranscriber:
+            def __init__(self):
+                self.calls = 0
+
+            def transcribe_pulse_tokens(self, samples, *, audio_ctx=0, on_token=None):
+                self.calls += 1
+                return [
+                    VTalksToken(" open", 100, 400, True),
+                    VTalksToken(" browser", 450, 900, True),
+                ]
+
+        transcriber = PulseTranscriber()
+        events = []
+        audio_path = self.root / "pulse.wav"
+        stream = _LiveVoiceStream(
+            process=fake_proc,
+            audio_path=audio_path,
+            transcriber=transcriber,
+            sample_rate=sr,
+            chunk_seconds=1.0,
+            silence_seconds=0.35,
+            rms_threshold=0.015,
+            on_transcript=lambda committed, live, final: events.append((committed, live, final)),
+        )
+        stream.start()
+        combined = stream.finish(timeout_seconds=5.0)
+
+        self.assertEqual(combined, "open browser")
+        self.assertGreaterEqual(transcriber.calls, 1)
+        self.assertTrue(any(live == "open browser" for _c, live, _f in events))
+
 
 if __name__ == "__main__":
     unittest.main()

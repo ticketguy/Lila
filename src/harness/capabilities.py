@@ -43,6 +43,8 @@ MAX_SAFE_INTEGER = (2**53) - 1
 LEGACY_CAPABILITY_IDS = MappingProxyType({
     "file_read": f"{CAPABILITY_NAMESPACE}.files.read",
     "file_write": f"{CAPABILITY_NAMESPACE}.files.write",
+    "file_patch": f"{CAPABILITY_NAMESPACE}.files.patch",
+    "rollback_file_backup": f"{CAPABILITY_NAMESPACE}.files.rollback-backup",
     "file_append": f"{CAPABILITY_NAMESPACE}.files.append",
     "file_list": f"{CAPABILITY_NAMESPACE}.files.list",
     "file_delete": f"{CAPABILITY_NAMESPACE}.files.delete",
@@ -77,6 +79,8 @@ LEGACY_CAPABILITY_IDS = MappingProxyType({
     "clipboard_get": f"{CAPABILITY_NAMESPACE}.system.clipboard-read",
     "clipboard_set": f"{CAPABILITY_NAMESPACE}.system.clipboard-write",
     "screen_capture": f"{CAPABILITY_NAMESPACE}.perception.legacy-screen-capture",
+    "computer_observe": f"{CAPABILITY_NAMESPACE}.perception.computer-observe",
+    "computer_act": f"{CAPABILITY_NAMESPACE}.interaction.computer-act",
     "island_control": f"{CAPABILITY_NAMESPACE}.interaction.island-control",
     "screen_present": f"{CAPABILITY_NAMESPACE}.interaction.screen-present",
     "web_search": f"{CAPABILITY_NAMESPACE}.network.web-search",
@@ -88,6 +92,15 @@ LEGACY_CAPABILITY_IDS = MappingProxyType({
     "workstation_intake_overview": f"{CAPABILITY_NAMESPACE}.workstation.intake.overview",
     "workstation_software_overview": f"{CAPABILITY_NAMESPACE}.workstation.software.overview",
     "current_time": f"{CAPABILITY_NAMESPACE}.system.current-time",
+    "environment_info": f"{CAPABILITY_NAMESPACE}.system.environment-info",
+    "request_owner_approval": f"{CAPABILITY_NAMESPACE}.oia.request-owner-approval",
+    "task_create": f"{CAPABILITY_NAMESPACE}.task.create",
+    "task_update": f"{CAPABILITY_NAMESPACE}.task.update",
+    "task_cancel": f"{CAPABILITY_NAMESPACE}.task.cancel",
+    "task_list": f"{CAPABILITY_NAMESPACE}.task.list",
+    "compose_workflow": f"{CAPABILITY_NAMESPACE}.harness.compose-workflow",
+    "delegate_subtasks": f"{CAPABILITY_NAMESPACE}.harness.delegate-subtasks",
+    "sandbox_run": f"{CAPABILITY_NAMESPACE}.sandbox.run",
 })
 
 _FINDINGS: Mapping[str, tuple[tuple[str, str], ...]] = MappingProxyType({
@@ -97,12 +110,12 @@ _FINDINGS: Mapping[str, tuple[tuple[str, str], ...]] = MappingProxyType({
     "tcp_connect": (("schema_mismatch", "Handler accepts hex_mode, absent from ToolArg schema."),),
     "spi_transfer": (("schema_mismatch", "Declared speed argument is not used by the handler."),),
     "gpio_read": (("side_effecting_read", "Handler may export GPIO and set direction to input."),),
-    "set_volume": (("schema_mismatch", "Windows handler sends a volume-down key and ignores requested level."),),
     "screen_capture": (("unsafe_legacy", "Legacy implementation uses shell command construction and lacks explicit selected-scope capture."),),
 })
 
 _EFFECTS: Mapping[str, tuple[str, ...]] = MappingProxyType({
     "file_read": ("filesystem.read",), "file_write": ("filesystem.create_or_overwrite",),
+    "file_patch": ("filesystem.modify",), "rollback_file_backup": ("filesystem.restore",),
     "file_append": ("filesystem.append",), "file_list": ("filesystem.enumerate",),
     "file_delete": ("filesystem.delete",), "bash": ("process.execute_arbitrary_command",),
     "memory_store": ("memory.write",), "memory_recall": ("memory.read",), "memory_list": ("memory.read",),
@@ -120,6 +133,8 @@ _EFFECTS: Mapping[str, tuple[str, ...]] = MappingProxyType({
     "set_volume": ("system.configuration_change",), "power_action": ("system.control",),
     "notify_user": ("user.notify",), "clipboard_get": ("clipboard.read",),
     "clipboard_set": ("clipboard.write",), "screen_capture": ("screen.capture", "filesystem.write"),
+    "computer_observe": ("screen.capture", "screen.ocr"),
+    "computer_act": ("ui.input",),
     "island_control": ("ui.control",),
     "screen_present": ("ui.present",),
     "web_search": ("network.http_get",),
@@ -131,6 +146,15 @@ _EFFECTS: Mapping[str, tuple[str, ...]] = MappingProxyType({
     "workstation_intake_overview": ("workstation.configuration_read",),
     "workstation_software_overview": ("workstation.configuration_read",),
     "current_time": ("system.metadata_read",),
+    "environment_info": ("system.environment_read",),
+    "request_owner_approval": ("oia.request_approval",),
+    "task_create": ("task.create",),
+    "task_update": ("task.update",),
+    "task_cancel": ("task.cancel",),
+    "task_list": ("task.read",),
+    "compose_workflow": ("workflow.execute",),
+    "delegate_subtasks": ("workflow.delegate",),
+    "sandbox_run": ("sandbox.execute_isolated",),
 })
 
 # Only limits explicitly visible in current handler code are recorded.
@@ -149,6 +173,9 @@ _BOUNDS: Mapping[str, Mapping[str, Any]] = MappingProxyType({
     "power_action": {"handler_timeout_seconds": 10}, "notify_user": {"handler_timeout_seconds": 5},
     "clipboard_get": {"handler_timeout_seconds": 5}, "clipboard_set": {"handler_timeout_seconds": 5},
     "screen_capture": {"handler_timeout_seconds": 10},
+    "compose_workflow": {"max_steps": 16, "max_workflow_bytes": 65536},
+    "delegate_subtasks": {"max_subtasks": 8, "max_tasks_bytes": 65536},
+    "sandbox_run": {"handler_timeout_arg_max_seconds": 30, "handler_output_chars": 16384},
     "workstation_overview": {"handler_output_chars": 8000},
     "workstation_list_categories": {"handler_output_chars": 8000, "handler_output_items": 100},
     "workstation_list_workspaces": {"handler_output_chars": 8000, "handler_output_items": 100},
@@ -546,6 +573,18 @@ def _manifest_payload(manifest: "CapabilityManifest") -> dict[str, Any]:
     }
 
 
+_DEFAULT_OUTPUT_CONTRACT = {
+    "kind": "observed_legacy_tool_result",
+    "fields": {
+        "success": "boolean",
+        "output": "text",
+        "error": "optional text",
+        "data": "optional untyped value",
+    },
+    "guarantees": [],
+}
+
+
 @dataclass(frozen=True)
 class CapabilityManifest:
     capability_id: str
@@ -553,9 +592,9 @@ class CapabilityManifest:
     display_name: str
     summary: str
     input_arguments: tuple[Mapping[str, Any], ...]
-    output_contract: Mapping[str, Any]
     availability_observations: Mapping[str, Any]
     legacy_provenance: Mapping[str, Any]
+    output_contract: Mapping[str, Any] | dict | None = None
     # Descriptive review status only; never execution or authorization authority.
     consumer_exposure: str = "unreviewed"
     declared_effects: tuple[str, ...] = ()
@@ -596,7 +635,9 @@ class CapabilityManifest:
         for finding in findings:
             if not isinstance(finding, Mapping) or set(finding) != {"code", "evidence"} or finding.get("code") not in _FINDING_CODES or not isinstance(finding.get("evidence"), str):
                 raise ManifestValidationError("Unknown or malformed contract finding.")
-        output_contract = _freeze_json(self.output_contract)
+        output_contract = _freeze_json(
+            _DEFAULT_OUTPUT_CONTRACT if self.output_contract is None else self.output_contract
+        )
         bounds = _freeze_json(self.resource_bounds)
         availability = _freeze_json(self.availability_observations)
         provenance = _freeze_json(self.legacy_provenance)
@@ -725,6 +766,8 @@ class CapabilityRegistry:
     """Instance-owned immutable-manifest catalog; never dispatches providers."""
     def __init__(self):
         self._manifests: dict[tuple[str, str], CapabilityManifest] = {}
+        self._promoted_digests: dict[str, dict[str, Any]] = {}
+        self._active_catalog_version: int | None = None
 
     def register(self, manifest: CapabilityManifest) -> None:
         if not isinstance(manifest, CapabilityManifest):
@@ -746,6 +789,76 @@ class CapabilityRegistry:
 
     def snapshot(self) -> Mapping[tuple[str, str], CapabilityManifest]:
         return MappingProxyType(dict(self._manifests))
+
+    @property
+    def promoted_digests(self) -> Mapping[str, Mapping[str, Any]]:
+        return MappingProxyType({k: MappingProxyType(dict(v)) for k, v in self._promoted_digests.items()})
+
+    def record_promoted_digest(
+        self,
+        digest_or_capability_id: str,
+        metadata_or_digest: Mapping[str, Any] | str | None = None,
+        version: int | None = None,
+    ) -> None:
+        """Record a promoted capability digest and metadata.
+
+        Supports both:
+          - `record_promoted_digest(digest, metadata)`
+          - `record_promoted_digest(capability_id, digest, version)` (from `CapabilityPromotionService`)
+        """
+        if not isinstance(digest_or_capability_id, str) or not digest_or_capability_id:
+            raise ValueError("Promoted digest / capability identifier must be a non-empty string.")
+
+        if isinstance(metadata_or_digest, str) or version is not None:
+            if not isinstance(metadata_or_digest, str) or not metadata_or_digest:
+                raise ValueError("Promoted source digest must be a non-empty string.")
+            cap_id = digest_or_capability_id
+            digest = metadata_or_digest
+            meta: dict[str, Any] = {"capability_id": cap_id}
+            if version is not None:
+                meta["version"] = version
+                self._active_catalog_version = version
+            self._promoted_digests[cap_id] = {"digest": digest, "metadata": meta}
+            return
+
+        digest = digest_or_capability_id
+        meta = dict(metadata_or_digest) if isinstance(metadata_or_digest, Mapping) else {}
+        key = str(meta.get("capability_id") or digest)
+        self._promoted_digests[key] = {"digest": digest, "metadata": meta}
+
+    def restore_catalog_snapshot(
+        self,
+        snapshot: Mapping[Any, Any],
+        version: int | None = None,
+    ) -> None:
+        """Restore either a manifest `snapshot()` or a `CapabilityPromotionService` digest map."""
+        if not isinstance(snapshot, Mapping):
+            raise TypeError("Catalog snapshot must be a mapping.")
+
+        if snapshot and all(
+            isinstance(k, tuple) and len(k) == 2 and isinstance(v, CapabilityManifest)
+            for k, v in snapshot.items()
+        ):
+            self._manifests = dict(snapshot)
+            return
+
+        if version is not None:
+            self._active_catalog_version = version
+
+        if not snapshot and version is None:
+            self._manifests.clear()
+            self._promoted_digests.clear()
+            return
+
+        restored: dict[str, dict[str, Any]] = {}
+        for cap_id, digest in snapshot.items():
+            if not isinstance(cap_id, str) or not isinstance(digest, str):
+                raise TypeError("Promoted catalog snapshot must map capability_id strings to digest strings.")
+            meta: dict[str, Any] = {"capability_id": cap_id}
+            if version is not None:
+                meta["version"] = version
+            restored[cap_id] = {"digest": digest, "metadata": meta}
+        self._promoted_digests = restored
 
 
 def build_legacy_capability_registry(tool_registry) -> CapabilityRegistry:

@@ -6,6 +6,7 @@ import ctypes
 import subprocess
 import threading
 import wave
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
@@ -17,6 +18,37 @@ _PARAKEET_SAMPLE_RATE = 16000
 _PARAKEET_SAMPLING_GREEDY = 0
 _GGML_ABORT_CALLBACK = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p)
 _GGML_LOG_CALLBACK = ctypes.CFUNCTYPE(None, ctypes.c_int, ctypes.c_char_p, ctypes.c_void_p)
+_PARAKEET_NEW_TOKEN_CALLBACK = ctypes.CFUNCTYPE(
+    None,
+    ctypes.c_void_p,
+    ctypes.c_void_p,
+    ctypes.c_void_p,
+    ctypes.c_void_p,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class VTalksToken:
+    """Subword token emitted by vTalks-TokenBridge with 10ms-aligned timestamps."""
+
+    piece: str
+    t0_ms: int
+    t1_ms: int
+    is_word_start: bool
+
+
+class _ParakeetTokenData(ctypes.Structure):
+    _fields_ = [
+        ("id", ctypes.c_int32),
+        ("duration_idx", ctypes.c_int),
+        ("duration_value", ctypes.c_int),
+        ("frame_index", ctypes.c_int),
+        ("p", ctypes.c_float),
+        ("plog", ctypes.c_float),
+        ("t0", ctypes.c_int64),
+        ("t1", ctypes.c_int64),
+        ("is_word_start", ctypes.c_bool),
+    ]
 
 
 class _ParakeetContextParams(ctypes.Structure):
@@ -70,6 +102,7 @@ class _WarmParakeetEngine:
         self._lock = threading.Lock()
         self._lib: ctypes.CDLL | None = None
         self._ctx: ctypes.c_void_p | None = None
+        self._stream_state: ctypes.c_void_p | None = None
         self._log_cb = _GGML_LOG_CALLBACK(lambda _level, _text, _user: None)
 
     def _ensure_loaded(self) -> tuple[ctypes.CDLL, ctypes.c_void_p]:
@@ -97,6 +130,20 @@ class _WarmParakeetEngine:
         lib.parakeet_full_n_segments.restype = ctypes.c_int
         lib.parakeet_full_get_segment_text.argtypes = [ctypes.c_void_p, ctypes.c_int]
         lib.parakeet_full_get_segment_text.restype = ctypes.c_char_p
+        lib.parakeet_init_state.argtypes = [ctypes.c_void_p]
+        lib.parakeet_init_state.restype = ctypes.c_void_p
+        lib.parakeet_free_state.argtypes = [ctypes.c_void_p]
+        lib.parakeet_free_state.restype = None
+        lib.parakeet_chunk.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            _ParakeetFullParams,
+            ctypes.POINTER(ctypes.c_float),
+            ctypes.c_int,
+        ]
+        lib.parakeet_chunk.restype = ctypes.c_int
+        lib.parakeet_token_to_str.argtypes = [ctypes.c_void_p, ctypes.c_int32]
+        lib.parakeet_token_to_str.restype = ctypes.c_char_p
         lib.parakeet_free.argtypes = [ctypes.c_void_p]
         lib.parakeet_free.restype = None
 
@@ -158,11 +205,81 @@ class _WarmParakeetEngine:
             raise TranscriptionError("Parakeet returned an empty transcript.")
         return text
 
+    def transcribe_pulse_tokens(
+        self,
+        samples: np.ndarray,
+        *,
+        threads: int,
+        should_abort: Callable[[], bool],
+        audio_ctx: int = 0,
+        on_token: Callable[[VTalksToken], None] | None = None,
+    ) -> list[VTalksToken]:
+        """Run vTalks-PulseStream chunked inference with vTalks-TokenBridge callbacks."""
+        pcm = np.ascontiguousarray(samples, dtype=np.float32)
+        if pcm.size == 0:
+            return []
+        tokens: list[VTalksToken] = []
+        with self._lock:
+            lib, ctx = self._ensure_loaded()
+            if self._stream_state is None:
+                self._stream_state = lib.parakeet_init_state(ctx)
+                if not self._stream_state:
+                    raise TranscriptionError("Unable to allocate Parakeet streaming state.")
+            params_ptr = lib.parakeet_full_default_params_by_ref(_PARAKEET_SAMPLING_GREEDY)
+            if not params_ptr:
+                raise TranscriptionError("Unable to allocate Parakeet inference parameters.")
+
+            def _on_raw_token(_ctx: int, _state: int, td_ptr: int, _user: int) -> None:
+                if not td_ptr:
+                    return
+                td = ctypes.cast(td_ptr, ctypes.POINTER(_ParakeetTokenData)).contents
+                raw = lib.parakeet_token_to_str(ctx, td.id)
+                piece = raw.decode("utf-8", errors="replace") if raw else ""
+                if not piece or (piece.startswith("<|") and piece.endswith("|>")):
+                    return
+                tok = VTalksToken(
+                    piece=piece.replace("\u2581", " "),
+                    t0_ms=int(td.t0) * 10,
+                    t1_ms=int(td.t1) * 10,
+                    is_word_start=bool(td.is_word_start),
+                )
+                tokens.append(tok)
+                if on_token is not None:
+                    on_token(tok)
+
+            token_cb = _PARAKEET_NEW_TOKEN_CALLBACK(_on_raw_token)
+            abort_cb = _GGML_ABORT_CALLBACK(lambda _user_data: bool(should_abort()))
+            try:
+                params = params_ptr.contents
+                params.n_threads = threads
+                params.no_context = True
+                params.audio_ctx = audio_ctx
+                params.new_token_callback = ctypes.cast(token_cb, ctypes.c_void_p)
+                params.abort_callback = ctypes.cast(abort_cb, ctypes.c_void_p)
+                rc = lib.parakeet_chunk(
+                    ctx,
+                    self._stream_state,
+                    params,
+                    pcm.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+                    int(pcm.size),
+                )
+            finally:
+                lib.parakeet_free_params(params_ptr)
+            if should_abort():
+                raise VoiceSessionCancelled("Voice transcription was cancelled.")
+            if rc != 0:
+                raise TranscriptionError(f"Parakeet chunk inference failed with status {rc}.")
+        return tokens
+
     def close(self) -> None:
         with self._lock:
-            if self._lib is not None and self._ctx is not None:
-                self._lib.parakeet_free(self._ctx)
-                self._ctx = None
+            if self._lib is not None:
+                if self._stream_state is not None:
+                    self._lib.parakeet_free_state(self._stream_state)
+                    self._stream_state = None
+                if self._ctx is not None:
+                    self._lib.parakeet_free(self._ctx)
+                    self._ctx = None
 
 
 class ParakeetTranscriber:
@@ -208,6 +325,28 @@ class ParakeetTranscriber:
             samples,
             threads=self.threads,
             should_abort=lambda: generation != self._cancel_generation,
+        )
+
+    def transcribe_pulse_tokens(
+        self,
+        samples: np.ndarray,
+        *,
+        audio_ctx: int = 0,
+        on_token: Callable[[VTalksToken], None] | None = None,
+    ) -> list[VTalksToken]:
+        """Run vTalks-PulseStream chunked token inference on 16 kHz float32 PCM."""
+        if not (self.library_path.is_file() and self.model.is_file()):
+            raise TranscriptionError("Warm libparakeet.so backend is unavailable.")
+        if self._warm_engine is None:
+            self._warm_engine = _WarmParakeetEngine(self.library_path, self.model)
+        with self._process_lock:
+            generation = self._cancel_generation
+        return self._warm_engine.transcribe_pulse_tokens(
+            samples,
+            threads=self.threads,
+            should_abort=lambda: generation != self._cancel_generation,
+            audio_ctx=audio_ctx,
+            on_token=on_token,
         )
 
     def close(self) -> None:

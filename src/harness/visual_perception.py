@@ -13,9 +13,15 @@ Enforces M7 invariants:
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
+import io
+import os
 import secrets
+import shutil
+import subprocess
+import tempfile
 import threading
 import time
 import uuid
@@ -27,6 +33,7 @@ from typing import Any, Optional
 class CaptureScope(str, Enum):
     WINDOW = "window"
     REGION = "region"
+    FULLSCREEN = "fullscreen"
 
 
 class PerceptionCapability(str, Enum):
@@ -194,13 +201,89 @@ class VisualPerceptionBroker:
             "capture": obs.to_public_dict(),
         }
 
+    @staticmethod
+    def _ocr_image_bytes(image_bytes: bytes, timeout_s: float = 10.0) -> str:
+        """Attempt OCR on raw image bytes via pytesseract or tesseract CLI; return '' on unavailability."""
+        if not image_bytes:
+            return ""
+        try:
+            import pytesseract  # type: ignore
+            from PIL import Image  # type: ignore
+
+            with Image.open(io.BytesIO(image_bytes)) as img:
+                text = pytesseract.image_to_string(img)
+            if isinstance(text, str):
+                return text.strip()
+        except Exception:
+            pass
+
+        tesseract_bin = shutil.which("tesseract")
+        if tesseract_bin:
+            try:
+                proc = subprocess.run(
+                    [tesseract_bin, "stdin", "stdout"],
+                    input=image_bytes,
+                    capture_output=True,
+                    timeout=timeout_s,
+                    check=False,
+                )
+                if proc.returncode == 0 and proc.stdout:
+                    return proc.stdout.decode("utf-8", errors="replace").strip()
+            except Exception:
+                pass
+
+        ps_bin = shutil.which("powershell.exe")
+        if not ps_bin and os.path.isfile("/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"):
+            ps_bin = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+        if ps_bin:
+            b64 = base64.b64encode(image_bytes).decode("ascii")
+            ps_script = (
+                "$ErrorActionPreference='Stop';"
+                "Add-Type -AssemblyName System.Runtime.WindowsRuntime;"
+                "$null=[Windows.Media.Ocr.OcrEngine,Windows.Foundation,ContentType=WindowsRuntime];"
+                "$null=[Windows.Graphics.Imaging.BitmapDecoder,Windows.Foundation,ContentType=WindowsRuntime];"
+                "$null=[Windows.Storage.Streams.InMemoryRandomAccessStream,Windows.Foundation,ContentType=WindowsRuntime];"
+                "$asTask=[System.WindowsRuntimeSystemExtensions].GetMethods()|Where-Object{$_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'}|Select-Object -First 1;"
+                "$b64=[Console]::In.ReadToEnd().Trim();"
+                "$bytes=[Convert]::FromBase64String($b64);"
+                "$ms=New-Object Windows.Storage.Streams.InMemoryRandomAccessStream;"
+                "$w=New-Object Windows.Storage.Streams.DataWriter($ms);"
+                "$w.WriteBytes($bytes);"
+                "$null=$w.StoreAsync();"
+                "$ms.Seek(0);"
+                "$decOp=[Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($ms);"
+                "$dec=$asTask.MakeGenericMethod([Windows.Graphics.Imaging.BitmapDecoder]).Invoke($null,@($decOp)).GetAwaiter().GetResult();"
+                "$bmpOp=$dec.GetSoftwareBitmapAsync();"
+                "$bmp=$asTask.MakeGenericMethod([Windows.Graphics.Imaging.SoftwareBitmap]).Invoke($null,@($bmpOp)).GetAwaiter().GetResult();"
+                "$eng=[Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages();"
+                "if($eng){$resOp=$eng.RecognizeAsync($bmp);$res=$asTask.MakeGenericMethod([Windows.Media.Ocr.OcrResult]).Invoke($null,@($resOp)).GetAwaiter().GetResult();$res.Text}"
+            )
+            try:
+                proc = subprocess.run(
+                    [ps_bin, "-NoProfile", "-NonInteractive", "-Command", ps_script],
+                    input=b64.encode("ascii"),
+                    capture_output=True,
+                    timeout=timeout_s,
+                    check=False,
+                )
+                if proc.returncode == 0 and proc.stdout:
+                    return proc.stdout.decode("utf-8", errors="replace").strip()
+            except Exception:
+                pass
+        return ""
+
     def extract_ocr_uia_text(self, capture_id: str, uia_text: str = "", expected_digest: Optional[str] = None) -> dict[str, Any]:
         obs = self.revalidate_for_action(capture_id, PerceptionCapability.OCR_UIA_EXTRACT, expected_digest)
+        extracted = (uia_text or "").strip()
+        if not extracted:
+            with self._lock:
+                raw_bytes = self._raw_bytes.get(obs.capture_id, b"")
+            extracted = self._ocr_image_bytes(raw_bytes)
         return {
             "capability": PerceptionCapability.OCR_UIA_EXTRACT.value,
             "capture_id": obs.capture_id,
             "image_digest": obs.image_digest,
-            "extracted_text": uia_text.strip(),
+            "extracted_text": extracted,
         }
 
     def pause(self) -> None:

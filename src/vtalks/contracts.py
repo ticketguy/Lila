@@ -85,8 +85,8 @@ class VoiceConfig:
     transcription_timeout_seconds: int = 180
     transcription_threads: int = 2
     live_transcription: bool = True
-    live_chunk_seconds: float = 4.0
-    live_silence_seconds: float = 0.6
+    live_chunk_seconds: float = 1.0
+    live_silence_seconds: float = 0.35
     live_rms_threshold: float = 0.015
     recordings_dir: Path = field(
         default_factory=_voice_data_root

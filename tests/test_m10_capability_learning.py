@@ -109,6 +109,69 @@ class M10CapabilityLearningTests(unittest.TestCase):
             self.assertEqual(res.status, CandidateStatus.VERIFIED)
             self.assertFalse(outside_target.exists())
 
+    def test_live_tool_registry_hot_registration_on_promote_and_removal_on_rollback(self):
+        from unittest import mock
+        from src.harness.capabilities import CapabilityRegistry
+        from src.harness.tools import ToolRegistry
+
+        tool_reg = ToolRegistry()
+        cap_reg = CapabilityRegistry()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            svc = CapabilityPromotionService(
+                initial_catalog={"file_read": "sha-v1"},
+                storage_dir=tmpdir,
+                capability_registry=cap_reg,
+                tool_registry=tool_reg,
+            )
+            code = (
+                "def normalize_label(label: str, upper: bool = False) -> str:\n"
+                "    cleaned = ' '.join(label.split())\n"
+                "    return cleaned.upper() if upper else cleaned.lower()\n"
+            )
+            svc.submit_candidate(
+                capability_id="normalize_label",
+                version="1.0",
+                source_code=code,
+                test_code="assert normalize_label('  Hello   World ', upper=True) == 'HELLO WORLD'\n",
+                provenance={"origin": "owner_authored"},
+            )
+            evaluated = svc.evaluate_candidate("normalize_label")
+            self.assertEqual(evaluated.status, CandidateStatus.VERIFIED)
+            self.assertIsNone(tool_reg.get("normalize_label"))
+
+            v2 = svc.promote("normalize_label", owner_approved=True, post_promote_smoke_ok=True)
+            self.assertEqual(v2.version, 2)
+
+            hot_tool = tool_reg.get("normalize_label")
+            self.assertIsNotNone(hot_tool)
+            self.assertEqual(hot_tool.category, "learned")
+            res = hot_tool.execute(label="  Lila  Home ", upper=True)
+            self.assertTrue(res.success)
+            self.assertEqual(res.data, "LILA HOME")
+            self.assertIn("normalize_label", cap_reg.promoted_digests)
+
+            v3 = svc.rollback(target_version=1)
+            self.assertEqual(v3.version, 3)
+            self.assertIsNone(tool_reg.get("normalize_label"))
+            self.assertNotIn("normalize_label", cap_reg.promoted_digests)
+
+            # Verify live_reload=True defaults to get_registry() when tool_registry is omitted
+            default_reg = ToolRegistry()
+            with mock.patch("src.harness.capability_learning.get_registry", return_value=default_reg):
+                svc_default = CapabilityPromotionService(storage_dir=tmpdir, live_reload=True)
+                svc_default.submit_candidate(
+                    capability_id="quick_echo",
+                    version="1.0",
+                    source_code="def quick_echo(msg: str) -> str:\n    return msg\n",
+                    test_code="assert quick_echo('ok') == 'ok'\n",
+                    provenance={"origin": "owner_authored"},
+                )
+                svc_default.evaluate_candidate("quick_echo")
+                svc_default.promote("quick_echo", owner_approved=True)
+                self.assertIsNotNone(default_reg.get("quick_echo"))
+                svc_default.rollback()
+                self.assertIsNone(default_reg.get("quick_echo"))
+
 
 if __name__ == "__main__":
     unittest.main()

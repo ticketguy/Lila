@@ -18,6 +18,8 @@ import math
 import mimetypes
 import os
 import re
+import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -211,12 +213,6 @@ class IncrementalVisibleStreamFilter:
             m_cred = self._INCOMPLETE_CREDENTIAL_RE.search(text)
             if m_cred is not None:
                 text = text[: m_cred.start()]
-            else:
-                m_word = self._TRAILING_WORD_RE.search(text)
-                if m_word is not None:
-                    word = m_word.group(1).casefold()
-                    if any(kw.startswith(word) for kw in self._SENSITIVE_KEYWORDS):
-                        text = text[: m_word.start()]
 
         text = LilaCore._redact_result_text(text)
         if final:
@@ -270,7 +266,9 @@ class LilaCore:
         model_router: Optional[ModelRouter] = None,
         visual_broker=None,
         memory_md_path: Optional[str] = None,
+        log_dir: Optional[str] = None,
         lazy_tools: Optional[bool] = None,
+        capability_engine: Optional[Any] = None,
     ):
         self.model_path = model_path
         self.gguf_path = gguf_path or os.environ.get("LILA_ASI_PATH") or os.environ.get("LILA_GGUF_PATH") or None
@@ -333,11 +331,25 @@ class LilaCore:
         # prompts, visibility, authorization or execution.
         self._capability_catalog = None
         self._capability_catalog_error = None
+        self.capability_engine = capability_engine
+        self._core_capability_adapter = None
+        self._harness_capability_adapter = None
 
         # Lila owns her state inside her workspace, not in ~/.lila.
         self.workspace_root = Path(__file__).resolve().parents[3]
         self.memory_dir = self.workspace_root / "memory"
-        self.log_dir = self.workspace_root / "logs"
+        if log_dir:
+            self.log_dir = Path(log_dir)
+        elif os.environ.get("LILA_LOG_DIR"):
+            self.log_dir = Path(os.environ["LILA_LOG_DIR"])
+        elif (
+            "unittest" in sys.modules
+            or "pytest" in sys.modules
+            or bool(os.environ.get("PYTEST_CURRENT_TEST"))
+        ) and os.environ.get("LILA_ALLOW_PROD_LOG_IN_TESTS") != "1":
+            self.log_dir = Path(tempfile.gettempdir()) / f"lila-test-logs-{os.getpid()}"
+        else:
+            self.log_dir = self.workspace_root / "logs"
         self.memory_md_path = Path(
             memory_md_path
             or os.environ.get("LILA_MEMORY_MD_PATH")
@@ -538,6 +550,26 @@ class LilaCore:
                 # HarnessExecutor reports this as sanitized shadow diagnostics.
                 shadow_issuer = None
 
+        cap_adapter = None
+        if self.capability_engine is not None:
+            from src.capability_engine import CoreCapabilityAdapter, HarnessCapabilityAdapter
+            from src.harness.tools import get_registry
+
+            self.capability_engine.catalog.sync_from_tool_registry(get_registry())
+            allow_legacy = os.environ.get("LILA_ALLOW_LEGACY_INACTIVE_TOOLS", "").strip().lower() in {
+                "1", "true", "yes", "on"
+            }
+            self._harness_capability_adapter = HarnessCapabilityAdapter(
+                self.capability_engine,
+                strict_enforcement=True,
+                allow_legacy_inactive_tools=allow_legacy,
+            )
+            self._core_capability_adapter = CoreCapabilityAdapter(
+                self.capability_engine,
+                tool_registry=get_registry(),
+            )
+            cap_adapter = self._harness_capability_adapter
+
         self._harness = HarnessExecutor(
             log_dir=str(self.log_dir / "harness"),
             approval_callback=self.approval_callback,
@@ -548,6 +580,8 @@ class LilaCore:
             approval_continuation_service=getattr(
                 self, "approval_continuation_service", None
             ),
+            capability_adapter=cap_adapter,
+            capability_session_id=self.session_id,
         )
 
         print(
@@ -635,6 +669,44 @@ class LilaCore:
         self._vision_enabled = False
         print(f"   Done ({codename} standalone runtime)")
 
+    def reload_asi_cartridge(self, asi_path: Optional[str] = None) -> Dict[str, Any]:
+        """Atomically swap the live AsiRuntime cartridge without tearing down active state on failure."""
+        from .asi_backend import AsiRuntime, active_asi_codename
+
+        target = str(asi_path or self._resolve_asi_cartridge_path()).strip()
+        if not target or not os.path.isfile(target) or not target.lower().endswith(".asi"):
+            raise RuntimeError(f"Hot-reload requires an existing .asi cartridge (got {target!r}).")
+
+        prefix_cache_dir = (
+            None
+            if os.environ.get("LILA_ASI_DISABLE_DISK_PREFIX") == "1"
+            else (
+                Path(self.memory_dir) / "prefix_cache"
+                if getattr(self, "memory_dir", None) is not None
+                else None
+            )
+        )
+        new_llm = AsiRuntime(
+            model_path=target,
+            n_ctx=getattr(self, "n_ctx", 4096),
+            n_threads=getattr(self, "n_threads", 2),
+            prefix_cache_dir=prefix_cache_dir,
+        )
+        old_llm = getattr(self, "_llm", None)
+        self._llm = new_llm
+        self.gguf_path = target
+        self._vision_enabled = False
+        if old_llm is not None and old_llm is not new_llm and callable(getattr(old_llm, "close", None)):
+            try:
+                old_llm.close()
+            except Exception:
+                pass
+        return {
+            "reloaded": True,
+            "path": target,
+            "codename": active_asi_codename(),
+        }
+
     def _boot_transformers(self):
         if not self.model_path:
             raise RuntimeError(
@@ -687,9 +759,17 @@ class LilaCore:
 
     def reset_session(self) -> str:
         """Clear active conversation history and start a fresh session ID."""
+        old_session_id = getattr(self, "session_id", "default")
         self._conversation_history.clear()
         self._working_state = self._new_working_state()
+        if getattr(self, "capability_engine", None) is not None:
+            try:
+                self.capability_engine.activation.reset_session(old_session_id, actor="owner")
+            except Exception:
+                pass
         self.session_id = uuid.uuid4().hex[:12]
+        if self._harness is not None and hasattr(self._harness, "set_capability_context"):
+            self._harness.set_capability_context(session_id=self.session_id)
         return self.session_id
 
     @staticmethod
@@ -1252,11 +1332,18 @@ class LilaCore:
             return ""
         use_lazy = bool(getattr(self, "lazy_tools", False)) if lazy is None else bool(lazy)
         try:
-            return self._harness.get_tool_prompt(lazy=use_lazy)
+            base_prompt = self._harness.get_tool_prompt(lazy=use_lazy)
         except TypeError:
             if use_lazy and hasattr(self._harness, "get_compact_tool_index"):
-                return self._harness.get_compact_tool_index()
-            return self._harness.get_tool_prompt()
+                base_prompt = self._harness.get_compact_tool_index()
+            else:
+                base_prompt = self._harness.get_tool_prompt()
+        cap_eng = getattr(self, "capability_engine", None)
+        if cap_eng is not None and hasattr(cap_eng, "context_bridge"):
+            meta_prompt = cap_eng.context_bridge.render_meta_tools_prompt()
+            if meta_prompt and meta_prompt not in base_prompt:
+                return f"{base_prompt}\n\n{meta_prompt}" if base_prompt else meta_prompt
+        return base_prompt
 
     def _build_static_system_prefix(self) -> str:
         """Build the unchanging static system prefix (identity, rules, and static tool block)."""
@@ -1270,17 +1357,77 @@ class LilaCore:
         )
 
     def _build_system_prompt(self) -> str:
-        """Delegate unified system prompt composition to LilaIdentity."""
+        """Delegate unified system prompt composition to LilaIdentity plus live environment map."""
         identity = getattr(self, "identity", LilaIdentity())
         use_lazy = bool(getattr(self, "lazy_tools", False))
         tool_prompt = self._get_harness_tool_prompt(lazy=use_lazy)
         memory_context = self._read_memory_excerpt()
-        return identity.build_system_prompt(
+        prompt = identity.build_system_prompt(
             tool_prompt=tool_prompt,
             memory_context=memory_context,
             workstation_enabled=bool(getattr(self, "workstation_enabled", False)),
             lazy_tools=use_lazy,
         )
+        world_model = getattr(self, "world_model", None)
+        if world_model is not None:
+            try:
+                if not world_model.list_nodes():
+                    world_model.refresh()
+                summary_fn = getattr(world_model, "prompt_summary", None)
+                env_summary = summary_fn(max_chars=900) if callable(summary_fn) else ""
+                if env_summary:
+                    prompt += (
+                        "\n\nLIVE SYSTEM ENVIRONMENT\n"
+                        + env_summary
+                        + "\nCall environment_info for full details, or request_owner_approval(action, target, reason) to ask owner permission via OIA."
+                    )
+            except Exception:
+                pass
+        return prompt
+
+    def _reclaim_static_prefix_kv(self, static_prefix: str) -> None:
+        """Restore the clean static prefix in ASI to reclaim KV positions from deactivated skills."""
+        if self._llm is not None and callable(getattr(type(self._llm), "warm_prefix", None)):
+            try:
+                try:
+                    self._llm.warm_prefix(static_prefix, is_partial_prefix=True)
+                except TypeError:
+                    self._llm.warm_prefix(static_prefix)
+            except Exception:
+                pass
+
+    def _refresh_transient_capability_system_message(
+        self,
+        messages: List[Dict[str, Any]],
+        *,
+        suggestions: Tuple[Any, ...] = (),
+    ) -> None:
+        """Re-render Layer 3 active skills/schemas and Layer 4 task records into messages[0] in-place."""
+        cap_eng = getattr(self, "capability_engine", None)
+        if cap_eng is None or not messages or messages[0].get("role") != "system":
+            return
+        static_prefix = self._build_static_system_prefix()
+        base_system = self._build_system_prompt()
+        reclamation = cap_eng.activation.consume_reclamation_plan(self.session_id)
+        if reclamation.reclamation_required:
+            self._reclaim_static_prefix_kv(static_prefix)
+        from src.harness.tools import get_registry
+
+        transient = cap_eng.context_bridge.render_transient_context(
+            self.session_id,
+            suggestions=suggestions,
+            tool_registry=get_registry(),
+        )
+        task_records = cap_eng.context_bridge.render_task_records(self.session_id)
+        parts = [base_system]
+        if transient:
+            parts.append(transient)
+        if task_records:
+            parts.append(task_records)
+        system_content = "\n\n".join(p for p in parts if p)
+        messages[0]["content"] = system_content
+        if system_content != static_prefix and system_content.startswith(static_prefix):
+            messages[0]["static_prefix"] = static_prefix
 
     def _build_messages(
         self,
@@ -1291,6 +1438,25 @@ class LilaCore:
         """Build role-separated messages using the shared runtime prompt."""
         static_prefix = self._build_static_system_prefix()
         system_content = self._build_system_prompt()
+        cap_eng = getattr(self, "capability_engine", None)
+        if cap_eng is not None:
+            if self._harness is not None and hasattr(self._harness, "set_capability_context"):
+                self._harness.set_capability_context(session_id=self.session_id)
+            from src.harness.tools import get_registry
+
+            turn_ctx = cap_eng.prepare_turn(
+                self.session_id,
+                input_text,
+                tool_registry=get_registry(),
+            )
+            if turn_ctx.reclamation_plan.reclamation_required:
+                self._reclaim_static_prefix_kv(static_prefix)
+            parts = [system_content]
+            if turn_ctx.transient_context:
+                parts.append(turn_ctx.transient_context)
+            if turn_ctx.task_records_context:
+                parts.append(turn_ctx.task_records_context)
+            system_content = "\n\n".join(p for p in parts if p)
         sys_msg: Dict[str, Any] = {"role": "system", "content": system_content}
         if system_content != static_prefix and system_content.startswith(static_prefix):
             sys_msg["static_prefix"] = static_prefix
@@ -1710,6 +1876,7 @@ class LilaCore:
                 break
             raw_tool_results.extend(results)
             self._update_working_state_from_tools(calls, results)
+            self._refresh_transient_capability_system_message(messages)
 
             for item in results:
                 result = item["result"]
