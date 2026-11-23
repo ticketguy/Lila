@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import queue
+import re
 import signal
 import subprocess
 import threading
@@ -11,13 +12,14 @@ import time
 import uuid
 import wave
 from collections import deque
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
 import numpy as np
 
-from .asr import ParakeetTranscriber
+from .asr import ParakeetTranscriber, VTalksToken
 from .capture import AudioCapture
 from .contracts import (
     AudioCaptureTimeoutError, MicrophoneError, Transcriber, TranscriptionError,
@@ -30,11 +32,131 @@ from .storage import (
 )
 
 
+_WORD_NORM_RE = re.compile(r"[^\w']")
+
+
+def _norm_word(word: str) -> str:
+    return _WORD_NORM_RE.sub("", word.lower())
+
+
+@dataclass(frozen=True, slots=True)
+class VTalksWord:
+    """Whole word reconstructed from vTalks-TokenBridge subword tokens."""
+
+    text: str
+    norm: str
+    t0_ms: int
+    t1_ms: int
+
+
+class VTalksEdgeGuard:
+    """vTalks-EdgeGuard: right-edge guard + LocalAgreement-2 word stabilizer."""
+
+    def __init__(self, guard_ms: int = 350, left_context_ms: int = 1200) -> None:
+        self.guard_ms = guard_ms
+        self.left_context_ms = left_context_ms
+        self.committed_words: list[str] = []
+        self.committed_until_ms: int = 0
+        self._prev_candidates: list[VTalksWord] = []
+
+    @staticmethod
+    def group_tokens(tokens: list[VTalksToken], window_start_ms: int) -> list[VTalksWord]:
+        """Group subword tokens into timestamped whole words."""
+        words: list[VTalksWord] = []
+        buf: list[str] = []
+        t0 = 0
+        t1 = 0
+        for tok in tokens:
+            starts_new = (tok.is_word_start or tok.piece.startswith(" ")) and bool(buf)
+            if starts_new:
+                text = "".join(buf).strip()
+                if text:
+                    words.append(VTalksWord(text=text, norm=_norm_word(text), t0_ms=t0, t1_ms=t1))
+                buf.clear()
+            if not buf:
+                t0 = window_start_ms + tok.t0_ms
+            buf.append(tok.piece)
+            t1 = window_start_ms + tok.t1_ms
+        if buf:
+            text = "".join(buf).strip()
+            if text:
+                words.append(VTalksWord(text=text, norm=_norm_word(text), t0_ms=t0, t1_ms=t1))
+        return words
+
+    def update(
+        self,
+        tokens: list[VTalksToken],
+        *,
+        window_start_ms: int,
+        window_end_ms: int,
+        flush: bool = False,
+    ) -> tuple[str, str]:
+        """Stabilize words from a sliding window; returns (committed_text, full_live_text)."""
+        words = self.group_tokens(tokens, window_start_ms)
+        if not words:
+            committed = " ".join(self.committed_words)
+            return committed, committed
+
+        # Keep only words at or after the committed timestamp horizon.
+        horizon = max(0, self.committed_until_ms - 80)
+        uncommitted = [w for w in words if w.t0_ms >= horizon or w.t1_ms > self.committed_until_ms + 40]
+        # Avoid duplicating the immediately preceding committed word due to boundary jitter.
+        if uncommitted and self.committed_words:
+            last_norm = _norm_word(self.committed_words[-1])
+            if uncommitted[0].norm == last_norm and uncommitted[0].t0_ms < self.committed_until_ms + 120:
+                uncommitted = uncommitted[1:]
+
+        if flush:
+            self.committed_words.extend(w.text for w in uncommitted)
+            if uncommitted:
+                self.committed_until_ms = max(self.committed_until_ms, uncommitted[-1].t1_ms)
+            self._prev_candidates = []
+            committed = " ".join(self.committed_words)
+            return committed, committed
+
+        safe_cutoff_ms = window_end_ms - self.guard_ms
+        candidates = [w for w in uncommitted if w.t1_ms <= safe_cutoff_ms]
+        tentative = [w for w in uncommitted if w.t1_ms > safe_cutoff_ms]
+
+        # LocalAgreement-2: commit longest matching normalized prefix with previous stride.
+        agree_len = 0
+        limit = min(len(self._prev_candidates), len(candidates))
+        while agree_len < limit and self._prev_candidates[agree_len].norm == candidates[agree_len].norm:
+            agree_len += 1
+
+        # Age-out fallback: if older words are >1.6s behind the live edge, commit them
+        # so the rolling audio window can advance cleanly.
+        force_cutoff_ms = window_end_ms - 1600
+        while agree_len < len(candidates) and candidates[agree_len].t1_ms <= force_cutoff_ms:
+            agree_len += 1
+
+        if agree_len > 0:
+            newly_committed = candidates[:agree_len]
+            self.committed_words.extend(w.text for w in newly_committed)
+            self.committed_until_ms = max(self.committed_until_ms, newly_committed[-1].t1_ms)
+            remaining_candidates = candidates[agree_len:]
+        else:
+            remaining_candidates = candidates
+
+        self._prev_candidates = remaining_candidates
+        committed = " ".join(self.committed_words)
+        live_tail = [w.text for w in remaining_candidates] + [w.text for w in tentative]
+        full_live = " ".join(self.committed_words + live_tail).strip()
+        return committed, full_live
+
+    def trim_before_ms(self) -> int:
+        """Earliest audio timestamp (ms) that must remain in the rolling buffer."""
+        return max(0, self.committed_until_ms - self.left_context_ms)
+
+
 class _LiveVoiceStream:
-    """Tee raw 16 kHz s16le PCM to a WAV file and run chunked live ASR."""
+    """Tee raw 16 kHz s16le PCM to a WAV file and run vTalks-PulseStream live ASR."""
 
     _FRAME_SECONDS = 0.1
     _PRE_ROLL_FRAMES = 3
+    _PULSE_WINDOW_SECONDS = 3.0
+    _PULSE_STRIDE_SECONDS = 0.8
+    _PULSE_AUDIO_CTX = 301  # 48000 / 160 + 1 mel frames for fixed-shape graph caching
 
     def __init__(
         self,
@@ -52,15 +174,22 @@ class _LiveVoiceStream:
         self._audio_path = audio_path
         self._transcriber = transcriber
         self._sample_rate = sample_rate
+        self._use_pulse = callable(getattr(transcriber, "transcribe_pulse_tokens", None))
         self._chunk_frames = max(5, int(round(chunk_seconds / self._FRAME_SECONDS)))
+        self._pulse_stride_frames = max(4, int(round(self._PULSE_STRIDE_SECONDS / self._FRAME_SECONDS)))
+        self._pulse_max_samples = int(round(self._PULSE_WINDOW_SECONDS * sample_rate))
         self._silence_frames_limit = max(2, int(round(silence_seconds / self._FRAME_SECONDS)))
         self._rms_threshold = rms_threshold
         self._on_transcript = on_transcript
         self._frame_bytes = int(sample_rate * self._FRAME_SECONDS) * 2
-        self._asr_queue: queue.Queue[np.ndarray | None] = queue.Queue()
+        self._asr_queue: queue.Queue[tuple[np.ndarray, int, bool] | None] = queue.Queue()
         self._cancelled = threading.Event()
         self._segments: list[str] = []
         self._segments_lock = threading.Lock()
+        self._edge_guard = VTalksEdgeGuard()
+        self._trim_before_ms = 0
+        self._trim_lock = threading.Lock()
+        self._latest_live_text = ""
         self._reader_thread = threading.Thread(
             target=self._reader_loop, name="vtalks-pcm-reader", daemon=True
         )
@@ -72,6 +201,22 @@ class _LiveVoiceStream:
         self._reader_thread.start()
         self._asr_thread.start()
 
+    def _enqueue_snapshot(self, samples: np.ndarray, start_ms: int, flush: bool) -> None:
+        # Keep only the latest unstarted snapshot so inference never falls behind real-time.
+        if not flush:
+            while not self._asr_queue.empty():
+                try:
+                    item = self._asr_queue.get_nowait()
+                except queue.Empty:
+                    break
+                if item is None:
+                    self._asr_queue.put(None)
+                    return
+                if item[2]:  # preserve flush snapshots
+                    self._asr_queue.put(item)
+                    break
+        self._asr_queue.put((samples, start_ms, flush))
+
     def _reader_loop(self) -> None:
         stdout = self._process.stdout
         if stdout is None:
@@ -80,6 +225,10 @@ class _LiveVoiceStream:
 
         pre_roll: deque[np.ndarray] = deque(maxlen=self._PRE_ROLL_FRAMES)
         speech_frames: list[np.ndarray] = []
+        rolling_pcm = np.empty(0, dtype=np.float32)
+        rolling_start_ms = 0
+        total_ms = 0
+        frames_since_emit = 0
         in_speech = False
         silence_frames = 0
 
@@ -101,7 +250,56 @@ class _LiveVoiceStream:
                         np.frombuffer(pcm_bytes, dtype=np.int16).astype(np.float32)
                         / 32768.0
                     )
+                    frame_ms = int(round((len(samples) / self._sample_rate) * 1000))
                     rms = float(np.sqrt(np.mean(samples * samples)))
+
+                    if self._use_pulse:
+                        if rms >= self._rms_threshold:
+                            if not in_speech:
+                                if rolling_pcm.size == 0 and pre_roll:
+                                    pre = np.concatenate(list(pre_roll))
+                                    rolling_pcm = pre
+                                    rolling_start_ms = max(0, total_ms - int(round((len(pre) / self._sample_rate) * 1000)))
+                                    pre_roll.clear()
+                                elif rolling_pcm.size == 0:
+                                    rolling_start_ms = total_ms
+                                in_speech = True
+                            rolling_pcm = np.concatenate((rolling_pcm, samples)) if rolling_pcm.size else samples
+                            frames_since_emit += 1
+                            silence_frames = 0
+                        elif in_speech:
+                            rolling_pcm = np.concatenate((rolling_pcm, samples))
+                            frames_since_emit += 1
+                            silence_frames += 1
+                            if silence_frames >= self._silence_frames_limit:
+                                self._enqueue_snapshot(rolling_pcm.copy(), rolling_start_ms, True)
+                                rolling_pcm = np.empty(0, dtype=np.float32)
+                                in_speech = False
+                                silence_frames = 0
+                                frames_since_emit = 0
+                        else:
+                            pre_roll.append(samples)
+
+                        if in_speech:
+                            # Trim PCM older than vTalks-EdgeGuard's left-context horizon or max window.
+                            with self._trim_lock:
+                                target_start_ms = self._trim_before_ms
+                            if rolling_pcm.size > self._pulse_max_samples:
+                                excess = rolling_pcm.size - self._pulse_max_samples
+                                rolling_pcm = rolling_pcm[excess:]
+                                rolling_start_ms += int(round((excess / self._sample_rate) * 1000))
+                            elif target_start_ms > rolling_start_ms + 200:
+                                drop_samples = int(((target_start_ms - rolling_start_ms) / 1000.0) * self._sample_rate)
+                                if 0 < drop_samples < rolling_pcm.size:
+                                    rolling_pcm = rolling_pcm[drop_samples:]
+                                    rolling_start_ms += int(round((drop_samples / self._sample_rate) * 1000))
+
+                            if frames_since_emit >= self._pulse_stride_frames:
+                                self._enqueue_snapshot(rolling_pcm.copy(), rolling_start_ms, False)
+                                frames_since_emit = 0
+                        total_ms += frame_ms
+                        continue
+
                     if rms >= self._rms_threshold:
                         if not in_speech:
                             speech_frames.extend(pre_roll)
@@ -113,7 +311,7 @@ class _LiveVoiceStream:
                         speech_frames.append(samples)
                         silence_frames += 1
                         if silence_frames >= self._silence_frames_limit:
-                            self._asr_queue.put(np.concatenate(speech_frames))
+                            self._asr_queue.put((np.concatenate(speech_frames), 0, True))
                             speech_frames.clear()
                             in_speech = False
                             silence_frames = 0
@@ -121,24 +319,63 @@ class _LiveVoiceStream:
                         pre_roll.append(samples)
 
                     if in_speech and len(speech_frames) >= self._chunk_frames:
-                        self._asr_queue.put(np.concatenate(speech_frames))
+                        self._asr_queue.put((np.concatenate(speech_frames), 0, False))
                         speech_frames.clear()
                         silence_frames = 0
+                    total_ms += frame_ms
         finally:
             if self._audio_path.exists():
                 secure_private_file(self._audio_path)
-            if speech_frames and not self._cancelled.is_set():
+            if self._use_pulse:
+                if rolling_pcm.size >= int(self._sample_rate * 0.2) and not self._cancelled.is_set():
+                    self._enqueue_snapshot(rolling_pcm.copy(), rolling_start_ms, True)
+            elif speech_frames and not self._cancelled.is_set():
                 tail = np.concatenate(speech_frames)
                 if len(tail) >= int(self._sample_rate * 0.2):
-                    self._asr_queue.put(tail)
+                    self._asr_queue.put((tail, 0, True))
             self._asr_queue.put(None)
 
     def _asr_loop(self) -> None:
+        if self._use_pulse:
+            transcribe_pulse = getattr(self._transcriber, "transcribe_pulse_tokens")
+            while True:
+                item = self._asr_queue.get()
+                if item is None or self._cancelled.is_set():
+                    break
+                pcm, start_ms, flush = item
+                if pcm.size == 0:
+                    continue
+                audio_ctx = self._PULSE_AUDIO_CTX if pcm.size >= self._pulse_max_samples else 0
+                try:
+                    tokens = transcribe_pulse(pcm, audio_ctx=audio_ctx)
+                except (TranscriptionError, VoiceSessionCancelled):
+                    continue
+                if self._cancelled.is_set():
+                    continue
+                end_ms = start_ms + int(round((pcm.size / self._sample_rate) * 1000))
+                committed, full_live = self._edge_guard.update(
+                    tokens,
+                    window_start_ms=start_ms,
+                    window_end_ms=end_ms,
+                    flush=flush,
+                )
+                with self._trim_lock:
+                    self._trim_before_ms = self._edge_guard.trim_before_ms()
+                with self._segments_lock:
+                    self._latest_live_text = full_live
+                if full_live and self._on_transcript is not None:
+                    try:
+                        self._on_transcript(committed, full_live, False)
+                    except Exception:
+                        pass
+            return
+
         transcribe_pcm = getattr(self._transcriber, "transcribe_pcm")
         while True:
-            chunk = self._asr_queue.get()
-            if chunk is None or self._cancelled.is_set():
+            item = self._asr_queue.get()
+            if item is None or self._cancelled.is_set():
                 break
+            chunk, _start_ms, _flush = item
             try:
                 text = transcribe_pcm(chunk).strip()
             except TranscriptionError:
@@ -157,7 +394,31 @@ class _LiveVoiceStream:
     def finish(self, timeout_seconds: float = 30.0) -> str:
         self._reader_thread.join(timeout=5.0)
         self._asr_thread.join(timeout=timeout_seconds)
+        if self._use_pulse and not self._cancelled.is_set():
+            # vTalks-AnchorFlush: for utterances <= 15s, run one full-context pass
+            # so Lila receives 0% boundary-split WER while live UI already streamed.
+            transcribe_full = getattr(self._transcriber, "transcribe", None)
+            if callable(transcribe_full) and self._audio_path.is_file():
+                try:
+                    with wave.open(str(self._audio_path), "rb") as wf:
+                        dur = wf.getnframes() / float(wf.getframerate() or self._sample_rate)
+                    if 0.2 <= dur <= 15.0:
+                        anchored = str(transcribe_full(self._audio_path)).strip()
+                        if anchored:
+                            if self._on_transcript is not None:
+                                try:
+                                    self._on_transcript(anchored, anchored, True)
+                                except Exception:
+                                    pass
+                            return anchored
+                except (wave.Error, OSError, TranscriptionError):
+                    pass
         with self._segments_lock:
+            if self._use_pulse:
+                return (
+                    " ".join(self._edge_guard.committed_words).strip()
+                    or self._latest_live_text.strip()
+                )
             return " ".join(self._segments).strip()
 
     def cancel(self) -> None:
@@ -306,7 +567,7 @@ class LilaVoice:
                 and getattr(self.config, "live_transcription", False)
                 and callable(getattr(self._transcriber, "transcribe_pcm", None))
                 and self._capture.can_stream_raw()
-                and getattr(self._capture.start, "__func__", None) is AudioCapture.start
+                and self._capture.start is AudioCapture.start
             )
             command = (
                 self._capture.raw_command()

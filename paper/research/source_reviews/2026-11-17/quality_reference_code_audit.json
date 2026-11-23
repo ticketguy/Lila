@@ -1,0 +1,19 @@
+{
+  "finding": "FP32-Ref evaluates the same quantized cartridge with FP32 activation/dot-product arithmetic; it is not the original full-precision model.",
+  "evidence": [
+    {
+      "path": "/home/ticket/workspaces/lila/source/engine/tests/test_correctness_gate.py",
+      "sha256": "98a2b061fe12f4595308c68e0d4c7e491d4e64a892cb7d8f238aa7f2807eb9ea"
+    },
+    {
+      "path": "/home/ticket/workspaces/lila/source/engine/asi/asi_arch.c",
+      "sha256": "995717e12932f968d35e9c80bb8091bf0408fa1aac301d6287f98a4b254eb728"
+    }
+  ],
+  "code_locations": {
+    "reference_worker": "engine/tests/test_correctness_gate.py:275",
+    "same_cartridge": "engine/tests/test_correctness_gate.py:287",
+    "fp32_dot_path": "engine/asi/asi_arch.c:764"
+  },
+  "scope": "Read-only code audit; no new model evaluation. Dataset perplexity, KL against original FP16 weights and task benchmarks remain required."
+}

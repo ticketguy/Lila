@@ -11,7 +11,7 @@ from pathlib import Path
 SRC_DIR = Path(__file__).resolve().parents[2] / "src"
 sys.path.insert(0, str(SRC_DIR))
 
-from core.asi_backend import AsiLlamaAdapter
+from core.asi_backend import AsiRuntime
 from llama_cpp import Llama
 
 GGUF_PATH = "/home/ticket/workspaces/lila/models/Qwen3.5-0.8B-heretic-Q4_K_M-imatrix.gguf"
@@ -59,7 +59,7 @@ def bench_backend(name: str, loader):
 
 def main() -> int:
     t0 = time.monotonic()
-    asi = AsiLlamaAdapter(ASI_PATH, n_ctx=512, n_threads=2)
+    asi = AsiRuntime(ASI_PATH, n_ctx=512, n_threads=2)
     t_load = time.monotonic() - t0
     tp0 = time.monotonic()
     prompt = asi._format_chat(MESSAGES)
@@ -70,7 +70,7 @@ def main() -> int:
 
     bench_backend(
         "Lila ASI v2",
-        lambda: AsiLlamaAdapter(ASI_PATH, n_ctx=512, n_threads=2),
+        lambda: AsiRuntime(ASI_PATH, n_ctx=512, n_threads=2),
     )
     bench_backend(
         "llama.cpp",

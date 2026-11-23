@@ -1,0 +1,2439 @@
+{
+  "git_commit": "bf85dbec492d59bb2a80c4a53e5116b358d566bb",
+  "git_clean": false,
+  "git_status_short": [
+    "M .gitignore",
+    " M README.md",
+    " M docs/LILA_CODEBASE_GUIDE.md",
+    " M docs/LILA_SERVICE_OPERATIONS.md",
+    " M docs/LILA_SYSTEM_DESIGN.md",
+    " M docs/LILA_VOICE_ARCHITECTURE.md",
+    " M docs/WINDOWS_CLIENT_INTEGRATION.md",
+    " M docs/voice-input/installation.md",
+    " M engine/Makefile",
+    " M engine/tests/bench_strict_bar.py",
+    " M engine/tests/benchmark_asi_vs_llama.py",
+    " M engine/tests/colab_asi_benchmark.ipynb",
+    " M engine/tests/qualify_asi_backend.py",
+    " M engine/tests/test_correctness_gate.py",
+    " M paper/ASI_Lila_CPU_Runtime.md",
+    " M paper/main.tex",
+    " M src/core/asi_backend.py",
+    " M src/core/lilacore.py",
+    " M src/core/model_router.py",
+    " M src/core/personality.py",
+    " M src/daemon/service.py",
+    " M src/harness/capabilities.py",
+    " M src/harness/executor.py",
+    " M src/harness/orchestration.py",
+    " M src/harness/system_tools.py",
+    " M src/harness/tools.py",
+    " M src/harness/verification.py",
+    " M src/vtalks/asr.py",
+    " M src/vtalks/contracts.py",
+    " M src/vtalks/session.py",
+    " M tests/test_m5_durable_orchestration.py",
+    " M tests/test_voice_input.py",
+    " M windows/Lila.Desktop.Core/Api/LilaApiClient.cs",
+    " M windows/Lila.Desktop/Island/LilaScreenOverlayForm.cs",
+    " M windows/Lila.Desktop/MainForm.cs",
+    " M windows/README.md",
+    "?? docs/ASI_V2_PLAN.md",
+    "?? docs/CORE_INTELLIGENCE_EXPLAINED.md",
+    "?? docs/HARNESS_FRONTIER_IMPROVEMENTS.md",
+    "?? docs/HARNESS_GAP_ANALYSIS.md",
+    "?? docs/HARNESS_VNEXT_ARCHITECTURE.md",
+    "?? docs/LILA_ISLAND_SPEC.md",
+    "?? docs/OIA.md",
+    "?? docs/VTALKS.md",
+    "?? docs/architecture/",
+    "?? docs/project/",
+    "?? engine/bench/",
+    "?? engine/experiments/",
+    "?? engine/tests/bench_roofline",
+    "?? paper/ASI_AGENT_HANDOFF.md",
+    "?? paper/ASI_RESEARCH_JOURNAL.md",
+    "?? paper/ASI_RESEARCH_STATUS.md",
+    "?? paper/ASI_VERSIONS.md",
+    "?? paper/ROADMAP.md",
+    "?? paper/baselines/",
+    "?? paper/research/",
+    "?? src/core/context_engineering.py",
+    "?? src/harness/composition.py",
+    "?? src/harness/computer_use.py",
+    "?? src/harness/evaluation.py",
+    "?? src/harness/experience_loop.py",
+    "?? src/harness/multi_agent.py",
+    "?? src/harness/workspace.py",
+    "?? src/harness/world_model.py",
+    "?? tests/test_harness_computer_use_and_context.py",
+    "?? tests/test_harness_frontier_phase1_3.py",
+    "?? tests/test_harness_multi_agent_and_learning.py",
+    "?? tests/test_harness_routing_and_eval.py",
+    "?? tests/test_harness_workspace_and_tools.py",
+    "?? tests/test_harness_world_and_composition.py",
+    "?? tests/test_native_benchmark_build.py",
+    "?? tests/test_native_benchmark_harness.py",
+    "?? tests/test_native_benchmark_worker.py",
+    "?? tests/test_native_experiment_comparison.py",
+    "?? tests/test_native_tuning.py",
+    "?? tests/test_research_evidence.py",
+    "?? tests/test_response_streaming.py",
+    "?? tests/test_static_prefix_and_lazy_tools.py"
+  ],
+  "files_sha256": {
+    "/home/ticket/workspaces/lila/source/engine/asi/liblila_asi.so": "c3a468f080cbf6c594e46fa46edef09dc6578f900753ed70b2a627eb4e7e0c3d",
+    "/home/ticket/workspaces/lila/source/engine/experiments/lm_head_candidate/build/liblila_asi_candidate.so": "67d8e1486611f6a0256a6dca396324ae256051064c0af652bb835513e0512385",
+    "/tmp/qwen35_0.8b.asi": "757731964e8a24950f3ae743be9df81ca5671f15b014aa45c31868131679e9f0",
+    "/home/ticket/workspaces/lila/models/Qwen3.5-0.8B-heretic-Q4_K_M-imatrix.gguf": "d9662c91079317aee661a1475d61412787696e0dcc5636c39648fb27d49e1edf"
+  },
+  "cpu_passport": {
+    "model_name": "Intel(R) Core(TM) i5-5300U CPU @ 2.30GHz",
+    "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+    "machine": "x86_64",
+    "logical_cpus": 4
+  },
+  "llama_cpp_build_manifest": {
+    "schema_version": 1,
+    "built_at_utc": "2026-11-17T00:24:29.315371+00:00",
+    "baseline_kind": "llama.cpp-cpp",
+    "llama_cpp": {
+      "repository": "https://github.com/ggml-org/llama.cpp.git",
+      "source_path": "/tmp/lila-llama-cpp-native",
+      "revision": "d998c676ff463b1b8ad94ad7c0b905e281422fad",
+      "clean": true
+    },
+    "build_dir": "/home/ticket/workspaces/lila/source/engine/bench/build",
+    "cmake_version": "cmake version 3.28.3",
+    "compiler": {
+      "C": {
+        "path": "/usr/bin/cc",
+        "version": "cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0"
+      },
+      "CXX": {
+        "path": "/usr/bin/c++",
+        "version": "c++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0"
+      }
+    },
+    "cmake_settings": {
+      "CMAKE_BUILD_TYPE": "Release",
+      "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+      "GGML_NATIVE": "ON",
+      "GGML_CPU_REPACK": "ON",
+      "GGML_BLAS": "OFF",
+      "GGML_BLAS_VENDOR": "OpenBLAS",
+      "GGML_CUDA": "OFF",
+      "GGML_HIP": "OFF",
+      "GGML_METAL": "OFF",
+      "GGML_VULKAN": "OFF",
+      "GGML_SYCL": "OFF",
+      "GGML_OPENCL": "OFF",
+      "LLAMA_BUILD_SERVER": "OFF",
+      "LLAMA_BUILD_APP": "OFF",
+      "LLAMA_OPENSSL": "OFF"
+    },
+    "artifacts": [
+      {
+        "path": "/home/ticket/workspaces/lila/source/engine/bench/build/bin/lila-bench-worker",
+        "relative_path": "bin/lila-bench-worker",
+        "size_bytes": 17528,
+        "sha256": "1a49c4849ed56b64410a0377d16e1e28bde09f11f40a7b8b37eeaadd418f85de"
+      },
+      {
+        "path": "/home/ticket/workspaces/lila/source/engine/bench/build/bin/lila-upstream-speculative-simple",
+        "relative_path": "bin/lila-upstream-speculative-simple",
+        "size_bytes": 59824,
+        "sha256": "6858a039652fedef23eb844fa3161359e10a4468858a589c9b92e97c7684d613"
+      },
+      {
+        "path": "/home/ticket/workspaces/lila/source/engine/bench/build/bin/llama-bench",
+        "relative_path": "bin/llama-bench",
+        "size_bytes": 17888,
+        "sha256": "37d3d8fe963da4a5c07c387c1bbbcc5a573a7e5b298001134f83fa747dadf1f4"
+      },
+      {
+        "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libggml-base.so",
+        "relative_path": "lib/libggml-base.so",
+        "size_bytes": 966040,
+        "sha256": "55ee7af6e5dcaf4f3b5ddca27d89e5177ac3eb4d43b83be70bdd0054e347ffef"
+      },
+      {
+        "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libggml-base.so.1",
+        "relative_path": "lib/libggml-base.so.1",
+        "size_bytes": 966040,
+        "sha256": "55ee7af6e5dcaf4f3b5ddca27d89e5177ac3eb4d43b83be70bdd0054e347ffef"
+      },
+      {
+        "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libggml-base.so.1.0.0",
+        "relative_path": "lib/libggml-base.so.1.0.0",
+        "size_bytes": 966040,
+        "sha256": "55ee7af6e5dcaf4f3b5ddca27d89e5177ac3eb4d43b83be70bdd0054e347ffef"
+      },
+      {
+        "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libggml-cpu.so",
+        "relative_path": "lib/libggml-cpu.so",
+        "size_bytes": 1432968,
+        "sha256": "f170bbbe5a686aebccfab7911d8d5add073250d162cb04459c0b6342dc829421"
+      },
+      {
+        "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libggml-cpu.so.1",
+        "relative_path": "lib/libggml-cpu.so.1",
+        "size_bytes": 1432968,
+        "sha256": "f170bbbe5a686aebccfab7911d8d5add073250d162cb04459c0b6342dc829421"
+      },
+      {
+        "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libggml-cpu.so.1.0.0",
+        "relative_path": "lib/libggml-cpu.so.1.0.0",
+        "size_bytes": 1432968,
+        "sha256": "f170bbbe5a686aebccfab7911d8d5add073250d162cb04459c0b6342dc829421"
+      },
+      {
+        "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libggml.so",
+        "relative_path": "lib/libggml.so",
+        "size_bytes": 60648,
+        "sha256": "607cc9b4b0d80d910750ba764a08961ad055a8aa6de0b7e3f934ec19f6e84982"
+      },
+      {
+        "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libggml.so.1",
+        "relative_path": "lib/libggml.so.1",
+        "size_bytes": 60648,
+        "sha256": "607cc9b4b0d80d910750ba764a08961ad055a8aa6de0b7e3f934ec19f6e84982"
+      },
+      {
+        "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libggml.so.1.0.0",
+        "relative_path": "lib/libggml.so.1.0.0",
+        "size_bytes": 60648,
+        "sha256": "607cc9b4b0d80d910750ba764a08961ad055a8aa6de0b7e3f934ec19f6e84982"
+      },
+      {
+        "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/liblila_native_bench.so",
+        "relative_path": "lib/liblila_native_bench.so",
+        "size_bytes": 368608,
+        "sha256": "ed0718620d724741f4ace3e8bb2e564ffd244deee66d1dcec7e9a192ec7bff47"
+      },
+      {
+        "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libllama-bench-impl.so",
+        "relative_path": "lib/libllama-bench-impl.so",
+        "size_bytes": 490016,
+        "sha256": "dfb4ec18d420f7199c95c2683a8bde30f0f91b5b3bd07761084561fd5b32c652"
+      },
+      {
+        "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libllama-common-base.a",
+        "relative_path": "lib/libllama-common-base.a",
+        "size_bytes": 10080,
+        "sha256": "ab2e5ad69944e7d022d7a05d9c612c1360a5c704e852369b3cd8fae6fdf41556"
+      },
+      {
+        "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libllama-common.so",
+        "relative_path": "lib/libllama-common.so",
+        "size_bytes": 6705904,
+        "sha256": "fe2125bd2511c126820f831b9dc982d8bc81648e015fd3e2f0b502a8ec89b0a2"
+      },
+      {
+        "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libllama-common.so.1",
+        "relative_path": "lib/libllama-common.so.1",
+        "size_bytes": 6705904,
+        "sha256": "fe2125bd2511c126820f831b9dc982d8bc81648e015fd3e2f0b502a8ec89b0a2"
+      },
+      {
+        "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libllama-common.so.1.0.0",
+        "relative_path": "lib/libllama-common.so.1.0.0",
+        "size_bytes": 6705904,
+        "sha256": "fe2125bd2511c126820f831b9dc982d8bc81648e015fd3e2f0b502a8ec89b0a2"
+      },
+      {
+        "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libllama.so",
+        "relative_path": "lib/libllama.so",
+        "size_bytes": 5657440,
+        "sha256": "a40d2959a6f03a8546a5fb97a36065eb7847354d6db2128c5b469c105f47d42a"
+      },
+      {
+        "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libllama.so.1",
+        "relative_path": "lib/libllama.so.1",
+        "size_bytes": 5657440,
+        "sha256": "a40d2959a6f03a8546a5fb97a36065eb7847354d6db2128c5b469c105f47d42a"
+      },
+      {
+        "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libllama.so.1.0.0",
+        "relative_path": "lib/libllama.so.1.0.0",
+        "size_bytes": 5657440,
+        "sha256": "a40d2959a6f03a8546a5fb97a36065eb7847354d6db2128c5b469c105f47d42a"
+      }
+    ],
+    "benchmark_sources": {
+      "CMakeLists.txt": "b9393976be5e4502d0d50dc1cdd46e1d8a1fcca589bafce42cdea416e9e0d2bc",
+      "build_native.py": "768f10ce1922a29ba6d3f4d84f501b0ea2aab5dbd0334ee4a4e36e3e7f3dc2ed",
+      "build_openblas.py": "fe827a57bd6fc80784f2ada743ce96505d64202bb1d06a54fdffd8b00b568e70",
+      "diagnose_lookup.py": "d8892ebd0493168f743fbf2b81a5ae54d18b3951287dd4c32a81199164891239",
+      "llama_cpp.lock.json": "41e48cf7e266cd3392660a1ee129e9d40f15c01bd39d836b7b9baf5afeb410f9",
+      "native_bench.cpp": "98f4eb5ee9e26eb4fda234d368d98c292f7f06941d6cccc626d060228cb0b1a8",
+      "native_bench.h": "757bc9e88b62788002e3cdf224a7070897e19c742efd5b28e51831d81af30bb9",
+      "native_worker.cpp": "86c13c3d16e4fbad433ebc0ac1055d3f6decc718ba631c6d45912c64305d0f65",
+      "tune_native.py": "0d5bff0a7c8787015fd68ec1df1d51572ea2c211a206e4f10c90a86c0b119e5a",
+      "validate_lookup.py": "2e92f55f59552544be113f9e71b2c2802365df0b13cd0985b61ce0bcbe17aa2a"
+    }
+  },
+  "llama_cpp_selected_controls": {
+    "best_decode": {
+      "label": "build1/threads2/batch_threads4/pinned/ngram-mod/max4/checkpoint/max32",
+      "native_worker": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/bin/lila-bench-worker",
+      "environment": {
+        "OMP_NUM_THREADS": "4",
+        "OPENBLAS_NUM_THREADS": "4"
+      },
+      "options": {
+        "n_threads": 2,
+        "n_threads_batch": 4,
+        "n_batch": 512,
+        "n_ubatch": 512,
+        "flash_attn": "on",
+        "backend_sampling": true,
+        "cpu_repack": true,
+        "llama_lookup": {
+          "type": "ngram-mod",
+          "n_max": 32,
+          "ngram_n": 16,
+          "n_min": 1,
+          "min_hits": 1,
+          "rollback": "checkpoint"
+        },
+        "cpu_ids": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "cpu_poll": 50
+      },
+      "purpose": "Fixed upstream speed control selected before final N>=15 comparison; output identity reported separately",
+      "objective": "decode",
+      "configuration_id": "9c6af0e72858b74d23b2",
+      "selected_at_utc": "2026-11-17T02:57:23.945580+00:00",
+      "confirmation_n": 3,
+      "confirmed_durations_s": {
+        "decode": 5.611563046,
+        "prefill": 26.701743417,
+        "total": 36.386344595
+      },
+      "exact_reference_ids": true,
+      "quality_status": "EXACT_GENERATED_IDS",
+      "matched_quality_claim_supported": false,
+      "search_evidence": "/home/ticket/workspaces/lila/source/engine/bench/build/tuning/search.json",
+      "native_worker_sha256": "1a49c4849ed56b64410a0377d16e1e28bde09f11f40a7b8b37eeaadd418f85de",
+      "native_build_manifest_sha256": "deb6df74f65d40af9158a53cd41676ddc9bf51cff77b6901aa69ce1103862844",
+      "gguf_sha256": "d9662c91079317aee661a1475d61412787696e0dcc5636c39648fb27d49e1edf",
+      "finite_search_limits": "Finite staged search, not proof of a global optimum. Same target GGUF, CPU-only, F16 KV, greedy. No external trained draft model. No samples discarded. Different greedy outputs are not a quality pass; no matched-quality win can be claimed from these timings."
+    },
+    "best_prefill": {
+      "label": "build0/threads4/batch_threads4",
+      "native_worker": "/home/ticket/workspaces/lila/source/engine/bench/build/bin/lila-bench-worker",
+      "environment": {
+        "OMP_NUM_THREADS": "4",
+        "OPENBLAS_NUM_THREADS": "4"
+      },
+      "options": {
+        "n_threads": 4,
+        "n_threads_batch": 4,
+        "n_batch": 512,
+        "n_ubatch": 512,
+        "flash_attn": "on",
+        "backend_sampling": true,
+        "cpu_repack": true,
+        "llama_lookup": {
+          "type": "none"
+        }
+      },
+      "purpose": "Fixed upstream speed control selected before final N>=15 comparison; output identity reported separately",
+      "objective": "prefill",
+      "configuration_id": "0f16881002deb5fd90a3",
+      "selected_at_utc": "2026-11-17T02:57:23.958037+00:00",
+      "confirmation_n": 3,
+      "confirmed_durations_s": {
+        "decode": 6.155607128,
+        "prefill": 19.338979974,
+        "total": 27.69244332
+      },
+      "exact_reference_ids": true,
+      "quality_status": "EXACT_GENERATED_IDS",
+      "matched_quality_claim_supported": false,
+      "search_evidence": "/home/ticket/workspaces/lila/source/engine/bench/build/tuning/search.json",
+      "native_worker_sha256": "1a49c4849ed56b64410a0377d16e1e28bde09f11f40a7b8b37eeaadd418f85de",
+      "native_build_manifest_sha256": "62e0692e29c25d62b3db376ab8f8fc3fb7b1faac0ff02799d7b3cbe95571b9bb",
+      "gguf_sha256": "d9662c91079317aee661a1475d61412787696e0dcc5636c39648fb27d49e1edf",
+      "finite_search_limits": "Finite staged search, not proof of a global optimum. Same target GGUF, CPU-only, F16 KV, greedy. No external trained draft model. No samples discarded. Different greedy outputs are not a quality pass; no matched-quality win can be claimed from these timings."
+    }
+  },
+  "e03_n15_command": "LILA_ASI_LMHEAD_MODE=1bit1024 LILA_ASI_LMHEAD_K=2048 LILA_ASI_SPEC_GATE=1 /home/ticket/workspaces/lila/environment/.venv/bin/python -u source/engine/experiments/compare_native.py --working-lib source/engine/experiments/lm_head_candidate/build/liblila_asi_working.so --candidate-lib source/engine/experiments/lm_head_candidate/build/liblila_asi_candidate.so --candidate-manifest source/engine/experiments/lm_head_candidate/build/candidate_manifest.json --include-nospec --llama-config source/engine/bench/build/tuning/selected/best_decode.json --extra-llama-config source/engine/bench/build/tuning/selected/best_prefill.json --n 15 --json-out source/engine/experiments/lm_head_candidate/build/compare_n15_1bit1024_k2048_gate.json",
+  "e03_n15_profiles": [
+    {
+      "name": "working",
+      "engine": "asi",
+      "library": "/home/ticket/workspaces/lila/source/engine/experiments/lm_head_candidate/build/liblila_asi_working.so",
+      "environment": {
+        "LILA_ASI_PROFILE": "0",
+        "LILA_ASI_SPEC_STATS": "0",
+        "LILA_ASI_VERIFY_STATS": "0",
+        "LILA_ASI_SPECULATIVE": "1"
+      },
+      "provenance": {
+        "baseline_kind": "llama.cpp-cpp",
+        "native_worker": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/bin/lila-bench-worker",
+        "native_worker_sha256": "1a49c4849ed56b64410a0377d16e1e28bde09f11f40a7b8b37eeaadd418f85de",
+        "asi_runtime_path": "/home/ticket/workspaces/lila/source/engine/experiments/lm_head_candidate/build/liblila_asi_working.so",
+        "asi_runtime_sha256": "c3a468f080cbf6c594e46fa46edef09dc6578f900753ed70b2a627eb4e7e0c3d",
+        "native_build": {
+          "abi_version": 1,
+          "baseline_kind": "llama.cpp-cpp",
+          "build_type": "Release",
+          "compiler": "13.3.0",
+          "ggml_blas": true,
+          "ggml_cpu_repack": true,
+          "ggml_native": true,
+          "gpu_offload": false,
+          "library_paths": [
+            {
+              "component": "native_bench",
+              "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/liblila_native_bench.so"
+            },
+            {
+              "component": "llama",
+              "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libllama.so.1.0.0"
+            },
+            {
+              "component": "ggml_base",
+              "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-base.so.1.0.0"
+            },
+            {
+              "component": "ggml_backend",
+              "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml.so.1.0.0"
+            },
+            {
+              "component": "ggml_cpu",
+              "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-cpu.so.1.0.0"
+            },
+            {
+              "component": "ggml_blas",
+              "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-blas.so.1.0.0"
+            },
+            {
+              "component": "blas_vendor",
+              "path": "/home/ticket/workspaces/lila/source/engine/bench/build/deps/openblas/lib/libopenblas_haswellp-r0.3.34.so"
+            }
+          ],
+          "lookup_implementations": [
+            "none",
+            "ngram-simple",
+            "ngram-map-k",
+            "ngram-map-k4v",
+            "ngram-mod",
+            "ngram-cache"
+          ],
+          "native": true,
+          "system_info": "CPU : SSE3 = 1 | SSSE3 = 1 | AVX = 1 | AVX2 = 1 | F16C = 1 | FMA = 1 | BMI2 = 1 | LLAMAFILE = 1 | OPENMP = 1 | REPACK = 1 | ",
+          "trial_loops": "native C++ for both engines",
+          "upstream_commit": "d998c676ff463b1b8ad94ad7c0b905e281422fad",
+          "upstream_repository": "https://github.com/ggml-org/llama.cpp"
+        },
+        "native_libraries": [
+          {
+            "component": "native_bench",
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/liblila_native_bench.so",
+            "sha256": "8392d227aabe126a9790f0668f78d0bedc9c01ceee9a8e45a14ac2d079b79a85"
+          },
+          {
+            "component": "llama",
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libllama.so.1.0.0",
+            "sha256": "a40d2959a6f03a8546a5fb97a36065eb7847354d6db2128c5b469c105f47d42a"
+          },
+          {
+            "component": "ggml_base",
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-base.so.1.0.0",
+            "sha256": "55ee7af6e5dcaf4f3b5ddca27d89e5177ac3eb4d43b83be70bdd0054e347ffef"
+          },
+          {
+            "component": "ggml_backend",
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml.so.1.0.0",
+            "sha256": "aac13c411ccee7bf00385e20267464f13274b342c176d8fb21a3b70865a17c73"
+          },
+          {
+            "component": "ggml_cpu",
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-cpu.so.1.0.0",
+            "sha256": "f170bbbe5a686aebccfab7911d8d5add073250d162cb04459c0b6342dc829421"
+          },
+          {
+            "component": "ggml_blas",
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-blas.so.1.0.0",
+            "sha256": "b7da58dcc357e7f0fe2056bb1be1ec508384735dd86d3b2ad601dcc9734bf4fd"
+          },
+          {
+            "component": "blas_vendor",
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/deps/openblas/lib/libopenblas_haswellp-r0.3.34.so",
+            "sha256": "398882f89b35d9c4b8cb189e6423ee43df9546340138a6114d35f011b9d8902a"
+          }
+        ],
+        "upstream_manifest_verified": true,
+        "source_git": {
+          "commit": "bf85dbec492d59bb2a80c4a53e5116b358d566bb",
+          "dirty": true,
+          "status": [
+            " M .gitignore",
+            " M README.md",
+            " M docs/LILA_CODEBASE_GUIDE.md",
+            " M docs/LILA_SERVICE_OPERATIONS.md",
+            " M docs/LILA_SYSTEM_DESIGN.md",
+            " M docs/LILA_VOICE_ARCHITECTURE.md",
+            " M docs/WINDOWS_CLIENT_INTEGRATION.md",
+            " M docs/voice-input/installation.md",
+            " M engine/Makefile",
+            " M engine/tests/bench_strict_bar.py",
+            " M engine/tests/benchmark_asi_vs_llama.py",
+            " M engine/tests/colab_asi_benchmark.ipynb",
+            " M engine/tests/qualify_asi_backend.py",
+            " M engine/tests/test_correctness_gate.py",
+            " M paper/ASI_Lila_CPU_Runtime.md",
+            " M paper/main.tex",
+            " M src/core/asi_backend.py",
+            " M src/core/lilacore.py",
+            " M src/core/model_router.py",
+            " M src/core/personality.py",
+            " M src/daemon/service.py",
+            " M src/harness/capabilities.py",
+            " M src/harness/executor.py",
+            " M src/harness/orchestration.py",
+            " M src/harness/system_tools.py",
+            " M src/harness/tools.py",
+            " M src/harness/verification.py",
+            " M src/vtalks/asr.py",
+            " M src/vtalks/contracts.py",
+            " M src/vtalks/session.py",
+            " M tests/test_m5_durable_orchestration.py",
+            " M tests/test_voice_input.py",
+            " M windows/Lila.Desktop.Core/Api/LilaApiClient.cs",
+            " M windows/Lila.Desktop/Island/LilaScreenOverlayForm.cs",
+            " M windows/Lila.Desktop/MainForm.cs",
+            " M windows/README.md",
+            "?? docs/ASI_V2_PLAN.md",
+            "?? docs/CORE_INTELLIGENCE_EXPLAINED.md",
+            "?? docs/HARNESS_FRONTIER_IMPROVEMENTS.md",
+            "?? docs/HARNESS_GAP_ANALYSIS.md",
+            "?? docs/HARNESS_VNEXT_ARCHITECTURE.md",
+            "?? docs/LILA_ISLAND_SPEC.md",
+            "?? docs/OIA.md",
+            "?? docs/VTALKS.md",
+            "?? docs/architecture/",
+            "?? docs/project/",
+            "?? engine/bench/",
+            "?? engine/experiments/",
+            "?? engine/tests/bench_roofline",
+            "?? paper/ASI_AGENT_HANDOFF.md",
+            "?? paper/ASI_RESEARCH_JOURNAL.md",
+            "?? paper/ASI_RESEARCH_STATUS.md",
+            "?? paper/ASI_VERSIONS.md",
+            "?? paper/ROADMAP.md",
+            "?? paper/baselines/",
+            "?? paper/research/",
+            "?? src/core/context_engineering.py",
+            "?? src/harness/composition.py",
+            "?? src/harness/computer_use.py",
+            "?? src/harness/evaluation.py",
+            "?? src/harness/experience_loop.py",
+            "?? src/harness/multi_agent.py",
+            "?? src/harness/workspace.py",
+            "?? src/harness/world_model.py",
+            "?? tests/test_harness_computer_use_and_context.py",
+            "?? tests/test_harness_frontier_phase1_3.py",
+            "?? tests/test_harness_multi_agent_and_learning.py",
+            "?? tests/test_harness_routing_and_eval.py",
+            "?? tests/test_harness_workspace_and_tools.py",
+            "?? tests/test_harness_world_and_composition.py",
+            "?? tests/test_native_benchmark_build.py",
+            "?? tests/test_native_benchmark_harness.py",
+            "?? tests/test_native_benchmark_worker.py",
+            "?? tests/test_native_experiment_comparison.py",
+            "?? tests/test_native_tuning.py",
+            "?? tests/test_research_evidence.py",
+            "?? tests/test_response_streaming.py",
+            "?? tests/test_static_prefix_and_lazy_tools.py"
+          ]
+        },
+        "runner": "native-cpp-both-engines",
+        "tokenizer": "llama.cpp-cpp:add_bos=false,special=true",
+        "cpu_execution_env": {},
+        "native_build_manifest": {
+          "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/native_build_manifest.json",
+          "sha256": "deb6df74f65d40af9158a53cd41676ddc9bf51cff77b6901aa69ce1103862844",
+          "data": {
+            "schema_version": 1,
+            "built_at_utc": "2026-11-17T00:24:29.530977+00:00",
+            "baseline_kind": "llama.cpp-cpp",
+            "llama_cpp": {
+              "repository": "https://github.com/ggml-org/llama.cpp.git",
+              "source_path": "/tmp/lila-llama-cpp-native",
+              "revision": "d998c676ff463b1b8ad94ad7c0b905e281422fad",
+              "clean": true
+            },
+            "build_dir": "/home/ticket/workspaces/lila/source/engine/bench/build/blas",
+            "cmake_version": "cmake version 3.28.3",
+            "compiler": {
+              "C": {
+                "path": "/usr/bin/cc",
+                "version": "cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0"
+              },
+              "CXX": {
+                "path": "/usr/bin/c++",
+                "version": "c++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0"
+              }
+            },
+            "cmake_settings": {
+              "CMAKE_BUILD_TYPE": "Release",
+              "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+              "GGML_NATIVE": "ON",
+              "GGML_CPU_REPACK": "ON",
+              "GGML_BLAS": "ON",
+              "GGML_BLAS_VENDOR": "OpenBLAS",
+              "GGML_CUDA": "OFF",
+              "GGML_HIP": "OFF",
+              "GGML_METAL": "OFF",
+              "GGML_VULKAN": "OFF",
+              "GGML_SYCL": "OFF",
+              "GGML_OPENCL": "OFF",
+              "LLAMA_BUILD_SERVER": "OFF",
+              "LLAMA_BUILD_APP": "OFF",
+              "LLAMA_OPENSSL": "OFF"
+            },
+            "artifacts": [
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/bin/lila-bench-worker",
+                "relative_path": "bin/lila-bench-worker",
+                "size_bytes": 17528,
+                "sha256": "1a49c4849ed56b64410a0377d16e1e28bde09f11f40a7b8b37eeaadd418f85de"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/bin/lila-upstream-speculative-simple",
+                "relative_path": "bin/lila-upstream-speculative-simple",
+                "size_bytes": 59824,
+                "sha256": "6858a039652fedef23eb844fa3161359e10a4468858a589c9b92e97c7684d613"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/bin/llama-bench",
+                "relative_path": "bin/llama-bench",
+                "size_bytes": 17888,
+                "sha256": "37d3d8fe963da4a5c07c387c1bbbcc5a573a7e5b298001134f83fa747dadf1f4"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-base.so",
+                "relative_path": "lib/libggml-base.so",
+                "size_bytes": 966040,
+                "sha256": "55ee7af6e5dcaf4f3b5ddca27d89e5177ac3eb4d43b83be70bdd0054e347ffef"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-base.so.1",
+                "relative_path": "lib/libggml-base.so.1",
+                "size_bytes": 966040,
+                "sha256": "55ee7af6e5dcaf4f3b5ddca27d89e5177ac3eb4d43b83be70bdd0054e347ffef"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-base.so.1.0.0",
+                "relative_path": "lib/libggml-base.so.1.0.0",
+                "size_bytes": 966040,
+                "sha256": "55ee7af6e5dcaf4f3b5ddca27d89e5177ac3eb4d43b83be70bdd0054e347ffef"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-blas.so",
+                "relative_path": "lib/libggml-blas.so",
+                "size_bytes": 64512,
+                "sha256": "b7da58dcc357e7f0fe2056bb1be1ec508384735dd86d3b2ad601dcc9734bf4fd"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-blas.so.1",
+                "relative_path": "lib/libggml-blas.so.1",
+                "size_bytes": 64512,
+                "sha256": "b7da58dcc357e7f0fe2056bb1be1ec508384735dd86d3b2ad601dcc9734bf4fd"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-blas.so.1.0.0",
+                "relative_path": "lib/libggml-blas.so.1.0.0",
+                "size_bytes": 64512,
+                "sha256": "b7da58dcc357e7f0fe2056bb1be1ec508384735dd86d3b2ad601dcc9734bf4fd"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-cpu.so",
+                "relative_path": "lib/libggml-cpu.so",
+                "size_bytes": 1432968,
+                "sha256": "f170bbbe5a686aebccfab7911d8d5add073250d162cb04459c0b6342dc829421"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-cpu.so.1",
+                "relative_path": "lib/libggml-cpu.so.1",
+                "size_bytes": 1432968,
+                "sha256": "f170bbbe5a686aebccfab7911d8d5add073250d162cb04459c0b6342dc829421"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-cpu.so.1.0.0",
+                "relative_path": "lib/libggml-cpu.so.1.0.0",
+                "size_bytes": 1432968,
+                "sha256": "f170bbbe5a686aebccfab7911d8d5add073250d162cb04459c0b6342dc829421"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml.so",
+                "relative_path": "lib/libggml.so",
+                "size_bytes": 56208,
+                "sha256": "aac13c411ccee7bf00385e20267464f13274b342c176d8fb21a3b70865a17c73"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml.so.1",
+                "relative_path": "lib/libggml.so.1",
+                "size_bytes": 56208,
+                "sha256": "aac13c411ccee7bf00385e20267464f13274b342c176d8fb21a3b70865a17c73"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml.so.1.0.0",
+                "relative_path": "lib/libggml.so.1.0.0",
+                "size_bytes": 56208,
+                "sha256": "aac13c411ccee7bf00385e20267464f13274b342c176d8fb21a3b70865a17c73"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/liblila_native_bench.so",
+                "relative_path": "lib/liblila_native_bench.so",
+                "size_bytes": 368608,
+                "sha256": "8392d227aabe126a9790f0668f78d0bedc9c01ceee9a8e45a14ac2d079b79a85"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libllama-bench-impl.so",
+                "relative_path": "lib/libllama-bench-impl.so",
+                "size_bytes": 490016,
+                "sha256": "dfb4ec18d420f7199c95c2683a8bde30f0f91b5b3bd07761084561fd5b32c652"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libllama-common-base.a",
+                "relative_path": "lib/libllama-common-base.a",
+                "size_bytes": 10080,
+                "sha256": "ab2e5ad69944e7d022d7a05d9c612c1360a5c704e852369b3cd8fae6fdf41556"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libllama-common.so",
+                "relative_path": "lib/libllama-common.so",
+                "size_bytes": 6705904,
+                "sha256": "fe2125bd2511c126820f831b9dc982d8bc81648e015fd3e2f0b502a8ec89b0a2"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libllama-common.so.1",
+                "relative_path": "lib/libllama-common.so.1",
+                "size_bytes": 6705904,
+                "sha256": "fe2125bd2511c126820f831b9dc982d8bc81648e015fd3e2f0b502a8ec89b0a2"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libllama-common.so.1.0.0",
+                "relative_path": "lib/libllama-common.so.1.0.0",
+                "size_bytes": 6705904,
+                "sha256": "fe2125bd2511c126820f831b9dc982d8bc81648e015fd3e2f0b502a8ec89b0a2"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libllama.so",
+                "relative_path": "lib/libllama.so",
+                "size_bytes": 5657440,
+                "sha256": "a40d2959a6f03a8546a5fb97a36065eb7847354d6db2128c5b469c105f47d42a"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libllama.so.1",
+                "relative_path": "lib/libllama.so.1",
+                "size_bytes": 5657440,
+                "sha256": "a40d2959a6f03a8546a5fb97a36065eb7847354d6db2128c5b469c105f47d42a"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libllama.so.1.0.0",
+                "relative_path": "lib/libllama.so.1.0.0",
+                "size_bytes": 5657440,
+                "sha256": "a40d2959a6f03a8546a5fb97a36065eb7847354d6db2128c5b469c105f47d42a"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/deps/openblas/lib/libopenblas.so.0",
+                "relative_path": "../deps/openblas/lib/libopenblas.so.0",
+                "size_bytes": 2665680,
+                "sha256": "398882f89b35d9c4b8cb189e6423ee43df9546340138a6114d35f011b9d8902a"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/deps/openblas/lib/libopenblas_haswellp-r0.3.34.so",
+                "relative_path": "../deps/openblas/lib/libopenblas_haswellp-r0.3.34.so",
+                "size_bytes": 2665680,
+                "sha256": "398882f89b35d9c4b8cb189e6423ee43df9546340138a6114d35f011b9d8902a"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/deps/openblas/lib/libopenblas.so",
+                "relative_path": "../deps/openblas/lib/libopenblas.so",
+                "size_bytes": 2665680,
+                "sha256": "398882f89b35d9c4b8cb189e6423ee43df9546340138a6114d35f011b9d8902a"
+              }
+            ],
+            "benchmark_sources": {
+              "CMakeLists.txt": "b9393976be5e4502d0d50dc1cdd46e1d8a1fcca589bafce42cdea416e9e0d2bc",
+              "build_native.py": "768f10ce1922a29ba6d3f4d84f501b0ea2aab5dbd0334ee4a4e36e3e7f3dc2ed",
+              "build_openblas.py": "fe827a57bd6fc80784f2ada743ce96505d64202bb1d06a54fdffd8b00b568e70",
+              "diagnose_lookup.py": "d8892ebd0493168f743fbf2b81a5ae54d18b3951287dd4c32a81199164891239",
+              "llama_cpp.lock.json": "41e48cf7e266cd3392660a1ee129e9d40f15c01bd39d836b7b9baf5afeb410f9",
+              "native_bench.cpp": "98f4eb5ee9e26eb4fda234d368d98c292f7f06941d6cccc626d060228cb0b1a8",
+              "native_bench.h": "757bc9e88b62788002e3cdf224a7070897e19c742efd5b28e51831d81af30bb9",
+              "native_worker.cpp": "86c13c3d16e4fbad433ebc0ac1055d3f6decc718ba631c6d45912c64305d0f65",
+              "tune_native.py": "0d5bff0a7c8787015fd68ec1df1d51572ea2c211a206e4f10c90a86c0b119e5a",
+              "validate_lookup.py": "2e92f55f59552544be113f9e71b2c2802365df0b13cd0985b61ce0bcbe17aa2a"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "candidate",
+      "engine": "asi",
+      "library": "/home/ticket/workspaces/lila/source/engine/experiments/lm_head_candidate/build/liblila_asi_candidate.so",
+      "environment": {
+        "LILA_ASI_PROFILE": "0",
+        "LILA_ASI_SPEC_STATS": "0",
+        "LILA_ASI_VERIFY_STATS": "0",
+        "LILA_ASI_SPECULATIVE": "1"
+      },
+      "provenance": {
+        "baseline_kind": "llama.cpp-cpp",
+        "native_worker": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/bin/lila-bench-worker",
+        "native_worker_sha256": "1a49c4849ed56b64410a0377d16e1e28bde09f11f40a7b8b37eeaadd418f85de",
+        "asi_runtime_path": "/home/ticket/workspaces/lila/source/engine/experiments/lm_head_candidate/build/liblila_asi_candidate.so",
+        "asi_runtime_sha256": "67d8e1486611f6a0256a6dca396324ae256051064c0af652bb835513e0512385",
+        "native_build": {
+          "abi_version": 1,
+          "baseline_kind": "llama.cpp-cpp",
+          "build_type": "Release",
+          "compiler": "13.3.0",
+          "ggml_blas": true,
+          "ggml_cpu_repack": true,
+          "ggml_native": true,
+          "gpu_offload": false,
+          "library_paths": [
+            {
+              "component": "native_bench",
+              "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/liblila_native_bench.so"
+            },
+            {
+              "component": "llama",
+              "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libllama.so.1.0.0"
+            },
+            {
+              "component": "ggml_base",
+              "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-base.so.1.0.0"
+            },
+            {
+              "component": "ggml_backend",
+              "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml.so.1.0.0"
+            },
+            {
+              "component": "ggml_cpu",
+              "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-cpu.so.1.0.0"
+            },
+            {
+              "component": "ggml_blas",
+              "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-blas.so.1.0.0"
+            },
+            {
+              "component": "blas_vendor",
+              "path": "/home/ticket/workspaces/lila/source/engine/bench/build/deps/openblas/lib/libopenblas_haswellp-r0.3.34.so"
+            }
+          ],
+          "lookup_implementations": [
+            "none",
+            "ngram-simple",
+            "ngram-map-k",
+            "ngram-map-k4v",
+            "ngram-mod",
+            "ngram-cache"
+          ],
+          "native": true,
+          "system_info": "CPU : SSE3 = 1 | SSSE3 = 1 | AVX = 1 | AVX2 = 1 | F16C = 1 | FMA = 1 | BMI2 = 1 | LLAMAFILE = 1 | OPENMP = 1 | REPACK = 1 | ",
+          "trial_loops": "native C++ for both engines",
+          "upstream_commit": "d998c676ff463b1b8ad94ad7c0b905e281422fad",
+          "upstream_repository": "https://github.com/ggml-org/llama.cpp"
+        },
+        "native_libraries": [
+          {
+            "component": "native_bench",
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/liblila_native_bench.so",
+            "sha256": "8392d227aabe126a9790f0668f78d0bedc9c01ceee9a8e45a14ac2d079b79a85"
+          },
+          {
+            "component": "llama",
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libllama.so.1.0.0",
+            "sha256": "a40d2959a6f03a8546a5fb97a36065eb7847354d6db2128c5b469c105f47d42a"
+          },
+          {
+            "component": "ggml_base",
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-base.so.1.0.0",
+            "sha256": "55ee7af6e5dcaf4f3b5ddca27d89e5177ac3eb4d43b83be70bdd0054e347ffef"
+          },
+          {
+            "component": "ggml_backend",
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml.so.1.0.0",
+            "sha256": "aac13c411ccee7bf00385e20267464f13274b342c176d8fb21a3b70865a17c73"
+          },
+          {
+            "component": "ggml_cpu",
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-cpu.so.1.0.0",
+            "sha256": "f170bbbe5a686aebccfab7911d8d5add073250d162cb04459c0b6342dc829421"
+          },
+          {
+            "component": "ggml_blas",
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-blas.so.1.0.0",
+            "sha256": "b7da58dcc357e7f0fe2056bb1be1ec508384735dd86d3b2ad601dcc9734bf4fd"
+          },
+          {
+            "component": "blas_vendor",
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/deps/openblas/lib/libopenblas_haswellp-r0.3.34.so",
+            "sha256": "398882f89b35d9c4b8cb189e6423ee43df9546340138a6114d35f011b9d8902a"
+          }
+        ],
+        "upstream_manifest_verified": true,
+        "source_git": {
+          "commit": "bf85dbec492d59bb2a80c4a53e5116b358d566bb",
+          "dirty": true,
+          "status": [
+            " M .gitignore",
+            " M README.md",
+            " M docs/LILA_CODEBASE_GUIDE.md",
+            " M docs/LILA_SERVICE_OPERATIONS.md",
+            " M docs/LILA_SYSTEM_DESIGN.md",
+            " M docs/LILA_VOICE_ARCHITECTURE.md",
+            " M docs/WINDOWS_CLIENT_INTEGRATION.md",
+            " M docs/voice-input/installation.md",
+            " M engine/Makefile",
+            " M engine/tests/bench_strict_bar.py",
+            " M engine/tests/benchmark_asi_vs_llama.py",
+            " M engine/tests/colab_asi_benchmark.ipynb",
+            " M engine/tests/qualify_asi_backend.py",
+            " M engine/tests/test_correctness_gate.py",
+            " M paper/ASI_Lila_CPU_Runtime.md",
+            " M paper/main.tex",
+            " M src/core/asi_backend.py",
+            " M src/core/lilacore.py",
+            " M src/core/model_router.py",
+            " M src/core/personality.py",
+            " M src/daemon/service.py",
+            " M src/harness/capabilities.py",
+            " M src/harness/executor.py",
+            " M src/harness/orchestration.py",
+            " M src/harness/system_tools.py",
+            " M src/harness/tools.py",
+            " M src/harness/verification.py",
+            " M src/vtalks/asr.py",
+            " M src/vtalks/contracts.py",
+            " M src/vtalks/session.py",
+            " M tests/test_m5_durable_orchestration.py",
+            " M tests/test_voice_input.py",
+            " M windows/Lila.Desktop.Core/Api/LilaApiClient.cs",
+            " M windows/Lila.Desktop/Island/LilaScreenOverlayForm.cs",
+            " M windows/Lila.Desktop/MainForm.cs",
+            " M windows/README.md",
+            "?? docs/ASI_V2_PLAN.md",
+            "?? docs/CORE_INTELLIGENCE_EXPLAINED.md",
+            "?? docs/HARNESS_FRONTIER_IMPROVEMENTS.md",
+            "?? docs/HARNESS_GAP_ANALYSIS.md",
+            "?? docs/HARNESS_VNEXT_ARCHITECTURE.md",
+            "?? docs/LILA_ISLAND_SPEC.md",
+            "?? docs/OIA.md",
+            "?? docs/VTALKS.md",
+            "?? docs/architecture/",
+            "?? docs/project/",
+            "?? engine/bench/",
+            "?? engine/experiments/",
+            "?? engine/tests/bench_roofline",
+            "?? paper/ASI_AGENT_HANDOFF.md",
+            "?? paper/ASI_RESEARCH_JOURNAL.md",
+            "?? paper/ASI_RESEARCH_STATUS.md",
+            "?? paper/ASI_VERSIONS.md",
+            "?? paper/ROADMAP.md",
+            "?? paper/baselines/",
+            "?? paper/research/",
+            "?? src/core/context_engineering.py",
+            "?? src/harness/composition.py",
+            "?? src/harness/computer_use.py",
+            "?? src/harness/evaluation.py",
+            "?? src/harness/experience_loop.py",
+            "?? src/harness/multi_agent.py",
+            "?? src/harness/workspace.py",
+            "?? src/harness/world_model.py",
+            "?? tests/test_harness_computer_use_and_context.py",
+            "?? tests/test_harness_frontier_phase1_3.py",
+            "?? tests/test_harness_multi_agent_and_learning.py",
+            "?? tests/test_harness_routing_and_eval.py",
+            "?? tests/test_harness_workspace_and_tools.py",
+            "?? tests/test_harness_world_and_composition.py",
+            "?? tests/test_native_benchmark_build.py",
+            "?? tests/test_native_benchmark_harness.py",
+            "?? tests/test_native_benchmark_worker.py",
+            "?? tests/test_native_experiment_comparison.py",
+            "?? tests/test_native_tuning.py",
+            "?? tests/test_research_evidence.py",
+            "?? tests/test_response_streaming.py",
+            "?? tests/test_static_prefix_and_lazy_tools.py"
+          ]
+        },
+        "runner": "native-cpp-both-engines",
+        "tokenizer": "llama.cpp-cpp:add_bos=false,special=true",
+        "cpu_execution_env": {},
+        "native_build_manifest": {
+          "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/native_build_manifest.json",
+          "sha256": "deb6df74f65d40af9158a53cd41676ddc9bf51cff77b6901aa69ce1103862844",
+          "data": {
+            "schema_version": 1,
+            "built_at_utc": "2026-11-17T00:24:29.530977+00:00",
+            "baseline_kind": "llama.cpp-cpp",
+            "llama_cpp": {
+              "repository": "https://github.com/ggml-org/llama.cpp.git",
+              "source_path": "/tmp/lila-llama-cpp-native",
+              "revision": "d998c676ff463b1b8ad94ad7c0b905e281422fad",
+              "clean": true
+            },
+            "build_dir": "/home/ticket/workspaces/lila/source/engine/bench/build/blas",
+            "cmake_version": "cmake version 3.28.3",
+            "compiler": {
+              "C": {
+                "path": "/usr/bin/cc",
+                "version": "cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0"
+              },
+              "CXX": {
+                "path": "/usr/bin/c++",
+                "version": "c++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0"
+              }
+            },
+            "cmake_settings": {
+              "CMAKE_BUILD_TYPE": "Release",
+              "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+              "GGML_NATIVE": "ON",
+              "GGML_CPU_REPACK": "ON",
+              "GGML_BLAS": "ON",
+              "GGML_BLAS_VENDOR": "OpenBLAS",
+              "GGML_CUDA": "OFF",
+              "GGML_HIP": "OFF",
+              "GGML_METAL": "OFF",
+              "GGML_VULKAN": "OFF",
+              "GGML_SYCL": "OFF",
+              "GGML_OPENCL": "OFF",
+              "LLAMA_BUILD_SERVER": "OFF",
+              "LLAMA_BUILD_APP": "OFF",
+              "LLAMA_OPENSSL": "OFF"
+            },
+            "artifacts": [
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/bin/lila-bench-worker",
+                "relative_path": "bin/lila-bench-worker",
+                "size_bytes": 17528,
+                "sha256": "1a49c4849ed56b64410a0377d16e1e28bde09f11f40a7b8b37eeaadd418f85de"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/bin/lila-upstream-speculative-simple",
+                "relative_path": "bin/lila-upstream-speculative-simple",
+                "size_bytes": 59824,
+                "sha256": "6858a039652fedef23eb844fa3161359e10a4468858a589c9b92e97c7684d613"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/bin/llama-bench",
+                "relative_path": "bin/llama-bench",
+                "size_bytes": 17888,
+                "sha256": "37d3d8fe963da4a5c07c387c1bbbcc5a573a7e5b298001134f83fa747dadf1f4"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-base.so",
+                "relative_path": "lib/libggml-base.so",
+                "size_bytes": 966040,
+                "sha256": "55ee7af6e5dcaf4f3b5ddca27d89e5177ac3eb4d43b83be70bdd0054e347ffef"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-base.so.1",
+                "relative_path": "lib/libggml-base.so.1",
+                "size_bytes": 966040,
+                "sha256": "55ee7af6e5dcaf4f3b5ddca27d89e5177ac3eb4d43b83be70bdd0054e347ffef"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-base.so.1.0.0",
+                "relative_path": "lib/libggml-base.so.1.0.0",
+                "size_bytes": 966040,
+                "sha256": "55ee7af6e5dcaf4f3b5ddca27d89e5177ac3eb4d43b83be70bdd0054e347ffef"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-blas.so",
+                "relative_path": "lib/libggml-blas.so",
+                "size_bytes": 64512,
+                "sha256": "b7da58dcc357e7f0fe2056bb1be1ec508384735dd86d3b2ad601dcc9734bf4fd"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-blas.so.1",
+                "relative_path": "lib/libggml-blas.so.1",
+                "size_bytes": 64512,
+                "sha256": "b7da58dcc357e7f0fe2056bb1be1ec508384735dd86d3b2ad601dcc9734bf4fd"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-blas.so.1.0.0",
+                "relative_path": "lib/libggml-blas.so.1.0.0",
+                "size_bytes": 64512,
+                "sha256": "b7da58dcc357e7f0fe2056bb1be1ec508384735dd86d3b2ad601dcc9734bf4fd"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-cpu.so",
+                "relative_path": "lib/libggml-cpu.so",
+                "size_bytes": 1432968,
+                "sha256": "f170bbbe5a686aebccfab7911d8d5add073250d162cb04459c0b6342dc829421"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-cpu.so.1",
+                "relative_path": "lib/libggml-cpu.so.1",
+                "size_bytes": 1432968,
+                "sha256": "f170bbbe5a686aebccfab7911d8d5add073250d162cb04459c0b6342dc829421"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-cpu.so.1.0.0",
+                "relative_path": "lib/libggml-cpu.so.1.0.0",
+                "size_bytes": 1432968,
+                "sha256": "f170bbbe5a686aebccfab7911d8d5add073250d162cb04459c0b6342dc829421"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml.so",
+                "relative_path": "lib/libggml.so",
+                "size_bytes": 56208,
+                "sha256": "aac13c411ccee7bf00385e20267464f13274b342c176d8fb21a3b70865a17c73"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml.so.1",
+                "relative_path": "lib/libggml.so.1",
+                "size_bytes": 56208,
+                "sha256": "aac13c411ccee7bf00385e20267464f13274b342c176d8fb21a3b70865a17c73"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml.so.1.0.0",
+                "relative_path": "lib/libggml.so.1.0.0",
+                "size_bytes": 56208,
+                "sha256": "aac13c411ccee7bf00385e20267464f13274b342c176d8fb21a3b70865a17c73"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/liblila_native_bench.so",
+                "relative_path": "lib/liblila_native_bench.so",
+                "size_bytes": 368608,
+                "sha256": "8392d227aabe126a9790f0668f78d0bedc9c01ceee9a8e45a14ac2d079b79a85"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libllama-bench-impl.so",
+                "relative_path": "lib/libllama-bench-impl.so",
+                "size_bytes": 490016,
+                "sha256": "dfb4ec18d420f7199c95c2683a8bde30f0f91b5b3bd07761084561fd5b32c652"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libllama-common-base.a",
+                "relative_path": "lib/libllama-common-base.a",
+                "size_bytes": 10080,
+                "sha256": "ab2e5ad69944e7d022d7a05d9c612c1360a5c704e852369b3cd8fae6fdf41556"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libllama-common.so",
+                "relative_path": "lib/libllama-common.so",
+                "size_bytes": 6705904,
+                "sha256": "fe2125bd2511c126820f831b9dc982d8bc81648e015fd3e2f0b502a8ec89b0a2"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libllama-common.so.1",
+                "relative_path": "lib/libllama-common.so.1",
+                "size_bytes": 6705904,
+                "sha256": "fe2125bd2511c126820f831b9dc982d8bc81648e015fd3e2f0b502a8ec89b0a2"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libllama-common.so.1.0.0",
+                "relative_path": "lib/libllama-common.so.1.0.0",
+                "size_bytes": 6705904,
+                "sha256": "fe2125bd2511c126820f831b9dc982d8bc81648e015fd3e2f0b502a8ec89b0a2"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libllama.so",
+                "relative_path": "lib/libllama.so",
+                "size_bytes": 5657440,
+                "sha256": "a40d2959a6f03a8546a5fb97a36065eb7847354d6db2128c5b469c105f47d42a"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libllama.so.1",
+                "relative_path": "lib/libllama.so.1",
+                "size_bytes": 5657440,
+                "sha256": "a40d2959a6f03a8546a5fb97a36065eb7847354d6db2128c5b469c105f47d42a"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libllama.so.1.0.0",
+                "relative_path": "lib/libllama.so.1.0.0",
+                "size_bytes": 5657440,
+                "sha256": "a40d2959a6f03a8546a5fb97a36065eb7847354d6db2128c5b469c105f47d42a"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/deps/openblas/lib/libopenblas.so.0",
+                "relative_path": "../deps/openblas/lib/libopenblas.so.0",
+                "size_bytes": 2665680,
+                "sha256": "398882f89b35d9c4b8cb189e6423ee43df9546340138a6114d35f011b9d8902a"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/deps/openblas/lib/libopenblas_haswellp-r0.3.34.so",
+                "relative_path": "../deps/openblas/lib/libopenblas_haswellp-r0.3.34.so",
+                "size_bytes": 2665680,
+                "sha256": "398882f89b35d9c4b8cb189e6423ee43df9546340138a6114d35f011b9d8902a"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/deps/openblas/lib/libopenblas.so",
+                "relative_path": "../deps/openblas/lib/libopenblas.so",
+                "size_bytes": 2665680,
+                "sha256": "398882f89b35d9c4b8cb189e6423ee43df9546340138a6114d35f011b9d8902a"
+              }
+            ],
+            "benchmark_sources": {
+              "CMakeLists.txt": "b9393976be5e4502d0d50dc1cdd46e1d8a1fcca589bafce42cdea416e9e0d2bc",
+              "build_native.py": "768f10ce1922a29ba6d3f4d84f501b0ea2aab5dbd0334ee4a4e36e3e7f3dc2ed",
+              "build_openblas.py": "fe827a57bd6fc80784f2ada743ce96505d64202bb1d06a54fdffd8b00b568e70",
+              "diagnose_lookup.py": "d8892ebd0493168f743fbf2b81a5ae54d18b3951287dd4c32a81199164891239",
+              "llama_cpp.lock.json": "41e48cf7e266cd3392660a1ee129e9d40f15c01bd39d836b7b9baf5afeb410f9",
+              "native_bench.cpp": "98f4eb5ee9e26eb4fda234d368d98c292f7f06941d6cccc626d060228cb0b1a8",
+              "native_bench.h": "757bc9e88b62788002e3cdf224a7070897e19c742efd5b28e51831d81af30bb9",
+              "native_worker.cpp": "86c13c3d16e4fbad433ebc0ac1055d3f6decc718ba631c6d45912c64305d0f65",
+              "tune_native.py": "0d5bff0a7c8787015fd68ec1df1d51572ea2c211a206e4f10c90a86c0b119e5a",
+              "validate_lookup.py": "2e92f55f59552544be113f9e71b2c2802365df0b13cd0985b61ce0bcbe17aa2a"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "llama_cpp",
+      "engine": "llama",
+      "library": "/home/ticket/workspaces/lila/source/engine/experiments/lm_head_candidate/build/liblila_asi_working.so",
+      "environment": {
+        "LILA_ASI_PROFILE": "0",
+        "LILA_ASI_SPEC_STATS": "0",
+        "LILA_ASI_VERIFY_STATS": "0",
+        "OMP_NUM_THREADS": "4",
+        "OPENBLAS_NUM_THREADS": "4"
+      },
+      "native_options": {
+        "n_threads": 2,
+        "n_threads_batch": 4,
+        "n_batch": 512,
+        "n_ubatch": 512,
+        "flash_attn": "on",
+        "backend_sampling": true,
+        "cpu_repack": true,
+        "llama_lookup": {
+          "type": "ngram-mod",
+          "n_max": 32,
+          "ngram_n": 16,
+          "n_min": 1,
+          "min_hits": 1,
+          "rollback": "checkpoint"
+        },
+        "cpu_ids": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "cpu_poll": 50
+      },
+      "native_worker": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/bin/lila-bench-worker",
+      "provenance": {
+        "baseline_kind": "llama.cpp-cpp",
+        "native_worker": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/bin/lila-bench-worker",
+        "native_worker_sha256": "1a49c4849ed56b64410a0377d16e1e28bde09f11f40a7b8b37eeaadd418f85de",
+        "asi_runtime_path": "/home/ticket/workspaces/lila/source/engine/experiments/lm_head_candidate/build/liblila_asi_working.so",
+        "asi_runtime_sha256": "c3a468f080cbf6c594e46fa46edef09dc6578f900753ed70b2a627eb4e7e0c3d",
+        "native_build": {
+          "abi_version": 1,
+          "baseline_kind": "llama.cpp-cpp",
+          "build_type": "Release",
+          "compiler": "13.3.0",
+          "ggml_blas": true,
+          "ggml_cpu_repack": true,
+          "ggml_native": true,
+          "gpu_offload": false,
+          "library_paths": [
+            {
+              "component": "native_bench",
+              "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/liblila_native_bench.so"
+            },
+            {
+              "component": "llama",
+              "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libllama.so.1.0.0"
+            },
+            {
+              "component": "ggml_base",
+              "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-base.so.1.0.0"
+            },
+            {
+              "component": "ggml_backend",
+              "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml.so.1.0.0"
+            },
+            {
+              "component": "ggml_cpu",
+              "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-cpu.so.1.0.0"
+            },
+            {
+              "component": "ggml_blas",
+              "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-blas.so.1.0.0"
+            },
+            {
+              "component": "blas_vendor",
+              "path": "/home/ticket/workspaces/lila/source/engine/bench/build/deps/openblas/lib/libopenblas_haswellp-r0.3.34.so"
+            }
+          ],
+          "lookup_implementations": [
+            "none",
+            "ngram-simple",
+            "ngram-map-k",
+            "ngram-map-k4v",
+            "ngram-mod",
+            "ngram-cache"
+          ],
+          "native": true,
+          "system_info": "CPU : SSE3 = 1 | SSSE3 = 1 | AVX = 1 | AVX2 = 1 | F16C = 1 | FMA = 1 | BMI2 = 1 | LLAMAFILE = 1 | OPENMP = 1 | REPACK = 1 | ",
+          "trial_loops": "native C++ for both engines",
+          "upstream_commit": "d998c676ff463b1b8ad94ad7c0b905e281422fad",
+          "upstream_repository": "https://github.com/ggml-org/llama.cpp"
+        },
+        "native_libraries": [
+          {
+            "component": "native_bench",
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/liblila_native_bench.so",
+            "sha256": "8392d227aabe126a9790f0668f78d0bedc9c01ceee9a8e45a14ac2d079b79a85"
+          },
+          {
+            "component": "llama",
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libllama.so.1.0.0",
+            "sha256": "a40d2959a6f03a8546a5fb97a36065eb7847354d6db2128c5b469c105f47d42a"
+          },
+          {
+            "component": "ggml_base",
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-base.so.1.0.0",
+            "sha256": "55ee7af6e5dcaf4f3b5ddca27d89e5177ac3eb4d43b83be70bdd0054e347ffef"
+          },
+          {
+            "component": "ggml_backend",
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml.so.1.0.0",
+            "sha256": "aac13c411ccee7bf00385e20267464f13274b342c176d8fb21a3b70865a17c73"
+          },
+          {
+            "component": "ggml_cpu",
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-cpu.so.1.0.0",
+            "sha256": "f170bbbe5a686aebccfab7911d8d5add073250d162cb04459c0b6342dc829421"
+          },
+          {
+            "component": "ggml_blas",
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-blas.so.1.0.0",
+            "sha256": "b7da58dcc357e7f0fe2056bb1be1ec508384735dd86d3b2ad601dcc9734bf4fd"
+          },
+          {
+            "component": "blas_vendor",
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/deps/openblas/lib/libopenblas_haswellp-r0.3.34.so",
+            "sha256": "398882f89b35d9c4b8cb189e6423ee43df9546340138a6114d35f011b9d8902a"
+          }
+        ],
+        "upstream_manifest_verified": true,
+        "source_git": {
+          "commit": "bf85dbec492d59bb2a80c4a53e5116b358d566bb",
+          "dirty": true,
+          "status": [
+            " M .gitignore",
+            " M README.md",
+            " M docs/LILA_CODEBASE_GUIDE.md",
+            " M docs/LILA_SERVICE_OPERATIONS.md",
+            " M docs/LILA_SYSTEM_DESIGN.md",
+            " M docs/LILA_VOICE_ARCHITECTURE.md",
+            " M docs/WINDOWS_CLIENT_INTEGRATION.md",
+            " M docs/voice-input/installation.md",
+            " M engine/Makefile",
+            " M engine/tests/bench_strict_bar.py",
+            " M engine/tests/benchmark_asi_vs_llama.py",
+            " M engine/tests/colab_asi_benchmark.ipynb",
+            " M engine/tests/qualify_asi_backend.py",
+            " M engine/tests/test_correctness_gate.py",
+            " M paper/ASI_Lila_CPU_Runtime.md",
+            " M paper/main.tex",
+            " M src/core/asi_backend.py",
+            " M src/core/lilacore.py",
+            " M src/core/model_router.py",
+            " M src/core/personality.py",
+            " M src/daemon/service.py",
+            " M src/harness/capabilities.py",
+            " M src/harness/executor.py",
+            " M src/harness/orchestration.py",
+            " M src/harness/system_tools.py",
+            " M src/harness/tools.py",
+            " M src/harness/verification.py",
+            " M src/vtalks/asr.py",
+            " M src/vtalks/contracts.py",
+            " M src/vtalks/session.py",
+            " M tests/test_m5_durable_orchestration.py",
+            " M tests/test_voice_input.py",
+            " M windows/Lila.Desktop.Core/Api/LilaApiClient.cs",
+            " M windows/Lila.Desktop/Island/LilaScreenOverlayForm.cs",
+            " M windows/Lila.Desktop/MainForm.cs",
+            " M windows/README.md",
+            "?? docs/ASI_V2_PLAN.md",
+            "?? docs/CORE_INTELLIGENCE_EXPLAINED.md",
+            "?? docs/HARNESS_FRONTIER_IMPROVEMENTS.md",
+            "?? docs/HARNESS_GAP_ANALYSIS.md",
+            "?? docs/HARNESS_VNEXT_ARCHITECTURE.md",
+            "?? docs/LILA_ISLAND_SPEC.md",
+            "?? docs/OIA.md",
+            "?? docs/VTALKS.md",
+            "?? docs/architecture/",
+            "?? docs/project/",
+            "?? engine/bench/",
+            "?? engine/experiments/",
+            "?? engine/tests/bench_roofline",
+            "?? paper/ASI_AGENT_HANDOFF.md",
+            "?? paper/ASI_RESEARCH_JOURNAL.md",
+            "?? paper/ASI_RESEARCH_STATUS.md",
+            "?? paper/ASI_VERSIONS.md",
+            "?? paper/ROADMAP.md",
+            "?? paper/baselines/",
+            "?? paper/research/",
+            "?? src/core/context_engineering.py",
+            "?? src/harness/composition.py",
+            "?? src/harness/computer_use.py",
+            "?? src/harness/evaluation.py",
+            "?? src/harness/experience_loop.py",
+            "?? src/harness/multi_agent.py",
+            "?? src/harness/workspace.py",
+            "?? src/harness/world_model.py",
+            "?? tests/test_harness_computer_use_and_context.py",
+            "?? tests/test_harness_frontier_phase1_3.py",
+            "?? tests/test_harness_multi_agent_and_learning.py",
+            "?? tests/test_harness_routing_and_eval.py",
+            "?? tests/test_harness_workspace_and_tools.py",
+            "?? tests/test_harness_world_and_composition.py",
+            "?? tests/test_native_benchmark_build.py",
+            "?? tests/test_native_benchmark_harness.py",
+            "?? tests/test_native_benchmark_worker.py",
+            "?? tests/test_native_experiment_comparison.py",
+            "?? tests/test_native_tuning.py",
+            "?? tests/test_research_evidence.py",
+            "?? tests/test_response_streaming.py",
+            "?? tests/test_static_prefix_and_lazy_tools.py"
+          ]
+        },
+        "runner": "native-cpp-both-engines",
+        "tokenizer": "llama.cpp-cpp:add_bos=false,special=true",
+        "cpu_execution_env": {
+          "OMP_NUM_THREADS": "4"
+        },
+        "native_build_manifest": {
+          "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/native_build_manifest.json",
+          "sha256": "deb6df74f65d40af9158a53cd41676ddc9bf51cff77b6901aa69ce1103862844",
+          "data": {
+            "schema_version": 1,
+            "built_at_utc": "2026-11-17T00:24:29.530977+00:00",
+            "baseline_kind": "llama.cpp-cpp",
+            "llama_cpp": {
+              "repository": "https://github.com/ggml-org/llama.cpp.git",
+              "source_path": "/tmp/lila-llama-cpp-native",
+              "revision": "d998c676ff463b1b8ad94ad7c0b905e281422fad",
+              "clean": true
+            },
+            "build_dir": "/home/ticket/workspaces/lila/source/engine/bench/build/blas",
+            "cmake_version": "cmake version 3.28.3",
+            "compiler": {
+              "C": {
+                "path": "/usr/bin/cc",
+                "version": "cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0"
+              },
+              "CXX": {
+                "path": "/usr/bin/c++",
+                "version": "c++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0"
+              }
+            },
+            "cmake_settings": {
+              "CMAKE_BUILD_TYPE": "Release",
+              "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+              "GGML_NATIVE": "ON",
+              "GGML_CPU_REPACK": "ON",
+              "GGML_BLAS": "ON",
+              "GGML_BLAS_VENDOR": "OpenBLAS",
+              "GGML_CUDA": "OFF",
+              "GGML_HIP": "OFF",
+              "GGML_METAL": "OFF",
+              "GGML_VULKAN": "OFF",
+              "GGML_SYCL": "OFF",
+              "GGML_OPENCL": "OFF",
+              "LLAMA_BUILD_SERVER": "OFF",
+              "LLAMA_BUILD_APP": "OFF",
+              "LLAMA_OPENSSL": "OFF"
+            },
+            "artifacts": [
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/bin/lila-bench-worker",
+                "relative_path": "bin/lila-bench-worker",
+                "size_bytes": 17528,
+                "sha256": "1a49c4849ed56b64410a0377d16e1e28bde09f11f40a7b8b37eeaadd418f85de"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/bin/lila-upstream-speculative-simple",
+                "relative_path": "bin/lila-upstream-speculative-simple",
+                "size_bytes": 59824,
+                "sha256": "6858a039652fedef23eb844fa3161359e10a4468858a589c9b92e97c7684d613"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/bin/llama-bench",
+                "relative_path": "bin/llama-bench",
+                "size_bytes": 17888,
+                "sha256": "37d3d8fe963da4a5c07c387c1bbbcc5a573a7e5b298001134f83fa747dadf1f4"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-base.so",
+                "relative_path": "lib/libggml-base.so",
+                "size_bytes": 966040,
+                "sha256": "55ee7af6e5dcaf4f3b5ddca27d89e5177ac3eb4d43b83be70bdd0054e347ffef"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-base.so.1",
+                "relative_path": "lib/libggml-base.so.1",
+                "size_bytes": 966040,
+                "sha256": "55ee7af6e5dcaf4f3b5ddca27d89e5177ac3eb4d43b83be70bdd0054e347ffef"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-base.so.1.0.0",
+                "relative_path": "lib/libggml-base.so.1.0.0",
+                "size_bytes": 966040,
+                "sha256": "55ee7af6e5dcaf4f3b5ddca27d89e5177ac3eb4d43b83be70bdd0054e347ffef"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-blas.so",
+                "relative_path": "lib/libggml-blas.so",
+                "size_bytes": 64512,
+                "sha256": "b7da58dcc357e7f0fe2056bb1be1ec508384735dd86d3b2ad601dcc9734bf4fd"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-blas.so.1",
+                "relative_path": "lib/libggml-blas.so.1",
+                "size_bytes": 64512,
+                "sha256": "b7da58dcc357e7f0fe2056bb1be1ec508384735dd86d3b2ad601dcc9734bf4fd"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-blas.so.1.0.0",
+                "relative_path": "lib/libggml-blas.so.1.0.0",
+                "size_bytes": 64512,
+                "sha256": "b7da58dcc357e7f0fe2056bb1be1ec508384735dd86d3b2ad601dcc9734bf4fd"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-cpu.so",
+                "relative_path": "lib/libggml-cpu.so",
+                "size_bytes": 1432968,
+                "sha256": "f170bbbe5a686aebccfab7911d8d5add073250d162cb04459c0b6342dc829421"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-cpu.so.1",
+                "relative_path": "lib/libggml-cpu.so.1",
+                "size_bytes": 1432968,
+                "sha256": "f170bbbe5a686aebccfab7911d8d5add073250d162cb04459c0b6342dc829421"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-cpu.so.1.0.0",
+                "relative_path": "lib/libggml-cpu.so.1.0.0",
+                "size_bytes": 1432968,
+                "sha256": "f170bbbe5a686aebccfab7911d8d5add073250d162cb04459c0b6342dc829421"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml.so",
+                "relative_path": "lib/libggml.so",
+                "size_bytes": 56208,
+                "sha256": "aac13c411ccee7bf00385e20267464f13274b342c176d8fb21a3b70865a17c73"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml.so.1",
+                "relative_path": "lib/libggml.so.1",
+                "size_bytes": 56208,
+                "sha256": "aac13c411ccee7bf00385e20267464f13274b342c176d8fb21a3b70865a17c73"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml.so.1.0.0",
+                "relative_path": "lib/libggml.so.1.0.0",
+                "size_bytes": 56208,
+                "sha256": "aac13c411ccee7bf00385e20267464f13274b342c176d8fb21a3b70865a17c73"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/liblila_native_bench.so",
+                "relative_path": "lib/liblila_native_bench.so",
+                "size_bytes": 368608,
+                "sha256": "8392d227aabe126a9790f0668f78d0bedc9c01ceee9a8e45a14ac2d079b79a85"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libllama-bench-impl.so",
+                "relative_path": "lib/libllama-bench-impl.so",
+                "size_bytes": 490016,
+                "sha256": "dfb4ec18d420f7199c95c2683a8bde30f0f91b5b3bd07761084561fd5b32c652"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libllama-common-base.a",
+                "relative_path": "lib/libllama-common-base.a",
+                "size_bytes": 10080,
+                "sha256": "ab2e5ad69944e7d022d7a05d9c612c1360a5c704e852369b3cd8fae6fdf41556"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libllama-common.so",
+                "relative_path": "lib/libllama-common.so",
+                "size_bytes": 6705904,
+                "sha256": "fe2125bd2511c126820f831b9dc982d8bc81648e015fd3e2f0b502a8ec89b0a2"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libllama-common.so.1",
+                "relative_path": "lib/libllama-common.so.1",
+                "size_bytes": 6705904,
+                "sha256": "fe2125bd2511c126820f831b9dc982d8bc81648e015fd3e2f0b502a8ec89b0a2"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libllama-common.so.1.0.0",
+                "relative_path": "lib/libllama-common.so.1.0.0",
+                "size_bytes": 6705904,
+                "sha256": "fe2125bd2511c126820f831b9dc982d8bc81648e015fd3e2f0b502a8ec89b0a2"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libllama.so",
+                "relative_path": "lib/libllama.so",
+                "size_bytes": 5657440,
+                "sha256": "a40d2959a6f03a8546a5fb97a36065eb7847354d6db2128c5b469c105f47d42a"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libllama.so.1",
+                "relative_path": "lib/libllama.so.1",
+                "size_bytes": 5657440,
+                "sha256": "a40d2959a6f03a8546a5fb97a36065eb7847354d6db2128c5b469c105f47d42a"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libllama.so.1.0.0",
+                "relative_path": "lib/libllama.so.1.0.0",
+                "size_bytes": 5657440,
+                "sha256": "a40d2959a6f03a8546a5fb97a36065eb7847354d6db2128c5b469c105f47d42a"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/deps/openblas/lib/libopenblas.so.0",
+                "relative_path": "../deps/openblas/lib/libopenblas.so.0",
+                "size_bytes": 2665680,
+                "sha256": "398882f89b35d9c4b8cb189e6423ee43df9546340138a6114d35f011b9d8902a"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/deps/openblas/lib/libopenblas_haswellp-r0.3.34.so",
+                "relative_path": "../deps/openblas/lib/libopenblas_haswellp-r0.3.34.so",
+                "size_bytes": 2665680,
+                "sha256": "398882f89b35d9c4b8cb189e6423ee43df9546340138a6114d35f011b9d8902a"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/deps/openblas/lib/libopenblas.so",
+                "relative_path": "../deps/openblas/lib/libopenblas.so",
+                "size_bytes": 2665680,
+                "sha256": "398882f89b35d9c4b8cb189e6423ee43df9546340138a6114d35f011b9d8902a"
+              }
+            ],
+            "benchmark_sources": {
+              "CMakeLists.txt": "b9393976be5e4502d0d50dc1cdd46e1d8a1fcca589bafce42cdea416e9e0d2bc",
+              "build_native.py": "768f10ce1922a29ba6d3f4d84f501b0ea2aab5dbd0334ee4a4e36e3e7f3dc2ed",
+              "build_openblas.py": "fe827a57bd6fc80784f2ada743ce96505d64202bb1d06a54fdffd8b00b568e70",
+              "diagnose_lookup.py": "d8892ebd0493168f743fbf2b81a5ae54d18b3951287dd4c32a81199164891239",
+              "llama_cpp.lock.json": "41e48cf7e266cd3392660a1ee129e9d40f15c01bd39d836b7b9baf5afeb410f9",
+              "native_bench.cpp": "98f4eb5ee9e26eb4fda234d368d98c292f7f06941d6cccc626d060228cb0b1a8",
+              "native_bench.h": "757bc9e88b62788002e3cdf224a7070897e19c742efd5b28e51831d81af30bb9",
+              "native_worker.cpp": "86c13c3d16e4fbad433ebc0ac1055d3f6decc718ba631c6d45912c64305d0f65",
+              "tune_native.py": "0d5bff0a7c8787015fd68ec1df1d51572ea2c211a206e4f10c90a86c0b119e5a",
+              "validate_lookup.py": "2e92f55f59552544be113f9e71b2c2802365df0b13cd0985b61ce0bcbe17aa2a"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "working_nospec",
+      "engine": "asi",
+      "library": "/home/ticket/workspaces/lila/source/engine/experiments/lm_head_candidate/build/liblila_asi_working.so",
+      "environment": {
+        "LILA_ASI_PROFILE": "0",
+        "LILA_ASI_SPEC_STATS": "0",
+        "LILA_ASI_VERIFY_STATS": "0",
+        "LILA_ASI_SPECULATIVE": "0"
+      },
+      "provenance": {
+        "baseline_kind": "llama.cpp-cpp",
+        "native_worker": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/bin/lila-bench-worker",
+        "native_worker_sha256": "1a49c4849ed56b64410a0377d16e1e28bde09f11f40a7b8b37eeaadd418f85de",
+        "asi_runtime_path": "/home/ticket/workspaces/lila/source/engine/experiments/lm_head_candidate/build/liblila_asi_working.so",
+        "asi_runtime_sha256": "c3a468f080cbf6c594e46fa46edef09dc6578f900753ed70b2a627eb4e7e0c3d",
+        "native_build": {
+          "abi_version": 1,
+          "baseline_kind": "llama.cpp-cpp",
+          "build_type": "Release",
+          "compiler": "13.3.0",
+          "ggml_blas": true,
+          "ggml_cpu_repack": true,
+          "ggml_native": true,
+          "gpu_offload": false,
+          "library_paths": [
+            {
+              "component": "native_bench",
+              "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/liblila_native_bench.so"
+            },
+            {
+              "component": "llama",
+              "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libllama.so.1.0.0"
+            },
+            {
+              "component": "ggml_base",
+              "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-base.so.1.0.0"
+            },
+            {
+              "component": "ggml_backend",
+              "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml.so.1.0.0"
+            },
+            {
+              "component": "ggml_cpu",
+              "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-cpu.so.1.0.0"
+            },
+            {
+              "component": "ggml_blas",
+              "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-blas.so.1.0.0"
+            },
+            {
+              "component": "blas_vendor",
+              "path": "/home/ticket/workspaces/lila/source/engine/bench/build/deps/openblas/lib/libopenblas_haswellp-r0.3.34.so"
+            }
+          ],
+          "lookup_implementations": [
+            "none",
+            "ngram-simple",
+            "ngram-map-k",
+            "ngram-map-k4v",
+            "ngram-mod",
+            "ngram-cache"
+          ],
+          "native": true,
+          "system_info": "CPU : SSE3 = 1 | SSSE3 = 1 | AVX = 1 | AVX2 = 1 | F16C = 1 | FMA = 1 | BMI2 = 1 | LLAMAFILE = 1 | OPENMP = 1 | REPACK = 1 | ",
+          "trial_loops": "native C++ for both engines",
+          "upstream_commit": "d998c676ff463b1b8ad94ad7c0b905e281422fad",
+          "upstream_repository": "https://github.com/ggml-org/llama.cpp"
+        },
+        "native_libraries": [
+          {
+            "component": "native_bench",
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/liblila_native_bench.so",
+            "sha256": "8392d227aabe126a9790f0668f78d0bedc9c01ceee9a8e45a14ac2d079b79a85"
+          },
+          {
+            "component": "llama",
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libllama.so.1.0.0",
+            "sha256": "a40d2959a6f03a8546a5fb97a36065eb7847354d6db2128c5b469c105f47d42a"
+          },
+          {
+            "component": "ggml_base",
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-base.so.1.0.0",
+            "sha256": "55ee7af6e5dcaf4f3b5ddca27d89e5177ac3eb4d43b83be70bdd0054e347ffef"
+          },
+          {
+            "component": "ggml_backend",
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml.so.1.0.0",
+            "sha256": "aac13c411ccee7bf00385e20267464f13274b342c176d8fb21a3b70865a17c73"
+          },
+          {
+            "component": "ggml_cpu",
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-cpu.so.1.0.0",
+            "sha256": "f170bbbe5a686aebccfab7911d8d5add073250d162cb04459c0b6342dc829421"
+          },
+          {
+            "component": "ggml_blas",
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-blas.so.1.0.0",
+            "sha256": "b7da58dcc357e7f0fe2056bb1be1ec508384735dd86d3b2ad601dcc9734bf4fd"
+          },
+          {
+            "component": "blas_vendor",
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/deps/openblas/lib/libopenblas_haswellp-r0.3.34.so",
+            "sha256": "398882f89b35d9c4b8cb189e6423ee43df9546340138a6114d35f011b9d8902a"
+          }
+        ],
+        "upstream_manifest_verified": true,
+        "source_git": {
+          "commit": "bf85dbec492d59bb2a80c4a53e5116b358d566bb",
+          "dirty": true,
+          "status": [
+            " M .gitignore",
+            " M README.md",
+            " M docs/LILA_CODEBASE_GUIDE.md",
+            " M docs/LILA_SERVICE_OPERATIONS.md",
+            " M docs/LILA_SYSTEM_DESIGN.md",
+            " M docs/LILA_VOICE_ARCHITECTURE.md",
+            " M docs/WINDOWS_CLIENT_INTEGRATION.md",
+            " M docs/voice-input/installation.md",
+            " M engine/Makefile",
+            " M engine/tests/bench_strict_bar.py",
+            " M engine/tests/benchmark_asi_vs_llama.py",
+            " M engine/tests/colab_asi_benchmark.ipynb",
+            " M engine/tests/qualify_asi_backend.py",
+            " M engine/tests/test_correctness_gate.py",
+            " M paper/ASI_Lila_CPU_Runtime.md",
+            " M paper/main.tex",
+            " M src/core/asi_backend.py",
+            " M src/core/lilacore.py",
+            " M src/core/model_router.py",
+            " M src/core/personality.py",
+            " M src/daemon/service.py",
+            " M src/harness/capabilities.py",
+            " M src/harness/executor.py",
+            " M src/harness/orchestration.py",
+            " M src/harness/system_tools.py",
+            " M src/harness/tools.py",
+            " M src/harness/verification.py",
+            " M src/vtalks/asr.py",
+            " M src/vtalks/contracts.py",
+            " M src/vtalks/session.py",
+            " M tests/test_m5_durable_orchestration.py",
+            " M tests/test_voice_input.py",
+            " M windows/Lila.Desktop.Core/Api/LilaApiClient.cs",
+            " M windows/Lila.Desktop/Island/LilaScreenOverlayForm.cs",
+            " M windows/Lila.Desktop/MainForm.cs",
+            " M windows/README.md",
+            "?? docs/ASI_V2_PLAN.md",
+            "?? docs/CORE_INTELLIGENCE_EXPLAINED.md",
+            "?? docs/HARNESS_FRONTIER_IMPROVEMENTS.md",
+            "?? docs/HARNESS_GAP_ANALYSIS.md",
+            "?? docs/HARNESS_VNEXT_ARCHITECTURE.md",
+            "?? docs/LILA_ISLAND_SPEC.md",
+            "?? docs/OIA.md",
+            "?? docs/VTALKS.md",
+            "?? docs/architecture/",
+            "?? docs/project/",
+            "?? engine/bench/",
+            "?? engine/experiments/",
+            "?? engine/tests/bench_roofline",
+            "?? paper/ASI_AGENT_HANDOFF.md",
+            "?? paper/ASI_RESEARCH_JOURNAL.md",
+            "?? paper/ASI_RESEARCH_STATUS.md",
+            "?? paper/ASI_VERSIONS.md",
+            "?? paper/ROADMAP.md",
+            "?? paper/baselines/",
+            "?? paper/research/",
+            "?? src/core/context_engineering.py",
+            "?? src/harness/composition.py",
+            "?? src/harness/computer_use.py",
+            "?? src/harness/evaluation.py",
+            "?? src/harness/experience_loop.py",
+            "?? src/harness/multi_agent.py",
+            "?? src/harness/workspace.py",
+            "?? src/harness/world_model.py",
+            "?? tests/test_harness_computer_use_and_context.py",
+            "?? tests/test_harness_frontier_phase1_3.py",
+            "?? tests/test_harness_multi_agent_and_learning.py",
+            "?? tests/test_harness_routing_and_eval.py",
+            "?? tests/test_harness_workspace_and_tools.py",
+            "?? tests/test_harness_world_and_composition.py",
+            "?? tests/test_native_benchmark_build.py",
+            "?? tests/test_native_benchmark_harness.py",
+            "?? tests/test_native_benchmark_worker.py",
+            "?? tests/test_native_experiment_comparison.py",
+            "?? tests/test_native_tuning.py",
+            "?? tests/test_research_evidence.py",
+            "?? tests/test_response_streaming.py",
+            "?? tests/test_static_prefix_and_lazy_tools.py"
+          ]
+        },
+        "runner": "native-cpp-both-engines",
+        "tokenizer": "llama.cpp-cpp:add_bos=false,special=true",
+        "cpu_execution_env": {},
+        "native_build_manifest": {
+          "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/native_build_manifest.json",
+          "sha256": "deb6df74f65d40af9158a53cd41676ddc9bf51cff77b6901aa69ce1103862844",
+          "data": {
+            "schema_version": 1,
+            "built_at_utc": "2026-11-17T00:24:29.530977+00:00",
+            "baseline_kind": "llama.cpp-cpp",
+            "llama_cpp": {
+              "repository": "https://github.com/ggml-org/llama.cpp.git",
+              "source_path": "/tmp/lila-llama-cpp-native",
+              "revision": "d998c676ff463b1b8ad94ad7c0b905e281422fad",
+              "clean": true
+            },
+            "build_dir": "/home/ticket/workspaces/lila/source/engine/bench/build/blas",
+            "cmake_version": "cmake version 3.28.3",
+            "compiler": {
+              "C": {
+                "path": "/usr/bin/cc",
+                "version": "cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0"
+              },
+              "CXX": {
+                "path": "/usr/bin/c++",
+                "version": "c++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0"
+              }
+            },
+            "cmake_settings": {
+              "CMAKE_BUILD_TYPE": "Release",
+              "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+              "GGML_NATIVE": "ON",
+              "GGML_CPU_REPACK": "ON",
+              "GGML_BLAS": "ON",
+              "GGML_BLAS_VENDOR": "OpenBLAS",
+              "GGML_CUDA": "OFF",
+              "GGML_HIP": "OFF",
+              "GGML_METAL": "OFF",
+              "GGML_VULKAN": "OFF",
+              "GGML_SYCL": "OFF",
+              "GGML_OPENCL": "OFF",
+              "LLAMA_BUILD_SERVER": "OFF",
+              "LLAMA_BUILD_APP": "OFF",
+              "LLAMA_OPENSSL": "OFF"
+            },
+            "artifacts": [
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/bin/lila-bench-worker",
+                "relative_path": "bin/lila-bench-worker",
+                "size_bytes": 17528,
+                "sha256": "1a49c4849ed56b64410a0377d16e1e28bde09f11f40a7b8b37eeaadd418f85de"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/bin/lila-upstream-speculative-simple",
+                "relative_path": "bin/lila-upstream-speculative-simple",
+                "size_bytes": 59824,
+                "sha256": "6858a039652fedef23eb844fa3161359e10a4468858a589c9b92e97c7684d613"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/bin/llama-bench",
+                "relative_path": "bin/llama-bench",
+                "size_bytes": 17888,
+                "sha256": "37d3d8fe963da4a5c07c387c1bbbcc5a573a7e5b298001134f83fa747dadf1f4"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-base.so",
+                "relative_path": "lib/libggml-base.so",
+                "size_bytes": 966040,
+                "sha256": "55ee7af6e5dcaf4f3b5ddca27d89e5177ac3eb4d43b83be70bdd0054e347ffef"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-base.so.1",
+                "relative_path": "lib/libggml-base.so.1",
+                "size_bytes": 966040,
+                "sha256": "55ee7af6e5dcaf4f3b5ddca27d89e5177ac3eb4d43b83be70bdd0054e347ffef"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-base.so.1.0.0",
+                "relative_path": "lib/libggml-base.so.1.0.0",
+                "size_bytes": 966040,
+                "sha256": "55ee7af6e5dcaf4f3b5ddca27d89e5177ac3eb4d43b83be70bdd0054e347ffef"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-blas.so",
+                "relative_path": "lib/libggml-blas.so",
+                "size_bytes": 64512,
+                "sha256": "b7da58dcc357e7f0fe2056bb1be1ec508384735dd86d3b2ad601dcc9734bf4fd"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-blas.so.1",
+                "relative_path": "lib/libggml-blas.so.1",
+                "size_bytes": 64512,
+                "sha256": "b7da58dcc357e7f0fe2056bb1be1ec508384735dd86d3b2ad601dcc9734bf4fd"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-blas.so.1.0.0",
+                "relative_path": "lib/libggml-blas.so.1.0.0",
+                "size_bytes": 64512,
+                "sha256": "b7da58dcc357e7f0fe2056bb1be1ec508384735dd86d3b2ad601dcc9734bf4fd"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-cpu.so",
+                "relative_path": "lib/libggml-cpu.so",
+                "size_bytes": 1432968,
+                "sha256": "f170bbbe5a686aebccfab7911d8d5add073250d162cb04459c0b6342dc829421"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-cpu.so.1",
+                "relative_path": "lib/libggml-cpu.so.1",
+                "size_bytes": 1432968,
+                "sha256": "f170bbbe5a686aebccfab7911d8d5add073250d162cb04459c0b6342dc829421"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml-cpu.so.1.0.0",
+                "relative_path": "lib/libggml-cpu.so.1.0.0",
+                "size_bytes": 1432968,
+                "sha256": "f170bbbe5a686aebccfab7911d8d5add073250d162cb04459c0b6342dc829421"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml.so",
+                "relative_path": "lib/libggml.so",
+                "size_bytes": 56208,
+                "sha256": "aac13c411ccee7bf00385e20267464f13274b342c176d8fb21a3b70865a17c73"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml.so.1",
+                "relative_path": "lib/libggml.so.1",
+                "size_bytes": 56208,
+                "sha256": "aac13c411ccee7bf00385e20267464f13274b342c176d8fb21a3b70865a17c73"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libggml.so.1.0.0",
+                "relative_path": "lib/libggml.so.1.0.0",
+                "size_bytes": 56208,
+                "sha256": "aac13c411ccee7bf00385e20267464f13274b342c176d8fb21a3b70865a17c73"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/liblila_native_bench.so",
+                "relative_path": "lib/liblila_native_bench.so",
+                "size_bytes": 368608,
+                "sha256": "8392d227aabe126a9790f0668f78d0bedc9c01ceee9a8e45a14ac2d079b79a85"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libllama-bench-impl.so",
+                "relative_path": "lib/libllama-bench-impl.so",
+                "size_bytes": 490016,
+                "sha256": "dfb4ec18d420f7199c95c2683a8bde30f0f91b5b3bd07761084561fd5b32c652"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libllama-common-base.a",
+                "relative_path": "lib/libllama-common-base.a",
+                "size_bytes": 10080,
+                "sha256": "ab2e5ad69944e7d022d7a05d9c612c1360a5c704e852369b3cd8fae6fdf41556"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libllama-common.so",
+                "relative_path": "lib/libllama-common.so",
+                "size_bytes": 6705904,
+                "sha256": "fe2125bd2511c126820f831b9dc982d8bc81648e015fd3e2f0b502a8ec89b0a2"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libllama-common.so.1",
+                "relative_path": "lib/libllama-common.so.1",
+                "size_bytes": 6705904,
+                "sha256": "fe2125bd2511c126820f831b9dc982d8bc81648e015fd3e2f0b502a8ec89b0a2"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libllama-common.so.1.0.0",
+                "relative_path": "lib/libllama-common.so.1.0.0",
+                "size_bytes": 6705904,
+                "sha256": "fe2125bd2511c126820f831b9dc982d8bc81648e015fd3e2f0b502a8ec89b0a2"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libllama.so",
+                "relative_path": "lib/libllama.so",
+                "size_bytes": 5657440,
+                "sha256": "a40d2959a6f03a8546a5fb97a36065eb7847354d6db2128c5b469c105f47d42a"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libllama.so.1",
+                "relative_path": "lib/libllama.so.1",
+                "size_bytes": 5657440,
+                "sha256": "a40d2959a6f03a8546a5fb97a36065eb7847354d6db2128c5b469c105f47d42a"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/lib/libllama.so.1.0.0",
+                "relative_path": "lib/libllama.so.1.0.0",
+                "size_bytes": 5657440,
+                "sha256": "a40d2959a6f03a8546a5fb97a36065eb7847354d6db2128c5b469c105f47d42a"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/deps/openblas/lib/libopenblas.so.0",
+                "relative_path": "../deps/openblas/lib/libopenblas.so.0",
+                "size_bytes": 2665680,
+                "sha256": "398882f89b35d9c4b8cb189e6423ee43df9546340138a6114d35f011b9d8902a"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/deps/openblas/lib/libopenblas_haswellp-r0.3.34.so",
+                "relative_path": "../deps/openblas/lib/libopenblas_haswellp-r0.3.34.so",
+                "size_bytes": 2665680,
+                "sha256": "398882f89b35d9c4b8cb189e6423ee43df9546340138a6114d35f011b9d8902a"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/deps/openblas/lib/libopenblas.so",
+                "relative_path": "../deps/openblas/lib/libopenblas.so",
+                "size_bytes": 2665680,
+                "sha256": "398882f89b35d9c4b8cb189e6423ee43df9546340138a6114d35f011b9d8902a"
+              }
+            ],
+            "benchmark_sources": {
+              "CMakeLists.txt": "b9393976be5e4502d0d50dc1cdd46e1d8a1fcca589bafce42cdea416e9e0d2bc",
+              "build_native.py": "768f10ce1922a29ba6d3f4d84f501b0ea2aab5dbd0334ee4a4e36e3e7f3dc2ed",
+              "build_openblas.py": "fe827a57bd6fc80784f2ada743ce96505d64202bb1d06a54fdffd8b00b568e70",
+              "diagnose_lookup.py": "d8892ebd0493168f743fbf2b81a5ae54d18b3951287dd4c32a81199164891239",
+              "llama_cpp.lock.json": "41e48cf7e266cd3392660a1ee129e9d40f15c01bd39d836b7b9baf5afeb410f9",
+              "native_bench.cpp": "98f4eb5ee9e26eb4fda234d368d98c292f7f06941d6cccc626d060228cb0b1a8",
+              "native_bench.h": "757bc9e88b62788002e3cdf224a7070897e19c742efd5b28e51831d81af30bb9",
+              "native_worker.cpp": "86c13c3d16e4fbad433ebc0ac1055d3f6decc718ba631c6d45912c64305d0f65",
+              "tune_native.py": "0d5bff0a7c8787015fd68ec1df1d51572ea2c211a206e4f10c90a86c0b119e5a",
+              "validate_lookup.py": "2e92f55f59552544be113f9e71b2c2802365df0b13cd0985b61ce0bcbe17aa2a"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "llama_cpp_prefill",
+      "engine": "llama",
+      "library": "/home/ticket/workspaces/lila/source/engine/experiments/lm_head_candidate/build/liblila_asi_working.so",
+      "environment": {
+        "LILA_ASI_PROFILE": "0",
+        "LILA_ASI_SPEC_STATS": "0",
+        "LILA_ASI_VERIFY_STATS": "0",
+        "OMP_NUM_THREADS": "4",
+        "OPENBLAS_NUM_THREADS": "4"
+      },
+      "native_options": {
+        "n_threads": 4,
+        "n_threads_batch": 4,
+        "n_batch": 512,
+        "n_ubatch": 512,
+        "flash_attn": "on",
+        "backend_sampling": true,
+        "cpu_repack": true,
+        "llama_lookup": {
+          "type": "none"
+        }
+      },
+      "native_worker": "/home/ticket/workspaces/lila/source/engine/bench/build/bin/lila-bench-worker",
+      "provenance": {
+        "baseline_kind": "llama.cpp-cpp",
+        "native_worker": "/home/ticket/workspaces/lila/source/engine/bench/build/bin/lila-bench-worker",
+        "native_worker_sha256": "1a49c4849ed56b64410a0377d16e1e28bde09f11f40a7b8b37eeaadd418f85de",
+        "asi_runtime_path": "/home/ticket/workspaces/lila/source/engine/experiments/lm_head_candidate/build/liblila_asi_working.so",
+        "asi_runtime_sha256": "c3a468f080cbf6c594e46fa46edef09dc6578f900753ed70b2a627eb4e7e0c3d",
+        "native_build": {
+          "abi_version": 1,
+          "baseline_kind": "llama.cpp-cpp",
+          "build_type": "Release",
+          "compiler": "13.3.0",
+          "ggml_blas": false,
+          "ggml_cpu_repack": true,
+          "ggml_native": true,
+          "gpu_offload": false,
+          "library_paths": [
+            {
+              "component": "native_bench",
+              "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/liblila_native_bench.so"
+            },
+            {
+              "component": "llama",
+              "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libllama.so.1.0.0"
+            },
+            {
+              "component": "ggml_base",
+              "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libggml-base.so.1.0.0"
+            },
+            {
+              "component": "ggml_backend",
+              "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libggml.so.1.0.0"
+            },
+            {
+              "component": "ggml_cpu",
+              "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libggml-cpu.so.1.0.0"
+            }
+          ],
+          "lookup_implementations": [
+            "none",
+            "ngram-simple",
+            "ngram-map-k",
+            "ngram-map-k4v",
+            "ngram-mod",
+            "ngram-cache"
+          ],
+          "native": true,
+          "system_info": "CPU : SSE3 = 1 | SSSE3 = 1 | AVX = 1 | AVX2 = 1 | F16C = 1 | FMA = 1 | BMI2 = 1 | LLAMAFILE = 1 | OPENMP = 1 | REPACK = 1 | ",
+          "trial_loops": "native C++ for both engines",
+          "upstream_commit": "d998c676ff463b1b8ad94ad7c0b905e281422fad",
+          "upstream_repository": "https://github.com/ggml-org/llama.cpp"
+        },
+        "native_libraries": [
+          {
+            "component": "native_bench",
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/liblila_native_bench.so",
+            "sha256": "ed0718620d724741f4ace3e8bb2e564ffd244deee66d1dcec7e9a192ec7bff47"
+          },
+          {
+            "component": "llama",
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libllama.so.1.0.0",
+            "sha256": "a40d2959a6f03a8546a5fb97a36065eb7847354d6db2128c5b469c105f47d42a"
+          },
+          {
+            "component": "ggml_base",
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libggml-base.so.1.0.0",
+            "sha256": "55ee7af6e5dcaf4f3b5ddca27d89e5177ac3eb4d43b83be70bdd0054e347ffef"
+          },
+          {
+            "component": "ggml_backend",
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libggml.so.1.0.0",
+            "sha256": "607cc9b4b0d80d910750ba764a08961ad055a8aa6de0b7e3f934ec19f6e84982"
+          },
+          {
+            "component": "ggml_cpu",
+            "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libggml-cpu.so.1.0.0",
+            "sha256": "f170bbbe5a686aebccfab7911d8d5add073250d162cb04459c0b6342dc829421"
+          }
+        ],
+        "upstream_manifest_verified": true,
+        "source_git": {
+          "commit": "bf85dbec492d59bb2a80c4a53e5116b358d566bb",
+          "dirty": true,
+          "status": [
+            " M .gitignore",
+            " M README.md",
+            " M docs/LILA_CODEBASE_GUIDE.md",
+            " M docs/LILA_SERVICE_OPERATIONS.md",
+            " M docs/LILA_SYSTEM_DESIGN.md",
+            " M docs/LILA_VOICE_ARCHITECTURE.md",
+            " M docs/WINDOWS_CLIENT_INTEGRATION.md",
+            " M docs/voice-input/installation.md",
+            " M engine/Makefile",
+            " M engine/tests/bench_strict_bar.py",
+            " M engine/tests/benchmark_asi_vs_llama.py",
+            " M engine/tests/colab_asi_benchmark.ipynb",
+            " M engine/tests/qualify_asi_backend.py",
+            " M engine/tests/test_correctness_gate.py",
+            " M paper/ASI_Lila_CPU_Runtime.md",
+            " M paper/main.tex",
+            " M src/core/asi_backend.py",
+            " M src/core/lilacore.py",
+            " M src/core/model_router.py",
+            " M src/core/personality.py",
+            " M src/daemon/service.py",
+            " M src/harness/capabilities.py",
+            " M src/harness/executor.py",
+            " M src/harness/orchestration.py",
+            " M src/harness/system_tools.py",
+            " M src/harness/tools.py",
+            " M src/harness/verification.py",
+            " M src/vtalks/asr.py",
+            " M src/vtalks/contracts.py",
+            " M src/vtalks/session.py",
+            " M tests/test_m5_durable_orchestration.py",
+            " M tests/test_voice_input.py",
+            " M windows/Lila.Desktop.Core/Api/LilaApiClient.cs",
+            " M windows/Lila.Desktop/Island/LilaScreenOverlayForm.cs",
+            " M windows/Lila.Desktop/MainForm.cs",
+            " M windows/README.md",
+            "?? docs/ASI_V2_PLAN.md",
+            "?? docs/CORE_INTELLIGENCE_EXPLAINED.md",
+            "?? docs/HARNESS_FRONTIER_IMPROVEMENTS.md",
+            "?? docs/HARNESS_GAP_ANALYSIS.md",
+            "?? docs/HARNESS_VNEXT_ARCHITECTURE.md",
+            "?? docs/LILA_ISLAND_SPEC.md",
+            "?? docs/OIA.md",
+            "?? docs/VTALKS.md",
+            "?? docs/architecture/",
+            "?? docs/project/",
+            "?? engine/bench/",
+            "?? engine/experiments/",
+            "?? engine/tests/bench_roofline",
+            "?? paper/ASI_AGENT_HANDOFF.md",
+            "?? paper/ASI_RESEARCH_JOURNAL.md",
+            "?? paper/ASI_RESEARCH_STATUS.md",
+            "?? paper/ASI_VERSIONS.md",
+            "?? paper/ROADMAP.md",
+            "?? paper/baselines/",
+            "?? paper/research/",
+            "?? src/core/context_engineering.py",
+            "?? src/harness/composition.py",
+            "?? src/harness/computer_use.py",
+            "?? src/harness/evaluation.py",
+            "?? src/harness/experience_loop.py",
+            "?? src/harness/multi_agent.py",
+            "?? src/harness/workspace.py",
+            "?? src/harness/world_model.py",
+            "?? tests/test_harness_computer_use_and_context.py",
+            "?? tests/test_harness_frontier_phase1_3.py",
+            "?? tests/test_harness_multi_agent_and_learning.py",
+            "?? tests/test_harness_routing_and_eval.py",
+            "?? tests/test_harness_workspace_and_tools.py",
+            "?? tests/test_harness_world_and_composition.py",
+            "?? tests/test_native_benchmark_build.py",
+            "?? tests/test_native_benchmark_harness.py",
+            "?? tests/test_native_benchmark_worker.py",
+            "?? tests/test_native_experiment_comparison.py",
+            "?? tests/test_native_tuning.py",
+            "?? tests/test_research_evidence.py",
+            "?? tests/test_response_streaming.py",
+            "?? tests/test_static_prefix_and_lazy_tools.py"
+          ]
+        },
+        "runner": "native-cpp-both-engines",
+        "tokenizer": "llama.cpp-cpp:add_bos=false,special=true",
+        "cpu_execution_env": {
+          "OMP_NUM_THREADS": "4"
+        },
+        "native_build_manifest": {
+          "path": "/home/ticket/workspaces/lila/source/engine/bench/build/native_build_manifest.json",
+          "sha256": "62e0692e29c25d62b3db376ab8f8fc3fb7b1faac0ff02799d7b3cbe95571b9bb",
+          "data": {
+            "schema_version": 1,
+            "built_at_utc": "2026-11-17T00:24:29.315371+00:00",
+            "baseline_kind": "llama.cpp-cpp",
+            "llama_cpp": {
+              "repository": "https://github.com/ggml-org/llama.cpp.git",
+              "source_path": "/tmp/lila-llama-cpp-native",
+              "revision": "d998c676ff463b1b8ad94ad7c0b905e281422fad",
+              "clean": true
+            },
+            "build_dir": "/home/ticket/workspaces/lila/source/engine/bench/build",
+            "cmake_version": "cmake version 3.28.3",
+            "compiler": {
+              "C": {
+                "path": "/usr/bin/cc",
+                "version": "cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0"
+              },
+              "CXX": {
+                "path": "/usr/bin/c++",
+                "version": "c++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0"
+              }
+            },
+            "cmake_settings": {
+              "CMAKE_BUILD_TYPE": "Release",
+              "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+              "GGML_NATIVE": "ON",
+              "GGML_CPU_REPACK": "ON",
+              "GGML_BLAS": "OFF",
+              "GGML_BLAS_VENDOR": "OpenBLAS",
+              "GGML_CUDA": "OFF",
+              "GGML_HIP": "OFF",
+              "GGML_METAL": "OFF",
+              "GGML_VULKAN": "OFF",
+              "GGML_SYCL": "OFF",
+              "GGML_OPENCL": "OFF",
+              "LLAMA_BUILD_SERVER": "OFF",
+              "LLAMA_BUILD_APP": "OFF",
+              "LLAMA_OPENSSL": "OFF"
+            },
+            "artifacts": [
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/bin/lila-bench-worker",
+                "relative_path": "bin/lila-bench-worker",
+                "size_bytes": 17528,
+                "sha256": "1a49c4849ed56b64410a0377d16e1e28bde09f11f40a7b8b37eeaadd418f85de"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/bin/lila-upstream-speculative-simple",
+                "relative_path": "bin/lila-upstream-speculative-simple",
+                "size_bytes": 59824,
+                "sha256": "6858a039652fedef23eb844fa3161359e10a4468858a589c9b92e97c7684d613"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/bin/llama-bench",
+                "relative_path": "bin/llama-bench",
+                "size_bytes": 17888,
+                "sha256": "37d3d8fe963da4a5c07c387c1bbbcc5a573a7e5b298001134f83fa747dadf1f4"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libggml-base.so",
+                "relative_path": "lib/libggml-base.so",
+                "size_bytes": 966040,
+                "sha256": "55ee7af6e5dcaf4f3b5ddca27d89e5177ac3eb4d43b83be70bdd0054e347ffef"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libggml-base.so.1",
+                "relative_path": "lib/libggml-base.so.1",
+                "size_bytes": 966040,
+                "sha256": "55ee7af6e5dcaf4f3b5ddca27d89e5177ac3eb4d43b83be70bdd0054e347ffef"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libggml-base.so.1.0.0",
+                "relative_path": "lib/libggml-base.so.1.0.0",
+                "size_bytes": 966040,
+                "sha256": "55ee7af6e5dcaf4f3b5ddca27d89e5177ac3eb4d43b83be70bdd0054e347ffef"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libggml-cpu.so",
+                "relative_path": "lib/libggml-cpu.so",
+                "size_bytes": 1432968,
+                "sha256": "f170bbbe5a686aebccfab7911d8d5add073250d162cb04459c0b6342dc829421"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libggml-cpu.so.1",
+                "relative_path": "lib/libggml-cpu.so.1",
+                "size_bytes": 1432968,
+                "sha256": "f170bbbe5a686aebccfab7911d8d5add073250d162cb04459c0b6342dc829421"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libggml-cpu.so.1.0.0",
+                "relative_path": "lib/libggml-cpu.so.1.0.0",
+                "size_bytes": 1432968,
+                "sha256": "f170bbbe5a686aebccfab7911d8d5add073250d162cb04459c0b6342dc829421"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libggml.so",
+                "relative_path": "lib/libggml.so",
+                "size_bytes": 60648,
+                "sha256": "607cc9b4b0d80d910750ba764a08961ad055a8aa6de0b7e3f934ec19f6e84982"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libggml.so.1",
+                "relative_path": "lib/libggml.so.1",
+                "size_bytes": 60648,
+                "sha256": "607cc9b4b0d80d910750ba764a08961ad055a8aa6de0b7e3f934ec19f6e84982"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libggml.so.1.0.0",
+                "relative_path": "lib/libggml.so.1.0.0",
+                "size_bytes": 60648,
+                "sha256": "607cc9b4b0d80d910750ba764a08961ad055a8aa6de0b7e3f934ec19f6e84982"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/liblila_native_bench.so",
+                "relative_path": "lib/liblila_native_bench.so",
+                "size_bytes": 368608,
+                "sha256": "ed0718620d724741f4ace3e8bb2e564ffd244deee66d1dcec7e9a192ec7bff47"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libllama-bench-impl.so",
+                "relative_path": "lib/libllama-bench-impl.so",
+                "size_bytes": 490016,
+                "sha256": "dfb4ec18d420f7199c95c2683a8bde30f0f91b5b3bd07761084561fd5b32c652"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libllama-common-base.a",
+                "relative_path": "lib/libllama-common-base.a",
+                "size_bytes": 10080,
+                "sha256": "ab2e5ad69944e7d022d7a05d9c612c1360a5c704e852369b3cd8fae6fdf41556"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libllama-common.so",
+                "relative_path": "lib/libllama-common.so",
+                "size_bytes": 6705904,
+                "sha256": "fe2125bd2511c126820f831b9dc982d8bc81648e015fd3e2f0b502a8ec89b0a2"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libllama-common.so.1",
+                "relative_path": "lib/libllama-common.so.1",
+                "size_bytes": 6705904,
+                "sha256": "fe2125bd2511c126820f831b9dc982d8bc81648e015fd3e2f0b502a8ec89b0a2"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libllama-common.so.1.0.0",
+                "relative_path": "lib/libllama-common.so.1.0.0",
+                "size_bytes": 6705904,
+                "sha256": "fe2125bd2511c126820f831b9dc982d8bc81648e015fd3e2f0b502a8ec89b0a2"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libllama.so",
+                "relative_path": "lib/libllama.so",
+                "size_bytes": 5657440,
+                "sha256": "a40d2959a6f03a8546a5fb97a36065eb7847354d6db2128c5b469c105f47d42a"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libllama.so.1",
+                "relative_path": "lib/libllama.so.1",
+                "size_bytes": 5657440,
+                "sha256": "a40d2959a6f03a8546a5fb97a36065eb7847354d6db2128c5b469c105f47d42a"
+              },
+              {
+                "path": "/home/ticket/workspaces/lila/source/engine/bench/build/lib/libllama.so.1.0.0",
+                "relative_path": "lib/libllama.so.1.0.0",
+                "size_bytes": 5657440,
+                "sha256": "a40d2959a6f03a8546a5fb97a36065eb7847354d6db2128c5b469c105f47d42a"
+              }
+            ],
+            "benchmark_sources": {
+              "CMakeLists.txt": "b9393976be5e4502d0d50dc1cdd46e1d8a1fcca589bafce42cdea416e9e0d2bc",
+              "build_native.py": "768f10ce1922a29ba6d3f4d84f501b0ea2aab5dbd0334ee4a4e36e3e7f3dc2ed",
+              "build_openblas.py": "fe827a57bd6fc80784f2ada743ce96505d64202bb1d06a54fdffd8b00b568e70",
+              "diagnose_lookup.py": "d8892ebd0493168f743fbf2b81a5ae54d18b3951287dd4c32a81199164891239",
+              "llama_cpp.lock.json": "41e48cf7e266cd3392660a1ee129e9d40f15c01bd39d836b7b9baf5afeb410f9",
+              "native_bench.cpp": "98f4eb5ee9e26eb4fda234d368d98c292f7f06941d6cccc626d060228cb0b1a8",
+              "native_bench.h": "757bc9e88b62788002e3cdf224a7070897e19c742efd5b28e51831d81af30bb9",
+              "native_worker.cpp": "86c13c3d16e4fbad433ebc0ac1055d3f6decc718ba631c6d45912c64305d0f65",
+              "tune_native.py": "0d5bff0a7c8787015fd68ec1df1d51572ea2c211a206e4f10c90a86c0b119e5a",
+              "validate_lookup.py": "2e92f55f59552544be113f9e71b2c2802365df0b13cd0985b61ce0bcbe17aa2a"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

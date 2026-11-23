@@ -1,0 +1,23 @@
+[Ref PID=158083] 32 tokens, final_rng=0x02ff31053e827227
+[Kill  1/20 | mid_checkpoint_write] ckpt=20 kill=20 delay= 19.8ms rc=-9 cp_n=15 tail=20 torn=0 pass=True
+[Kill  2/20 | mid_checkpoint_write] ckpt=15 kill=15 delay= 72.1ms rc=-9 cp_n=15 tail=16 torn=0 pass=True
+[Kill  3/20 | mid_checkpoint_write] ckpt= 6 kill= 6 delay= 33.7ms rc=-9 cp_n=15 tail= 6 torn=0 pass=True
+[Kill  4/20 | mid_checkpoint_write] ckpt= 4 kill= 4 delay= 86.7ms rc=-9 cp_n=15 tail= 4 torn=0 pass=True
+[Kill  5/20 | mid_checkpoint_write] ckpt= 9 kill= 9 delay= 35.7ms rc=-9 cp_n=15 tail= 9 torn=0 pass=True
+[Kill  6/20 | mid_checkpoint_write] ckpt= 9 kill= 9 delay= 19.0ms rc=-9 cp_n=15 tail= 9 torn=0 pass=True
+[Kill  7/20 | mid_checkpoint_write] ckpt=15 kill=15 delay= 38.5ms rc=-9 cp_n=15 tail=15 torn=0 pass=True
+[Kill  8/20 | mid_checkpoint_write] ckpt=15 kill=15 delay= 56.2ms rc=-9 cp_n=15 tail=15 torn=0 pass=True
+[Kill  9/20 | mid_checkpoint_write] ckpt= 7 kill= 7 delay= 25.8ms rc=-9 cp_n=15 tail= 7 torn=0 pass=True
+[Kill 10/20 | mid_checkpoint_write] ckpt= 6 kill= 6 delay= 44.9ms rc=-9 cp_n=15 tail= 6 torn=0 pass=True
+[Kill 11/20 | mid_wal_append      ] ckpt= 8 kill= 6 delay= 11.5ms rc=-9 cp_n=15 tail= 6 torn=0 pass=True
+[Kill 12/20 | mid_wal_append      ] ckpt=13 kill= 8 delay= 44.8ms rc=-9 cp_n=15 tail= 8 torn=0 pass=True
+[Kill 13/20 | mid_wal_append      ] ckpt= 8 kill=18 delay= 90.2ms rc=-9 cp_n=24 tail=10 torn=0 pass=True
+[Kill 14/20 | mid_wal_append      ] ckpt=13 kill=15 delay=  3.5ms rc=-9 cp_n=29 tail= 1 torn=0 pass=True
+[Kill 15/20 | mid_wal_append      ] ckpt= 6 kill=21 delay= 21.4ms rc=-9 cp_n=22 tail=14 torn=0 pass=True
+[Kill 16/20 | mid_wal_append      ] ckpt= 7 kill=21 delay= 85.5ms rc=-9 cp_n=23 tail=13 torn=0 pass=True
+[Kill 17/20 | mid_wal_append      ] ckpt=12 kill=13 delay=106.6ms rc=-9 cp_n=28 tail= 1 torn=0 pass=True
+[Kill 18/20 | mid_wal_append      ] ckpt= 9 kill=15 delay=111.8ms rc=-9 cp_n=25 tail= 6 torn=0 pass=True
+[Kill 19/20 | mid_wal_append      ] ckpt=13 kill=16 delay= 52.1ms rc=-9 cp_n=29 tail= 2 torn=0 pass=True
+[Kill 20/20 | mid_wal_append      ] ckpt=11 kill= 2 delay= 26.7ms rc=-9 cp_n=15 tail= 2 torn=0 pass=True
+
+[SIGKILL-20] Passed 20/20 -> /home/ticket/workspaces/lila/source/paper/audit_bundle_2026-11-20/07_integrated_sigkill_20runs.json

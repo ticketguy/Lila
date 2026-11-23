@@ -1,0 +1,185 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<feed xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns="http://www.w3.org/2005/Atom">
+  <id>https://arxiv.org/api/VkTyKRriDDnHGIzSDqJfNNCCayQ</id>
+  <title>arXiv Query: search_query=all:"language model" AND (all:"exact softmax" OR all:"lazy softmax" OR all:"maximum inner product" OR all:"certified retrieval")&amp;id_list=&amp;start=0&amp;max_results=40</title>
+  <updated>2026-11-17T01:52:55Z</updated>
+  <link href="https://arxiv.org/api/query?search_query=all:%22language+model%22+AND+(all:%22exact+softmax%22+OR+(all:%22lazy+softmax%22+OR+(all:%22maximum+inner+product%22+OR+all:%22certified+retrieval%22)))&amp;start=0&amp;max_results=40&amp;id_list=" type="application/atom+xml"/>
+  <opensearch:itemsPerPage>40</opensearch:itemsPerPage>
+  <opensearch:totalResults>7</opensearch:totalResults>
+  <opensearch:startIndex>0</opensearch:startIndex>
+  <entry>
+    <id>http://arxiv.org/abs/2608.06628v1</id>
+    <title>Retrofitting Linear Attention into Diffusion Language Models</title>
+    <updated>2026-08-06T22:34:20Z</updated>
+    <link href="https://arxiv.org/abs/2608.06628v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2608.06628v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Diffusion language models (dLLMs) offer a promising alternative to autoregressive models by accelerating inference through parallel decoding. Recent dLLMs commonly use blockwise semi-autoregressive decoding, generating blocks autoregressively while denoising tokens within each active block in parallel. However, despite KV caching, each denoising step still attends to all previous blocks, repeatedly incurring prefix-attention cost. Motivated by this bottleneck, we ask whether dLLM inference can be further accelerated by linearizing attention over previous blocks. We introduce block-hybrid attention, which retains exact softmax attention within the active denoising block while applying linear attention over previous blocks. We show that this hybrid attention can be retrofitted into a pretrained dLLM with minimal post-training: LLaDA-Hybrid replaces 6 of the 20 attention layers in LLaDA~2.1, a 16B open-source dLLM, largely following LoLCAT (Zhang et al, 2024). The conversion takes only approximately 60 hours while preserving benchmark performance: 72.0% vs. 75.6% on HumanEval, 63.0% vs. 57.7% on MBPP+, and 86.7% vs. 88.3% on CMATH. With a Triton implementation, LLaDA-Hybrid achieves up to $1.7\times$ higher decoding throughput and supports more concurrent requests before exhausting memory, showing that pretrained dLLMs can be efficiently linearized for faster inference. Our code is available at: https://github.com/Diuven/LLaDA-Hybrid.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-08-06T22:34:20Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Jinha Kim</name>
+    </author>
+    <author>
+      <name>Younghun Roh</name>
+    </author>
+    <author>
+      <name>Jaeyeon Kim</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2402.13043v3</id>
+    <title>Effective and Efficient Conversation Retrieval for Dialogue State Tracking with Implicit Text Summaries</title>
+    <updated>2024-04-02T20:06:52Z</updated>
+    <link href="https://arxiv.org/abs/2402.13043v3" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2402.13043v3" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Few-shot dialogue state tracking (DST) with Large Language Models (LLM) relies on an effective and efficient conversation retriever to find similar in-context examples for prompt learning. Previous works use raw dialogue context as search keys and queries, and a retriever is fine-tuned with annotated dialogues to achieve superior performance. However, the approach is less suited for scaling to new domains or new annotation languages, where fine-tuning data is unavailable. To address this problem, we handle the task of conversation retrieval based on text summaries of the conversations. A LLM-based conversation summarizer is adopted for query and key generation, which enables effective maximum inner product search. To avoid the extra inference cost brought by LLM-based conversation summarization, we further distill a light-weight conversation encoder which produces query embeddings without decoding summaries for test conversations. We validate our retrieval approach on MultiWOZ datasets with GPT-Neo-2.7B and LLaMA-7B/30B. The experimental results show a significant improvement over relevant baselines in real few-shot DST settings.</summary>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2024-02-20T14:31:17Z</published>
+    <arxiv:comment>NAACL 2024</arxiv:comment>
+    <arxiv:primary_category term="cs.CL"/>
+    <author>
+      <name>Seanie Lee</name>
+    </author>
+    <author>
+      <name>Jianpeng Cheng</name>
+    </author>
+    <author>
+      <name>Joris Driesen</name>
+    </author>
+    <author>
+      <name>Alexandru Coca</name>
+    </author>
+    <author>
+      <name>Anders Johannsen</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/1901.07002v2</id>
+    <title>Error-Correcting Neural Sequence Prediction</title>
+    <updated>2019-09-04T21:39:49Z</updated>
+    <link href="https://arxiv.org/abs/1901.07002v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/1901.07002v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>We propose a novel neural sequence prediction method based on \textit{error-correcting output codes} that avoids exact softmax normalization and allows for a tradeoff between speed and performance. Instead of minimizing measures between the predicted probability distribution and true distribution, we use error-correcting codes to represent both predictions and outputs. Secondly, we propose multiple ways to improve accuracy and convergence rates by maximizing the separability between codes that correspond to classes proportional to word embedding similarities. Lastly, we introduce our main contribution called \textit{Latent Variable Mixture Sampling}, a technique that is used to mitigate exposure bias, which can be integrated into training latent variable-based neural sequence predictors such as ECOC. This involves mixing the latent codes of past predictions and past targets in one of two ways: (1) according to a predefined sampling schedule or (2) a differentiable sampling procedure whereby the mixing probability is learned throughout training by replacing the greedy argmax operation with a smooth approximation. ECOC-NSP leads to consistent improvements on language modelling datasets and the proposed Latent Variable mixture sampling methods are found to perform well for text generation tasks such as image captioning.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="stat.ML" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2019-01-21T17:17:06Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>James O' Neill</name>
+    </author>
+    <author>
+      <name>Danushka Bollegala</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2511.13189v1</id>
+    <title>Large Language Models Meet Extreme Multi-label Classification: Scaling and Multi-modal Framework</title>
+    <updated>2025-11-17T09:52:53Z</updated>
+    <link href="https://arxiv.org/abs/2511.13189v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2511.13189v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Foundation models have revolutionized artificial intelligence across numerous domains, yet their transformative potential remains largely untapped in Extreme Multi-label Classification (XMC). Queries in XMC are associated with relevant labels from extremely large label spaces, where it is critical to strike a balance between efficiency and performance. Therefore, many recent approaches efficiently pose XMC as a maximum inner product search between embeddings learned from small encoder-only transformer architectures. In this paper, we address two important aspects in XMC: how to effectively harness larger decoder-only models, and how to exploit visual information while maintaining computational efficiency. We demonstrate that both play a critical role in XMC separately and can be combined for improved performance. We show that a few billion-size decoder can deliver substantial improvements while keeping computational overhead manageable. Furthermore, our Vision-enhanced eXtreme Multi-label Learning framework (ViXML) efficiently integrates foundation vision models by pooling a single embedding per image. This limits computational growth while unlocking multi-modal capabilities. Remarkably, ViXML with small encoders outperforms text-only decoder in most cases, showing that an image is worth billions of parameters. Finally, we present an extension of existing text-only datasets to exploit visual metadata and make them available for future benchmarking. Comprehensive experiments across four public text-only datasets and their corresponding image enhanced versions validate our proposals' effectiveness, surpassing previous state-of-the-art by up to +8.21\% in P@1 on the largest dataset. ViXML's code is available at https://github.com/DiegoOrtego/vixml.</summary>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.IR" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2025-11-17T09:52:53Z</published>
+    <arxiv:comment>To appear at AAAI 2026</arxiv:comment>
+    <arxiv:primary_category term="cs.CV"/>
+    <author>
+      <name>Diego Ortego</name>
+    </author>
+    <author>
+      <name>Marlon Rodríguez</name>
+    </author>
+    <author>
+      <name>Mario Almagro</name>
+    </author>
+    <author>
+      <name>Kunal Dahiya</name>
+    </author>
+    <author>
+      <name>David Jiménez</name>
+    </author>
+    <author>
+      <name>Juan C. SanMiguel</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2409.18721v2</id>
+    <title>Scalable Cross-Entropy Loss for Sequential Recommendations with Large Item Catalogs</title>
+    <updated>2024-11-30T14:45:05Z</updated>
+    <link href="https://arxiv.org/abs/2409.18721v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2409.18721v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Scalability issue plays a crucial role in productionizing modern recommender systems. Even lightweight architectures may suffer from high computational overload due to intermediate calculations, limiting their practicality in real-world applications. Specifically, applying full Cross-Entropy (CE) loss often yields state-of-the-art performance in terms of recommendations quality. Still, it suffers from excessive GPU memory utilization when dealing with large item catalogs. This paper introduces a novel Scalable Cross-Entropy (SCE) loss function in the sequential learning setup. It approximates the CE loss for datasets with large-size catalogs, enhancing both time efficiency and memory usage without compromising recommendations quality. Unlike traditional negative sampling methods, our approach utilizes a selective GPU-efficient computation strategy, focusing on the most informative elements of the catalog, particularly those most likely to be false positives. This is achieved by approximating the softmax distribution over a subset of the model outputs through the maximum inner product search. Experimental results on multiple datasets demonstrate the effectiveness of SCE in reducing peak memory usage by a factor of up to 100 compared to the alternatives, retaining or even exceeding their metrics values. The proposed approach also opens new perspectives for large-scale developments in different domains, such as large language models.</summary>
+    <category term="cs.IR" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2024-09-27T13:17:59Z</published>
+    <arxiv:comment>11 pages, fixed some typos</arxiv:comment>
+    <arxiv:primary_category term="cs.IR"/>
+    <author>
+      <name>Gleb Mezentsev</name>
+    </author>
+    <author>
+      <name>Danil Gusak</name>
+    </author>
+    <author>
+      <name>Ivan Oseledets</name>
+    </author>
+    <author>
+      <name>Evgeny Frolov</name>
+    </author>
+    <arxiv:doi>10.1145/3640457.3688140</arxiv:doi>
+    <link rel="related" href="https://doi.org/10.1145/3640457.3688140" title="doi"/>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/1810.12406v1</id>
+    <title>Learning to Screen for Fast Softmax Inference on Large Vocabulary Neural Networks</title>
+    <updated>2018-10-29T20:59:56Z</updated>
+    <link href="https://arxiv.org/abs/1810.12406v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/1810.12406v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Neural language models have been widely used in various NLP tasks, including machine translation, next word prediction and conversational agents. However, it is challenging to deploy these models on mobile devices due to their slow prediction speed, where the bottleneck is to compute top candidates in the softmax layer. In this paper, we introduce a novel softmax layer approximation algorithm by exploiting the clustering structure of context vectors. Our algorithm uses a light-weight screening model to predict a much smaller set of candidate words based on the given context, and then conducts an exact softmax only within that subset. Training such a procedure end-to-end is challenging as traditional clustering methods are discrete and non-differentiable, and thus unable to be used with back-propagation in the training process. Using the Gumbel softmax, we are able to train the screening model end-to-end on the training set to exploit data distribution. The algorithm achieves an order of magnitude faster inference than the original softmax layer for predicting top-$k$ words in various tasks such as beam search in machine translation or next words prediction. For example, for machine translation task on German to English dataset with around 25K vocabulary, we can achieve 20.4 times speed up with 98.9\% precision@1 and 99.3\% precision@5 with the original softmax layer prediction, while state-of-the-art ~\citep{MSRprediction} only achieves 6.7x speedup with 98.7\% precision@1 and 98.1\% precision@5 for the same task.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="stat.ML" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2018-10-29T20:59:56Z</published>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Patrick H. Chen</name>
+    </author>
+    <author>
+      <name>Si Si</name>
+    </author>
+    <author>
+      <name>Sanjiv Kumar</name>
+    </author>
+    <author>
+      <name>Yang Li</name>
+    </author>
+    <author>
+      <name>Cho-Jui Hsieh</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2407.15462v4</id>
+    <title>Retrieval with Learned Similarities</title>
+    <updated>2025-01-25T08:43:45Z</updated>
+    <link href="https://arxiv.org/abs/2407.15462v4" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2407.15462v4" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Retrieval plays a fundamental role in recommendation systems, search, and natural language processing (NLP) by efficiently finding relevant items from a large corpus given a query. Dot products have been widely used as the similarity function in such tasks, enabled by Maximum Inner Product Search (MIPS) algorithms for efficient retrieval. However, state-of-the-art retrieval algorithms have migrated to learned similarities. These advanced approaches encompass multiple query embeddings, complex neural networks, direct item ID decoding via beam search, and hybrid solutions. Unfortunately, we lack efficient solutions for retrieval in these state-of-the-art setups. Our work addresses this gap by investigating efficient retrieval techniques with expressive learned similarity functions. We establish Mixture-of-Logits (MoL) as a universal approximator of similarity functions, demonstrate that MoL's expressiveness can be realized empirically to achieve superior performance on diverse retrieval scenarios, and propose techniques to retrieve the approximate top-k results using MoL with tight error bounds. Through extensive experimentation, we show that MoL, enhanced by our proposed mutual information-based load balancing loss, sets new state-of-the-art results across heterogeneous scenarios, including sequential retrieval models in recommendation systems and finetuning language models for question answering; and our approximate top-$k$ algorithms outperform baselines by up to 66x in latency while achieving &gt;.99 recall rate compared to exact algorithms.</summary>
+    <category term="cs.IR" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.DB" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.DS" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2024-07-22T08:19:34Z</published>
+    <arxiv:comment>To appear in WWW 2025. Our code and model checkpoints are available at https://github.com/bailuding/rails</arxiv:comment>
+    <arxiv:primary_category term="cs.IR"/>
+    <author>
+      <name>Bailu Ding</name>
+    </author>
+    <author>
+      <name>Jiaqi Zhai</name>
+    </author>
+    <arxiv:doi>10.1145/3696410.3714822</arxiv:doi>
+    <link rel="related" href="https://doi.org/10.1145/3696410.3714822" title="doi"/>
+  </entry>
+</feed>

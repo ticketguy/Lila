@@ -1,0 +1,173 @@
+{
+  "generated_at_utc": "2026-11-22T20:24:39.594337+00:00",
+  "model_gguf": "/home/ticket/workspaces/lila/models/Qwen3.5-0.8B-heretic-Q4_K_M-imatrix.gguf",
+  "model_asi": "/tmp/qwen35_0.8b.asi",
+  "lmhead_mode": "1bit1024",
+  "lmhead_k": 2048,
+  "n_threads": 2,
+  "total_positions": 5062,
+  "elapsed_sec": 3242.63,
+  "agreement": {
+    "e03_vs_asi_exact": {
+      "matches": 5060,
+      "misses": 2,
+      "rate": 0.9996048992493086,
+      "pct": 99.96048992493085,
+      "miss_rate": 0.0003951007506914263,
+      "miss_rate_wilson_95ci": [
+        0.0001083575643154814,
+        0.0014395508896769935
+      ]
+    },
+    "e03_vs_fp32_ref": {
+      "matches": 4870,
+      "misses": 192,
+      "rate": 0.9620703279336231,
+      "pct": 96.2070327933623,
+      "miss_rate": 0.03792967206637693,
+      "miss_rate_wilson_95ci": [
+        0.03300804869735344,
+        0.043552076994180136
+      ]
+    },
+    "e03_vs_llama_cpp": {
+      "matches": 4863,
+      "rate": 0.9606874753062031,
+      "pct": 96.06874753062031
+    },
+    "asi_exact_vs_fp32_ref": {
+      "matches": 4870,
+      "rate": 0.9620703279336231,
+      "pct": 96.2070327933623
+    },
+    "asi_exact_vs_llama_cpp": {
+      "matches": 4865,
+      "rate": 0.9610825760568945,
+      "pct": 96.10825760568945
+    },
+    "fp32_ref_vs_llama_cpp": {
+      "matches": 4887,
+      "rate": 0.9654286843145002,
+      "pct": 96.54286843145002
+    }
+  },
+  "stage1_recall": {
+    "asi_exact_top1_in_top_k": 5060,
+    "asi_exact_top1_recall_pct": 99.96048992493085,
+    "fp32_ref_top1_in_top_k": 5061,
+    "fp32_ref_top1_recall_pct": 99.98024496246543,
+    "worst_sketch_rank_exact_top1": 3049,
+    "worst_sketch_rank_row": {
+      "prompt_id": "p06_arabic_prose",
+      "language": "arabic",
+      "position": 296,
+      "asi_exact_top1": 220,
+      "sketch_rank": 3049,
+      "in_stage1_candidates": 0
+    },
+    "worst_sketch_rank_fp32_top1": 3049
+  },
+  "distribution_and_perplexity": {
+    "mean_kl_vs_asi_exact": 0.020223425076614156,
+    "max_kl_vs_asi_exact": 0.598291938,
+    "ppl_asi_exact": 13.249736655825423,
+    "ppl_fp32_ref": 13.185398392918737,
+    "target_token_retained_in_top_k": 4942,
+    "target_token_retained_pct": 97.62939549585144,
+    "ppl_e03_on_retained_targets": 10.694850673988062,
+    "ppl_exact_on_retained_targets": 10.899733124420738,
+    "ppl_ratio_e03_over_exact_on_retained": 0.9812029846883463
+  },
+  "per_language": {
+    "english_prose": {
+      "positions": 800,
+      "e03_vs_asi_exact_top1_pct": 100.0,
+      "e03_vs_fp32_ref_top1_pct": 97.125,
+      "e03_vs_llama_cpp_top1_pct": 96.5,
+      "stage1_recall_exact_top1_pct": 100.0,
+      "worst_sketch_rank": 242,
+      "mean_kl_vs_exact": 0.029589652139521264,
+      "ppl_asi_exact": 20.36231250951654,
+      "ppl_fp32_ref": 20.28524125786879
+    },
+    "code": {
+      "positions": 800,
+      "e03_vs_asi_exact_top1_pct": 100.0,
+      "e03_vs_fp32_ref_top1_pct": 98.5,
+      "e03_vs_llama_cpp_top1_pct": 98.625,
+      "stage1_recall_exact_top1_pct": 100.0,
+      "worst_sketch_rank": 133,
+      "mean_kl_vs_exact": 0.01066170922660403,
+      "ppl_asi_exact": 3.267407031908917,
+      "ppl_fp32_ref": 3.2596255644457317
+    },
+    "french": {
+      "positions": 777,
+      "e03_vs_asi_exact_top1_pct": 100.0,
+      "e03_vs_fp32_ref_top1_pct": 96.13899613899613,
+      "e03_vs_llama_cpp_top1_pct": 96.78249678249678,
+      "stage1_recall_exact_top1_pct": 100.0,
+      "worst_sketch_rank": 727,
+      "mean_kl_vs_exact": 0.015492349400053854,
+      "ppl_asi_exact": 10.611183358316921,
+      "ppl_fp32_ref": 10.64128377905237
+    },
+    "spanish": {
+      "positions": 704,
+      "e03_vs_asi_exact_top1_pct": 99.85795454545455,
+      "e03_vs_fp32_ref_top1_pct": 96.30681818181819,
+      "e03_vs_llama_cpp_top1_pct": 97.01704545454545,
+      "stage1_recall_exact_top1_pct": 99.85795454545455,
+      "worst_sketch_rank": 2894,
+      "mean_kl_vs_exact": 0.02161994379265292,
+      "ppl_asi_exact": 14.878843765333274,
+      "ppl_fp32_ref": 14.771191614323259
+    },
+    "yoruba": {
+      "positions": 800,
+      "e03_vs_asi_exact_top1_pct": 100.0,
+      "e03_vs_fp32_ref_top1_pct": 95.0,
+      "e03_vs_llama_cpp_top1_pct": 94.75,
+      "stage1_recall_exact_top1_pct": 100.0,
+      "worst_sketch_rank": 371,
+      "mean_kl_vs_exact": 0.014042598329521863,
+      "ppl_asi_exact": 12.904810966743236,
+      "ppl_fp32_ref": 12.815072311199026
+    },
+    "arabic": {
+      "positions": 667,
+      "e03_vs_asi_exact_top1_pct": 99.85007496251875,
+      "e03_vs_fp32_ref_top1_pct": 94.75262368815592,
+      "e03_vs_llama_cpp_top1_pct": 94.60269865067467,
+      "stage1_recall_exact_top1_pct": 99.85007496251875,
+      "worst_sketch_rank": 3049,
+      "mean_kl_vs_exact": 0.02512191569759055,
+      "ppl_asi_exact": 19.926821686543438,
+      "ppl_fp32_ref": 19.764876884543625
+    },
+    "chinese": {
+      "positions": 514,
+      "e03_vs_asi_exact_top1_pct": 100.0,
+      "e03_vs_fp32_ref_top1_pct": 94.94163424124514,
+      "e03_vs_llama_cpp_top1_pct": 92.99610894941634,
+      "stage1_recall_exact_top1_pct": 100.0,
+      "worst_sketch_rank": 715,
+      "mean_kl_vs_exact": 0.02903014843801712,
+      "ppl_asi_exact": 43.92525236321489,
+      "ppl_fp32_ref": 43.43557692846629
+    }
+  },
+  "limitations_note": "Evaluated on local quantized Qwen3.5-0.8B-heretic-Q4_K_M-imatrix.gguf / /tmp/qwen35_0.8b.asi using real repository docs, real C/Python source code, and real multilingual prose across 7 categories. Unquantized FP16/BF16 model weights and the standard WikiText-2 benchmark corpus are not present locally.",
+  "git_commit": "505fd8b175705dc7a20f9b78efec7848387321a4",
+  "candidate_sha256": "111e4e1ec0ab151ab86e48c9e01a3ee1df0c71482c88ffafa5c10262b6148631",
+  "integrated_c_sources": [
+    "engine/asi/asi_arch.c",
+    "engine/asi/lila_lm_head_candidate.c",
+    "engine/asi/asi_dense.c",
+    "engine/asi/asi_v2.c",
+    "engine/asi/lila_asi.c",
+    "engine/asi/e05_bridge.c",
+    "engine/asi/asi_grammar_sparse.c",
+    "engine/asi/asi_state_centric.c"
+  ]
+}

@@ -24,10 +24,13 @@ class FileTargetError(RuntimeError):
 
 def describe_file_target(path: str) -> dict[str, Any]:
     """Resolve one existing regular file and snapshot identity from the OS."""
+    from .world_model import translate_user_path
+
     if not isinstance(path, str) or not path or "\x00" in path:
         raise FileTargetError("target.file_path_invalid")
     try:
-        requested = Path(os.path.expanduser(path))
+        normalized = translate_user_path(path)
+        requested = Path(os.path.expanduser(normalized))
         if ".." in requested.parts:
             raise FileTargetError("target.file_traversal_rejected")
         canonical = requested if requested.is_absolute() else Path.cwd() / requested

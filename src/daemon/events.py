@@ -125,6 +125,7 @@ class DaemonTaskRecord:
     progress: float = 0.0
     result: Optional[dict[str, Any]] = None
     error: Optional[str] = None
+    review: Optional[str] = None
     created_at: float = field(default_factory=time.time)
     updated_at: float = field(default_factory=time.time)
 
@@ -137,6 +138,7 @@ class DaemonTaskRecord:
             "progress": self.progress,
             "result": self.result,
             "error": self.error,
+            "review": self.review,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
         }
@@ -151,6 +153,7 @@ class DaemonTaskCenter:
         self._tasks: dict[str, DaemonTaskRecord] = {}
         self._order: deque[str] = deque(maxlen=max_tasks)
         self._cancel_flags: dict[str, threading.Event] = {}
+        self._linked_cancels: dict[str, list[threading.Event]] = {}
 
     def create_task(self, kind: str, description: str, *, task_id: Optional[str] = None) -> DaemonTaskRecord:
         tid = task_id or f"task-{uuid.uuid4().hex[:12]}"
@@ -162,16 +165,27 @@ class DaemonTaskCenter:
                 evict = self._order.popleft()
                 self._tasks.pop(evict, None)
                 self._cancel_flags.pop(evict, None)
+                self._linked_cancels.pop(evict, None)
             self._order.append(tid)
             self._tasks[tid] = rec
             self._cancel_flags[tid] = threading.Event()
         self._stream.publish("task.created", rec.to_dict())
         return rec
 
+    def register_cancel_event(self, task_id: str, event: threading.Event) -> None:
+        """Link an execution cancel_event so task cancellation aborts active work."""
+        with self._lock:
+            flag = self._cancel_flags.get(task_id)
+            if flag is not None and flag.is_set():
+                event.set()
+                return
+            self._linked_cancels.setdefault(task_id, []).append(event)
+
     def update_task(self, task_id: str, *, status: Optional[str] = None,
                     progress: Optional[float] = None,
                     result: Optional[dict[str, Any]] = None,
-                    error: Optional[str] = None) -> DaemonTaskRecord:
+                    error: Optional[str] = None,
+                    review: Optional[str] = None) -> DaemonTaskRecord:
         with self._lock:
             rec = self._tasks.get(task_id)
             if rec is None:
@@ -186,6 +200,8 @@ class DaemonTaskCenter:
                 rec.result = result
             if error is not None:
                 rec.error = error
+            if review is not None:
+                rec.review = review
             rec.updated_at = time.time()
             snapshot = rec.to_dict()
         ev_type = f"task.{rec.status}" if rec.status in ("completed", "failed", "cancelled") else "task.updated"
@@ -200,6 +216,8 @@ class DaemonTaskCenter:
             flag = self._cancel_flags.get(task_id)
             if flag is not None:
                 flag.set()
+            for linked in self._linked_cancels.get(task_id, ()):
+                linked.set()
             if rec.status in ("completed", "failed", "cancelled"):
                 return rec
             rec.status = "cancelled"

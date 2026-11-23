@@ -478,6 +478,19 @@ public sealed class LilaWorkDrawerForm : Form
                         MaximumSize = new Size(rowW - Scale(24), 0),
                         Margin = new Padding(0, Scale(6), 0, 0)
                     });
+                    if (!string.IsNullOrWhiteSpace(item.ReviewSummary))
+                    {
+                        stack.Controls.Add(new Label
+                        {
+                            Text = "Lila's review:\n" + item.ReviewSummary,
+                            AutoSize = true,
+                            ForeColor = TextPrimary,
+                            BackColor = card.BackColor,
+                            Font = new Font("Segoe UI", 8.25f),
+                            MaximumSize = new Size(rowW - Scale(24), 0),
+                            Margin = new Padding(0, Scale(6), 0, 0)
+                        });
+                    }
                     if (item.TaskStage < ScreenTaskStage.CompletedNotVerified)
                     {
                         var cancelBtn = new Button

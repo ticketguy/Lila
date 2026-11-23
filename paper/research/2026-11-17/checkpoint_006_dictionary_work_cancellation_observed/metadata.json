@@ -1,0 +1,60 @@
+{
+  "event": "dictionary_work_cancellation_observed",
+  "note": "The saved answer checks show that the experiment skipped about 23 percent of dictionary calculations within guess batches, using one and two CPU workers. The returned scoring numbers matched working ASI on those tests. This does not mean generation is 23 percent faster: model-layer work and the full dictionary read for the live answer remain. Four more related papers have been retrieved for method review; novelty and the final speed result remain unproved.",
+  "recorded_at_host_utc": "2026-11-17T01:06:33.498820+00:00",
+  "timestamp_limit": "Host clock drift exists; native performance durations use steady_clock",
+  "source_git_commit": "bf85dbec492d59bb2a80c4a53e5116b358d566bb",
+  "working_fingerprints": {
+    "engine/asi/liblila_asi.so": "c3a468f080cbf6c594e46fa46edef09dc6578f900753ed70b2a627eb4e7e0c3d",
+    "engine/asi/asi_arch.c": "995717e12932f968d35e9c80bb8091bf0408fa1aac301d6287f98a4b254eb728",
+    "engine/runtime/q4k.h": "b077c81c4337472eb7c1a7dd4e83aedf9389ec29d8a2f1ea1c88146b990f4578"
+  },
+  "saved_model_parity_matches_current_libraries": true,
+  "novelty_status": "unverified",
+  "progress": {
+    "tuning": {
+      "status": "running",
+      "completed_stages": [
+        "cores",
+        "features",
+        "batches"
+      ],
+      "screened_configurations": 67,
+      "failed_configurations": 0,
+      "confirmation_measurements": 0,
+      "output_identity_failures": 0
+    }
+  },
+  "evidence": [
+    {
+      "source": "/home/ticket/workspaces/lila/source/paper/research/source_reviews/2026-11-17/candidate_work_saved.json",
+      "copy": "paper/research/2026-11-17/checkpoint_006_dictionary_work_cancellation_observed/evidence_00_candidate_work_saved.json",
+      "sha256": "8770b214fedd84c73a7655fe0d1870bd8684c10cfa1d4ea6ac28495203a7b2b4",
+      "size_bytes": 1060
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/paper/research/source_reviews/2026-11-17/verification_sources.json",
+      "copy": "paper/research/2026-11-17/checkpoint_006_dictionary_work_cancellation_observed/evidence_01_verification_sources.json",
+      "sha256": "00a1014fbf73381c5e2958169f1fa5929301dc0fecfca2424a95c2ce3512342d",
+      "size_bytes": 73234
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/experiments/spec_verify/build/model_parity_1t.stderr.log",
+      "copy": "paper/research/2026-11-17/checkpoint_006_dictionary_work_cancellation_observed/evidence_02_model_parity_1t.stderr.log",
+      "sha256": "dead6f69b414bafea1c6ecaabe615c13204322b9dd56a069faa0f08073d765ae",
+      "size_bytes": 6768
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/experiments/spec_verify/build/model_parity_2t.stderr.log",
+      "copy": "paper/research/2026-11-17/checkpoint_006_dictionary_work_cancellation_observed/evidence_03_model_parity_2t.stderr.log",
+      "sha256": "162774bcb4e98e4083e38f753ce5d523e6a259d54382b479d5a75f643c8e5d05",
+      "size_bytes": 6768
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/bench/build/tuning/search.json",
+      "copy": "paper/research/2026-11-17/checkpoint_006_dictionary_work_cancellation_observed/evidence_04_search.json",
+      "sha256": "be46b27ee8815a1cfb567f96cdb1202b3b7f0a9ad0f7cde89c5eceb85f28dd41",
+      "size_bytes": 331411
+    }
+  ]
+}

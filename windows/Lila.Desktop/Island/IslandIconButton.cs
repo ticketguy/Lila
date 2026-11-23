@@ -12,6 +12,8 @@ public enum IslandIcon
     ChevronRight,
     Microphone,
     Send,
+    Stop,
+    Attach,
     Close,
     ScreenHighlight
 }
@@ -438,6 +440,19 @@ public sealed class IslandIconButton : Button
             case IslandIcon.Send:
                 graphics.DrawLine(pen, 12, 19, 12, 5);
                 graphics.DrawLines(pen, [new PointF(6, 11), new PointF(12, 5), new PointF(18, 11)]);
+                break;
+            case IslandIcon.Stop:
+                using (var stopBrush = new SolidBrush(fillColor))
+                using (var stopPath = RoundedPath(new RectangleF(6.5f, 6.5f, 11f, 11f), 2.2f))
+                    graphics.FillPath(stopBrush, stopPath);
+                break;
+            case IslandIcon.Attach:
+                graphics.DrawArc(pen, 7f, 3.5f, 10f, 10f, 180, 180);
+                graphics.DrawLine(pen, 17f, 8.5f, 17f, 16f);
+                graphics.DrawArc(pen, 9f, 11.5f, 8f, 8f, 0, 180);
+                graphics.DrawLine(pen, 9f, 15.5f, 9f, 7.5f);
+                graphics.DrawArc(pen, 9f, 5.5f, 5f, 5f, 180, 180);
+                graphics.DrawLine(pen, 14f, 8f, 14f, 15f);
                 break;
             case IslandIcon.Close:
                 graphics.DrawLine(pen, 6, 6, 18, 18);

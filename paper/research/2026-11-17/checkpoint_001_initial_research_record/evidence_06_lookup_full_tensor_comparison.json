@@ -1,0 +1,5255 @@
+{
+  "purpose": "Teacher-forced first-position tensor comparison; masked future KV columns excluded; duplicate names matched by occurrence",
+  "rows": [
+    {
+      "name": "norm-0",
+      "occurrence": 0,
+      "op": "RMS_NORM",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "attn_norm-0",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "conv_states-0",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "conv_states_reshaped-0",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "linear_attn_qkv_mixed-0",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "qkv_mixed_transposed-0",
+      "occurrence": 0,
+      "op": "TRANSPOSE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "conv_output_raw-0",
+      "occurrence": 0,
+      "op": "SSM_CONV",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "conv_output_silu-0",
+      "occurrence": 0,
+      "op": "SILU",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "q_conv-0",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "q_conv_predelta-0",
+      "occurrence": 0,
+      "op": "SCALE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "k_conv-0",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "k_conv_predelta-0",
+      "occurrence": 0,
+      "op": "SCALE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "v_conv_predelta-0",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "alpha-0",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "a_softplus-0",
+      "occurrence": 0,
+      "op": "SOFTPLUS",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "gate-0",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "beta-0",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "beta_sigmoid-0",
+      "occurrence": 0,
+      "op": "SIGMOID",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "state_predelta-0",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "attn_output-0",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "norm-0",
+      "occurrence": 1,
+      "op": "RMS_NORM",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "z-0",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "final_output-0",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "linear_attn_out-0",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "attn_residual-0",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "norm-0",
+      "occurrence": 2,
+      "op": "RMS_NORM",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "attn_post_norm-0",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "ffn_gate-0",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "ffn_up-0",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "ffn_swiglu-0",
+      "occurrence": 0,
+      "op": "SWIGLU",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "ffn_out-0",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "l_out-0",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "norm-1",
+      "occurrence": 0,
+      "op": "RMS_NORM",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "attn_norm-1",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "conv_states-1",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "conv_states_reshaped-1",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "linear_attn_qkv_mixed-1",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "qkv_mixed_transposed-1",
+      "occurrence": 0,
+      "op": "TRANSPOSE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "conv_output_raw-1",
+      "occurrence": 0,
+      "op": "SSM_CONV",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "conv_output_silu-1",
+      "occurrence": 0,
+      "op": "SILU",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "q_conv-1",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "q_conv_predelta-1",
+      "occurrence": 0,
+      "op": "SCALE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "k_conv-1",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "k_conv_predelta-1",
+      "occurrence": 0,
+      "op": "SCALE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "v_conv_predelta-1",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "alpha-1",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "a_softplus-1",
+      "occurrence": 0,
+      "op": "SOFTPLUS",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "gate-1",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "beta-1",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "beta_sigmoid-1",
+      "occurrence": 0,
+      "op": "SIGMOID",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "state_predelta-1",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "attn_output-1",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "norm-1",
+      "occurrence": 1,
+      "op": "RMS_NORM",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "z-1",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "final_output-1",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "linear_attn_out-1",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "attn_residual-1",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "norm-1",
+      "occurrence": 2,
+      "op": "RMS_NORM",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "attn_post_norm-1",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "ffn_gate-1",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "ffn_up-1",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "ffn_swiglu-1",
+      "occurrence": 0,
+      "op": "SWIGLU",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "ffn_out-1",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "l_out-1",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "norm-2",
+      "occurrence": 0,
+      "op": "RMS_NORM",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "attn_norm-2",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "conv_states-2",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "conv_states_reshaped-2",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "linear_attn_qkv_mixed-2",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "qkv_mixed_transposed-2",
+      "occurrence": 0,
+      "op": "TRANSPOSE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "conv_output_raw-2",
+      "occurrence": 0,
+      "op": "SSM_CONV",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "conv_output_silu-2",
+      "occurrence": 0,
+      "op": "SILU",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "q_conv-2",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "q_conv_predelta-2",
+      "occurrence": 0,
+      "op": "SCALE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "k_conv-2",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "k_conv_predelta-2",
+      "occurrence": 0,
+      "op": "SCALE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "v_conv_predelta-2",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "alpha-2",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "a_softplus-2",
+      "occurrence": 0,
+      "op": "SOFTPLUS",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "gate-2",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "beta-2",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "beta_sigmoid-2",
+      "occurrence": 0,
+      "op": "SIGMOID",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "state_predelta-2",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "attn_output-2",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "norm-2",
+      "occurrence": 1,
+      "op": "RMS_NORM",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "z-2",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "final_output-2",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "linear_attn_out-2",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "attn_residual-2",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "norm-2",
+      "occurrence": 2,
+      "op": "RMS_NORM",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "attn_post_norm-2",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "ffn_gate-2",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "ffn_up-2",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "ffn_swiglu-2",
+      "occurrence": 0,
+      "op": "SWIGLU",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "ffn_out-2",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "l_out-2",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "norm-3",
+      "occurrence": 0,
+      "op": "RMS_NORM",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "attn_norm-3",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "Qcur_full-3",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "Qcur_reshaped-3",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "norm-3",
+      "occurrence": 1,
+      "op": "RMS_NORM",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "Qcur_normed-3",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "Qcur-3",
+      "occurrence": 0,
+      "op": "ROPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "Vcur-3",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "Vcur-3",
+      "occurrence": 1,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "Kcur-3",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "norm-3",
+      "occurrence": 2,
+      "op": "RMS_NORM",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "Kcur_normed-3",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "Kcur-3",
+      "occurrence": 1,
+      "op": "ROPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "kq-3",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "kq_soft_max-3",
+      "occurrence": 0,
+      "op": "SOFT_MAX",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "kqv-3",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 2.384185791015625e-07,
+      "rel_l2": 5.374629807874953e-08
+    },
+    {
+      "name": "attn_pregate-3",
+      "occurrence": 0,
+      "op": "CONT",
+      "max_abs_diff": 2.384185791015625e-07,
+      "rel_l2": 5.374629807874953e-08
+    },
+    {
+      "name": "gate_reshaped-3",
+      "occurrence": 0,
+      "op": "CONT",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "gate_sigmoid-3",
+      "occurrence": 0,
+      "op": "SIGMOID",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "attn_gated-3",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 5.960464477539063e-08,
+      "rel_l2": 4.521954721781185e-08
+    },
+    {
+      "name": "attn_output-3",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 4.470348358154297e-08,
+      "rel_l2": 2.4235527007476776e-07
+    },
+    {
+      "name": "attn_residual-3",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 4.470348358154297e-08,
+      "rel_l2": 1.2432181506483175e-07
+    },
+    {
+      "name": "norm-3",
+      "occurrence": 3,
+      "op": "RMS_NORM",
+      "max_abs_diff": 6.556510925292969e-07,
+      "rel_l2": 1.2620692757536744e-07
+    },
+    {
+      "name": "attn_post_norm-3",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 8.344650268554688e-07,
+      "rel_l2": 1.3225343309386517e-07
+    },
+    {
+      "name": "ffn_gate-3",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "ffn_up-3",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "ffn_swiglu-3",
+      "occurrence": 0,
+      "op": "SWIGLU",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "ffn_out-3",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "l_out-3",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 4.470348358154297e-08,
+      "rel_l2": 1.200771038156745e-07
+    },
+    {
+      "name": "norm-4",
+      "occurrence": 0,
+      "op": "RMS_NORM",
+      "max_abs_diff": 5.960464477539062e-07,
+      "rel_l2": 1.223651366899503e-07
+    },
+    {
+      "name": "attn_norm-4",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 1.2583404895849526e-07
+    },
+    {
+      "name": "conv_states-4",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "conv_states_reshaped-4",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "linear_attn_qkv_mixed-4",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 1.9073486328125e-06,
+      "rel_l2": 1.196623315991019e-07
+    },
+    {
+      "name": "qkv_mixed_transposed-4",
+      "occurrence": 0,
+      "op": "TRANSPOSE",
+      "max_abs_diff": 1.9073486328125e-06,
+      "rel_l2": 1.196623315991019e-07
+    },
+    {
+      "name": "conv_output_raw-4",
+      "occurrence": 0,
+      "op": "SSM_CONV",
+      "max_abs_diff": 1.430511474609375e-06,
+      "rel_l2": 6.684469866513609e-08
+    },
+    {
+      "name": "conv_output_silu-4",
+      "occurrence": 0,
+      "op": "SILU",
+      "max_abs_diff": 1.430511474609375e-06,
+      "rel_l2": 1.1582271497445618e-07
+    },
+    {
+      "name": "q_conv-4",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 1.430511474609375e-06,
+      "rel_l2": 1.6079354736575624e-07
+    },
+    {
+      "name": "q_conv_predelta-4",
+      "occurrence": 0,
+      "op": "SCALE",
+      "max_abs_diff": 1.7881393432617188e-07,
+      "rel_l2": 1.228024331112465e-07
+    },
+    {
+      "name": "k_conv-4",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 2.384185791015625e-07,
+      "rel_l2": 5.208120157362828e-08
+    },
+    {
+      "name": "k_conv_predelta-4",
+      "occurrence": 0,
+      "op": "SCALE",
+      "max_abs_diff": 1.1920928955078125e-07,
+      "rel_l2": 9.721583182908944e-08
+    },
+    {
+      "name": "v_conv_predelta-4",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 5.960464477539062e-07,
+      "rel_l2": 8.728523681611478e-08
+    },
+    {
+      "name": "alpha-4",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 1.4947347892757534e-07
+    },
+    {
+      "name": "a_softplus-4",
+      "occurrence": 0,
+      "op": "SOFTPLUS",
+      "max_abs_diff": 1.7881393432617188e-07,
+      "rel_l2": 1.4591769570415636e-07
+    },
+    {
+      "name": "gate-4",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 1.1920928955078125e-07,
+      "rel_l2": 1.1138271105437525e-07
+    },
+    {
+      "name": "beta-4",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 2.384185791015625e-07,
+      "rel_l2": 7.851994610064139e-08
+    },
+    {
+      "name": "beta_sigmoid-4",
+      "occurrence": 0,
+      "op": "SIGMOID",
+      "max_abs_diff": 2.9802322387695312e-08,
+      "rel_l2": 3.7482525527821053e-08
+    },
+    {
+      "name": "state_predelta-4",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "attn_output-4",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 1.1175870895385742e-08,
+      "rel_l2": 9.539125045421315e-08
+    },
+    {
+      "name": "norm-4",
+      "occurrence": 1,
+      "op": "RMS_NORM",
+      "max_abs_diff": 1.430511474609375e-06,
+      "rel_l2": 9.917543053461486e-08
+    },
+    {
+      "name": "z-4",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 1.2102970003979863e-07
+    },
+    {
+      "name": "final_output-4",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 1.7881393432617188e-07,
+      "rel_l2": 1.8058656792163674e-07
+    },
+    {
+      "name": "linear_attn_out-4",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 5.960464477539063e-08,
+      "rel_l2": 4.371501631794672e-07
+    },
+    {
+      "name": "attn_residual-4",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 5.960464477539063e-08,
+      "rel_l2": 1.9754266133986675e-07
+    },
+    {
+      "name": "norm-4",
+      "occurrence": 2,
+      "op": "RMS_NORM",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 1.9983588117611362e-07
+    },
+    {
+      "name": "attn_post_norm-4",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 1.1324882507324219e-06,
+      "rel_l2": 2.0948989742919366e-07
+    },
+    {
+      "name": "ffn_gate-4",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 1.9000739825969504e-07
+    },
+    {
+      "name": "ffn_up-4",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 3.5762786865234375e-07,
+      "rel_l2": 2.6794580776368093e-07
+    },
+    {
+      "name": "ffn_swiglu-4",
+      "occurrence": 0,
+      "op": "SWIGLU",
+      "max_abs_diff": 2.980232238769531e-07,
+      "rel_l2": 3.5885958027392917e-07
+    },
+    {
+      "name": "ffn_out-4",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 3.725290298461914e-08,
+      "rel_l2": 3.135683641630749e-07
+    },
+    {
+      "name": "l_out-4",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 5.960464477539063e-08,
+      "rel_l2": 2.7030742444367206e-07
+    },
+    {
+      "name": "norm-5",
+      "occurrence": 0,
+      "op": "RMS_NORM",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 2.7129055979457917e-07
+    },
+    {
+      "name": "attn_norm-5",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 1.3113021850585938e-06,
+      "rel_l2": 2.777413783405791e-07
+    },
+    {
+      "name": "conv_states-5",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "conv_states_reshaped-5",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "linear_attn_qkv_mixed-5",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 2.1457672119140625e-06,
+      "rel_l2": 1.417146791027335e-07
+    },
+    {
+      "name": "qkv_mixed_transposed-5",
+      "occurrence": 0,
+      "op": "TRANSPOSE",
+      "max_abs_diff": 2.1457672119140625e-06,
+      "rel_l2": 1.417146791027335e-07
+    },
+    {
+      "name": "conv_output_raw-5",
+      "occurrence": 0,
+      "op": "SSM_CONV",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 8.25693291517382e-08
+    },
+    {
+      "name": "conv_output_silu-5",
+      "occurrence": 0,
+      "op": "SILU",
+      "max_abs_diff": 5.960464477539062e-07,
+      "rel_l2": 8.429693565403795e-08
+    },
+    {
+      "name": "q_conv-5",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 5.960464477539062e-07,
+      "rel_l2": 1.4237265588690207e-07
+    },
+    {
+      "name": "q_conv_predelta-5",
+      "occurrence": 0,
+      "op": "SCALE",
+      "max_abs_diff": 2.086162567138672e-07,
+      "rel_l2": 1.4249528135223954e-07
+    },
+    {
+      "name": "k_conv-5",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 2.384185791015625e-07,
+      "rel_l2": 4.3486210188348196e-08
+    },
+    {
+      "name": "k_conv_predelta-5",
+      "occurrence": 0,
+      "op": "SCALE",
+      "max_abs_diff": 1.2665987014770508e-07,
+      "rel_l2": 1.2324586862177966e-07
+    },
+    {
+      "name": "v_conv_predelta-5",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 2.384185791015625e-07,
+      "rel_l2": 5.048350004699387e-08
+    },
+    {
+      "name": "alpha-5",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 4.76837158203125e-07,
+      "rel_l2": 9.4535856476341e-08
+    },
+    {
+      "name": "a_softplus-5",
+      "occurrence": 0,
+      "op": "SOFTPLUS",
+      "max_abs_diff": 4.470348358154297e-08,
+      "rel_l2": 1.8834029447134526e-07
+    },
+    {
+      "name": "gate-5",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 9.313225746154785e-09,
+      "rel_l2": 1.1465037630387087e-07
+    },
+    {
+      "name": "beta-5",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 4.76837158203125e-07,
+      "rel_l2": 1.6343075515123928e-07
+    },
+    {
+      "name": "beta_sigmoid-5",
+      "occurrence": 0,
+      "op": "SIGMOID",
+      "max_abs_diff": 1.1920928955078125e-07,
+      "rel_l2": 1.2289414996757841e-07
+    },
+    {
+      "name": "state_predelta-5",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "attn_output-5",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 7.450580596923828e-09,
+      "rel_l2": 6.763286108935063e-08
+    },
+    {
+      "name": "norm-5",
+      "occurrence": 1,
+      "op": "RMS_NORM",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 8.986033606106503e-08
+    },
+    {
+      "name": "z-5",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 1.4785933899474912e-07
+    },
+    {
+      "name": "final_output-5",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 1.0132789611816406e-06,
+      "rel_l2": 4.1421344576519914e-07
+    },
+    {
+      "name": "linear_attn_out-5",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 3.725290298461914e-08,
+      "rel_l2": 3.72374614698856e-07
+    },
+    {
+      "name": "attn_residual-5",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 6.705522537231445e-08,
+      "rel_l2": 2.8819130193369347e-07
+    },
+    {
+      "name": "norm-5",
+      "occurrence": 2,
+      "op": "RMS_NORM",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 2.914574395163072e-07
+    },
+    {
+      "name": "attn_post_norm-5",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 1.1920928955078125e-06,
+      "rel_l2": 3.140974911275407e-07
+    },
+    {
+      "name": "ffn_gate-5",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 4.76837158203125e-07,
+      "rel_l2": 1.0659888971531473e-07
+    },
+    {
+      "name": "ffn_up-5",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 3.5762786865234375e-07,
+      "rel_l2": 1.5933973429582693e-07
+    },
+    {
+      "name": "ffn_swiglu-5",
+      "occurrence": 0,
+      "op": "SWIGLU",
+      "max_abs_diff": 2.384185791015625e-07,
+      "rel_l2": 2.0434902125998633e-07
+    },
+    {
+      "name": "ffn_out-5",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 5.960464477539063e-08,
+      "rel_l2": 3.5792851349469856e-07
+    },
+    {
+      "name": "l_out-5",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 7.450580596923828e-08,
+      "rel_l2": 3.4034039231300994e-07
+    },
+    {
+      "name": "norm-6",
+      "occurrence": 0,
+      "op": "RMS_NORM",
+      "max_abs_diff": 1.1920928955078125e-06,
+      "rel_l2": 3.420489065319998e-07
+    },
+    {
+      "name": "attn_norm-6",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 1.9073486328125e-06,
+      "rel_l2": 3.5347764537618787e-07
+    },
+    {
+      "name": "conv_states-6",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "conv_states_reshaped-6",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "linear_attn_qkv_mixed-6",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 1.3152772737612395e-07
+    },
+    {
+      "name": "qkv_mixed_transposed-6",
+      "occurrence": 0,
+      "op": "TRANSPOSE",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 1.3152772737612395e-07
+    },
+    {
+      "name": "conv_output_raw-6",
+      "occurrence": 0,
+      "op": "SSM_CONV",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 6.973139221599922e-08
+    },
+    {
+      "name": "conv_output_silu-6",
+      "occurrence": 0,
+      "op": "SILU",
+      "max_abs_diff": 4.76837158203125e-07,
+      "rel_l2": 9.564012515284048e-08
+    },
+    {
+      "name": "q_conv-6",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 4.76837158203125e-07,
+      "rel_l2": 1.0166240116404879e-07
+    },
+    {
+      "name": "q_conv_predelta-6",
+      "occurrence": 0,
+      "op": "SCALE",
+      "max_abs_diff": 1.1920928955078125e-07,
+      "rel_l2": 1.2446641051155893e-07
+    },
+    {
+      "name": "k_conv-6",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 4.76837158203125e-07,
+      "rel_l2": 9.110957677194165e-08
+    },
+    {
+      "name": "k_conv_predelta-6",
+      "occurrence": 0,
+      "op": "SCALE",
+      "max_abs_diff": 1.4901161193847656e-07,
+      "rel_l2": 1.1808711519734061e-07
+    },
+    {
+      "name": "v_conv_predelta-6",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 1.1920928955078125e-07,
+      "rel_l2": 4.5741792575881846e-08
+    },
+    {
+      "name": "alpha-6",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 1.420424098341755e-07
+    },
+    {
+      "name": "a_softplus-6",
+      "occurrence": 0,
+      "op": "SOFTPLUS",
+      "max_abs_diff": 2.384185791015625e-07,
+      "rel_l2": 2.99993303087831e-07
+    },
+    {
+      "name": "gate-6",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 1.4901161193847656e-07,
+      "rel_l2": 3.2534404681427986e-07
+    },
+    {
+      "name": "beta-6",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 4.76837158203125e-07,
+      "rel_l2": 1.2368072077606485e-07
+    },
+    {
+      "name": "beta_sigmoid-6",
+      "occurrence": 0,
+      "op": "SIGMOID",
+      "max_abs_diff": 8.940696716308594e-08,
+      "rel_l2": 1.2556773754113237e-07
+    },
+    {
+      "name": "state_predelta-6",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "attn_output-6",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 1.862645149230957e-09,
+      "rel_l2": 6.904772931193293e-08
+    },
+    {
+      "name": "norm-6",
+      "occurrence": 1,
+      "op": "RMS_NORM",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 7.560041126453143e-08
+    },
+    {
+      "name": "z-6",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 1.1015566059313642e-07
+    },
+    {
+      "name": "final_output-6",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 2.682209014892578e-07,
+      "rel_l2": 2.3777361946031306e-07
+    },
+    {
+      "name": "linear_attn_out-6",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 5.960464477539063e-08,
+      "rel_l2": 4.932665547130455e-07
+    },
+    {
+      "name": "attn_residual-6",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 1.1920928955078125e-07,
+      "rel_l2": 3.6777962009182374e-07
+    },
+    {
+      "name": "norm-6",
+      "occurrence": 2,
+      "op": "RMS_NORM",
+      "max_abs_diff": 1.9073486328125e-06,
+      "rel_l2": 3.940064630114648e-07
+    },
+    {
+      "name": "attn_post_norm-6",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 1.9669532775878906e-06,
+      "rel_l2": 4.166053884091525e-07
+    },
+    {
+      "name": "ffn_gate-6",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 1.430511474609375e-06,
+      "rel_l2": 2.576913971097383e-07
+    },
+    {
+      "name": "ffn_up-6",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 7.152557373046875e-07,
+      "rel_l2": 2.8146521913186007e-07
+    },
+    {
+      "name": "ffn_swiglu-6",
+      "occurrence": 0,
+      "op": "SWIGLU",
+      "max_abs_diff": 4.76837158203125e-07,
+      "rel_l2": 4.437463303474942e-07
+    },
+    {
+      "name": "ffn_out-6",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 6.705522537231445e-08,
+      "rel_l2": 4.861908564635087e-07
+    },
+    {
+      "name": "l_out-6",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 1.1920928955078125e-07,
+      "rel_l2": 4.0322254335478647e-07
+    },
+    {
+      "name": "norm-7",
+      "occurrence": 0,
+      "op": "RMS_NORM",
+      "max_abs_diff": 1.430511474609375e-06,
+      "rel_l2": 4.0415272906102473e-07
+    },
+    {
+      "name": "attn_norm-7",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 1.9073486328125e-06,
+      "rel_l2": 4.1327882627228973e-07
+    },
+    {
+      "name": "Qcur_full-7",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 1.9073486328125e-06,
+      "rel_l2": 1.3722394953674666e-07
+    },
+    {
+      "name": "Qcur_reshaped-7",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 1.9073486328125e-06,
+      "rel_l2": 1.4489876321022166e-07
+    },
+    {
+      "name": "norm-7",
+      "occurrence": 1,
+      "op": "RMS_NORM",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 1.1393556320626885e-07
+    },
+    {
+      "name": "Qcur_normed-7",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 1.3181791302940837e-07
+    },
+    {
+      "name": "Qcur-7",
+      "occurrence": 0,
+      "op": "ROPE",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 1.3283981559197855e-07
+    },
+    {
+      "name": "Vcur-7",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 4.76837158203125e-07,
+      "rel_l2": 1.795019812789178e-07
+    },
+    {
+      "name": "Vcur-7",
+      "occurrence": 1,
+      "op": "RESHAPE",
+      "max_abs_diff": 4.76837158203125e-07,
+      "rel_l2": 1.795019812789178e-07
+    },
+    {
+      "name": "Kcur-7",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 7.152557373046875e-07,
+      "rel_l2": 1.914187350848806e-07
+    },
+    {
+      "name": "norm-7",
+      "occurrence": 2,
+      "op": "RMS_NORM",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 1.666517306375681e-07
+    },
+    {
+      "name": "Kcur_normed-7",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 1.9073486328125e-06,
+      "rel_l2": 1.7525793793993216e-07
+    },
+    {
+      "name": "Kcur-7",
+      "occurrence": 1,
+      "op": "ROPE",
+      "max_abs_diff": 1.9073486328125e-06,
+      "rel_l2": 1.755987142360027e-07
+    },
+    {
+      "name": "kq-7",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 3.0517578125e-05,
+      "rel_l2": 8.938819462400716e-08
+    },
+    {
+      "name": "kq_soft_max-7",
+      "occurrence": 0,
+      "op": "SOFT_MAX",
+      "max_abs_diff": 4.172325134277344e-07,
+      "rel_l2": 3.6668487268798344e-07
+    },
+    {
+      "name": "kqv-7",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 2.1457672119140625e-06,
+      "rel_l2": 2.4985556024148536e-07
+    },
+    {
+      "name": "attn_pregate-7",
+      "occurrence": 0,
+      "op": "CONT",
+      "max_abs_diff": 2.1457672119140625e-06,
+      "rel_l2": 2.4985556024148536e-07
+    },
+    {
+      "name": "gate_reshaped-7",
+      "occurrence": 0,
+      "op": "CONT",
+      "max_abs_diff": 1.1920928955078125e-06,
+      "rel_l2": 1.3544398314024875e-07
+    },
+    {
+      "name": "gate_sigmoid-7",
+      "occurrence": 0,
+      "op": "SIGMOID",
+      "max_abs_diff": 1.4901161193847656e-07,
+      "rel_l2": 1.2105634539238963e-07
+    },
+    {
+      "name": "attn_gated-7",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 7.152557373046875e-07,
+      "rel_l2": 2.9258953304633906e-07
+    },
+    {
+      "name": "attn_output-7",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 5.960464477539063e-08,
+      "rel_l2": 5.549036359298043e-07
+    },
+    {
+      "name": "attn_residual-7",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 1.4156103134155273e-07,
+      "rel_l2": 4.7051412366272416e-07
+    },
+    {
+      "name": "norm-7",
+      "occurrence": 3,
+      "op": "RMS_NORM",
+      "max_abs_diff": 1.8477439880371094e-06,
+      "rel_l2": 4.7007691250655625e-07
+    },
+    {
+      "name": "attn_post_norm-7",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 2.2649765014648438e-06,
+      "rel_l2": 5.075334570392442e-07
+    },
+    {
+      "name": "ffn_gate-7",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 1.327956482555237e-07
+    },
+    {
+      "name": "ffn_up-7",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 2.384185791015625e-07,
+      "rel_l2": 1.751667468852247e-07
+    },
+    {
+      "name": "ffn_swiglu-7",
+      "occurrence": 0,
+      "op": "SWIGLU",
+      "max_abs_diff": 1.1920928955078125e-07,
+      "rel_l2": 2.3695481843333255e-07
+    },
+    {
+      "name": "ffn_out-7",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 3.3527612686157227e-08,
+      "rel_l2": 2.7627726240098127e-07
+    },
+    {
+      "name": "l_out-7",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 1.5459954738616943e-07,
+      "rel_l2": 4.743120882721996e-07
+    },
+    {
+      "name": "norm-8",
+      "occurrence": 0,
+      "op": "RMS_NORM",
+      "max_abs_diff": 2.0153820514678955e-06,
+      "rel_l2": 4.687960029059468e-07
+    },
+    {
+      "name": "attn_norm-8",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 3.1962990760803223e-06,
+      "rel_l2": 5.019621198698587e-07
+    },
+    {
+      "name": "conv_states-8",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "conv_states_reshaped-8",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "linear_attn_qkv_mixed-8",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 2.86102294921875e-06,
+      "rel_l2": 1.444919632831443e-07
+    },
+    {
+      "name": "qkv_mixed_transposed-8",
+      "occurrence": 0,
+      "op": "TRANSPOSE",
+      "max_abs_diff": 2.86102294921875e-06,
+      "rel_l2": 1.444919632831443e-07
+    },
+    {
+      "name": "conv_output_raw-8",
+      "occurrence": 0,
+      "op": "SSM_CONV",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 8.096111514532822e-08
+    },
+    {
+      "name": "conv_output_silu-8",
+      "occurrence": 0,
+      "op": "SILU",
+      "max_abs_diff": 4.76837158203125e-07,
+      "rel_l2": 1.1641498787184901e-07
+    },
+    {
+      "name": "q_conv-8",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 4.76837158203125e-07,
+      "rel_l2": 1.3838496215612395e-07
+    },
+    {
+      "name": "q_conv_predelta-8",
+      "occurrence": 0,
+      "op": "SCALE",
+      "max_abs_diff": 1.1920928955078125e-07,
+      "rel_l2": 1.6485299170199141e-07
+    },
+    {
+      "name": "k_conv-8",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 8.940696716308594e-08,
+      "rel_l2": 6.550089182155716e-08
+    },
+    {
+      "name": "k_conv_predelta-8",
+      "occurrence": 0,
+      "op": "SCALE",
+      "max_abs_diff": 1.1920928955078125e-07,
+      "rel_l2": 1.2017925143936736e-07
+    },
+    {
+      "name": "v_conv_predelta-8",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 1.1920928955078125e-07,
+      "rel_l2": 5.6295924366622785e-08
+    },
+    {
+      "name": "alpha-8",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 7.152557373046875e-07,
+      "rel_l2": 1.4814563087384158e-07
+    },
+    {
+      "name": "a_softplus-8",
+      "occurrence": 0,
+      "op": "SOFTPLUS",
+      "max_abs_diff": 4.470348358154297e-08,
+      "rel_l2": 2.1361967128541437e-07
+    },
+    {
+      "name": "gate-8",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 2.2351741790771484e-08,
+      "rel_l2": 1.985250861480381e-07
+    },
+    {
+      "name": "beta-8",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 4.76837158203125e-07,
+      "rel_l2": 1.1863331650374676e-07
+    },
+    {
+      "name": "beta_sigmoid-8",
+      "occurrence": 0,
+      "op": "SIGMOID",
+      "max_abs_diff": 5.960464477539063e-08,
+      "rel_l2": 7.201023777270166e-08
+    },
+    {
+      "name": "state_predelta-8",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "attn_output-8",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 5.587935447692871e-09,
+      "rel_l2": 7.865708084864309e-08
+    },
+    {
+      "name": "norm-8",
+      "occurrence": 1,
+      "op": "RMS_NORM",
+      "max_abs_diff": 1.9073486328125e-06,
+      "rel_l2": 1.0986573073523687e-07
+    },
+    {
+      "name": "z-8",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 1.430511474609375e-06,
+      "rel_l2": 1.284793995637301e-07
+    },
+    {
+      "name": "final_output-8",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 3.5762786865234375e-07,
+      "rel_l2": 2.8750878300343174e-07
+    },
+    {
+      "name": "linear_attn_out-8",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 5.587935447692871e-08,
+      "rel_l2": 5.119150046084542e-07
+    },
+    {
+      "name": "attn_residual-8",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 1.695007085800171e-07,
+      "rel_l2": 4.97927601372794e-07
+    },
+    {
+      "name": "norm-8",
+      "occurrence": 2,
+      "op": "RMS_NORM",
+      "max_abs_diff": 2.130866050720215e-06,
+      "rel_l2": 5.042073212280229e-07
+    },
+    {
+      "name": "attn_post_norm-8",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 2.6226043701171875e-06,
+      "rel_l2": 5.511051881512685e-07
+    },
+    {
+      "name": "ffn_gate-8",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 5.960464477539062e-07,
+      "rel_l2": 1.8506013077512762e-07
+    },
+    {
+      "name": "ffn_up-8",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 4.76837158203125e-07,
+      "rel_l2": 2.651214856541628e-07
+    },
+    {
+      "name": "ffn_swiglu-8",
+      "occurrence": 0,
+      "op": "SWIGLU",
+      "max_abs_diff": 4.172325134277344e-07,
+      "rel_l2": 3.817269202954776e-07
+    },
+    {
+      "name": "ffn_out-8",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 6.705522537231445e-08,
+      "rel_l2": 4.4116032427155005e-07
+    },
+    {
+      "name": "l_out-8",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 1.695007085800171e-07,
+      "rel_l2": 5.087759404887038e-07
+    },
+    {
+      "name": "norm-9",
+      "occurrence": 0,
+      "op": "RMS_NORM",
+      "max_abs_diff": 2.205371856689453e-06,
+      "rel_l2": 5.214620841798023e-07
+    },
+    {
+      "name": "attn_norm-9",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 3.635883331298828e-06,
+      "rel_l2": 5.723471190322016e-07
+    },
+    {
+      "name": "conv_states-9",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "conv_states_reshaped-9",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "linear_attn_qkv_mixed-9",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 1.430511474609375e-06,
+      "rel_l2": 1.4859149644053105e-07
+    },
+    {
+      "name": "qkv_mixed_transposed-9",
+      "occurrence": 0,
+      "op": "TRANSPOSE",
+      "max_abs_diff": 1.430511474609375e-06,
+      "rel_l2": 1.4859149644053105e-07
+    },
+    {
+      "name": "conv_output_raw-9",
+      "occurrence": 0,
+      "op": "SSM_CONV",
+      "max_abs_diff": 4.76837158203125e-07,
+      "rel_l2": 6.655166373548127e-08
+    },
+    {
+      "name": "conv_output_silu-9",
+      "occurrence": 0,
+      "op": "SILU",
+      "max_abs_diff": 2.980232238769531e-07,
+      "rel_l2": 1.0507207548471342e-07
+    },
+    {
+      "name": "q_conv-9",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 2.980232238769531e-07,
+      "rel_l2": 1.3621975369915162e-07
+    },
+    {
+      "name": "q_conv_predelta-9",
+      "occurrence": 0,
+      "op": "SCALE",
+      "max_abs_diff": 1.7881393432617188e-07,
+      "rel_l2": 1.5486945414977527e-07
+    },
+    {
+      "name": "k_conv-9",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 8.940696716308594e-08,
+      "rel_l2": 6.851127665186141e-08
+    },
+    {
+      "name": "k_conv_predelta-9",
+      "occurrence": 0,
+      "op": "SCALE",
+      "max_abs_diff": 5.960464477539063e-08,
+      "rel_l2": 8.642244608836336e-08
+    },
+    {
+      "name": "v_conv_predelta-9",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 5.960464477539063e-08,
+      "rel_l2": 3.5892909977519594e-08
+    },
+    {
+      "name": "alpha-9",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 4.76837158203125e-07,
+      "rel_l2": 1.5998823243990046e-07
+    },
+    {
+      "name": "a_softplus-9",
+      "occurrence": 0,
+      "op": "SOFTPLUS",
+      "max_abs_diff": 1.1920928955078125e-07,
+      "rel_l2": 1.4616728094551945e-07
+    },
+    {
+      "name": "gate-9",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 2.60770320892334e-08,
+      "rel_l2": 2.0398829292389564e-07
+    },
+    {
+      "name": "beta-9",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 4.76837158203125e-07,
+      "rel_l2": 1.2875051424998674e-07
+    },
+    {
+      "name": "beta_sigmoid-9",
+      "occurrence": 0,
+      "op": "SIGMOID",
+      "max_abs_diff": 5.21540641784668e-08,
+      "rel_l2": 1.1344740613594695e-07
+    },
+    {
+      "name": "state_predelta-9",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "attn_output-9",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 4.6566128730773926e-09,
+      "rel_l2": 1.6345980213827715e-07
+    },
+    {
+      "name": "norm-9",
+      "occurrence": 1,
+      "op": "RMS_NORM",
+      "max_abs_diff": 1.3113021850585938e-06,
+      "rel_l2": 1.1561208168586745e-07
+    },
+    {
+      "name": "z-9",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 1.274787706506686e-07
+    },
+    {
+      "name": "final_output-9",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 1.1920928955078125e-07,
+      "rel_l2": 2.2218355866243655e-07
+    },
+    {
+      "name": "linear_attn_out-9",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 2.2351741790771484e-08,
+      "rel_l2": 2.724364946971036e-07
+    },
+    {
+      "name": "attn_residual-9",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 1.6763806343078613e-07,
+      "rel_l2": 4.965700100001413e-07
+    },
+    {
+      "name": "norm-9",
+      "occurrence": 2,
+      "op": "RMS_NORM",
+      "max_abs_diff": 2.0265579223632812e-06,
+      "rel_l2": 4.975422029929177e-07
+    },
+    {
+      "name": "attn_post_norm-9",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 2.562999725341797e-06,
+      "rel_l2": 5.511856784323754e-07
+    },
+    {
+      "name": "ffn_gate-9",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 5.960464477539062e-07,
+      "rel_l2": 1.8258923262237658e-07
+    },
+    {
+      "name": "ffn_up-9",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 2.384185791015625e-07,
+      "rel_l2": 2.1206163580700377e-07
+    },
+    {
+      "name": "ffn_swiglu-9",
+      "occurrence": 0,
+      "op": "SWIGLU",
+      "max_abs_diff": 1.1920928955078125e-07,
+      "rel_l2": 3.060262372400757e-07
+    },
+    {
+      "name": "ffn_out-9",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 2.60770320892334e-08,
+      "rel_l2": 2.7397015855967766e-07
+    },
+    {
+      "name": "l_out-9",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 1.5273690223693848e-07,
+      "rel_l2": 5.373228759708581e-07
+    },
+    {
+      "name": "norm-10",
+      "occurrence": 0,
+      "op": "RMS_NORM",
+      "max_abs_diff": 1.9669532775878906e-06,
+      "rel_l2": 5.397871518653119e-07
+    },
+    {
+      "name": "attn_norm-10",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 3.0994415283203125e-06,
+      "rel_l2": 5.805123350910435e-07
+    },
+    {
+      "name": "conv_states-10",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "conv_states_reshaped-10",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "linear_attn_qkv_mixed-10",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 2.86102294921875e-06,
+      "rel_l2": 2.6815007458935725e-07
+    },
+    {
+      "name": "qkv_mixed_transposed-10",
+      "occurrence": 0,
+      "op": "TRANSPOSE",
+      "max_abs_diff": 2.86102294921875e-06,
+      "rel_l2": 2.6815007458935725e-07
+    },
+    {
+      "name": "conv_output_raw-10",
+      "occurrence": 0,
+      "op": "SSM_CONV",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 1.244310539050275e-07
+    },
+    {
+      "name": "conv_output_silu-10",
+      "occurrence": 0,
+      "op": "SILU",
+      "max_abs_diff": 5.960464477539062e-07,
+      "rel_l2": 2.2399669319383975e-07
+    },
+    {
+      "name": "q_conv-10",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 5.960464477539062e-07,
+      "rel_l2": 2.7215924092161004e-07
+    },
+    {
+      "name": "q_conv_predelta-10",
+      "occurrence": 0,
+      "op": "SCALE",
+      "max_abs_diff": 2.980232238769531e-07,
+      "rel_l2": 2.608634588341374e-07
+    },
+    {
+      "name": "k_conv-10",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 7.450580596923828e-08,
+      "rel_l2": 1.038252648299931e-07
+    },
+    {
+      "name": "k_conv_predelta-10",
+      "occurrence": 0,
+      "op": "SCALE",
+      "max_abs_diff": 1.5273690223693848e-07,
+      "rel_l2": 1.6507314626323932e-07
+    },
+    {
+      "name": "v_conv_predelta-10",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 7.450580596923828e-08,
+      "rel_l2": 6.928814144657736e-08
+    },
+    {
+      "name": "alpha-10",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 2.792974669318937e-07
+    },
+    {
+      "name": "a_softplus-10",
+      "occurrence": 0,
+      "op": "SOFTPLUS",
+      "max_abs_diff": 1.1920928955078125e-07,
+      "rel_l2": 9.116980237422467e-08
+    },
+    {
+      "name": "gate-10",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 4.470348358154297e-08,
+      "rel_l2": 8.101712722918819e-08
+    },
+    {
+      "name": "beta-10",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 4.76837158203125e-07,
+      "rel_l2": 1.7928493889485253e-07
+    },
+    {
+      "name": "beta_sigmoid-10",
+      "occurrence": 0,
+      "op": "SIGMOID",
+      "max_abs_diff": 1.1920928955078125e-07,
+      "rel_l2": 1.044587349952053e-07
+    },
+    {
+      "name": "state_predelta-10",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "attn_output-10",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 3.026798367500305e-09,
+      "rel_l2": 2.094801203611496e-07
+    },
+    {
+      "name": "norm-10",
+      "occurrence": 1,
+      "op": "RMS_NORM",
+      "max_abs_diff": 2.7418136596679688e-06,
+      "rel_l2": 2.3382334291000006e-07
+    },
+    {
+      "name": "z-10",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 1.9073486328125e-06,
+      "rel_l2": 2.3653105074572522e-07
+    },
+    {
+      "name": "final_output-10",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 4.172325134277344e-07,
+      "rel_l2": 5.396545361691096e-07
+    },
+    {
+      "name": "linear_attn_out-10",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 5.960464477539063e-08,
+      "rel_l2": 6.041933033884561e-07
+    },
+    {
+      "name": "attn_residual-10",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 1.4901161193847656e-07,
+      "rel_l2": 5.542520966628217e-07
+    },
+    {
+      "name": "norm-10",
+      "occurrence": 2,
+      "op": "RMS_NORM",
+      "max_abs_diff": 1.9669532775878906e-06,
+      "rel_l2": 5.741221116295492e-07
+    },
+    {
+      "name": "attn_post_norm-10",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 2.205371856689453e-06,
+      "rel_l2": 6.195024297994678e-07
+    },
+    {
+      "name": "ffn_gate-10",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 1.1920928955078125e-06,
+      "rel_l2": 2.7387105205889384e-07
+    },
+    {
+      "name": "ffn_up-10",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 4.76837158203125e-07,
+      "rel_l2": 4.108971154437313e-07
+    },
+    {
+      "name": "ffn_swiglu-10",
+      "occurrence": 0,
+      "op": "SWIGLU",
+      "max_abs_diff": 8.344650268554688e-07,
+      "rel_l2": 6.341665539366659e-07
+    },
+    {
+      "name": "ffn_out-10",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 2.086162567138672e-07,
+      "rel_l2": 7.019803547336778e-07
+    },
+    {
+      "name": "l_out-10",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 1.6763806343078613e-07,
+      "rel_l2": 5.710375035050674e-07
+    },
+    {
+      "name": "norm-11",
+      "occurrence": 0,
+      "op": "RMS_NORM",
+      "max_abs_diff": 2.041459083557129e-06,
+      "rel_l2": 5.810649099657894e-07
+    },
+    {
+      "name": "attn_norm-11",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 2.6226043701171875e-06,
+      "rel_l2": 6.295821322055417e-07
+    },
+    {
+      "name": "Qcur_full-11",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 1.9073486328125e-06,
+      "rel_l2": 1.7064748192296975e-07
+    },
+    {
+      "name": "Qcur_reshaped-11",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 1.430511474609375e-06,
+      "rel_l2": 2.246558779006591e-07
+    },
+    {
+      "name": "norm-11",
+      "occurrence": 1,
+      "op": "RMS_NORM",
+      "max_abs_diff": 2.1457672119140625e-06,
+      "rel_l2": 2.436623560697626e-07
+    },
+    {
+      "name": "Qcur_normed-11",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 2.1457672119140625e-06,
+      "rel_l2": 2.7542256475499016e-07
+    },
+    {
+      "name": "Qcur-11",
+      "occurrence": 0,
+      "op": "ROPE",
+      "max_abs_diff": 2.1457672119140625e-06,
+      "rel_l2": 2.756775074885809e-07
+    },
+    {
+      "name": "Vcur-11",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 8.344650268554688e-07,
+      "rel_l2": 2.7682952463692345e-07
+    },
+    {
+      "name": "Vcur-11",
+      "occurrence": 1,
+      "op": "RESHAPE",
+      "max_abs_diff": 8.344650268554688e-07,
+      "rel_l2": 2.7682952463692345e-07
+    },
+    {
+      "name": "Kcur-11",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 4.76837158203125e-07,
+      "rel_l2": 2.3778088120707253e-07
+    },
+    {
+      "name": "norm-11",
+      "occurrence": 2,
+      "op": "RMS_NORM",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 2.375606271698416e-07
+    },
+    {
+      "name": "Kcur_normed-11",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 1.430511474609375e-06,
+      "rel_l2": 2.5303020834144263e-07
+    },
+    {
+      "name": "Kcur-11",
+      "occurrence": 1,
+      "op": "ROPE",
+      "max_abs_diff": 1.430511474609375e-06,
+      "rel_l2": 2.529954201690998e-07
+    },
+    {
+      "name": "kq-11",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 4.57763671875e-05,
+      "rel_l2": 1.3142729926585162e-07
+    },
+    {
+      "name": "kq_soft_max-11",
+      "occurrence": 0,
+      "op": "SOFT_MAX",
+      "max_abs_diff": 3.8743019104003906e-07,
+      "rel_l2": 5.426833808996889e-07
+    },
+    {
+      "name": "kqv-11",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 2.121180295944214e-05,
+      "rel_l2": 1.8185141925641801e-06
+    },
+    {
+      "name": "attn_pregate-11",
+      "occurrence": 0,
+      "op": "CONT",
+      "max_abs_diff": 2.121180295944214e-05,
+      "rel_l2": 1.8185141925641801e-06
+    },
+    {
+      "name": "gate_reshaped-11",
+      "occurrence": 0,
+      "op": "CONT",
+      "max_abs_diff": 1.9073486328125e-06,
+      "rel_l2": 1.6286752213545697e-07
+    },
+    {
+      "name": "gate_sigmoid-11",
+      "occurrence": 0,
+      "op": "SIGMOID",
+      "max_abs_diff": 1.4901161193847656e-07,
+      "rel_l2": 1.7501915294815262e-07
+    },
+    {
+      "name": "attn_gated-11",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 5.692243576049805e-06,
+      "rel_l2": 1.7941933947440702e-06
+    },
+    {
+      "name": "attn_output-11",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 5.960464477539063e-08,
+      "rel_l2": 7.657090463908389e-07
+    },
+    {
+      "name": "attn_residual-11",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 2.0116567611694336e-07,
+      "rel_l2": 5.981877961858117e-07
+    },
+    {
+      "name": "norm-11",
+      "occurrence": 3,
+      "op": "RMS_NORM",
+      "max_abs_diff": 2.4437904357910156e-06,
+      "rel_l2": 5.984819608784164e-07
+    },
+    {
+      "name": "attn_post_norm-11",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 2.9206275939941406e-06,
+      "rel_l2": 6.452258389799681e-07
+    },
+    {
+      "name": "ffn_gate-11",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 1.9554707364477508e-07
+    },
+    {
+      "name": "ffn_up-11",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 3.5762786865234375e-07,
+      "rel_l2": 2.809956072269415e-07
+    },
+    {
+      "name": "ffn_swiglu-11",
+      "occurrence": 0,
+      "op": "SWIGLU",
+      "max_abs_diff": 2.980232238769531e-07,
+      "rel_l2": 3.9046332744874235e-07
+    },
+    {
+      "name": "ffn_out-11",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 1.7881393432617188e-07,
+      "rel_l2": 4.995461608814367e-07
+    },
+    {
+      "name": "l_out-11",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 1.825392246246338e-07,
+      "rel_l2": 6.598988306905085e-07
+    },
+    {
+      "name": "norm-12",
+      "occurrence": 0,
+      "op": "RMS_NORM",
+      "max_abs_diff": 2.3990869522094727e-06,
+      "rel_l2": 6.611552976210078e-07
+    },
+    {
+      "name": "attn_norm-12",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 3.859400749206543e-06,
+      "rel_l2": 7.107737474143505e-07
+    },
+    {
+      "name": "conv_states-12",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "conv_states_reshaped-12",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "linear_attn_qkv_mixed-12",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 2.86102294921875e-06,
+      "rel_l2": 1.498812878253375e-07
+    },
+    {
+      "name": "qkv_mixed_transposed-12",
+      "occurrence": 0,
+      "op": "TRANSPOSE",
+      "max_abs_diff": 2.86102294921875e-06,
+      "rel_l2": 1.498812878253375e-07
+    },
+    {
+      "name": "conv_output_raw-12",
+      "occurrence": 0,
+      "op": "SSM_CONV",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 8.704445519924775e-08
+    },
+    {
+      "name": "conv_output_silu-12",
+      "occurrence": 0,
+      "op": "SILU",
+      "max_abs_diff": 1.1920928955078125e-06,
+      "rel_l2": 1.6402378832935938e-07
+    },
+    {
+      "name": "q_conv-12",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 1.1920928955078125e-06,
+      "rel_l2": 2.124959763705192e-07
+    },
+    {
+      "name": "q_conv_predelta-12",
+      "occurrence": 0,
+      "op": "SCALE",
+      "max_abs_diff": 1.7881393432617188e-07,
+      "rel_l2": 1.6383557976951124e-07
+    },
+    {
+      "name": "k_conv-12",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 2.682209014892578e-07,
+      "rel_l2": 9.874318607216992e-08
+    },
+    {
+      "name": "k_conv_predelta-12",
+      "occurrence": 0,
+      "op": "SCALE",
+      "max_abs_diff": 1.043081283569336e-07,
+      "rel_l2": 7.914015753840431e-08
+    },
+    {
+      "name": "v_conv_predelta-12",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 1.1920928955078125e-07,
+      "rel_l2": 4.805840703170361e-08
+    },
+    {
+      "name": "alpha-12",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 5.960464477539062e-07,
+      "rel_l2": 1.6014871562219923e-07
+    },
+    {
+      "name": "a_softplus-12",
+      "occurrence": 0,
+      "op": "SOFTPLUS",
+      "max_abs_diff": 3.3527612686157227e-08,
+      "rel_l2": 1.0225117819118168e-07
+    },
+    {
+      "name": "gate-12",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 1.4901161193847656e-08,
+      "rel_l2": 2.0999981131808454e-07
+    },
+    {
+      "name": "beta-12",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 7.152557373046875e-07,
+      "rel_l2": 1.980352521968598e-07
+    },
+    {
+      "name": "beta_sigmoid-12",
+      "occurrence": 0,
+      "op": "SIGMOID",
+      "max_abs_diff": 1.4901161193847656e-07,
+      "rel_l2": 2.0208605633342813e-07
+    },
+    {
+      "name": "state_predelta-12",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "attn_output-12",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 4.190951585769653e-09,
+      "rel_l2": 5.777354417091374e-08
+    },
+    {
+      "name": "norm-12",
+      "occurrence": 1,
+      "op": "RMS_NORM",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 9.117649568679553e-08
+    },
+    {
+      "name": "z-12",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 1.430511474609375e-06,
+      "rel_l2": 1.3158594924789213e-07
+    },
+    {
+      "name": "final_output-12",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 2.980232238769531e-07,
+      "rel_l2": 2.574541326794133e-07
+    },
+    {
+      "name": "linear_attn_out-12",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 4.470348358154297e-08,
+      "rel_l2": 6.159291388030397e-07
+    },
+    {
+      "name": "attn_residual-12",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 1.7881393432617188e-07,
+      "rel_l2": 6.465878641392919e-07
+    },
+    {
+      "name": "norm-12",
+      "occurrence": 2,
+      "op": "RMS_NORM",
+      "max_abs_diff": 2.2649765014648438e-06,
+      "rel_l2": 6.476300882241048e-07
+    },
+    {
+      "name": "attn_post_norm-12",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 2.6440247893333435e-06,
+      "rel_l2": 6.782729542464949e-07
+    },
+    {
+      "name": "ffn_gate-12",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 1.9073486328125e-06,
+      "rel_l2": 2.1976197217554727e-07
+    },
+    {
+      "name": "ffn_up-12",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 3.5762786865234375e-07,
+      "rel_l2": 3.28454433429215e-07
+    },
+    {
+      "name": "ffn_swiglu-12",
+      "occurrence": 0,
+      "op": "SWIGLU",
+      "max_abs_diff": 4.172325134277344e-07,
+      "rel_l2": 4.7296208549596486e-07
+    },
+    {
+      "name": "ffn_out-12",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 5.21540641784668e-08,
+      "rel_l2": 4.6526585606443405e-07
+    },
+    {
+      "name": "l_out-12",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 1.862645149230957e-07,
+      "rel_l2": 6.311366860245471e-07
+    },
+    {
+      "name": "norm-13",
+      "occurrence": 0,
+      "op": "RMS_NORM",
+      "max_abs_diff": 2.16066837310791e-06,
+      "rel_l2": 6.313902076726663e-07
+    },
+    {
+      "name": "attn_norm-13",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 3.3527612686157227e-06,
+      "rel_l2": 6.673064945061924e-07
+    },
+    {
+      "name": "conv_states-13",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "conv_states_reshaped-13",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "linear_attn_qkv_mixed-13",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 2.86102294921875e-06,
+      "rel_l2": 2.2961280876643286e-07
+    },
+    {
+      "name": "qkv_mixed_transposed-13",
+      "occurrence": 0,
+      "op": "TRANSPOSE",
+      "max_abs_diff": 2.86102294921875e-06,
+      "rel_l2": 2.2961280876643286e-07
+    },
+    {
+      "name": "conv_output_raw-13",
+      "occurrence": 0,
+      "op": "SSM_CONV",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 1.0765626257125405e-07
+    },
+    {
+      "name": "conv_output_silu-13",
+      "occurrence": 0,
+      "op": "SILU",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 1.859219054267669e-07
+    },
+    {
+      "name": "q_conv-13",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 2.182016203278181e-07
+    },
+    {
+      "name": "q_conv_predelta-13",
+      "occurrence": 0,
+      "op": "SCALE",
+      "max_abs_diff": 1.7881393432617188e-07,
+      "rel_l2": 1.9599450240548322e-07
+    },
+    {
+      "name": "k_conv-13",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 1.7881393432617188e-07,
+      "rel_l2": 7.080796393665878e-08
+    },
+    {
+      "name": "k_conv_predelta-13",
+      "occurrence": 0,
+      "op": "SCALE",
+      "max_abs_diff": 1.4901161193847656e-07,
+      "rel_l2": 1.3577061963587767e-07
+    },
+    {
+      "name": "v_conv_predelta-13",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 1.9371509552001953e-07,
+      "rel_l2": 8.101058313059184e-08
+    },
+    {
+      "name": "alpha-13",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 1.95180277273721e-07
+    },
+    {
+      "name": "a_softplus-13",
+      "occurrence": 0,
+      "op": "SOFTPLUS",
+      "max_abs_diff": 1.043081283569336e-07,
+      "rel_l2": 1.3416686783784826e-07
+    },
+    {
+      "name": "gate-13",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 5.21540641784668e-08,
+      "rel_l2": 4.3440246599857346e-07
+    },
+    {
+      "name": "beta-13",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 4.76837158203125e-07,
+      "rel_l2": 1.887204206241222e-07
+    },
+    {
+      "name": "beta_sigmoid-13",
+      "occurrence": 0,
+      "op": "SIGMOID",
+      "max_abs_diff": 8.940696716308594e-08,
+      "rel_l2": 1.513755734094957e-07
+    },
+    {
+      "name": "state_predelta-13",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "attn_output-13",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 2.7939677238464355e-09,
+      "rel_l2": 1.8986690974998055e-07
+    },
+    {
+      "name": "norm-13",
+      "occurrence": 1,
+      "op": "RMS_NORM",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 1.367636031091024e-07
+    },
+    {
+      "name": "z-13",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 1.9073486328125e-06,
+      "rel_l2": 1.8656236022707162e-07
+    },
+    {
+      "name": "final_output-13",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 4.172325134277344e-07,
+      "rel_l2": 4.122514383197995e-07
+    },
+    {
+      "name": "linear_attn_out-13",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 8.940696716308594e-08,
+      "rel_l2": 5.335397759154148e-07
+    },
+    {
+      "name": "attn_residual-13",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 2.384185791015625e-07,
+      "rel_l2": 6.179921001603361e-07
+    },
+    {
+      "name": "norm-13",
+      "occurrence": 2,
+      "op": "RMS_NORM",
+      "max_abs_diff": 2.86102294921875e-06,
+      "rel_l2": 6.20425282704673e-07
+    },
+    {
+      "name": "attn_post_norm-13",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 2.86102294921875e-06,
+      "rel_l2": 6.424645562219666e-07
+    },
+    {
+      "name": "ffn_gate-13",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 1.430511474609375e-06,
+      "rel_l2": 1.7569725230259792e-07
+    },
+    {
+      "name": "ffn_up-13",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 3.5762786865234375e-07,
+      "rel_l2": 2.464345811858948e-07
+    },
+    {
+      "name": "ffn_swiglu-13",
+      "occurrence": 0,
+      "op": "SWIGLU",
+      "max_abs_diff": 1.7881393432617188e-07,
+      "rel_l2": 3.2074200362330885e-07
+    },
+    {
+      "name": "ffn_out-13",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 5.21540641784668e-08,
+      "rel_l2": 4.0412714952253737e-07
+    },
+    {
+      "name": "l_out-13",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 2.384185791015625e-07,
+      "rel_l2": 6.050715910532745e-07
+    },
+    {
+      "name": "norm-14",
+      "occurrence": 0,
+      "op": "RMS_NORM",
+      "max_abs_diff": 2.1457672119140625e-06,
+      "rel_l2": 6.097594678067253e-07
+    },
+    {
+      "name": "attn_norm-14",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 3.2186508178710938e-06,
+      "rel_l2": 6.502236260530481e-07
+    },
+    {
+      "name": "conv_states-14",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "conv_states_reshaped-14",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "linear_attn_qkv_mixed-14",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 1.9073486328125e-06,
+      "rel_l2": 1.9599895040300908e-07
+    },
+    {
+      "name": "qkv_mixed_transposed-14",
+      "occurrence": 0,
+      "op": "TRANSPOSE",
+      "max_abs_diff": 1.9073486328125e-06,
+      "rel_l2": 1.9599895040300908e-07
+    },
+    {
+      "name": "conv_output_raw-14",
+      "occurrence": 0,
+      "op": "SSM_CONV",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 1.122606789749625e-07
+    },
+    {
+      "name": "conv_output_silu-14",
+      "occurrence": 0,
+      "op": "SILU",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 1.2909612223666045e-07
+    },
+    {
+      "name": "q_conv-14",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 1.5275043097062735e-07
+    },
+    {
+      "name": "q_conv_predelta-14",
+      "occurrence": 0,
+      "op": "SCALE",
+      "max_abs_diff": 1.7881393432617188e-07,
+      "rel_l2": 1.8136228163712076e-07
+    },
+    {
+      "name": "k_conv-14",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 1.1920928955078125e-07,
+      "rel_l2": 9.126264899350645e-08
+    },
+    {
+      "name": "k_conv_predelta-14",
+      "occurrence": 0,
+      "op": "SCALE",
+      "max_abs_diff": 1.4901161193847656e-07,
+      "rel_l2": 1.7889938419557438e-07
+    },
+    {
+      "name": "v_conv_predelta-14",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 6.705522537231445e-08,
+      "rel_l2": 2.69677116193634e-08
+    },
+    {
+      "name": "alpha-14",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 1.457082561273637e-07
+    },
+    {
+      "name": "a_softplus-14",
+      "occurrence": 0,
+      "op": "SOFTPLUS",
+      "max_abs_diff": 8.940696716308594e-08,
+      "rel_l2": 2.256638680364631e-07
+    },
+    {
+      "name": "gate-14",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 2.9802322387695312e-08,
+      "rel_l2": 2.6786730700223416e-07
+    },
+    {
+      "name": "beta-14",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 4.76837158203125e-07,
+      "rel_l2": 1.2125676107643812e-07
+    },
+    {
+      "name": "beta_sigmoid-14",
+      "occurrence": 0,
+      "op": "SIGMOID",
+      "max_abs_diff": 5.960464477539063e-08,
+      "rel_l2": 7.342563890233578e-08
+    },
+    {
+      "name": "state_predelta-14",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "attn_output-14",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 1.862645149230957e-09,
+      "rel_l2": 9.524612920586151e-08
+    },
+    {
+      "name": "norm-14",
+      "occurrence": 1,
+      "op": "RMS_NORM",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 1.1340755889932552e-07
+    },
+    {
+      "name": "z-14",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 2.384185791015625e-06,
+      "rel_l2": 1.7258693674193637e-07
+    },
+    {
+      "name": "final_output-14",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 2.60770320892334e-07,
+      "rel_l2": 3.6319713103694085e-07
+    },
+    {
+      "name": "linear_attn_out-14",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 4.470348358154297e-08,
+      "rel_l2": 3.663790835162217e-07
+    },
+    {
+      "name": "attn_residual-14",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 2.384185791015625e-07,
+      "rel_l2": 5.745690714320517e-07
+    },
+    {
+      "name": "norm-14",
+      "occurrence": 2,
+      "op": "RMS_NORM",
+      "max_abs_diff": 2.384185791015625e-06,
+      "rel_l2": 5.756607492912735e-07
+    },
+    {
+      "name": "attn_post_norm-14",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 2.6226043701171875e-06,
+      "rel_l2": 5.733834882448718e-07
+    },
+    {
+      "name": "ffn_gate-14",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 1.0451854848270159e-07
+    },
+    {
+      "name": "ffn_up-14",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 2.384185791015625e-07,
+      "rel_l2": 1.3045769264863338e-07
+    },
+    {
+      "name": "ffn_swiglu-14",
+      "occurrence": 0,
+      "op": "SWIGLU",
+      "max_abs_diff": 2.384185791015625e-07,
+      "rel_l2": 2.1653696080647933e-07
+    },
+    {
+      "name": "ffn_out-14",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 5.960464477539063e-08,
+      "rel_l2": 3.103079961874755e-07
+    },
+    {
+      "name": "l_out-14",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 2.980232238769531e-07,
+      "rel_l2": 5.243988425718271e-07
+    },
+    {
+      "name": "norm-15",
+      "occurrence": 0,
+      "op": "RMS_NORM",
+      "max_abs_diff": 2.86102294921875e-06,
+      "rel_l2": 5.2594953103835e-07
+    },
+    {
+      "name": "attn_norm-15",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 2.86102294921875e-06,
+      "rel_l2": 5.429828888736665e-07
+    },
+    {
+      "name": "Qcur_full-15",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 1.9073486328125e-06,
+      "rel_l2": 1.858874014715184e-07
+    },
+    {
+      "name": "Qcur_reshaped-15",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 2.422964939796657e-07
+    },
+    {
+      "name": "norm-15",
+      "occurrence": 1,
+      "op": "RMS_NORM",
+      "max_abs_diff": 1.430511474609375e-06,
+      "rel_l2": 1.9631795566965593e-07
+    },
+    {
+      "name": "Qcur_normed-15",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 1.9073486328125e-06,
+      "rel_l2": 2.2381891540135257e-07
+    },
+    {
+      "name": "Qcur-15",
+      "occurrence": 0,
+      "op": "ROPE",
+      "max_abs_diff": 1.430511474609375e-06,
+      "rel_l2": 2.2318447179259238e-07
+    },
+    {
+      "name": "Vcur-15",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 7.152557373046875e-07,
+      "rel_l2": 2.2082454620431236e-07
+    },
+    {
+      "name": "Vcur-15",
+      "occurrence": 1,
+      "op": "RESHAPE",
+      "max_abs_diff": 7.152557373046875e-07,
+      "rel_l2": 2.2082454620431236e-07
+    },
+    {
+      "name": "Kcur-15",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 7.152557373046875e-07,
+      "rel_l2": 2.442425852677843e-07
+    },
+    {
+      "name": "norm-15",
+      "occurrence": 2,
+      "op": "RMS_NORM",
+      "max_abs_diff": 1.0728836059570312e-06,
+      "rel_l2": 2.270044632268764e-07
+    },
+    {
+      "name": "Kcur_normed-15",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 1.6689300537109375e-06,
+      "rel_l2": 2.3409842242472223e-07
+    },
+    {
+      "name": "Kcur-15",
+      "occurrence": 1,
+      "op": "ROPE",
+      "max_abs_diff": 1.6689300537109375e-06,
+      "rel_l2": 2.3440711061084585e-07
+    },
+    {
+      "name": "kq-15",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 4.57763671875e-05,
+      "rel_l2": 8.872135737192366e-08
+    },
+    {
+      "name": "kq_soft_max-15",
+      "occurrence": 0,
+      "op": "SOFT_MAX",
+      "max_abs_diff": 5.662441253662109e-07,
+      "rel_l2": 7.307177156690159e-07
+    },
+    {
+      "name": "kqv-15",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 8.58306884765625e-06,
+      "rel_l2": 5.0247899707756e-07
+    },
+    {
+      "name": "attn_pregate-15",
+      "occurrence": 0,
+      "op": "CONT",
+      "max_abs_diff": 8.58306884765625e-06,
+      "rel_l2": 5.0247899707756e-07
+    },
+    {
+      "name": "gate_reshaped-15",
+      "occurrence": 0,
+      "op": "CONT",
+      "max_abs_diff": 1.9073486328125e-06,
+      "rel_l2": 1.8186960915045347e-07
+    },
+    {
+      "name": "gate_sigmoid-15",
+      "occurrence": 0,
+      "op": "SIGMOID",
+      "max_abs_diff": 1.1920928955078125e-07,
+      "rel_l2": 1.8083744635077892e-07
+    },
+    {
+      "name": "attn_gated-15",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 5.960464477539062e-07,
+      "rel_l2": 4.5457258579517656e-07
+    },
+    {
+      "name": "attn_output-15",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 1.5273690223693848e-07,
+      "rel_l2": 9.029267289406562e-07
+    },
+    {
+      "name": "attn_residual-15",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 2.682209014892578e-07,
+      "rel_l2": 5.581607638305286e-07
+    },
+    {
+      "name": "norm-15",
+      "occurrence": 3,
+      "op": "RMS_NORM",
+      "max_abs_diff": 2.1457672119140625e-06,
+      "rel_l2": 5.482069127538125e-07
+    },
+    {
+      "name": "attn_post_norm-15",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 2.682209014892578e-06,
+      "rel_l2": 5.510186156243435e-07
+    },
+    {
+      "name": "ffn_gate-15",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 1.4302641204722022e-07
+    },
+    {
+      "name": "ffn_up-15",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 4.76837158203125e-07,
+      "rel_l2": 2.016671345472787e-07
+    },
+    {
+      "name": "ffn_swiglu-15",
+      "occurrence": 0,
+      "op": "SWIGLU",
+      "max_abs_diff": 5.960464477539062e-07,
+      "rel_l2": 2.7880636821464577e-07
+    },
+    {
+      "name": "ffn_out-15",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 7.450580596923828e-08,
+      "rel_l2": 3.9312519106715627e-07
+    },
+    {
+      "name": "l_out-15",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 2.5704503059387207e-07,
+      "rel_l2": 5.633881414723874e-07
+    },
+    {
+      "name": "norm-16",
+      "occurrence": 0,
+      "op": "RMS_NORM",
+      "max_abs_diff": 2.0563602447509766e-06,
+      "rel_l2": 5.613055691355839e-07
+    },
+    {
+      "name": "attn_norm-16",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 3.3974647521972656e-06,
+      "rel_l2": 5.782379730590037e-07
+    },
+    {
+      "name": "conv_states-16",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "conv_states_reshaped-16",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "linear_attn_qkv_mixed-16",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 1.9073486328125e-06,
+      "rel_l2": 1.3285750810609898e-07
+    },
+    {
+      "name": "qkv_mixed_transposed-16",
+      "occurrence": 0,
+      "op": "TRANSPOSE",
+      "max_abs_diff": 1.9073486328125e-06,
+      "rel_l2": 1.3285750810609898e-07
+    },
+    {
+      "name": "conv_output_raw-16",
+      "occurrence": 0,
+      "op": "SSM_CONV",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 7.521438760704768e-08
+    },
+    {
+      "name": "conv_output_silu-16",
+      "occurrence": 0,
+      "op": "SILU",
+      "max_abs_diff": 5.960464477539062e-07,
+      "rel_l2": 1.0714303755321453e-07
+    },
+    {
+      "name": "q_conv-16",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 5.960464477539062e-07,
+      "rel_l2": 1.2224381862324663e-07
+    },
+    {
+      "name": "q_conv_predelta-16",
+      "occurrence": 0,
+      "op": "SCALE",
+      "max_abs_diff": 1.7881393432617188e-07,
+      "rel_l2": 1.566326091051451e-07
+    },
+    {
+      "name": "k_conv-16",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 2.384185791015625e-07,
+      "rel_l2": 8.721273303535781e-08
+    },
+    {
+      "name": "k_conv_predelta-16",
+      "occurrence": 0,
+      "op": "SCALE",
+      "max_abs_diff": 1.341104507446289e-07,
+      "rel_l2": 1.5245903739469213e-07
+    },
+    {
+      "name": "v_conv_predelta-16",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 3.5762786865234375e-07,
+      "rel_l2": 8.583717914234512e-08
+    },
+    {
+      "name": "alpha-16",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 4.76837158203125e-07,
+      "rel_l2": 1.0161581798229236e-07
+    },
+    {
+      "name": "a_softplus-16",
+      "occurrence": 0,
+      "op": "SOFTPLUS",
+      "max_abs_diff": 7.450580596923828e-08,
+      "rel_l2": 2.044948246293643e-07
+    },
+    {
+      "name": "gate-16",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 1.4901161193847656e-08,
+      "rel_l2": 1.1369574792752246e-07
+    },
+    {
+      "name": "beta-16",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 4.76837158203125e-07,
+      "rel_l2": 1.9181240418220113e-07
+    },
+    {
+      "name": "beta_sigmoid-16",
+      "occurrence": 0,
+      "op": "SIGMOID",
+      "max_abs_diff": 8.940696716308594e-08,
+      "rel_l2": 1.2937631765908009e-07
+    },
+    {
+      "name": "state_predelta-16",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "attn_output-16",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 1.4901161193847656e-08,
+      "rel_l2": 1.1782580600083747e-07
+    },
+    {
+      "name": "norm-16",
+      "occurrence": 1,
+      "op": "RMS_NORM",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 1.1613375505703516e-07
+    },
+    {
+      "name": "z-16",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 1.9073486328125e-06,
+      "rel_l2": 1.1568556601559976e-07
+    },
+    {
+      "name": "final_output-16",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 4.76837158203125e-07,
+      "rel_l2": 2.381111130489444e-07
+    },
+    {
+      "name": "linear_attn_out-16",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 8.940696716308594e-08,
+      "rel_l2": 3.9885446767584654e-07
+    },
+    {
+      "name": "attn_residual-16",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 2.980232238769531e-07,
+      "rel_l2": 5.300597649693373e-07
+    },
+    {
+      "name": "norm-16",
+      "occurrence": 2,
+      "op": "RMS_NORM",
+      "max_abs_diff": 1.9073486328125e-06,
+      "rel_l2": 5.323349228092411e-07
+    },
+    {
+      "name": "attn_post_norm-16",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 2.339482307434082e-06,
+      "rel_l2": 5.400128770816082e-07
+    },
+    {
+      "name": "ffn_gate-16",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 1.3682280552984594e-07
+    },
+    {
+      "name": "ffn_up-16",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 3.5762786865234375e-07,
+      "rel_l2": 2.0560963776006247e-07
+    },
+    {
+      "name": "ffn_swiglu-16",
+      "occurrence": 0,
+      "op": "SWIGLU",
+      "max_abs_diff": 2.980232238769531e-07,
+      "rel_l2": 2.800138076963776e-07
+    },
+    {
+      "name": "ffn_out-16",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 3.5762786865234375e-07,
+      "rel_l2": 4.392137213926617e-07
+    },
+    {
+      "name": "l_out-16",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 2.4586915969848633e-07,
+      "rel_l2": 5.102301656734198e-07
+    },
+    {
+      "name": "norm-17",
+      "occurrence": 0,
+      "op": "RMS_NORM",
+      "max_abs_diff": 1.7136335372924805e-06,
+      "rel_l2": 5.092334731671144e-07
+    },
+    {
+      "name": "attn_norm-17",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 2.950429916381836e-06,
+      "rel_l2": 5.1856761729141e-07
+    },
+    {
+      "name": "conv_states-17",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "conv_states_reshaped-17",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "linear_attn_qkv_mixed-17",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 2.86102294921875e-06,
+      "rel_l2": 1.4798538927607297e-07
+    },
+    {
+      "name": "qkv_mixed_transposed-17",
+      "occurrence": 0,
+      "op": "TRANSPOSE",
+      "max_abs_diff": 2.86102294921875e-06,
+      "rel_l2": 1.4798538927607297e-07
+    },
+    {
+      "name": "conv_output_raw-17",
+      "occurrence": 0,
+      "op": "SSM_CONV",
+      "max_abs_diff": 1.9073486328125e-06,
+      "rel_l2": 8.785920613263443e-08
+    },
+    {
+      "name": "conv_output_silu-17",
+      "occurrence": 0,
+      "op": "SILU",
+      "max_abs_diff": 1.9073486328125e-06,
+      "rel_l2": 7.270813995319259e-08
+    },
+    {
+      "name": "q_conv-17",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 1.9073486328125e-06,
+      "rel_l2": 6.639186977963618e-08
+    },
+    {
+      "name": "q_conv_predelta-17",
+      "occurrence": 0,
+      "op": "SCALE",
+      "max_abs_diff": 1.4901161193847656e-07,
+      "rel_l2": 1.2607659982677433e-07
+    },
+    {
+      "name": "k_conv-17",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 4.76837158203125e-07,
+      "rel_l2": 9.647656185052256e-08
+    },
+    {
+      "name": "k_conv_predelta-17",
+      "occurrence": 0,
+      "op": "SCALE",
+      "max_abs_diff": 8.940696716308594e-08,
+      "rel_l2": 1.0455839571932302e-07
+    },
+    {
+      "name": "v_conv_predelta-17",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 7.152557373046875e-07,
+      "rel_l2": 1.0549404549919927e-07
+    },
+    {
+      "name": "alpha-17",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 1.0738913402974504e-07
+    },
+    {
+      "name": "a_softplus-17",
+      "occurrence": 0,
+      "op": "SOFTPLUS",
+      "max_abs_diff": 2.2351741790771484e-08,
+      "rel_l2": 1.6210283604323195e-07
+    },
+    {
+      "name": "gate-17",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 5.587935447692871e-09,
+      "rel_l2": 2.0355858509901736e-07
+    },
+    {
+      "name": "beta-17",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 7.152557373046875e-07,
+      "rel_l2": 1.3040730095781328e-07
+    },
+    {
+      "name": "beta_sigmoid-17",
+      "occurrence": 0,
+      "op": "SIGMOID",
+      "max_abs_diff": 8.940696716308594e-08,
+      "rel_l2": 8.034493959030442e-08
+    },
+    {
+      "name": "state_predelta-17",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "attn_output-17",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 1.4901161193847656e-08,
+      "rel_l2": 1.0711313080946638e-07
+    },
+    {
+      "name": "norm-17",
+      "occurrence": 1,
+      "op": "RMS_NORM",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 9.979728332609739e-08
+    },
+    {
+      "name": "z-17",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 1.430511474609375e-06,
+      "rel_l2": 1.355729324359345e-07
+    },
+    {
+      "name": "final_output-17",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 3.5762786865234375e-07,
+      "rel_l2": 1.7088919435082062e-07
+    },
+    {
+      "name": "linear_attn_out-17",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 2.9802322387695312e-08,
+      "rel_l2": 1.6646501421746507e-07
+    },
+    {
+      "name": "attn_residual-17",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 2.4586915969848633e-07,
+      "rel_l2": 4.6618717419733e-07
+    },
+    {
+      "name": "norm-17",
+      "occurrence": 2,
+      "op": "RMS_NORM",
+      "max_abs_diff": 1.5497207641601562e-06,
+      "rel_l2": 4.6928167307669355e-07
+    },
+    {
+      "name": "attn_post_norm-17",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 2.205371856689453e-06,
+      "rel_l2": 4.850914478993218e-07
+    },
+    {
+      "name": "ffn_gate-17",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 1.9073486328125e-06,
+      "rel_l2": 2.227100708296348e-07
+    },
+    {
+      "name": "ffn_up-17",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 5.960464477539062e-07,
+      "rel_l2": 3.072409242577123e-07
+    },
+    {
+      "name": "ffn_swiglu-17",
+      "occurrence": 0,
+      "op": "SWIGLU",
+      "max_abs_diff": 1.1920928955078125e-06,
+      "rel_l2": 4.3047657527495176e-07
+    },
+    {
+      "name": "ffn_out-17",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 1.1920928955078125e-07,
+      "rel_l2": 5.192788421481964e-07
+    },
+    {
+      "name": "l_out-17",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 2.5331974029541016e-07,
+      "rel_l2": 4.830985744774807e-07
+    },
+    {
+      "name": "norm-18",
+      "occurrence": 0,
+      "op": "RMS_NORM",
+      "max_abs_diff": 1.5497207641601562e-06,
+      "rel_l2": 4.84455938476458e-07
+    },
+    {
+      "name": "attn_norm-18",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 2.86102294921875e-06,
+      "rel_l2": 4.869044687438873e-07
+    },
+    {
+      "name": "conv_states-18",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "conv_states_reshaped-18",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "linear_attn_qkv_mixed-18",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 3.814697265625e-06,
+      "rel_l2": 1.32191118495939e-07
+    },
+    {
+      "name": "qkv_mixed_transposed-18",
+      "occurrence": 0,
+      "op": "TRANSPOSE",
+      "max_abs_diff": 3.814697265625e-06,
+      "rel_l2": 1.32191118495939e-07
+    },
+    {
+      "name": "conv_output_raw-18",
+      "occurrence": 0,
+      "op": "SSM_CONV",
+      "max_abs_diff": 3.814697265625e-06,
+      "rel_l2": 8.861228906198448e-08
+    },
+    {
+      "name": "conv_output_silu-18",
+      "occurrence": 0,
+      "op": "SILU",
+      "max_abs_diff": 3.814697265625e-06,
+      "rel_l2": 1.106225369085223e-07
+    },
+    {
+      "name": "q_conv-18",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 3.814697265625e-06,
+      "rel_l2": 1.2117524761379173e-07
+    },
+    {
+      "name": "q_conv_predelta-18",
+      "occurrence": 0,
+      "op": "SCALE",
+      "max_abs_diff": 1.1920928955078125e-07,
+      "rel_l2": 1.3906662843510276e-07
+    },
+    {
+      "name": "k_conv-18",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 7.193303730446132e-08
+    },
+    {
+      "name": "k_conv_predelta-18",
+      "occurrence": 0,
+      "op": "SCALE",
+      "max_abs_diff": 1.043081283569336e-07,
+      "rel_l2": 1.021670144041309e-07
+    },
+    {
+      "name": "v_conv_predelta-18",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 9.5367431640625e-07,
+      "rel_l2": 1.1301419533538137e-07
+    },
+    {
+      "name": "alpha-18",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 1.430511474609375e-06,
+      "rel_l2": 1.0237124570267042e-07
+    },
+    {
+      "name": "a_softplus-18",
+      "occurrence": 0,
+      "op": "SOFTPLUS",
+      "max_abs_diff": 4.470348358154297e-08,
+      "rel_l2": 4.164343181400909e-07
+    },
+    {
+      "name": "gate-18",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 7.450580596923828e-09,
+      "rel_l2": 4.1110001802735496e-07
+    },
+    {
+      "name": "beta-18",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 7.152557373046875e-07,
+      "rel_l2": 1.8881647179114225e-07
+    },
+    {
+      "name": "beta_sigmoid-18",
+      "occurrence": 0,
+      "op": "SIGMOID",
+      "max_abs_diff": 1.1920928955078125e-07,
+      "rel_l2": 8.408913032553755e-08
+    },
+    {
+      "name": "state_predelta-18",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "attn_output-18",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 2.9802322387695312e-08,
+      "rel_l2": 1.0197783950616213e-07
+    },
+    {
+      "name": "norm-18",
+      "occurrence": 1,
+      "op": "RMS_NORM",
+      "max_abs_diff": 1.9073486328125e-06,
+      "rel_l2": 1.5350582316386863e-07
+    },
+    {
+      "name": "z-18",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 1.9073486328125e-06,
+      "rel_l2": 1.4449781815528695e-07
+    },
+    {
+      "name": "final_output-18",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 3.5762786865234375e-07,
+      "rel_l2": 2.5826631144809653e-07
+    },
+    {
+      "name": "linear_attn_out-18",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 5.960464477539063e-08,
+      "rel_l2": 4.17621237147614e-07
+    },
+    {
+      "name": "attn_residual-18",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 2.8312206268310547e-07,
+      "rel_l2": 4.687114767421008e-07
+    },
+    {
+      "name": "norm-18",
+      "occurrence": 2,
+      "op": "RMS_NORM",
+      "max_abs_diff": 1.5497207641601562e-06,
+      "rel_l2": 4.699014937159518e-07
+    },
+    {
+      "name": "attn_post_norm-18",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 2.2649765014648438e-06,
+      "rel_l2": 4.911613018521166e-07
+    },
+    {
+      "name": "ffn_gate-18",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 1.1920928955078125e-06,
+      "rel_l2": 1.4766382605557737e-07
+    },
+    {
+      "name": "ffn_up-18",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 3.5762786865234375e-07,
+      "rel_l2": 2.097354041552535e-07
+    },
+    {
+      "name": "ffn_swiglu-18",
+      "occurrence": 0,
+      "op": "SWIGLU",
+      "max_abs_diff": 7.152557373046875e-07,
+      "rel_l2": 2.463908685967908e-07
+    },
+    {
+      "name": "ffn_out-18",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 9.312108159065247e-05,
+      "rel_l2": 0.0003408780612517148
+    },
+    {
+      "name": "l_out-18",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 9.3020498752594e-05,
+      "rel_l2": 0.00011576539691304788
+    },
+    {
+      "name": "norm-19",
+      "occurrence": 0,
+      "op": "RMS_NORM",
+      "max_abs_diff": 0.0005003213882446289,
+      "rel_l2": 0.00011574094969546422
+    },
+    {
+      "name": "attn_norm-19",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 0.0007276535034179688,
+      "rel_l2": 0.00011854290642077103
+    },
+    {
+      "name": "Qcur_full-19",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.007827281951904297,
+      "rel_l2": 0.0008662156760692596
+    },
+    {
+      "name": "Qcur_reshaped-19",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.005072116851806641,
+      "rel_l2": 0.0013205492869019508
+    },
+    {
+      "name": "norm-19",
+      "occurrence": 1,
+      "op": "RMS_NORM",
+      "max_abs_diff": 0.006934523582458496,
+      "rel_l2": 0.0013730957871302962
+    },
+    {
+      "name": "Qcur_normed-19",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 0.008804842829704285,
+      "rel_l2": 0.0015495221596211195
+    },
+    {
+      "name": "Qcur-19",
+      "occurrence": 0,
+      "op": "ROPE",
+      "max_abs_diff": 0.008804842829704285,
+      "rel_l2": 0.001549522508867085
+    },
+    {
+      "name": "Vcur-19",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.0052852630615234375,
+      "rel_l2": 0.0011668798979371786
+    },
+    {
+      "name": "Vcur-19",
+      "occurrence": 1,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0052852630615234375,
+      "rel_l2": 0.0011668798979371786
+    },
+    {
+      "name": "Kcur-19",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.0025664567947387695,
+      "rel_l2": 0.0012721163220703602
+    },
+    {
+      "name": "norm-19",
+      "occurrence": 2,
+      "op": "RMS_NORM",
+      "max_abs_diff": 0.004373073577880859,
+      "rel_l2": 0.0012814870569854975
+    },
+    {
+      "name": "Kcur_normed-19",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 0.006826519966125488,
+      "rel_l2": 0.0012755418429151177
+    },
+    {
+      "name": "Kcur-19",
+      "occurrence": 1,
+      "op": "ROPE",
+      "max_abs_diff": 0.006826639175415039,
+      "rel_l2": 0.0012755426578223705
+    },
+    {
+      "name": "kq-19",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.14007568359375,
+      "rel_l2": 0.00028818455757573247
+    },
+    {
+      "name": "kq_soft_max-19",
+      "occurrence": 0,
+      "op": "SOFT_MAX",
+      "max_abs_diff": 0.0005599856376647949,
+      "rel_l2": 0.0009567319066263735
+    },
+    {
+      "name": "kqv-19",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.0032410621643066406,
+      "rel_l2": 0.0005123444716446102
+    },
+    {
+      "name": "attn_pregate-19",
+      "occurrence": 0,
+      "op": "CONT",
+      "max_abs_diff": 0.0032410621643066406,
+      "rel_l2": 0.0005123444716446102
+    },
+    {
+      "name": "gate_reshaped-19",
+      "occurrence": 0,
+      "op": "CONT",
+      "max_abs_diff": 0.007827281951904297,
+      "rel_l2": 0.0007963780662976205
+    },
+    {
+      "name": "gate_sigmoid-19",
+      "occurrence": 0,
+      "op": "SIGMOID",
+      "max_abs_diff": 0.0009699463844299316,
+      "rel_l2": 0.0009585969964973629
+    },
+    {
+      "name": "attn_gated-19",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 0.0019097328186035156,
+      "rel_l2": 0.0009191385470330715
+    },
+    {
+      "name": "attn_output-19",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.0038983821868896484,
+      "rel_l2": 0.009597685188055038
+    },
+    {
+      "name": "attn_residual-19",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 0.003960967063903809,
+      "rel_l2": 0.003105489769950509
+    },
+    {
+      "name": "norm-19",
+      "occurrence": 3,
+      "op": "RMS_NORM",
+      "max_abs_diff": 0.01915740966796875,
+      "rel_l2": 0.003104837378486991
+    },
+    {
+      "name": "attn_post_norm-19",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 0.018579483032226562,
+      "rel_l2": 0.003184666857123375
+    },
+    {
+      "name": "ffn_gate-19",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.03202104568481445,
+      "rel_l2": 0.004032268654555082
+    },
+    {
+      "name": "ffn_up-19",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.012655556201934814,
+      "rel_l2": 0.007418859750032425
+    },
+    {
+      "name": "ffn_swiglu-19",
+      "occurrence": 0,
+      "op": "SWIGLU",
+      "max_abs_diff": 0.021955370903015137,
+      "rel_l2": 0.006482279859483242
+    },
+    {
+      "name": "ffn_out-19",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.003955565392971039,
+      "rel_l2": 0.014016024768352509
+    },
+    {
+      "name": "l_out-19",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 0.005187340080738068,
+      "rel_l2": 0.0066631329245865345
+    },
+    {
+      "name": "norm-20",
+      "occurrence": 0,
+      "op": "RMS_NORM",
+      "max_abs_diff": 0.023724496364593506,
+      "rel_l2": 0.006658453959971666
+    },
+    {
+      "name": "attn_norm-20",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 0.03762558102607727,
+      "rel_l2": 0.006638326682150364
+    },
+    {
+      "name": "conv_states-20",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "conv_states_reshaped-20",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "linear_attn_qkv_mixed-20",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.1070566177368164,
+      "rel_l2": 0.005976873449981213
+    },
+    {
+      "name": "qkv_mixed_transposed-20",
+      "occurrence": 0,
+      "op": "TRANSPOSE",
+      "max_abs_diff": 0.1070566177368164,
+      "rel_l2": 0.005976873449981213
+    },
+    {
+      "name": "conv_output_raw-20",
+      "occurrence": 0,
+      "op": "SSM_CONV",
+      "max_abs_diff": 0.058611392974853516,
+      "rel_l2": 0.0035397999454289675
+    },
+    {
+      "name": "conv_output_silu-20",
+      "occurrence": 0,
+      "op": "SILU",
+      "max_abs_diff": 0.02185678482055664,
+      "rel_l2": 0.003970522433519363
+    },
+    {
+      "name": "q_conv-20",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.02185678482055664,
+      "rel_l2": 0.003827085252851248
+    },
+    {
+      "name": "q_conv_predelta-20",
+      "occurrence": 0,
+      "op": "SCALE",
+      "max_abs_diff": 0.004397690296173096,
+      "rel_l2": 0.005478765349835157
+    },
+    {
+      "name": "k_conv-20",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.01251973770558834,
+      "rel_l2": 0.0037496353033930063
+    },
+    {
+      "name": "k_conv_predelta-20",
+      "occurrence": 0,
+      "op": "SCALE",
+      "max_abs_diff": 0.004894782789051533,
+      "rel_l2": 0.0051734838634729385
+    },
+    {
+      "name": "v_conv_predelta-20",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.014124035835266113,
+      "rel_l2": 0.00474020978435874
+    },
+    {
+      "name": "alpha-20",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.015673398971557617,
+      "rel_l2": 0.002132001332938671
+    },
+    {
+      "name": "a_softplus-20",
+      "occurrence": 0,
+      "op": "SOFTPLUS",
+      "max_abs_diff": 0.010464668273925781,
+      "rel_l2": 0.004706828389316797
+    },
+    {
+      "name": "gate-20",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 0.004735231399536133,
+      "rel_l2": 0.004477833863347769
+    },
+    {
+      "name": "beta-20",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.022833824157714844,
+      "rel_l2": 0.005919856484979391
+    },
+    {
+      "name": "beta_sigmoid-20",
+      "occurrence": 0,
+      "op": "SIGMOID",
+      "max_abs_diff": 0.004820406436920166,
+      "rel_l2": 0.0032142146956175566
+    },
+    {
+      "name": "state_predelta-20",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "attn_output-20",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.0005979090929031372,
+      "rel_l2": 0.002385321306064725
+    },
+    {
+      "name": "norm-20",
+      "occurrence": 1,
+      "op": "RMS_NORM",
+      "max_abs_diff": 0.036196112632751465,
+      "rel_l2": 0.0027736639603972435
+    },
+    {
+      "name": "z-20",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.05471324920654297,
+      "rel_l2": 0.005480479449033737
+    },
+    {
+      "name": "final_output-20",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.017534732818603516,
+      "rel_l2": 0.007855773903429508
+    },
+    {
+      "name": "linear_attn_out-20",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.00433725118637085,
+      "rel_l2": 0.016881030052900314
+    },
+    {
+      "name": "attn_residual-20",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 0.006604649126529694,
+      "rel_l2": 0.0077382358722388744
+    },
+    {
+      "name": "norm-20",
+      "occurrence": 2,
+      "op": "RMS_NORM",
+      "max_abs_diff": 0.026860982179641724,
+      "rel_l2": 0.007716568652540445
+    },
+    {
+      "name": "attn_post_norm-20",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 0.038035571575164795,
+      "rel_l2": 0.007980278693139553
+    },
+    {
+      "name": "ffn_gate-20",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.04497528076171875,
+      "rel_l2": 0.007325475569814444
+    },
+    {
+      "name": "ffn_up-20",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.02450108528137207,
+      "rel_l2": 0.012902173213660717
+    },
+    {
+      "name": "ffn_swiglu-20",
+      "occurrence": 0,
+      "op": "SWIGLU",
+      "max_abs_diff": 0.01914048194885254,
+      "rel_l2": 0.014393121004104614
+    },
+    {
+      "name": "ffn_out-20",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.007860004901885986,
+      "rel_l2": 0.02685711532831192
+    },
+    {
+      "name": "l_out-20",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 0.00953492522239685,
+      "rel_l2": 0.010558081790804863
+    },
+    {
+      "name": "norm-21",
+      "occurrence": 0,
+      "op": "RMS_NORM",
+      "max_abs_diff": 0.03767573833465576,
+      "rel_l2": 0.01055813953280449
+    },
+    {
+      "name": "attn_norm-21",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 0.06416654586791992,
+      "rel_l2": 0.010582247748970985
+    },
+    {
+      "name": "conv_states-21",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "conv_states_reshaped-21",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "linear_attn_qkv_mixed-21",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.11573553085327148,
+      "rel_l2": 0.00722059141844511
+    },
+    {
+      "name": "qkv_mixed_transposed-21",
+      "occurrence": 0,
+      "op": "TRANSPOSE",
+      "max_abs_diff": 0.11573553085327148,
+      "rel_l2": 0.00722059141844511
+    },
+    {
+      "name": "conv_output_raw-21",
+      "occurrence": 0,
+      "op": "SSM_CONV",
+      "max_abs_diff": 0.05343341827392578,
+      "rel_l2": 0.004012657795101404
+    },
+    {
+      "name": "conv_output_silu-21",
+      "occurrence": 0,
+      "op": "SILU",
+      "max_abs_diff": 0.049704551696777344,
+      "rel_l2": 0.0030226220842450857
+    },
+    {
+      "name": "q_conv-21",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.049704551696777344,
+      "rel_l2": 0.002478549489751458
+    },
+    {
+      "name": "q_conv_predelta-21",
+      "occurrence": 0,
+      "op": "SCALE",
+      "max_abs_diff": 0.0037417802959680557,
+      "rel_l2": 0.004621490370482206
+    },
+    {
+      "name": "k_conv-21",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.02521038055419922,
+      "rel_l2": 0.003668937599286437
+    },
+    {
+      "name": "k_conv_predelta-21",
+      "occurrence": 0,
+      "op": "SCALE",
+      "max_abs_diff": 0.009101688861846924,
+      "rel_l2": 0.006098086480051279
+    },
+    {
+      "name": "v_conv_predelta-21",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.0274810791015625,
+      "rel_l2": 0.0056776124984025955
+    },
+    {
+      "name": "alpha-21",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0795888900756836,
+      "rel_l2": 0.007625510450452566
+    },
+    {
+      "name": "a_softplus-21",
+      "occurrence": 0,
+      "op": "SOFTPLUS",
+      "max_abs_diff": 0.011758923530578613,
+      "rel_l2": 0.013386542908847332
+    },
+    {
+      "name": "gate-21",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 0.002244234085083008,
+      "rel_l2": 0.013018382713198662
+    },
+    {
+      "name": "beta-21",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.020619630813598633,
+      "rel_l2": 0.0066480860114097595
+    },
+    {
+      "name": "beta_sigmoid-21",
+      "occurrence": 0,
+      "op": "SIGMOID",
+      "max_abs_diff": 0.0041558146476745605,
+      "rel_l2": 0.0030768485739827156
+    },
+    {
+      "name": "state_predelta-21",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "attn_output-21",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.0007622241973876953,
+      "rel_l2": 0.0036101816222071648
+    },
+    {
+      "name": "norm-21",
+      "occurrence": 1,
+      "op": "RMS_NORM",
+      "max_abs_diff": 0.0306418314576149,
+      "rel_l2": 0.0032111865002661943
+    },
+    {
+      "name": "z-21",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.07551717758178711,
+      "rel_l2": 0.006970045622438192
+    },
+    {
+      "name": "final_output-21",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.02597619593143463,
+      "rel_l2": 0.010677114129066467
+    },
+    {
+      "name": "linear_attn_out-21",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.003849029541015625,
+      "rel_l2": 0.021961836144328117
+    },
+    {
+      "name": "attn_residual-21",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 0.008823856711387634,
+      "rel_l2": 0.010729565285146236
+    },
+    {
+      "name": "norm-21",
+      "occurrence": 2,
+      "op": "RMS_NORM",
+      "max_abs_diff": 0.03218063712120056,
+      "rel_l2": 0.01072933804243803
+    },
+    {
+      "name": "attn_post_norm-21",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 0.04563111066818237,
+      "rel_l2": 0.01099004689604044
+    },
+    {
+      "name": "ffn_gate-21",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.05449724197387695,
+      "rel_l2": 0.0077508073300123215
+    },
+    {
+      "name": "ffn_up-21",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.029568016529083252,
+      "rel_l2": 0.01464508194476366
+    },
+    {
+      "name": "ffn_swiglu-21",
+      "occurrence": 0,
+      "op": "SWIGLU",
+      "max_abs_diff": 0.03704094886779785,
+      "rel_l2": 0.016744300723075867
+    },
+    {
+      "name": "ffn_out-21",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.009520739316940308,
+      "rel_l2": 0.029507435858249664
+    },
+    {
+      "name": "l_out-21",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 0.015378773212432861,
+      "rel_l2": 0.013838358223438263
+    },
+    {
+      "name": "norm-22",
+      "occurrence": 0,
+      "op": "RMS_NORM",
+      "max_abs_diff": 0.05343759059906006,
+      "rel_l2": 0.013838650658726692
+    },
+    {
+      "name": "attn_norm-22",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 0.07838201522827148,
+      "rel_l2": 0.01369288470596075
+    },
+    {
+      "name": "conv_states-22",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "conv_states_reshaped-22",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "linear_attn_qkv_mixed-22",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.10508096218109131,
+      "rel_l2": 0.008635732345283031
+    },
+    {
+      "name": "qkv_mixed_transposed-22",
+      "occurrence": 0,
+      "op": "TRANSPOSE",
+      "max_abs_diff": 0.10508096218109131,
+      "rel_l2": 0.008635732345283031
+    },
+    {
+      "name": "conv_output_raw-22",
+      "occurrence": 0,
+      "op": "SSM_CONV",
+      "max_abs_diff": 0.06444931030273438,
+      "rel_l2": 0.00342838978394866
+    },
+    {
+      "name": "conv_output_silu-22",
+      "occurrence": 0,
+      "op": "SILU",
+      "max_abs_diff": 0.04348564147949219,
+      "rel_l2": 0.004145768471062183
+    },
+    {
+      "name": "q_conv-22",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.04348564147949219,
+      "rel_l2": 0.004591970704495907
+    },
+    {
+      "name": "q_conv_predelta-22",
+      "occurrence": 0,
+      "op": "SCALE",
+      "max_abs_diff": 0.0069713294506073,
+      "rel_l2": 0.00824528094381094
+    },
+    {
+      "name": "k_conv-22",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.019217491149902344,
+      "rel_l2": 0.0032575102522969246
+    },
+    {
+      "name": "k_conv_predelta-22",
+      "occurrence": 0,
+      "op": "SCALE",
+      "max_abs_diff": 0.005956083536148071,
+      "rel_l2": 0.00805714912712574
+    },
+    {
+      "name": "v_conv_predelta-22",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.010164737701416016,
+      "rel_l2": 0.005247374530881643
+    },
+    {
+      "name": "alpha-22",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.055396080017089844,
+      "rel_l2": 0.00821929331868887
+    },
+    {
+      "name": "a_softplus-22",
+      "occurrence": 0,
+      "op": "SOFTPLUS",
+      "max_abs_diff": 0.034674644470214844,
+      "rel_l2": 0.006563999690115452
+    },
+    {
+      "name": "gate-22",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 0.011797428131103516,
+      "rel_l2": 0.005137764848768711
+    },
+    {
+      "name": "beta-22",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.03365445137023926,
+      "rel_l2": 0.0070946915075182915
+    },
+    {
+      "name": "beta_sigmoid-22",
+      "occurrence": 0,
+      "op": "SIGMOID",
+      "max_abs_diff": 0.002794325351715088,
+      "rel_l2": 0.0023642051964998245
+    },
+    {
+      "name": "state_predelta-22",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.0,
+      "rel_l2": 0.0
+    },
+    {
+      "name": "attn_output-22",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.0005304142832756042,
+      "rel_l2": 0.005134172737598419
+    },
+    {
+      "name": "norm-22",
+      "occurrence": 1,
+      "op": "RMS_NORM",
+      "max_abs_diff": 0.055828094482421875,
+      "rel_l2": 0.004777373746037483
+    },
+    {
+      "name": "z-22",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.0967874526977539,
+      "rel_l2": 0.00790112279355526
+    },
+    {
+      "name": "final_output-22",
+      "occurrence": 0,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.03291213512420654,
+      "rel_l2": 0.012673288583755493
+    },
+    {
+      "name": "linear_attn_out-22",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.01574695110321045,
+      "rel_l2": 0.02935951203107834
+    },
+    {
+      "name": "attn_residual-22",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 0.017332345247268677,
+      "rel_l2": 0.014555562287569046
+    },
+    {
+      "name": "norm-22",
+      "occurrence": 2,
+      "op": "RMS_NORM",
+      "max_abs_diff": 0.05837738513946533,
+      "rel_l2": 0.014554780907928944
+    },
+    {
+      "name": "attn_post_norm-22",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 0.08197921514511108,
+      "rel_l2": 0.01481497474014759
+    },
+    {
+      "name": "ffn_gate-22",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.07620453834533691,
+      "rel_l2": 0.00860527902841568
+    },
+    {
+      "name": "ffn_up-22",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.03977471590042114,
+      "rel_l2": 0.015944954007864
+    },
+    {
+      "name": "ffn_swiglu-22",
+      "occurrence": 0,
+      "op": "SWIGLU",
+      "max_abs_diff": 0.06088078022003174,
+      "rel_l2": 0.02157612517476082
+    },
+    {
+      "name": "ffn_out-22",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.015030264854431152,
+      "rel_l2": 0.02991046942770481
+    },
+    {
+      "name": "l_out-22",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 0.02419257164001465,
+      "rel_l2": 0.016308574005961418
+    },
+    {
+      "name": "norm-23",
+      "occurrence": 0,
+      "op": "RMS_NORM",
+      "max_abs_diff": 0.0723414421081543,
+      "rel_l2": 0.016291635110974312
+    },
+    {
+      "name": "attn_norm-23",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 0.07613849639892578,
+      "rel_l2": 0.016031913459300995
+    },
+    {
+      "name": "Qcur_full-23",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.07798266410827637,
+      "rel_l2": 0.008492100052535534
+    },
+    {
+      "name": "Qcur_reshaped-23",
+      "occurrence": 0,
+      "op": "VIEW",
+      "max_abs_diff": 0.07642865180969238,
+      "rel_l2": 0.01563744992017746
+    },
+    {
+      "name": "norm-23",
+      "occurrence": 1,
+      "op": "RMS_NORM",
+      "max_abs_diff": 0.11172378063201904,
+      "rel_l2": 0.01632538251578808
+    },
+    {
+      "name": "Qcur_normed-23",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 0.10726642608642578,
+      "rel_l2": 0.017591075971722603
+    },
+    {
+      "name": "Qcur-23",
+      "occurrence": 0,
+      "op": "ROPE",
+      "max_abs_diff": 0.10726690292358398,
+      "rel_l2": 0.017591075971722603
+    },
+    {
+      "name": "Vcur-23",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.07066106796264648,
+      "rel_l2": 0.009091610088944435
+    },
+    {
+      "name": "Vcur-23",
+      "occurrence": 1,
+      "op": "RESHAPE",
+      "max_abs_diff": 0.07066106796264648,
+      "rel_l2": 0.009091610088944435
+    },
+    {
+      "name": "Kcur-23",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.026118159294128418,
+      "rel_l2": 0.01809302717447281
+    },
+    {
+      "name": "norm-23",
+      "occurrence": 2,
+      "op": "RMS_NORM",
+      "max_abs_diff": 0.060602251440286636,
+      "rel_l2": 0.018094737082719803
+    },
+    {
+      "name": "Kcur_normed-23",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 0.07930372655391693,
+      "rel_l2": 0.017809269949793816
+    },
+    {
+      "name": "Kcur-23",
+      "occurrence": 1,
+      "op": "ROPE",
+      "max_abs_diff": 0.07930372655391693,
+      "rel_l2": 0.017809269949793816
+    },
+    {
+      "name": "kq-23",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 1.4312744140625,
+      "rel_l2": 0.002401243429630995
+    },
+    {
+      "name": "kq_soft_max-23",
+      "occurrence": 0,
+      "op": "SOFT_MAX",
+      "max_abs_diff": 0.004692554473876953,
+      "rel_l2": 0.007089520338922739
+    },
+    {
+      "name": "kqv-23",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.07208871841430664,
+      "rel_l2": 0.004611798096448183
+    },
+    {
+      "name": "attn_pregate-23",
+      "occurrence": 0,
+      "op": "CONT",
+      "max_abs_diff": 0.07208871841430664,
+      "rel_l2": 0.004611798096448183
+    },
+    {
+      "name": "gate_reshaped-23",
+      "occurrence": 0,
+      "op": "CONT",
+      "max_abs_diff": 0.07798266410827637,
+      "rel_l2": 0.00779019994661212
+    },
+    {
+      "name": "gate_sigmoid-23",
+      "occurrence": 0,
+      "op": "SIGMOID",
+      "max_abs_diff": 0.016245335340499878,
+      "rel_l2": 0.006250977516174316
+    },
+    {
+      "name": "attn_gated-23",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 0.08306717872619629,
+      "rel_l2": 0.01672408916056156
+    },
+    {
+      "name": "attn_output-23",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.01795339584350586,
+      "rel_l2": 0.03326495364308357
+    },
+    {
+      "name": "attn_residual-23",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 0.02179516851902008,
+      "rel_l2": 0.019636135548353195
+    },
+    {
+      "name": "norm-23",
+      "occurrence": 3,
+      "op": "RMS_NORM",
+      "max_abs_diff": 0.0704837441444397,
+      "rel_l2": 0.019636984914541245
+    },
+    {
+      "name": "attn_post_norm-23",
+      "occurrence": 0,
+      "op": "MUL",
+      "max_abs_diff": 0.09113327413797379,
+      "rel_l2": 0.020064983516931534
+    },
+    {
+      "name": "ffn_gate-23",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.08844554424285889,
+      "rel_l2": 0.010554617270827293
+    },
+    {
+      "name": "ffn_up-23",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.05239748954772949,
+      "rel_l2": 0.01850588247179985
+    },
+    {
+      "name": "ffn_swiglu-23",
+      "occurrence": 0,
+      "op": "SWIGLU",
+      "max_abs_diff": 0.12645936012268066,
+      "rel_l2": 0.026501061394810677
+    },
+    {
+      "name": "ffn_out-23",
+      "occurrence": 0,
+      "op": "MUL_MAT",
+      "max_abs_diff": 0.03978097438812256,
+      "rel_l2": 0.029795972630381584
+    },
+    {
+      "name": "l_out-23",
+      "occurrence": 0,
+      "op": "ADD",
+      "max_abs_diff": 0.0400543212890625,
+      "rel_l2": 0.025527307763695717
+    }
+  ]
+}

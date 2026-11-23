@@ -1,0 +1,38 @@
+{
+  "label": "build0/threads4/batch_threads4",
+  "native_worker": "/home/ticket/workspaces/lila/source/engine/bench/build/bin/lila-bench-worker",
+  "environment": {
+    "OMP_NUM_THREADS": "4",
+    "OPENBLAS_NUM_THREADS": "4"
+  },
+  "options": {
+    "n_threads": 4,
+    "n_threads_batch": 4,
+    "n_batch": 512,
+    "n_ubatch": 512,
+    "flash_attn": "on",
+    "backend_sampling": true,
+    "cpu_repack": true,
+    "llama_lookup": {
+      "type": "none"
+    }
+  },
+  "purpose": "Fixed upstream speed control selected before final N>=15 comparison; output identity reported separately",
+  "objective": "prefill",
+  "configuration_id": "0f16881002deb5fd90a3",
+  "selected_at_utc": "2026-11-17T02:57:23.958037+00:00",
+  "confirmation_n": 3,
+  "confirmed_durations_s": {
+    "decode": 6.155607128,
+    "prefill": 19.338979974,
+    "total": 27.69244332
+  },
+  "exact_reference_ids": true,
+  "quality_status": "EXACT_GENERATED_IDS",
+  "matched_quality_claim_supported": false,
+  "search_evidence": "/home/ticket/workspaces/lila/source/engine/bench/build/tuning/search.json",
+  "native_worker_sha256": "1a49c4849ed56b64410a0377d16e1e28bde09f11f40a7b8b37eeaadd418f85de",
+  "native_build_manifest_sha256": "62e0692e29c25d62b3db376ab8f8fc3fb7b1faac0ff02799d7b3cbe95571b9bb",
+  "gguf_sha256": "d9662c91079317aee661a1475d61412787696e0dcc5636c39648fb27d49e1edf",
+  "finite_search_limits": "Finite staged search, not proof of a global optimum. Same target GGUF, CPU-only, F16 KV, greedy. No external trained draft model. No samples discarded. Different greedy outputs are not a quality pass; no matched-quality win can be claimed from these timings."
+}

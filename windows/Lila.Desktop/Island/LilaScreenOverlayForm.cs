@@ -35,7 +35,7 @@ public sealed class LilaScreenOverlayForm : Form
     private static readonly Color VideoPink = Color.FromArgb(255, 143, 177);
 
     private readonly LilaScreenStore _store;
-    private readonly System.Windows.Forms.Timer _animTimer = new() { Interval = 40 };
+    private readonly System.Windows.Forms.Timer _animTimer = new() { Interval = 100 };
     private readonly List<ScreenCaptionLine> _captions = [];
     private readonly List<(string Id, Rectangle CardRect, Rectangle DismissRect)> _cardHits = [];
     private Rectangle _pillHitRect = Rectangle.Empty;
@@ -116,7 +116,7 @@ public sealed class LilaScreenOverlayForm : Form
         while (_captions.Count > 6)
             _captions.RemoveAt(0);
 
-        _captionsFadeAtTicks = isFinal ? Environment.TickCount64 + 4500 : 0;
+        _captionsFadeAtTicks = Environment.TickCount64 + (isFinal ? 4500 : 8000);
         RefreshVisibilityAndRender();
     }
 

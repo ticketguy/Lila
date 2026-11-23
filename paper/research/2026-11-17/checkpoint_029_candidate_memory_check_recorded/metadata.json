@@ -1,0 +1,89 @@
+{
+  "event": "candidate_memory_check_recorded",
+  "note": "The saved candidate test completed its fresh memory-check run successfully. We also checked that the saved answer tests and selected C++ settings belong to the exact libraries and model files being timed. The full logs and file fingerprints are saved; the next step is the full speed comparison.",
+  "recorded_at_host_utc": "2026-11-17T02:57:50.877167+00:00",
+  "timestamp_limit": "Host clock drift exists; native performance durations use steady_clock",
+  "source_git_commit": "bf85dbec492d59bb2a80c4a53e5116b358d566bb",
+  "working_fingerprints": {
+    "engine/asi/liblila_asi.so": "c3a468f080cbf6c594e46fa46edef09dc6578f900753ed70b2a627eb4e7e0c3d",
+    "engine/asi/asi_arch.c": "995717e12932f968d35e9c80bb8091bf0408fa1aac301d6287f98a4b254eb728",
+    "engine/runtime/q4k.h": "b077c81c4337472eb7c1a7dd4e83aedf9389ec29d8a2f1ea1c88146b990f4578"
+  },
+  "saved_model_parity_matches_current_libraries": true,
+  "novelty_status": "unverified",
+  "progress": {
+    "tuning": {
+      "status": "complete",
+      "completed_stages": [
+        "cores",
+        "features",
+        "batches",
+        "lookup-modes",
+        "lookup-combinations",
+        "lookup-refinement",
+        "lookup-execution",
+        "confirmation"
+      ],
+      "screened_configurations": 153,
+      "failed_configurations": 0,
+      "confirmation_measurements": 36,
+      "output_identity_failures": 0
+    }
+  },
+  "evidence": [
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/experiments/spec_verify/build/selected_cpp_e01_n15_2026-11-17_sanitizers.log",
+      "copy": "paper/research/2026-11-17/checkpoint_029_candidate_memory_check_recorded/evidence_00_selected_cpp_e01_n15_2026-11-17_sanitizers.log",
+      "sha256": "025eeb3b6ca8dc3fd25e0e28f69a506e68004b30a194b448b63376c7afce345e",
+      "size_bytes": 92
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/experiments/spec_verify/build/selected_cpp_e01_n15_2026-11-17_preflight.json",
+      "copy": "paper/research/2026-11-17/checkpoint_029_candidate_memory_check_recorded/evidence_01_selected_cpp_e01_n15_2026-11-17_preflight.json",
+      "sha256": "881d9e0b778d063db1b1b5e5ec7641094fe044d52d1029a64a491ea2f64416ba",
+      "size_bytes": 2946
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/experiments/spec_verify/build/candidate_manifest.json",
+      "copy": "paper/research/2026-11-17/checkpoint_029_candidate_memory_check_recorded/evidence_02_candidate_manifest.json",
+      "sha256": "f5596ae48cc6104f20814c25098f0d49539b805aa6e823b73021a1f3e1f9cced",
+      "size_bytes": 5499
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/bench/build/tuning/selected/best_decode.json",
+      "copy": "paper/research/2026-11-17/checkpoint_029_candidate_memory_check_recorded/evidence_03_best_decode.json",
+      "sha256": "cf7a8257269facbc0bd7e17a6987cc401742c160bd61a7faf5f95666578b2db3",
+      "size_bytes": 1877
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/bench/build/tuning/selected/best_lookup.json",
+      "copy": "paper/research/2026-11-17/checkpoint_029_candidate_memory_check_recorded/evidence_04_best_lookup.json",
+      "sha256": "5ce0094cb54301d40c2b357e165b7de35efb2f7387cd2e7ceec2300213d4c0e1",
+      "size_bytes": 1877
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/bench/build/tuning/selected/best_prefill.json",
+      "copy": "paper/research/2026-11-17/checkpoint_029_candidate_memory_check_recorded/evidence_05_best_prefill.json",
+      "sha256": "355f3738b0c9c3fd86ae37d3bd0c2703c7e9ec3ffb34db3b0d70b02b02970f48",
+      "size_bytes": 1638
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/bench/build/tuning/selected/best_total.json",
+      "copy": "paper/research/2026-11-17/checkpoint_029_candidate_memory_check_recorded/evidence_06_best_total.json",
+      "sha256": "c02c8fa60915bfc324c3064c984d23ef4a5a6ba0622b824a24d080dfbbb2e703",
+      "size_bytes": 1636
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/bench/build/tuning/selected/best_exact_decode.json",
+      "copy": "paper/research/2026-11-17/checkpoint_029_candidate_memory_check_recorded/evidence_07_best_exact_decode.json",
+      "sha256": "55d98d561c0cfda2048a8c24a8ed0640cf8c037cba511e993bbbb1ae95f38c2a",
+      "size_bytes": 1883
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/bench/build/tuning/search.json",
+      "copy": "paper/research/2026-11-17/checkpoint_029_candidate_memory_check_recorded/evidence_08_search.json",
+      "sha256": "df759323c199ec4f63743f1c9cf80f34656fd10728b34fd42ed539306f1df499",
+      "size_bytes": 958006
+    }
+  ]
+}

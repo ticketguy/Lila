@@ -1,0 +1,37 @@
+{
+  "checked_at_utc": "2026-11-16T21:44:54.873872+00:00",
+  "baseline_json": "broadwell_native_cpp_default_n15_2026-11-16.json",
+  "baseline_json_sha256": "a00c48ed5805e039f3bf704a480afbcfd1b55dc63f9c9defc38c6abaabcc47b7",
+  "working_asi_git_head_at_start": "bf85dbec492d59bb2a80c4a53e5116b358d566bb",
+  "working_asi_core_unchanged": true,
+  "working_asi_fingerprints": {
+    "engine/asi/liblila_asi.so": {
+      "sha256": "c3a468f080cbf6c594e46fa46edef09dc6578f900753ed70b2a627eb4e7e0c3d",
+      "size_bytes": 273592
+    },
+    "engine/asi/asi_arch.c": {
+      "sha256": "995717e12932f968d35e9c80bb8091bf0408fa1aac301d6287f98a4b254eb728",
+      "size_bytes": 159255
+    },
+    "engine/runtime/q4k.h": {
+      "sha256": "b077c81c4337472eb7c1a7dd4e83aedf9389ec29d8a2f1ea1c88146b990f4578",
+      "size_bytes": 129848
+    }
+  },
+  "models_and_loaded_native_artifacts_unchanged_through_capture": true,
+  "upstream_manifest_verified": true,
+  "deterministic_generated_ids_within_fifteen_runs": {
+    "asi": true,
+    "llama": true
+  },
+  "focused_unittest_command": "python3 -m unittest tests.test_native_benchmark_harness tests.test_native_benchmark_build tests.test_native_benchmark_worker -q",
+  "focused_unittest_tests_passed": 39,
+  "fresh_full_G0_correctness_run": false,
+  "notes": [
+    "This is a native baseline capture, not a change to ASI algorithms.",
+    "The strict worker times completed work with std::chrono::steady_clock.",
+    "Original llama-bench rates are diagnostic only: the rerun observed a backward wall-clock adjustment while its non-monotonic timer was active.",
+    "No samples were dropped. This is one Broadwell/WSL capture, not an independent-day rerun.",
+    "Upstream lookup decoding is disabled; no speculative superiority or novelty claim follows from this capture."
+  ]
+}

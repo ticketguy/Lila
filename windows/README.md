@@ -2,9 +2,10 @@
 
 The .NET 10 WinForms tray app provides the Windows UI and global keyboard
 input. The authenticated API, microphone capture, Parakeet ASR, recordings,
-transcripts and LilaCore remain in WSL. See the [portable voice-input guide](../docs/voice-input/README.md)
-for discovery, architecture, build/test, installation, shortcuts, troubleshooting
-and acceptance.
+transcripts and LilaCore remain in WSL. See the [Island guide](../docs/ISLAND.md),
+[vTalks guide](../docs/VTALKS.md), and [Daemon & Operations guide](../docs/DAEMON_AND_OPERATIONS.md)
+for discovery, architecture, build/test, installation, shortcuts, troubleshooting,
+and verification.
 
 ## Startup and WSL
 
@@ -30,6 +31,27 @@ of single keys and modifier chords. Unsafe or unsupported keys are blocked.
 Raw Input runs while focused or in the tray and does not suppress ordinary
 keyboard input.
 
+## Island interface
+
+The native WinForms window is a compact floating Island. Drag its header or
+avatar to move it; release near a work-area edge to snap it, and use the tuck
+control to leave an accessible edge tab. The saved position is clamped to the
+current monitor work area after display or DPI changes. Click the avatar to
+expand or collapse the conversation panel. Closing the window hides it in the
+tray.
+
+Conversation messages use the authenticated Lila API. Approval cards display
+Harness state and submit decisions through the existing owner-authentication
+flow; a button click alone is never treated as approval. Hidden-Island alerts
+use Windows tray notifications.
+
+Voice indicators reflect the local controller and `/voice/status` API. The
+current vTalks integration supports an individual capture/transcription/Core
+response, not a continuous listen-and-resume session. It also exposes no TTS
+playback or audio-level stream, so the Island does not claim a Speaking state
+or draw a simulated audio meter. Task/Sentinel event feeds are not currently
+available to this client.
+
 ## Development commands
 
 Run in PowerShell from this repository root:
@@ -43,10 +65,14 @@ dotnet publish .\windows\Lila.Desktop\Lila.Desktop.csproj `
   -o "$env:LOCALAPPDATA\LilaDesktop\publish\win-x64"
 ```
 
-The per-user deployment script is `deploy/windows/Activate-Lila.ps1`; it does
-not enable startup. Linux service activation is
-`bash deploy/linux/activate-voice-input.sh` from the WSL clone. Both scripts
-have safe, marked deactivation paths. See the installation guide for details.
+For a complete first install, run `deploy/windows/Setup-Lila.ps1` from
+PowerShell at the repository root. It provisions the local mTLS identity,
+configures the Windows client and API credential, and installs or safely
+restarts the matching WSL user service. It does not enable startup. The
+lower-level `deploy/windows/Activate-Lila.ps1` publishes only the desktop app;
+`bash deploy/linux/activate-voice-input.sh` can still be used for manual Linux
+service activation after mTLS provisioning. See the installation guide for
+prerequisites and deactivation details.
 
 Actual device behavior must be recorded separately from automated tests. The
 T450s Fn+P/Pause pulse is a known observation; other keyboard and audio hardware

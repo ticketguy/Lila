@@ -270,6 +270,43 @@ class ServiceHealthProbeVerifier:
                 checks_run=("http_health_probe",),
             )
 
+    def verify(
+        self,
+        args: Mapping[str, Any],
+        reported_success: bool,
+        data: Any = None,
+    ) -> VerificationEvidence:
+        if not reported_success:
+            return VerificationEvidence(
+                verifier_id=self.verifier_id,
+                status=VerificationStatus.FAILED,
+                summary="Execution failed before service health probe.",
+                checks_run=("reported_status",),
+            )
+
+        probe_url: str | None = None
+        if isinstance(args, Mapping):
+            candidate = args.get("health_url") or args.get("url")
+            if isinstance(candidate, str) and candidate.strip():
+                probe_url = candidate.strip()
+        if probe_url is None and isinstance(data, Mapping):
+            candidate = data.get("health_url")
+            if isinstance(candidate, str) and candidate.strip():
+                probe_url = candidate.strip()
+
+        if probe_url and probe_url.startswith(("http://", "https://")):
+            timeout = 2.5
+            if isinstance(args, Mapping) and isinstance(args.get("timeout_seconds"), (int, float)):
+                timeout = float(args["timeout_seconds"])
+            return self.probe_http(probe_url, timeout_seconds=timeout)
+
+        return VerificationEvidence(
+            verifier_id=self.verifier_id,
+            status=VerificationStatus.UNVERIFIED,
+            summary="No HTTP health probe URL provided.",
+            checks_run=("health_url_present",),
+        )
+
 
 class IndependentVerifierRegistry:
     """Routes tool executions to independent postcondition verifiers."""
@@ -277,7 +314,17 @@ class IndependentVerifierRegistry:
     def __init__(self) -> None:
         self._file_verifier = FilePostconditionVerifier()
         self._cmd_verifier = CommandPostconditionVerifier()
+        self._health_verifier = ServiceHealthProbeVerifier()
         self._custom: dict[str, Callable[[Mapping[str, Any], bool, Any], VerificationEvidence]] = {}
+        self._default_verifiers: dict[str, Any] = {
+            "filesystem": self._file_verifier,
+            "process": self._cmd_verifier,
+            "service_health": self._health_verifier,
+        }
+
+    @property
+    def default_verifiers(self) -> dict[str, Any]:
+        return dict(self._default_verifiers)
 
     def register(
         self,
@@ -296,11 +343,18 @@ class IndependentVerifierRegistry:
         if tool_name in self._custom:
             return self._custom[tool_name](args, reported_success, data)
 
-        if tool_name in {"file_write", "file_append", "file_delete"}:
+        if tool_name in {"file_write", "file_patch", "rollback_file_backup", "file_append", "file_delete"}:
             return self._file_verifier.verify(tool_name, args, reported_success)
 
         if tool_name in {"bash", "ssh_exec"}:
             return self._cmd_verifier.verify(args, reported_success, data)
+
+        has_health_url = (
+            (isinstance(args, Mapping) and isinstance(args.get("health_url"), str) and bool(args["health_url"].strip()))
+            or (isinstance(data, Mapping) and isinstance(data.get("health_url"), str) and bool(data["health_url"].strip()))
+        )
+        if tool_name in {"service_health_probe", "health_probe", "http_health_probe"} or has_health_url:
+            return self._health_verifier.verify(args, reported_success, data)
 
         if not reported_success:
             return VerificationEvidence(

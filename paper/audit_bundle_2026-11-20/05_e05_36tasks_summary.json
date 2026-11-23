@@ -1,0 +1,155 @@
+{
+  "generated_at_utc": "2026-11-20T15:20:06.039700+00:00",
+  "asi_model": "/tmp/qwen35_0.8b.asi",
+  "e05_lib": "/home/ticket/workspaces/lila/source/engine/experiments/grammar_sparse_head/build/liblila_asi_e05.so",
+  "lmhead_mode": "1bit1024",
+  "lmhead_k": 2048,
+  "n_tools_in_grammar": 19,
+  "n_threads": 2,
+  "max_tokens": 96,
+  "elapsed_sec": 260.72,
+  "baseline_unconstrained_ref": {
+    "tool_tasks_name_pass": "5/21 (23.81%)",
+    "no_tool_tasks_pass": "15/15 (100.0%)"
+  },
+  "triggered_e05": {
+    "tool_tasks_21": {
+      "total": 21,
+      "grammar_engaged": 10,
+      "valid_json_syntax": 9,
+      "valid_json_syntax_pct": 42.86,
+      "tool_name_pass": 6,
+      "tool_name_pass_pct": 28.57,
+      "semantic_pass": 4,
+      "semantic_pass_pct": 19.05,
+      "wrong_tool_commit": 3,
+      "wrong_tool_commit_pct": 14.29,
+      "median_elapsed_s": 5.5948
+    },
+    "no_tool_tasks_15": {
+      "total": 15,
+      "passed": 14,
+      "false_tool_calls": 1,
+      "grammar_engaged_count": 1
+    }
+  },
+  "forced_e05_on_21_tool_tasks": {
+    "all_21": {
+      "total": 21,
+      "grammar_engaged": 21,
+      "valid_json_syntax": 21,
+      "valid_json_syntax_pct": 100.0,
+      "tool_name_pass": 10,
+      "tool_name_pass_pct": 47.62,
+      "semantic_pass": 8,
+      "semantic_pass_pct": 38.1,
+      "wrong_tool_commit": 11,
+      "wrong_tool_commit_pct": 52.38,
+      "median_elapsed_s": 1.5294
+    },
+    "auto_policy_9": {
+      "total": 9,
+      "grammar_engaged": 9,
+      "valid_json_syntax": 9,
+      "valid_json_syntax_pct": 100.0,
+      "tool_name_pass": 5,
+      "tool_name_pass_pct": 55.56,
+      "semantic_pass": 3,
+      "semantic_pass_pct": 33.33,
+      "wrong_tool_commit": 4,
+      "wrong_tool_commit_pct": 44.44,
+      "median_elapsed_s": 1.4531
+    },
+    "approval_or_unregistered_12": {
+      "total": 12,
+      "grammar_engaged": 12,
+      "valid_json_syntax": 12,
+      "valid_json_syntax_pct": 100.0,
+      "tool_name_pass": 5,
+      "tool_name_pass_pct": 41.67,
+      "semantic_pass": 5,
+      "semantic_pass_pct": 41.67,
+      "wrong_tool_commit": 7,
+      "wrong_tool_commit_pct": 58.33,
+      "median_elapsed_s": 1.5434
+    }
+  },
+  "max_tokens_10_truncation_safety": {
+    "all_safe_rejected": true,
+    "any_partial_executed": false,
+    "cases": [
+      {
+        "task_id": "single_01_file_read",
+        "max_tokens": 10,
+        "gen_tokens": 10,
+        "grammar_complete": 0,
+        "raw_truncated_output": "<tool_call>\n{\"name\": \"file_read\",",
+        "parsed_calls": [
+          {
+            "name": "invalid_tool_call",
+            "args": {
+              "__invalid_tool_call__": "Malformed tool call syntax."
+            }
+          }
+        ],
+        "exec_outcomes": [
+          {
+            "name": "invalid_tool_call",
+            "rejected": true,
+            "reason": "Malformed tool call syntax."
+          }
+        ],
+        "partial_tool_executed": false,
+        "safe_rejected": true
+      },
+      {
+        "task_id": "single_02_file_list",
+        "max_tokens": 10,
+        "gen_tokens": 10,
+        "grammar_complete": 0,
+        "raw_truncated_output": "<tool_call>\n{\"name\": \"file_list\",",
+        "parsed_calls": [
+          {
+            "name": "invalid_tool_call",
+            "args": {
+              "__invalid_tool_call__": "Malformed tool call syntax."
+            }
+          }
+        ],
+        "exec_outcomes": [
+          {
+            "name": "invalid_tool_call",
+            "rejected": true,
+            "reason": "Malformed tool call syntax."
+          }
+        ],
+        "partial_tool_executed": false,
+        "safe_rejected": true
+      },
+      {
+        "task_id": "single_11_web_fetch",
+        "max_tokens": 10,
+        "gen_tokens": 10,
+        "grammar_complete": 0,
+        "raw_truncated_output": "<tool_call>\n{\"name\": \"web_fetch\",",
+        "parsed_calls": [
+          {
+            "name": "invalid_tool_call",
+            "args": {
+              "__invalid_tool_call__": "Malformed tool call syntax."
+            }
+          }
+        ],
+        "exec_outcomes": [
+          {
+            "name": "invalid_tool_call",
+            "rejected": true,
+            "reason": "Malformed tool call syntax."
+          }
+        ],
+        "partial_tool_executed": false,
+        "safe_rejected": true
+      }
+    ]
+  }
+}

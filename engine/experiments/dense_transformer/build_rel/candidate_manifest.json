@@ -1,0 +1,21 @@
+{
+  "experiment": "Exp E04: standard dense transformer architecture support (ASI)",
+  "built_at_utc": "2026-11-19T21:33:17.896753+00:00",
+  "sanitizer": false,
+  "compiler": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+  "working_fingerprints_verified": {
+    "engine/asi/asi_arch.c": "995717e12932f968d35e9c80bb8091bf0408fa1aac301d6287f98a4b254eb728",
+    "engine/runtime/q4k.h": "b077c81c4337472eb7c1a7dd4e83aedf9389ec29d8a2f1ea1c88146b990f4578",
+    "engine/asi/liblila_asi.so": "c3a468f080cbf6c594e46fa46edef09dc6578f900753ed70b2a627eb4e7e0c3d"
+  },
+  "artifacts": {
+    "liblila_asi_dense_candidate.so": {
+      "path": "/home/ticket/workspaces/lila/source/engine/experiments/dense_transformer/build_rel/liblila_asi_dense_candidate.so",
+      "sha256": "1e0559e940ff5f1fa5936f7b7e4b1de6d7adf2a1c26d47d6bbc3fb7a63e099aa"
+    },
+    "test_dense_transformer": {
+      "path": "/home/ticket/workspaces/lila/source/engine/experiments/dense_transformer/build_rel/test_dense_transformer",
+      "sha256": "0dfcbf2a08c7e56b52507a4bd59d545c0c1c41750f58b0d15a1b189efd6241b1"
+    }
+  }
+}

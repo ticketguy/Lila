@@ -1,0 +1,679 @@
+{
+  "schema": "lila_asi_candidate_provenance_v1",
+  "generated_at_utc": "2026-11-23T19:57:00+00:00",
+  "promotion_status": "PROMOTED_LIVE_E05_V2_AND_E06",
+  "c_source_commit": "505fd8b175705dc7a20f9b78efec7848387321a4",
+  "git_diff_505fd8b_engine_asi_empty": false,
+  "binaries": {
+    "candidate": {
+      "path": "engine/asi/liblila_asi_candidate.so",
+      "sha256": "4c37c592aac1853a6ddaf3e89f01c2f0a87768bde983a97fcddb878cbe3c46ae",
+      "size_bytes": 593504,
+      "hot_symbol_sizes_bytes": {
+        "lila_lhc_forward_pool": 53,
+        "lila_lhc_forward_pool_raw": 3685,
+        "lila_lhc_forward_spec_pool": 5102,
+        "qwen35_forward_token": 20369
+      }
+    },
+    "rollback_promoted_sieve": {
+      "path": "engine/asi/liblila_asi_promoted_sieve.so",
+      "sha256": "56c0b61ba77bb800717824d66484e74beb8274926f22ba99550c58b89173a67b",
+      "size_bytes": 494672,
+      "hot_symbol_sizes_bytes": {
+        "lila_lhc_forward_pool": 3685,
+        "lila_lhc_forward_spec_pool": 5102,
+        "qwen35_forward_token": 19246
+      }
+    },
+    "live_currently_active": {
+      "path": "engine/asi/liblila_asi.so",
+      "sha256": "4c37c592aac1853a6ddaf3e89f01c2f0a87768bde983a97fcddb878cbe3c46ae",
+      "size_bytes": 593504,
+      "matches_rollback": false
+    }
+  },
+  "models": {
+    "asi": {
+      "path": "/tmp/qwen35_0.8b.asi",
+      "sha256": "5b068645eddf1a751cc2f69e8e6705a463ac01b38e62f694eea711af05ff32ac",
+      "size_bytes": 526348288
+    },
+    "gguf": {
+      "path": "/home/ticket/workspaces/lila/models/Qwen3.5-0.8B-heretic-Q4_K_M-imatrix.gguf",
+      "sha256": "d9662c91079317aee661a1475d61412787696e0dcc5636c39648fb27d49e1edf",
+      "size_bytes": 529297536
+    }
+  },
+  "threshold_provenance": {
+    "equivalence_margin_pct": 3.0,
+    "criterion": "candidate vs working within +/-3% (ci95_lo >= -3.0 and ci95_hi <= +3.0)",
+    "established_in_commit": "505fd8b175705dc7a20f9b78efec7848387321a4",
+    "established_in_file": "run_step2_quiet_n15.py",
+    "edit_history": "run_p10_overhead_gate.py adopted the exact +/-3.0% criterion from commit 505fd8b. Pre-run edits before task-6637 only added a positive control for LILA_ASI_DISABLE_E05=1, added --keep-idle-service (because Windows Lila.Desktop.exe auto-starts lila.service when stopped), and fixed getattr(rt, '_e05_grammar', None); +/-3.0% was never modified. Post-task-6637 edits added --candidate-disable-e05, --out-prefix, and order_breakdown without modifying +/-3.0%."
+  },
+  "e05_kill_switch": {
+    "env_var": "LILA_ASI_DISABLE_E05=1",
+    "c_source": "engine/asi/e05_bridge.c:53",
+    "python_source": "src/core/asi_backend.py:705",
+    "functional_bypass_verification": {
+      "env_var": "LILA_ASI_DISABLE_E05=1",
+      "passed": true,
+      "python_runtime": {
+        "ensure_e05_returned": false,
+        "e05_grammar_is_none": true,
+        "supports_e05": true
+      },
+      "c_hook_enabled_control": {
+        "mode": "c_enabled",
+        "generated_ids": [
+          248058,
+          198,
+          4754,
+          591,
+          763,
+          328,
+          447,
+          62,
+          14764,
+          487,
+          328,
+          15889,
+          763,
+          5046,
+          8656,
+          763,
+          328
+        ],
+        "lm_head_calls": 16,
+        "sparse_calls": 16,
+        "sieve_calls": 0,
+        "sparse_rows_sum": 144
+      },
+      "c_hook_disabled": {
+        "mode": "c_disabled",
+        "generated_ids": [
+          248058,
+          62,
+          198,
+          4754,
+          591,
+          763,
+          328,
+          447,
+          62,
+          14764,
+          487,
+          328,
+          15889,
+          763,
+          5046,
+          8656,
+          763
+        ],
+        "lm_head_calls": 0,
+        "sparse_calls": 0,
+        "sieve_calls": 0,
+        "sparse_rows_sum": 0
+      },
+      "c_hook_off_baseline": {
+        "mode": "c_off",
+        "generated_ids": [
+          248058,
+          62,
+          198,
+          4754,
+          591,
+          763,
+          328,
+          447,
+          62,
+          14764,
+          487,
+          328,
+          15889,
+          763,
+          5046,
+          8656,
+          763
+        ],
+        "lm_head_calls": 0,
+        "sparse_calls": 0,
+        "sieve_calls": 0,
+        "sparse_rows_sum": 0
+      }
+    }
+  },
+  "n15_block1_block15_root_cause": {
+    "audit_csv": "paper/audit_bundle_2026-11-20/07_integrated_ab_n15_quiet_per_trial.csv",
+    "audit_json": "paper/audit_bundle_2026-11-20/07_integrated_ab_n15_quiet.json",
+    "block1_to_block2": "systemd user journal shows lila.service was externally started at 19:44:51 WAT (18:44:51 UTC) right between Block 1 (18:42:27..18:44:44 UTC) and Block 2 (18:45:15..18:47:02 UTC), triggered by Windows Lila.Desktop.exe (windows/Lila.Desktop.Core/Wsl/WslClient.cs:48,103); iowait_jiffies spiked to 92 (Block 1 candidate) and 186 (Block 2 e06_only) with 1,012.9M RSS model startup.",
+    "block15_and_host_jitter": "System journal shows /etc/cron.hourly (CRON[199857]) running at 20:17:02 WAT (19:17:02 UTC) mid-Block 15 (19:15:39..19:17:39 UTC), plus repeated systemd-resolved 'Clock change detected' stalls (20:04:56..20:24:57 WAT), wsl-pro-service polling failures, and kernel MemoryReclaim drop_caches: 3 at 20:20:08 WAT; loadavg reached 2.72 by end of run."
+  },
+  "gates": {
+    "g0_exact": {
+      "json": "paper/audit_bundle_2026-11-20/07_integrated_g0_gate.json",
+      "log": "paper/audit_bundle_2026-11-20/07_integrated_g0_gate.log",
+      "verdict": {
+        "passed": true,
+        "strict": true,
+        "checks": {
+          "batch_vs_token": {
+            "passed": true,
+            "comparison_scope": "full_vocab",
+            "all_top1_in_candidates": true,
+            "total_positions": 320,
+            "agree_positions": 320,
+            "agree_pct": 100.0,
+            "max_rel_l2": 0.0,
+            "rel_l2_zero": true,
+            "max_abs_diff": 0.0,
+            "detail": "PASS"
+          },
+          "teacher_forced": {
+            "passed": true,
+            "total_positions": 320,
+            "agree_positions": 315,
+            "agree_pct": 98.4375,
+            "detail": "PASS"
+          },
+          "fp32_ref": {
+            "passed": true,
+            "comparison_scope": "full_vocab",
+            "masked_positions": 0,
+            "fp32_top1_in_candidates_pct": 100.0,
+            "fp32_ref_diff_detected": true,
+            "asi_rel_l2_mean": 0.04667372892046885,
+            "llama_rel_l2_mean": 0.0465502462859594,
+            "fp32_ref_rel_l2_ratio": 1.0026526741394857,
+            "detail": "PASS"
+          },
+          "determinism": {
+            "passed": true,
+            "runs": 5,
+            "threads": [
+              1,
+              2
+            ],
+            "detail": "PASS"
+          }
+        },
+        "failures": []
+      }
+    },
+    "g0_shipped_default": {
+      "json": "paper/audit_bundle_2026-11-20/07_integrated_g0_shipped_default.json",
+      "log": "paper/audit_bundle_2026-11-20/07_integrated_g0_shipped_default.log",
+      "verdict": {
+        "passed": true,
+        "strict": true,
+        "checks": {
+          "batch_vs_token": {
+            "passed": true,
+            "comparison_scope": "candidate_set",
+            "all_top1_in_candidates": true,
+            "total_positions": 320,
+            "agree_positions": 320,
+            "agree_pct": 100.0,
+            "max_rel_l2": 0.0,
+            "rel_l2_zero": true,
+            "max_abs_diff": 0.0,
+            "detail": "PASS"
+          },
+          "teacher_forced": {
+            "passed": true,
+            "total_positions": 320,
+            "agree_positions": 315,
+            "agree_pct": 98.4375,
+            "detail": "PASS"
+          },
+          "fp32_ref": {
+            "passed": true,
+            "comparison_scope": "candidate_set",
+            "masked_positions": 315,
+            "fp32_top1_in_candidates_pct": 100.0,
+            "fp32_ref_diff_detected": true,
+            "asi_rel_l2_mean": 0.03005043449421314,
+            "llama_rel_l2_mean": 0.030047070492122387,
+            "fp32_ref_rel_l2_ratio": 1.0001119577394952,
+            "detail": "PASS"
+          },
+          "determinism": {
+            "passed": true,
+            "runs": 5,
+            "threads": [
+              1,
+              2
+            ],
+            "detail": "PASS"
+          }
+        },
+        "failures": []
+      }
+    },
+    "torn_write_fault_injection": {
+      "json": "paper/audit_bundle_2026-11-20/07_integrated_torn_write_fault_injection.json",
+      "log": "paper/audit_bundle_2026-11-20/07_integrated_torn_write_fault_injection.log",
+      "passed_scenarios": 4,
+      "total_scenarios": 4,
+      "all_pass": true,
+      "scenarios": [
+        {
+          "scenario": "truncated_last_record",
+          "fault_detail": {
+            "original_tail_line": "de37f852|T|13|1|3a82f0b854b373a3|1|1423",
+            "injected_tail_line": "de37f852|T|13|1|3a8"
+          },
+          "recovery_pid": 230518,
+          "checkpoint_n_tokens": 15,
+          "replayed_tail_tokens": 11,
+          "corrupt_tail_records_ignored": 1,
+          "resume_ms": 763.89,
+          "recovered_tokens_count": 21,
+          "tokens_exact_32_of_32": true,
+          "rng_exact": true,
+          "torn_ignored_ge_1": true,
+          "passed": true
+        },
+        {
+          "scenario": "corrupted_tail_crc",
+          "fault_detail": {
+            "original_tail_line": "de37f852|T|13|1|3a82f0b854b373a3|1|1423",
+            "injected_tail_line": "f137f852|T|13|1|3a82f0b854b373a3|1|1423"
+          },
+          "recovery_pid": 230523,
+          "checkpoint_n_tokens": 15,
+          "replayed_tail_tokens": 11,
+          "corrupt_tail_records_ignored": 1,
+          "resume_ms": 837.32,
+          "recovered_tokens_count": 21,
+          "tokens_exact_32_of_32": true,
+          "rng_exact": true,
+          "torn_ignored_ge_1": true,
+          "passed": true
+        },
+        {
+          "scenario": "partial_garbage_tail",
+          "fault_detail": {
+            "appended_tail": "deadbeef|T|999|1|partial_torn"
+          },
+          "recovery_pid": 230533,
+          "checkpoint_n_tokens": 15,
+          "replayed_tail_tokens": 12,
+          "corrupt_tail_records_ignored": 1,
+          "resume_ms": 757.5,
+          "recovered_tokens_count": 20,
+          "tokens_exact_32_of_32": true,
+          "rng_exact": true,
+          "torn_ignored_ge_1": true,
+          "passed": true
+        },
+        {
+          "scenario": "truncated_record_plus_orphan_ckpt_tmp",
+          "fault_detail": {
+            "original_tail_line": "de37f852|T|13|1|3a82f0b854b373a3|1|1423",
+            "injected_tail_line": "de37f852|T|13|1|3a8",
+            "orphan_tmp_file": "ckpt_orphan.tmp",
+            "orphan_tmp_bytes": 40
+          },
+          "recovery_pid": 230538,
+          "checkpoint_n_tokens": 15,
+          "replayed_tail_tokens": 11,
+          "corrupt_tail_records_ignored": 1,
+          "resume_ms": 944.29,
+          "recovered_tokens_count": 21,
+          "tokens_exact_32_of_32": true,
+          "rng_exact": true,
+          "torn_ignored_ge_1": true,
+          "passed": true
+        }
+      ]
+    },
+    "p10_overhead_gate": {
+      "json": "paper/audit_bundle_2026-11-20/07_integrated_p10_overhead.json",
+      "csv": "paper/audit_bundle_2026-11-20/07_integrated_p10_overhead.csv",
+      "log": "paper/audit_bundle_2026-11-20/07_integrated_p10_overhead.log",
+      "token_parity": {
+        "blocks_exact": 20,
+        "total_blocks": 20,
+        "tokens_exact": 2560,
+        "total_tokens": 2560,
+        "exact_100pct": true
+      },
+      "lila_service_restarted_any": false,
+      "lila_service_blocks_1_to_17_cpu_pct": [
+        0.249,
+        0.239,
+        0.533,
+        0.365,
+        0.368,
+        0.426,
+        0.449,
+        0.551,
+        0.312,
+        0.28,
+        0.295,
+        0.241,
+        0.51,
+        0.421,
+        0.459,
+        0.251,
+        0.384
+      ],
+      "lila_service_blocks_18_to_20_cpu_pct": [
+        190.159,
+        196.085,
+        198.618
+      ],
+      "all_20_blocks_unfiltered": {
+        "n_per_arm": 2560,
+        "working": {
+          "p05_ms": 40.2399,
+          "p10_ms": 42.5348,
+          "p50_ms": 58.297,
+          "p90_ms": 168.6725,
+          "mean_ms": 86.8696
+        },
+        "candidate": {
+          "p05_ms": 40.6176,
+          "p10_ms": 43.0673,
+          "p50_ms": 62.1764,
+          "p90_ms": 167.9966,
+          "mean_ms": 86.2062
+        },
+        "p10_delta_pct": 1.252,
+        "p50_delta_pct": 6.655,
+        "p90_delta_pct": -0.401,
+        "pooled_p10_bootstrap": {
+          "working_p10_ms": 42.5348,
+          "candidate_p10_ms": 43.0673,
+          "delta_p10_ms": 0.5325,
+          "pct_diff": 1.252,
+          "ci95_lo_pct": -0.328,
+          "ci95_hi_pct": 2.707,
+          "equivalent_within_pm3pct": true,
+          "no_slowdown_gt_3pct": true
+        },
+        "paired_cluster_p10_bootstrap": {
+          "working_p10_ms": 42.5348,
+          "candidate_p10_ms": 43.0673,
+          "pct_diff": 1.252,
+          "ci95_lo_pct": -2.997,
+          "ci95_hi_pct": 5.243,
+          "equivalent_within_pm3pct": false,
+          "no_slowdown_gt_3pct": false
+        }
+      },
+      "order_breakdown": {
+        "ab_odd_all_20": {
+          "n_per_arm": 1280,
+          "working": {
+            "p05_ms": 41.3156,
+            "p10_ms": 43.8388,
+            "p50_ms": 60.7562,
+            "p90_ms": 147.0469,
+            "mean_ms": 80.587
+          },
+          "candidate": {
+            "p05_ms": 40.2251,
+            "p10_ms": 42.556,
+            "p50_ms": 62.0792,
+            "p90_ms": 167.2647,
+            "mean_ms": 84.213
+          },
+          "p10_delta_pct": -2.926,
+          "p50_delta_pct": 2.178,
+          "p90_delta_pct": 13.749
+        },
+        "ba_even_all_20": {
+          "n_per_arm": 1280,
+          "working": {
+            "p05_ms": 39.3886,
+            "p10_ms": 41.5284,
+            "p50_ms": 56.1799,
+            "p90_ms": 210.5546,
+            "mean_ms": 93.1521
+          },
+          "candidate": {
+            "p05_ms": 41.2118,
+            "p10_ms": 43.609,
+            "p50_ms": 62.1839,
+            "p90_ms": 168.0998,
+            "mean_ms": 88.1994
+          },
+          "p10_delta_pct": 5.01,
+          "p50_delta_pct": 10.687,
+          "p90_delta_pct": -20.163
+        },
+        "blocks_1_to_16_balanced": {
+          "n_per_arm": 2048,
+          "working": {
+            "p05_ms": 39.6948,
+            "p10_ms": 41.9654,
+            "p50_ms": 54.4792,
+            "p90_ms": 109.956,
+            "mean_ms": 67.5993
+          },
+          "candidate": {
+            "p05_ms": 40.3309,
+            "p10_ms": 42.61,
+            "p50_ms": 56.2234,
+            "p90_ms": 144.2963,
+            "mean_ms": 76.2478
+          },
+          "p10_delta_pct": 1.536,
+          "p50_delta_pct": 3.202,
+          "p90_delta_pct": 31.231
+        },
+        "blocks_1_to_16_ab_odd": {
+          "n_per_arm": 1024,
+          "working": {
+            "p05_ms": 41.12,
+            "p10_ms": 43.6178,
+            "p50_ms": 57.6039,
+            "p90_ms": 121.4737,
+            "mean_ms": 72.6918
+          },
+          "candidate": {
+            "p05_ms": 40.3171,
+            "p10_ms": 42.4911,
+            "p50_ms": 58.475,
+            "p90_ms": 172.1493,
+            "mean_ms": 83.3353
+          },
+          "p10_delta_pct": -2.583,
+          "p50_delta_pct": 1.512,
+          "p90_delta_pct": 41.717
+        },
+        "blocks_1_to_16_ba_even": {
+          "n_per_arm": 1024,
+          "working": {
+            "p05_ms": 39.1405,
+            "p10_ms": 40.7488,
+            "p50_ms": 51.5182,
+            "p90_ms": 97.9557,
+            "mean_ms": 62.5069
+          },
+          "candidate": {
+            "p05_ms": 40.343,
+            "p10_ms": 42.912,
+            "p50_ms": 54.7658,
+            "p90_ms": 112.448,
+            "mean_ms": 69.1603
+          },
+          "p10_delta_pct": 5.309,
+          "p50_delta_pct": 6.304,
+          "p90_delta_pct": 14.795
+        },
+        "blocks_1_to_17_idle_service": {
+          "n_per_arm": 2176,
+          "working": {
+            "p05_ms": 39.8227,
+            "p10_ms": 41.9729,
+            "p50_ms": 54.6244,
+            "p90_ms": 113.2012,
+            "mean_ms": 68.3412
+          },
+          "candidate": {
+            "p05_ms": 40.1437,
+            "p10_ms": 42.5518,
+            "p50_ms": 56.5418,
+            "p90_ms": 138.3691,
+            "mean_ms": 75.586
+          },
+          "p10_delta_pct": 1.379,
+          "p50_delta_pct": 3.51,
+          "p90_delta_pct": 22.233
+        }
+      }
+    },
+    "p10_e05_disabled_timed_arm": {
+      "status": "complete",
+      "ran_after_commit": "12141147ee66e69a75f3d6a48e7409e451b9e842",
+      "csv": "paper/audit_bundle_2026-11-20/07_integrated_p10_e05_disabled.csv",
+      "json": "paper/audit_bundle_2026-11-20/07_integrated_p10_e05_disabled.json",
+      "log": "paper/audit_bundle_2026-11-20/07_integrated_p10_e05_disabled.log",
+      "token_parity": {
+        "blocks_exact": 20,
+        "total_blocks": 20,
+        "tokens_exact": 2560,
+        "total_tokens": 2560,
+        "exact_100pct": true
+      },
+      "lila_service_restarted_any": false,
+      "lila_service_max_block_cpu_pct": 0.249,
+      "all_tokens": {
+        "working": {
+          "n": 2560,
+          "min_ms": 36.5319,
+          "p05_ms": 40.5452,
+          "p10_ms": 43.1298,
+          "p25_ms": 47.1602,
+          "p50_ms": 53.3041,
+          "p90_ms": 101.0404,
+          "mean_ms": 66.3672,
+          "max_ms": 423.5352,
+          "p10_implied_tok_s": 23.186,
+          "p50_implied_tok_s": 18.76,
+          "mean_implied_tok_s": 15.068
+        },
+        "candidate_e05_disabled": {
+          "n": 2560,
+          "min_ms": 36.4376,
+          "p05_ms": 41.1665,
+          "p10_ms": 43.5352,
+          "p25_ms": 48.1699,
+          "p50_ms": 55.1533,
+          "p90_ms": 125.0378,
+          "mean_ms": 71.9369,
+          "max_ms": 331.6437,
+          "p10_implied_tok_s": 22.97,
+          "p50_implied_tok_s": 18.131,
+          "mean_implied_tok_s": 13.901
+        },
+        "pooled_p10_bootstrap": {
+          "working_p10_ms": 43.1298,
+          "candidate_p10_ms": 43.5352,
+          "delta_p10_ms": 0.4054,
+          "pct_diff": 0.94,
+          "ci95_lo_pct": -0.284,
+          "ci95_hi_pct": 2.84,
+          "equivalent_within_pm3pct": true,
+          "no_slowdown_gt_3pct": true
+        },
+        "paired_cluster_p10_bootstrap": {
+          "working_p10_ms": 43.1298,
+          "candidate_p10_ms": 43.5352,
+          "pct_diff": 0.94,
+          "ci95_lo_pct": -2.466,
+          "ci95_hi_pct": 5.649,
+          "equivalent_within_pm3pct": false,
+          "no_slowdown_gt_3pct": false
+        }
+      },
+      "order_breakdown": {
+        "ab_odd_blocks": {
+          "n_blocks": 10,
+          "working": {
+            "n": 1280,
+            "min_ms": 37.3916,
+            "p05_ms": 41.8922,
+            "p10_ms": 44.2219,
+            "p25_ms": 48.7988,
+            "p50_ms": 56.4339,
+            "p90_ms": 116.3234,
+            "mean_ms": 70.922,
+            "max_ms": 423.5352,
+            "p10_implied_tok_s": 22.613,
+            "p50_implied_tok_s": 17.72,
+            "mean_implied_tok_s": 14.1
+          },
+          "candidate": {
+            "n": 1280,
+            "min_ms": 36.4376,
+            "p05_ms": 41.9099,
+            "p10_ms": 44.2973,
+            "p25_ms": 49.2123,
+            "p50_ms": 58.1474,
+            "p90_ms": 139.3603,
+            "mean_ms": 75.9386,
+            "max_ms": 325.5996,
+            "p10_implied_tok_s": 22.575,
+            "p50_implied_tok_s": 17.198,
+            "mean_implied_tok_s": 13.169
+          },
+          "p10_delta_pct": 0.171,
+          "p50_delta_pct": 3.036,
+          "p90_delta_pct": 19.804
+        },
+        "ba_even_blocks": {
+          "n_blocks": 10,
+          "working": {
+            "n": 1280,
+            "min_ms": 36.5319,
+            "p05_ms": 39.7854,
+            "p10_ms": 42.0108,
+            "p25_ms": 45.716,
+            "p50_ms": 51.13,
+            "p90_ms": 90.0514,
+            "mean_ms": 61.8124,
+            "max_ms": 302.0089,
+            "p10_implied_tok_s": 23.803,
+            "p50_implied_tok_s": 19.558,
+            "mean_implied_tok_s": 16.178
+          },
+          "candidate": {
+            "n": 1280,
+            "min_ms": 36.4441,
+            "p05_ms": 40.4681,
+            "p10_ms": 43.1459,
+            "p25_ms": 47.2686,
+            "p50_ms": 52.9773,
+            "p90_ms": 113.0219,
+            "mean_ms": 67.9351,
+            "max_ms": 331.6437,
+            "p10_implied_tok_s": 23.177,
+            "p50_implied_tok_s": 18.876,
+            "mean_implied_tok_s": 14.72
+          },
+          "p10_delta_pct": 2.702,
+          "p50_delta_pct": 3.613,
+          "p90_delta_pct": 25.508
+        }
+      }
+    }
+  },
+  "promotion_and_rollback": {
+    "promote_commands": [
+      "sha256sum /home/ticket/workspaces/lila/source/engine/asi/liblila_asi_promoted_sieve.so  # confirm 56c0b61b...",
+      "cp /home/ticket/workspaces/lila/source/engine/asi/liblila_asi_candidate.so /home/ticket/workspaces/lila/source/engine/asi/liblila_asi.so",
+      "systemctl --user restart lila.service"
+    ],
+    "rollback_commands": [
+      "cp /home/ticket/workspaces/lila/source/engine/asi/liblila_asi_promoted_sieve.so /home/ticket/workspaces/lila/source/engine/asi/liblila_asi.so",
+      "systemctl --user restart lila.service"
+    ],
+    "kill_switch_without_binary_swap": "Set LILA_ASI_DISABLE_E05=1 in ~/.config/lila/service.env and run: systemctl --user restart lila.service"
+  },
+  "pre_run_locked_commit": "12141147ee66e69a75f3d6a48e7409e451b9e842"
+}

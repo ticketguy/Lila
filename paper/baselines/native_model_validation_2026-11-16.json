@@ -1,0 +1,123 @@
+{
+  "token_counts": {
+    "t1": 53,
+    "t2": 27,
+    "long": 939
+  },
+  "native": {
+    "asi": {
+      "decode_steps_per_turn": 2,
+      "engine": "asi",
+      "eos_policy": "fixed_steps",
+      "flash_attn": "off",
+      "load_mode": "mmap",
+      "load_open_s": 0.110869318,
+      "load_s": 0.110869318,
+      "long_prefill_s": 0.115511402,
+      "long_prefill_tps": 25.97146210726453,
+      "native": true,
+      "populate_s": 0.0,
+      "rss_mb": 531.640625,
+      "ru_majflt": 11,
+      "ru_minflt": 9565,
+      "ru_nivcsw": 12,
+      "ru_nvcsw": 179,
+      "sampler": "greedy",
+      "t1_dec": 11.419589692886179,
+      "t1_dec_s": 0.175137641,
+      "t1_first_tok": 198,
+      "t1_generated_ids": [
+        198,
+        262,
+        220
+      ],
+      "t1_ttft": 1.56550391,
+      "t2_dec": 11.253493879278134,
+      "t2_dec_s": 0.177722583,
+      "t2_eval_tokens": 1,
+      "t2_first_tok": 262,
+      "t2_generated_ids": [
+        262,
+        434,
+        220
+      ],
+      "t2_pos_before": 4,
+      "t2_ttft": 0.084313891,
+      "upstream_repack": false,
+      "vm_hwm_mb": 531.640625,
+      "steal_jiffies": 0,
+      "iowait_jiffies": 166,
+      "user_jiffies": 160,
+      "system_jiffies": 89,
+      "total_jiffies": 885
+    },
+    "llama": {
+      "context_policy": {
+        "n_outputs_max": 1,
+        "n_outputs_max_per_seq": 1,
+        "n_rs_seq": 0,
+        "n_seq_max": 1,
+        "n_ubatch": 32,
+        "no_perf": true
+      },
+      "decode_steps_per_turn": 2,
+      "engine": "llama",
+      "eos_policy": "fixed_steps",
+      "flash_attn": "off",
+      "load_mode": "mmap",
+      "load_open_s": 2.853498745,
+      "load_s": 2.853498745,
+      "long_prefill_s": 0.144793905,
+      "long_prefill_tps": 20.719104163949442,
+      "native": true,
+      "populate_s": 0.0,
+      "rss_mb": 820.453125,
+      "ru_majflt": 0,
+      "ru_minflt": 87536,
+      "ru_nivcsw": 47,
+      "ru_nvcsw": 8,
+      "sampler": "greedy",
+      "t1_dec": 9.88330363359411,
+      "t1_dec_s": 0.202361485,
+      "t1_first_tok": 198,
+      "t1_generated_ids": [
+        198,
+        262,
+        220
+      ],
+      "t1_ttft": 1.276425375,
+      "t2_dec": 10.323350514021042,
+      "t2_dec_s": 0.193735551,
+      "t2_eval_tokens": 1,
+      "t2_first_tok": 262,
+      "t2_generated_ids": [
+        262,
+        434,
+        220
+      ],
+      "t2_pos_before": 4,
+      "t2_ttft": 0.088999742,
+      "upstream_repack": true,
+      "vm_hwm_mb": 820.453125,
+      "steal_jiffies": 0,
+      "iowait_jiffies": 1,
+      "user_jiffies": 658,
+      "system_jiffies": 64,
+      "total_jiffies": 2046
+    }
+  },
+  "direct_asi_generated": {
+    "t1": [
+      198,
+      262,
+      220
+    ],
+    "t2": [
+      262,
+      434,
+      220
+    ]
+  },
+  "asi_native_matches_working_c_abi": true,
+  "python_llama_binding_imported": false
+}

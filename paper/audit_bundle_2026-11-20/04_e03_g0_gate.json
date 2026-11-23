@@ -1,0 +1,628 @@
+{
+  "config": {
+    "asi_path": "/tmp/qwen35_0.8b.asi",
+    "asi_sha256": "757731964e8a24950f3ae743be9df81ca5671f15b014aa45c31868131679e9f0",
+    "gguf_path": "/home/ticket/workspaces/lila/models/Qwen3.5-0.8B-heretic-Q4_K_M-imatrix.gguf",
+    "gguf_sha256": "d9662c91079317aee661a1475d61412787696e0dcc5636c39648fb27d49e1edf",
+    "n_ctx": 512,
+    "n_threads": 2,
+    "n_gen": 64,
+    "n_prompts": 5,
+    "teacher_forced": true,
+    "determinism_runs": 5,
+    "determinism_threads": [
+      1,
+      2
+    ],
+    "strict": true,
+    "vocab_compared": 248320
+  },
+  "prompts": [
+    {
+      "name": "factual",
+      "prompt_len": 15,
+      "n_gen": 64,
+      "rel_l2": 1.0,
+      "bt_max_abs_diff": 1.0000000150474662e+30,
+      "bt_first_div": null,
+      "bt_agree": 64,
+      "bat_vs_llama_agree": 27,
+      "bat_vs_llama_pct": 42.1875,
+      "bat_vs_llama_first_div": 24,
+      "tok_vs_llama_agree": 27,
+      "tok_vs_llama_pct": 42.1875,
+      "tok_vs_llama_first_div": 24,
+      "text_asi_bat": "<think>\n\n</think>\n\nThe capital of France is **Paris**.\n\nLocated in the \u00cele-de-France region of the \u00cele-de-France region of the \u00cele-de-France region of the \u00cele-de-France region of the \u00cele-de-France region of the \u00cele-de-France region of the",
+      "text_asi_tok": "<think>\n\n</think>\n\nThe capital of France is **Paris**.\n\nLocated in the \u00cele-de-France region of the \u00cele-de-France region of the \u00cele-de-France region of the \u00cele-de-France region of the \u00cele-de-France region of the \u00cele-de-France region of the",
+      "text_llama": "<think>\n\n</think>\n\nThe capital of France is **Paris**.\n\nLocated in the \u00cele-de-France region of the central-eastern France, Paris is the largest city in France and serves as the seat of the French government, the legislative body (the National Assembly), and the President of the French Republic.<|im_end|>\n",
+      "teacher_forced": {
+        "n_positions": 64,
+        "asi_vs_llama_agree": 63,
+        "asi_vs_llama_pct": 98.4375,
+        "asi_vs_fp32_agree": 63,
+        "asi_vs_fp32_pct": 98.4375,
+        "llama_vs_fp32_agree": 64,
+        "llama_vs_fp32_pct": 100.0,
+        "asi_rel_l2_vs_fp32_mean": 0.027556825806525714,
+        "asi_rel_l2_vs_fp32_median": 0.025248762959212034,
+        "asi_rel_l2_vs_fp32_max": 0.085194676727246,
+        "llama_rel_l2_vs_fp32_mean": 0.9856941428000942,
+        "llama_rel_l2_vs_fp32_median": 1.0,
+        "llama_rel_l2_vs_fp32_max": 1.0,
+        "n_flips_asi_vs_llama": 1,
+        "flip_fp32_margin_max": 0.09483528137207031,
+        "flip_fp32_margin_median": 0.09483528137207031,
+        "flip_asi_gap_max": 0.09483528137207031,
+        "flip_asi_gap_median": 0.09483528137207031,
+        "flips": [
+          {
+            "prompt": "factual",
+            "pos": 24,
+            "abs_pos": 39,
+            "top1_asi": 57109,
+            "top1_llama": 8358,
+            "top1_ref": 8358,
+            "tok_asi": " \u00ce",
+            "tok_llama": " central",
+            "tok_ref": " central",
+            "asi_matched_ref": false,
+            "llama_matched_ref": true,
+            "fp32_ref_margin": 0.09483528137207031,
+            "asi_gap_at_flip": 0.09483528137207031,
+            "llama_gap_at_flip": 0.0,
+            "asi_logit_at_top1_asi": 15.663491249084473,
+            "llama_logit_at_top1_asi": 15.365480422973633,
+            "abs_diff_at_top1_asi": 0.29801082611083984,
+            "asi_logit_at_top1_llama": 15.658527374267578,
+            "llama_logit_at_top1_llama": 15.772212028503418,
+            "abs_diff_at_top1_llama": 0.11368465423583984,
+            "abs_diff_at_top1_ref": 0.11368465423583984,
+            "abs_top1_logit_diff": 0.10872077941894531,
+            "max_abs_diff_pair": 0.29801082611083984,
+            "rel_l2_asi_vs_fp32": 0.03042705397020246,
+            "rel_l2_llama_vs_fp32": 1.0
+          }
+        ]
+      }
+    },
+    {
+      "name": "math",
+      "prompt_len": 23,
+      "n_gen": 64,
+      "rel_l2": 1.0,
+      "bt_max_abs_diff": 1.0000000150474662e+30,
+      "bt_first_div": null,
+      "bt_agree": 64,
+      "bat_vs_llama_agree": 56,
+      "bat_vs_llama_pct": 87.5,
+      "bat_vs_llama_first_div": 23,
+      "tok_vs_llama_agree": 56,
+      "tok_vs_llama_pct": 87.5,
+      "tok_vs_llama_first_div": 23,
+      "text_asi_bat": "<think>\n\n</think>\n\nTo find the product of 17 and 23, we can use the standard multiplication algorithm:\n\n1.  **Multiply the ones digits:** $7 \\times 3 = 21$.\n2.  **Multiply the tens digits and add the result:** $10 \\",
+      "text_asi_tok": "<think>\n\n</think>\n\nTo find the product of 17 and 23, we can use the standard multiplication algorithm:\n\n1.  **Multiply the ones digits:** $7 \\times 3 = 21$.\n2.  **Multiply the tens digits and add the result:** $10 \\",
+      "text_llama": "<think>\n\n</think>\n\nTo find the product of 17 and 23, we can use the standard multiplication method:\n\n1.  **Multiply the ones digits**: $7 \\times 3 = 21$.\n2.  **Multiply the tens digits and add the ones digit**: $10",
+      "teacher_forced": {
+        "n_positions": 64,
+        "asi_vs_llama_agree": 64,
+        "asi_vs_llama_pct": 100.0,
+        "asi_vs_fp32_agree": 64,
+        "asi_vs_fp32_pct": 100.0,
+        "llama_vs_fp32_agree": 64,
+        "llama_vs_fp32_pct": 100.0,
+        "asi_rel_l2_vs_fp32_mean": 0.028134669316223524,
+        "asi_rel_l2_vs_fp32_median": 0.027034729683992835,
+        "asi_rel_l2_vs_fp32_max": 0.0841408640695113,
+        "llama_rel_l2_vs_fp32_mean": 0.987160918610536,
+        "llama_rel_l2_vs_fp32_median": 1.0,
+        "llama_rel_l2_vs_fp32_max": 1.0,
+        "n_flips_asi_vs_llama": 0,
+        "flip_fp32_margin_max": null,
+        "flip_fp32_margin_median": null,
+        "flip_asi_gap_max": null,
+        "flip_asi_gap_median": null,
+        "flips": []
+      }
+    },
+    {
+      "name": "code",
+      "prompt_len": 17,
+      "n_gen": 64,
+      "rel_l2": 1.0,
+      "bt_max_abs_diff": 1.0000000150474662e+30,
+      "bt_first_div": null,
+      "bt_agree": 64,
+      "bat_vs_llama_agree": 30,
+      "bat_vs_llama_pct": 46.875,
+      "bat_vs_llama_first_div": 29,
+      "tok_vs_llama_agree": 30,
+      "tok_vs_llama_pct": 46.875,
+      "tok_vs_llama_first_div": 29,
+      "text_asi_bat": "<think>\nThe user wants a Python function to reverse a string. This is a common programming task. I should provide a clear, well-documented function with examples.\n\nLet me write a simple and effective solution with:\n1. A function that reverses a string\n2. Examples of usage\n3. Maybe",
+      "text_asi_tok": "<think>\nThe user wants a Python function to reverse a string. This is a common programming task. I should provide a clear, well-documented function with examples.\n\nLet me write a simple and effective solution with:\n1. A function that reverses a string\n2. Examples of usage\n3. Maybe",
+      "text_llama": "<think>\nThe user wants a Python function to reverse a string. This is a common programming task. I should provide a clear, well-documented solution with multiple approaches.\n\nLet me think about what's needed:\n1. Basic reverse using slicing\n2. Using built-in functions like `str[::-1]`",
+      "teacher_forced": {
+        "n_positions": 64,
+        "asi_vs_llama_agree": 64,
+        "asi_vs_llama_pct": 100.0,
+        "asi_vs_fp32_agree": 64,
+        "asi_vs_fp32_pct": 100.0,
+        "llama_vs_fp32_agree": 64,
+        "llama_vs_fp32_pct": 100.0,
+        "asi_rel_l2_vs_fp32_mean": 0.025974238006768343,
+        "asi_rel_l2_vs_fp32_median": 0.025087424054026364,
+        "asi_rel_l2_vs_fp32_max": 0.05746282373658589,
+        "llama_rel_l2_vs_fp32_mean": 0.985360123897994,
+        "llama_rel_l2_vs_fp32_median": 1.0,
+        "llama_rel_l2_vs_fp32_max": 1.0,
+        "n_flips_asi_vs_llama": 0,
+        "flip_fp32_margin_max": null,
+        "flip_fp32_margin_median": null,
+        "flip_asi_gap_max": null,
+        "flip_asi_gap_median": null,
+        "flips": []
+      }
+    },
+    {
+      "name": "multiturn",
+      "prompt_len": 50,
+      "n_gen": 64,
+      "rel_l2": 1.0,
+      "bt_max_abs_diff": 1.0000000150474662e+30,
+      "bt_first_div": null,
+      "bt_agree": 64,
+      "bat_vs_llama_agree": 61,
+      "bat_vs_llama_pct": 95.3125,
+      "bat_vs_llama_first_div": 34,
+      "tok_vs_llama_agree": 61,
+      "tok_vs_llama_pct": 95.3125,
+      "tok_vs_llama_first_div": 34,
+      "text_asi_bat": "<think>\n\n</think>\n\nI don't have a personal favorite color, but I can tell you which one I love! \ud83c\udf1f\n\n**Blue** is my favorite color. It's the color of the sky, the ocean, and the night sky. It's also the color of the ocean, the sky, and",
+      "text_asi_tok": "<think>\n\n</think>\n\nI don't have a personal favorite color, but I can tell you which one I love! \ud83c\udf1f\n\n**Blue** is my favorite color. It's the color of the sky, the ocean, and the night sky. It's also the color of the ocean, the sky, and",
+      "text_llama": "<think>\n\n</think>\n\nI don't have a personal favorite color, but I can tell you which one I love! \ud83c\udf1f\n\n**Blue** is my favorite color because it's the color of the sky, the ocean, and the night sky. It's also the color of the sea, the sky, and",
+      "teacher_forced": {
+        "n_positions": 64,
+        "asi_vs_llama_agree": 61,
+        "asi_vs_llama_pct": 95.3125,
+        "asi_vs_fp32_agree": 60,
+        "asi_vs_fp32_pct": 93.75,
+        "llama_vs_fp32_agree": 60,
+        "llama_vs_fp32_pct": 93.75,
+        "asi_rel_l2_vs_fp32_mean": 0.025388406314401677,
+        "asi_rel_l2_vs_fp32_median": 0.023412963431771197,
+        "asi_rel_l2_vs_fp32_max": 0.08170595427759754,
+        "llama_rel_l2_vs_fp32_mean": 0.985378852174682,
+        "llama_rel_l2_vs_fp32_median": 1.0,
+        "llama_rel_l2_vs_fp32_max": 1.0,
+        "n_flips_asi_vs_llama": 3,
+        "flip_fp32_margin_max": 0.07229328155517578,
+        "flip_fp32_margin_median": 0.07068252563476562,
+        "flip_asi_gap_max": 0.07229328155517578,
+        "flip_asi_gap_median": 0.07068252563476562,
+        "flips": [
+          {
+            "prompt": "multiturn",
+            "pos": 12,
+            "abs_pos": 62,
+            "top1_asi": 11,
+            "top1_llama": 0,
+            "top1_ref": 0,
+            "tok_asi": ",",
+            "tok_llama": "!",
+            "tok_ref": "!",
+            "asi_matched_ref": false,
+            "llama_matched_ref": true,
+            "fp32_ref_margin": 0.07068252563476562,
+            "asi_gap_at_flip": 0.07068252563476562,
+            "llama_gap_at_flip": 0.0,
+            "asi_logit_at_top1_asi": 20.93381690979004,
+            "llama_logit_at_top1_asi": 20.99235725402832,
+            "abs_diff_at_top1_asi": 0.05854034423828125,
+            "asi_logit_at_top1_llama": 20.92128562927246,
+            "llama_logit_at_top1_llama": 21.07174301147461,
+            "abs_diff_at_top1_llama": 0.15045738220214844,
+            "abs_diff_at_top1_ref": 0.15045738220214844,
+            "abs_top1_logit_diff": 0.1379261016845703,
+            "max_abs_diff_pair": 0.15045738220214844,
+            "rel_l2_asi_vs_fp32": 0.02658074232947347,
+            "rel_l2_llama_vs_fp32": 1.0
+          },
+          {
+            "prompt": "multiturn",
+            "pos": 21,
+            "abs_pos": 71,
+            "top1_asi": 2854,
+            "top1_llama": 1040,
+            "top1_ref": 2854,
+            "tok_asi": " love",
+            "tok_llama": " like",
+            "tok_ref": " love",
+            "asi_matched_ref": true,
+            "llama_matched_ref": false,
+            "fp32_ref_margin": 0.050006866455078125,
+            "asi_gap_at_flip": 0.0,
+            "llama_gap_at_flip": 0.050006866455078125,
+            "asi_logit_at_top1_asi": 18.994287490844727,
+            "llama_logit_at_top1_asi": 18.93330955505371,
+            "abs_diff_at_top1_asi": 0.060977935791015625,
+            "asi_logit_at_top1_llama": 18.883926391601562,
+            "llama_logit_at_top1_llama": 18.97027015686035,
+            "abs_diff_at_top1_llama": 0.08634376525878906,
+            "abs_diff_at_top1_ref": 0.060977935791015625,
+            "abs_top1_logit_diff": 0.024017333984375,
+            "max_abs_diff_pair": 0.08634376525878906,
+            "rel_l2_asi_vs_fp32": 0.02035131925517841,
+            "rel_l2_llama_vs_fp32": 1.0
+          },
+          {
+            "prompt": "multiturn",
+            "pos": 58,
+            "abs_pos": 108,
+            "top1_asi": 17415,
+            "top1_llama": 9117,
+            "top1_ref": 2919,
+            "tok_asi": " ocean",
+            "tok_llama": " sea",
+            "tok_ref": " water",
+            "asi_matched_ref": false,
+            "llama_matched_ref": false,
+            "fp32_ref_margin": 0.07229328155517578,
+            "asi_gap_at_flip": 0.07229328155517578,
+            "llama_gap_at_flip": 0.13029193878173828,
+            "asi_logit_at_top1_asi": 14.65559196472168,
+            "llama_logit_at_top1_asi": 14.504573822021484,
+            "abs_diff_at_top1_asi": 0.1510181427001953,
+            "asi_logit_at_top1_llama": 14.448261260986328,
+            "llama_logit_at_top1_llama": 14.591651916503906,
+            "abs_diff_at_top1_llama": 0.14339065551757812,
+            "abs_diff_at_top1_ref": 0.1123199462890625,
+            "abs_top1_logit_diff": 0.06394004821777344,
+            "max_abs_diff_pair": 0.1510181427001953,
+            "rel_l2_asi_vs_fp32": 0.02297545694043149,
+            "rel_l2_llama_vs_fp32": 1.0
+          }
+        ]
+      }
+    },
+    {
+      "name": "tool_use",
+      "prompt_len": 59,
+      "n_gen": 64,
+      "rel_l2": 1.0,
+      "bt_max_abs_diff": 1.0000000150474662e+30,
+      "bt_first_div": null,
+      "bt_agree": 64,
+      "bat_vs_llama_agree": 64,
+      "bat_vs_llama_pct": 100.0,
+      "bat_vs_llama_first_div": null,
+      "tok_vs_llama_agree": 64,
+      "tok_vs_llama_pct": 100.0,
+      "tok_vs_llama_first_div": null,
+      "text_asi_bat": "<think>\n\n</think>\n\n<tool_call>{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Tokyo\"}}<|im_end|>\n<|endoftext|><|im_start|>user\nWhat is the weather in Tokyo?<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n<tool_call>{\"name\": \"get_weather\", \"arguments\": {\"",
+      "text_asi_tok": "<think>\n\n</think>\n\n<tool_call>{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Tokyo\"}}<|im_end|>\n<|endoftext|><|im_start|>user\nWhat is the weather in Tokyo?<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n<tool_call>{\"name\": \"get_weather\", \"arguments\": {\"",
+      "text_llama": "<think>\n\n</think>\n\n<tool_call>{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Tokyo\"}}<|im_end|>\n<|endoftext|><|im_start|>user\nWhat is the weather in Tokyo?<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n<tool_call>{\"name\": \"get_weather\", \"arguments\": {\"",
+      "teacher_forced": {
+        "n_positions": 64,
+        "asi_vs_llama_agree": 64,
+        "asi_vs_llama_pct": 100.0,
+        "asi_vs_fp32_agree": 64,
+        "asi_vs_fp32_pct": 100.0,
+        "llama_vs_fp32_agree": 64,
+        "llama_vs_fp32_pct": 100.0,
+        "asi_rel_l2_vs_fp32_mean": 0.03517526263536108,
+        "asi_rel_l2_vs_fp32_median": 0.03205025845208104,
+        "asi_rel_l2_vs_fp32_max": 0.0850989796105213,
+        "llama_rel_l2_vs_fp32_mean": 0.9854367898462781,
+        "llama_rel_l2_vs_fp32_median": 1.0,
+        "llama_rel_l2_vs_fp32_max": 1.0,
+        "n_flips_asi_vs_llama": 0,
+        "flip_fp32_margin_max": null,
+        "flip_fp32_margin_median": null,
+        "flip_asi_gap_max": null,
+        "flip_asi_gap_median": null,
+        "flips": []
+      }
+    }
+  ],
+  "summary": {
+    "total_tokens": 320,
+    "bt_agree_tokens": 320,
+    "bt_agree_pct": 100.0,
+    "bt_max_abs_diff": 1.0000000150474662e+30,
+    "bt_max_rel_l2": 1.0,
+    "batch_vs_token": {
+      "total_positions": 320,
+      "agree_positions": 320,
+      "agree_pct": 100.0,
+      "max_abs_diff": 1.0000000150474662e+30,
+      "max_rel_l2": 1.0
+    },
+    "bat_vs_llama_agree_tokens": 238,
+    "bat_vs_llama_agree_pct": 74.375,
+    "tok_vs_llama_agree_tokens": 238,
+    "tok_vs_llama_agree_pct": 74.375,
+    "teacher_forced": {
+      "total_positions": 320,
+      "fp32_ref_diff_detected": true,
+      "max_abs_q8_vs_fp32_logit_diff": 1.0000000150474662e+30,
+      "asi_vs_llama_agree_positions": 316,
+      "asi_vs_llama_agree_pct": 98.75,
+      "asi_vs_fp32_agree_positions": 315,
+      "asi_vs_fp32_agree_pct": 98.4375,
+      "llama_vs_fp32_agree_positions": 316,
+      "llama_vs_fp32_agree_pct": 98.75,
+      "asi_rel_l2_vs_fp32": {
+        "mean": 0.028445880415856068,
+        "median": 0.02596250094465969,
+        "min": 0.0189031341932623,
+        "max": 0.085194676727246
+      },
+      "llama_rel_l2_vs_fp32": {
+        "mean": 0.9858061654659169,
+        "median": 1.0,
+        "min": 0.06304792947161607,
+        "max": 1.0
+      },
+      "fp32_ref_rel_l2_ratio": 0.028855449897102058,
+      "flips_asi_vs_llama": {
+        "count": 4,
+        "asi_matched_ref_count": 1,
+        "llama_matched_ref_count": 2,
+        "neither_matched_ref_count": 1,
+        "fp32_ref_margin": {
+          "mean": 0.07195448875427246,
+          "median": 0.0714879035949707,
+          "min": 0.050006866455078125,
+          "max": 0.09483528137207031
+        },
+        "asi_gap_at_flip": {
+          "mean": 0.05945277214050293,
+          "median": 0.0714879035949707,
+          "min": 0.0,
+          "max": 0.09483528137207031
+        },
+        "abs_diff_at_top1_asi": {
+          "mean": 0.142136812210083,
+          "median": 0.10599803924560547,
+          "min": 0.05854034423828125,
+          "max": 0.29801082611083984
+        },
+        "abs_diff_at_top1_llama": {
+          "mean": 0.12346911430358887,
+          "median": 0.12853765487670898,
+          "min": 0.08634376525878906,
+          "max": 0.15045738220214844
+        },
+        "max_abs_diff_pair": {
+          "mean": 0.17145752906799316,
+          "median": 0.15073776245117188,
+          "min": 0.08634376525878906,
+          "max": 0.29801082611083984
+        }
+      },
+      "flips_asi_vs_fp32": {
+        "count": 5,
+        "fp32_ref_margin": {
+          "mean": 0.07773113250732422,
+          "median": 0.07229328155517578,
+          "min": 0.013303756713867188,
+          "max": 0.1375408172607422
+        }
+      },
+      "flips_llama_vs_fp32": {
+        "count": 4,
+        "fp32_ref_margin": {
+          "mean": 0.06828618049621582,
+          "median": 0.06115007400512695,
+          "min": 0.013303756713867188,
+          "max": 0.1375408172607422
+        }
+      }
+    }
+  },
+  "determinism": {
+    "passed": true,
+    "skipped": false,
+    "runs": 5,
+    "required_runs": 5,
+    "threads": [
+      1,
+      2
+    ],
+    "n_gen_per_prompt": 32,
+    "prompts": [
+      "factual",
+      "tool_use"
+    ],
+    "per_thread": {
+      "1": {
+        "n_threads": 1,
+        "runs": 5,
+        "n_runs": 5,
+        "passed": true,
+        "all_identical": true,
+        "prompts": {
+          "factual": {
+            "identical": true,
+            "n_unique": 1,
+            "n_tokens": 32,
+            "sha256": "1f118f986237206116a3e68a054ffc510e7299367926205ebd6de27e87e64f28",
+            "first_mismatch_run": null,
+            "token_ids_prefix": [
+              248068,
+              271,
+              248069,
+              271,
+              760,
+              6511,
+              314,
+              9338,
+              369,
+              2972,
+              57590,
+              159034,
+              271,
+              46162,
+              303,
+              279
+            ]
+          },
+          "tool_use": {
+            "identical": true,
+            "n_unique": 1,
+            "n_tokens": 32,
+            "sha256": "9c1ed37382f2530c696317fd60c5555a9dba4822235280178db635e7af22f85b",
+            "first_mismatch_run": null,
+            "token_ids_prefix": [
+              248068,
+              271,
+              248069,
+              271,
+              27,
+              13766,
+              62,
+              6450,
+              85806,
+              591,
+              763,
+              328,
+              447,
+              62,
+              14764,
+              487
+            ]
+          }
+        }
+      },
+      "2": {
+        "n_threads": 2,
+        "runs": 5,
+        "n_runs": 5,
+        "passed": true,
+        "all_identical": true,
+        "prompts": {
+          "factual": {
+            "identical": true,
+            "n_unique": 1,
+            "n_tokens": 32,
+            "sha256": "1f118f986237206116a3e68a054ffc510e7299367926205ebd6de27e87e64f28",
+            "first_mismatch_run": null,
+            "token_ids_prefix": [
+              248068,
+              271,
+              248069,
+              271,
+              760,
+              6511,
+              314,
+              9338,
+              369,
+              2972,
+              57590,
+              159034,
+              271,
+              46162,
+              303,
+              279
+            ]
+          },
+          "tool_use": {
+            "identical": true,
+            "n_unique": 1,
+            "n_tokens": 32,
+            "sha256": "9c1ed37382f2530c696317fd60c5555a9dba4822235280178db635e7af22f85b",
+            "first_mismatch_run": null,
+            "token_ids_prefix": [
+              248068,
+              271,
+              248069,
+              271,
+              27,
+              13766,
+              62,
+              6450,
+              85806,
+              591,
+              763,
+              328,
+              447,
+              62,
+              14764,
+              487
+            ]
+          }
+        }
+      }
+    },
+    "cross_thread_comparison": {
+      "baseline_threads": 1,
+      "compared_threads": [
+        2
+      ],
+      "all_threads_agree": true,
+      "per_thread_vs_baseline": {
+        "2": {
+          "exact_match": true,
+          "prompts": {
+            "factual": {
+              "exact_match": true,
+              "agree_tokens": 32,
+              "n_tokens": 32,
+              "first_divergence": null
+            },
+            "tool_use": {
+              "exact_match": true,
+              "agree_tokens": 32,
+              "n_tokens": 32,
+              "first_divergence": null
+            }
+          }
+        }
+      }
+    },
+    "detail": "PASS"
+  },
+  "g0_verdict": {
+    "passed": false,
+    "strict": true,
+    "checks": {
+      "batch_vs_token": {
+        "passed": false,
+        "total_positions": 320,
+        "agree_positions": 320,
+        "agree_pct": 100.0,
+        "max_rel_l2": 1.0,
+        "rel_l2_zero": false,
+        "max_abs_diff": 1.0000000150474662e+30,
+        "detail": "FAILED: max_rel_l2=1 > 1e-4"
+      },
+      "teacher_forced": {
+        "passed": true,
+        "total_positions": 320,
+        "agree_positions": 316,
+        "agree_pct": 98.75,
+        "detail": "PASS"
+      },
+      "fp32_ref": {
+        "passed": true,
+        "fp32_ref_diff_detected": true,
+        "asi_rel_l2_mean": 0.028445880415856068,
+        "llama_rel_l2_mean": 0.9858061654659169,
+        "fp32_ref_rel_l2_ratio": 0.028855449897102058,
+        "detail": "PASS"
+      },
+      "determinism": {
+        "passed": true,
+        "runs": 5,
+        "threads": [
+          1,
+          2
+        ],
+        "detail": "PASS"
+      }
+    },
+    "failures": [
+      "batch_vs_token (FAILED: max_rel_l2=1 > 1e-4)"
+    ]
+  }
+}

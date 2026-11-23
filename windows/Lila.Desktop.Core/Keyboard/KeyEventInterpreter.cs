@@ -46,8 +46,13 @@ public sealed class KeyEventInterpreter(ushort shortcutVirtualKey)
     }
 
     public InterpretedKeyEvent? Interpret(ushort virtualKey, ushort scanCode,
-        ushort flags, bool isKeyUp, nint deviceHandle = default, long? timestamp = null)
+        ushort flags, bool isKeyUp, nint deviceHandle = default, long? timestamp = null,
+        ShortcutModifiers? liveModifiers = null)
     {
+        // Windows sends a synthetic E1 VK_CONTROL pulse right before Pause (0x13); ignore it so Ctrl never sticks.
+        if ((flags & 0x04) != 0 && virtualKey is 0x11 or 0xA2 or 0xA3)
+            return null;
+
         var eventTimestamp = timestamp ?? System.Diagnostics.Stopwatch.GetTimestamp();
         var identity = new RawKeyIdentity(deviceHandle, virtualKey, scanCode,
             (ushort)(flags & 0x06));
@@ -73,7 +78,7 @@ public sealed class KeyEventInterpreter(ushort shortcutVirtualKey)
         }
 
         var wasMatched = isKeyUp && _matchedDown.Remove(identity);
-        var currentModifiers = GetModifiers();
+        var currentModifiers = liveModifiers ?? GetModifiers();
         // A modifier used as the primary key does not count as its own chord modifier.
         if (modifier != ShortcutModifiers.None)
             currentModifiers &= ~modifier;

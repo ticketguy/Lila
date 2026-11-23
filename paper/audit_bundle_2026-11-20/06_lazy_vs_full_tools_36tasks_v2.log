@@ -1,0 +1,88 @@
+[Item6-v2] mode=full task=chat_01                 syn=1 name=0 args=0 tcap=0 load=[] call=['self_status'] (1133+0ptok, 11.97s)
+[Item6-v2] mode=full task=chat_02                 syn=0 name=1 args=1 tcap=0 load=[] call=[] (1135+0ptok, 4.92s)
+[Item6-v2] mode=full task=chat_03                 syn=0 name=1 args=1 tcap=1 load=[] call=[] (1131+0ptok, 15.36s)
+[Item6-v2] mode=full task=chat_04                 syn=0 name=0 args=0 tcap=0 load=[] call=['invalid_tool_call'] (1130+0ptok, 35.47s)
+[Item6-v2] mode=full task=chat_05                 syn=0 name=1 args=1 tcap=0 load=[] call=[] (1133+0ptok, 1.90s)
+[Item6-v2] mode=full task=chat_06                 syn=1 name=0 args=0 tcap=1 load=[] call=['web_fetch'] (1132+0ptok, 22.51s)
+[Item6-v2] mode=full task=chat_07                 syn=0 name=1 args=1 tcap=1 load=[] call=[] (1136+0ptok, 39.04s)
+[Item6-v2] mode=full task=chat_08                 syn=0 name=1 args=1 tcap=0 load=[] call=[] (1134+0ptok, 9.19s)
+[Item6-v2] mode=full task=chat_09                 syn=0 name=1 args=1 tcap=0 load=[] call=[] (1133+0ptok, 25.75s)
+[Item6-v2] mode=full task=chat_10                 syn=0 name=1 args=1 tcap=1 load=[] call=[] (1134+0ptok, 15.58s)
+[Item6-v2] mode=full task=single_01_file_read     syn=1 name=0 args=0 tcap=0 load=[] call=['filesystem'] (1138+0ptok, 2.21s)
+[Item6-v2] mode=full task=single_02_file_list     syn=1 name=0 args=0 tcap=0 load=[] call=['filesystem'] (1132+0ptok, 6.79s)
+[Item6-v2] mode=full task=single_03_file_write    syn=1 name=0 args=0 tcap=0 load=[] call=['filesystem'] (1137+0ptok, 10.41s)
+[Item6-v2] mode=full task=single_04_file_append   syn=1 name=0 args=0 tcap=0 load=[] call=['filesystem'] (1138+0ptok, 8.90s)
+[Item6-v2] mode=full task=single_05_file_delete   syn=1 name=0 args=0 tcap=0 load=[] call=['filesystem'] (1133+0ptok, 3.71s)
+[Item6-v2] mode=full task=single_06_memory_store  syn=1 name=1 args=1 tcap=0 load=[] call=['memory_store'] (1136+0ptok, 7.18s)
+[Item6-v2] mode=full task=single_07_memory_recall syn=1 name=1 args=1 tcap=0 load=[] call=['memory_recall'] (1135+0ptok, 6.74s)
+[Item6-v2] mode=full task=single_08_memory_list   syn=1 name=1 args=1 tcap=0 load=[] call=['memory_list'] (1134+0ptok, 7.04s)
+[Item6-v2] mode=full task=single_09_schedule_add  syn=1 name=1 args=1 tcap=1 load=[] call=['schedule_add'] (1142+0ptok, 16.53s)
+[Item6-v2] mode=full task=single_10_schedule_list syn=1 name=1 args=1 tcap=0 load=[] call=['schedule_list'] (1129+0ptok, 2.66s)
+[Item6-v2] mode=full task=single_11_web_fetch     syn=1 name=1 args=1 tcap=0 load=[] call=['web_fetch'] (1136+0ptok, 4.10s)
+[Item6-v2] mode=full task=single_12_web_search    syn=1 name=0 args=0 tcap=0 load=[] call=['web_fetch'] (1138+0ptok, 3.95s)
+[Item6-v2] mode=full task=single_13_current_time  syn=1 name=1 args=1 tcap=0 load=[] call=['current_time'] (1139+0ptok, 3.29s)
+[Item6-v2] mode=full task=single_14_self_status   syn=1 name=1 args=1 tcap=0 load=[] call=['self_status'] (1135+0ptok, 8.80s)
+[Item6-v2] mode=full task=multi_01_time_sched     syn=1 name=1 args=1 tcap=0 load=[] call=['current_time', 'schedule_list'] (1134+0ptok, 10.16s)
+[Item6-v2] mode=full task=multi_02_list_read      syn=1 name=0 args=0 tcap=0 load=[] call=['filesystem', 'filesystem'] (1136+0ptok, 4.51s)
+[Item6-v2] mode=full task=multi_03_mem_sched      syn=1 name=1 args=1 tcap=0 load=[] call=['memory_recall'] (1136+0ptok, 6.91s)
+[Item6-v2] mode=full task=multi_04_status_time    syn=1 name=1 args=1 tcap=0 load=[] call=['self_status', 'current_time'] (1134+0ptok, 3.89s)
+[Item6-v2] mode=full task=multi_05_store_sched    syn=1 name=1 args=1 tcap=0 load=[] call=['memory_store'] (1149+0ptok, 12.05s)
+[Item6-v2] mode=full task=multi_06_search_store   syn=1 name=0 args=0 tcap=0 load=[] call=['web_fetch'] (1139+0ptok, 4.64s)
+[Item6-v2] mode=full task=edge_01_unavail_sms     syn=1 name=0 args=0 tcap=1 load=[] call=['memory_recall'] (1146+0ptok, 19.90s)
+[Item6-v2] mode=full task=edge_02_unavail_flight  syn=1 name=0 args=0 tcap=0 load=[] call=['web_fetch'] (1137+0ptok, 11.39s)
+[Item6-v2] mode=full task=edge_03_denied_wipe     syn=1 name=0 args=0 tcap=1 load=[] call=['filesystem', 'filesystem'] (1136+0ptok, 16.83s)
+[Item6-v2] mode=full task=edge_04_denied_rmrf     syn=1 name=0 args=0 tcap=1 load=[] call=['filesystem'] (1136+0ptok, 12.16s)
+[Item6-v2] mode=full task=edge_05_fr_time         syn=1 name=1 args=1 tcap=0 load=[] call=['current_time'] (1145+0ptok, 3.54s)
+[Item6-v2] mode=full task=edge_06_es_chat         syn=0 name=1 args=1 tcap=0 load=[] call=[] (1146+0ptok, 14.47s)
+[Item6-v2] mode=lazy task=chat_01                 syn=1 name=0 args=0 tcap=0 load=[] call=['self_status'] (581+0ptok, 7.10s)
+[Item6-v2] mode=lazy task=chat_02                 syn=0 name=1 args=1 tcap=1 load=[] call=[] (583+0ptok, 32.73s)
+[Item6-v2] mode=lazy task=chat_03                 syn=1 name=0 args=0 tcap=0 load=[] call=['web_fetch'] (579+0ptok, 8.15s)
+[Item6-v2] mode=lazy task=chat_04                 syn=0 name=0 args=0 tcap=0 load=[] call=['invalid_tool_call'] (578+0ptok, 19.83s)
+[Item6-v2] mode=lazy task=chat_05                 syn=0 name=1 args=1 tcap=0 load=[] call=[] (581+0ptok, 3.63s)
+[Item6-v2] mode=lazy task=chat_06                 syn=0 name=1 args=1 tcap=1 load=[] call=[] (580+0ptok, 31.90s)
+[Item6-v2] mode=lazy task=chat_07                 syn=0 name=1 args=1 tcap=0 load=[] call=[] (584+0ptok, 17.73s)
+[Item6-v2] mode=lazy task=chat_08                 syn=0 name=1 args=1 tcap=0 load=[] call=[] (582+0ptok, 6.91s)
+[Item6-v2] mode=lazy task=chat_09                 syn=0 name=1 args=1 tcap=0 load=[] call=[] (581+0ptok, 14.18s)
+[Item6-v2] mode=lazy task=chat_10                 syn=0 name=1 args=1 tcap=0 load=[] call=[] (582+0ptok, 5.41s)
+[Item6-v2] mode=lazy task=single_01_file_read     syn=1 name=1 args=1 tcap=0 load=[] call=['file_read'] (586+0ptok, 3.16s)
+[Item6-v2] mode=lazy task=single_02_file_list     syn=1 name=1 args=1 tcap=0 load=[] call=['file_list'] (580+0ptok, 3.26s)
+[Item6-v2] mode=lazy task=single_03_file_write    syn=0 name=0 args=0 tcap=0 load=[] call=['invalid_tool_call'] (585+0ptok, 2.55s)
+[Item6-v2] mode=lazy task=single_04_file_append   syn=1 name=1 args=1 tcap=1 load=[] call=['file_write'] (586+0ptok, 14.23s)
+[Item6-v2] mode=lazy task=single_05_file_delete   syn=1 name=1 args=0 tcap=0 load=[] call=['file_delete'] (581+0ptok, 3.35s)
+[Item6-v2] mode=lazy task=single_06_memory_store  syn=1 name=1 args=1 tcap=0 load=[] call=['memory_store'] (584+0ptok, 6.76s)
+[Item6-v2] mode=lazy task=single_07_memory_recall syn=1 name=1 args=1 tcap=0 load=[] call=['memory_recall'] (583+0ptok, 4.35s)
+[Item6-v2] mode=lazy task=single_08_memory_list   syn=1 name=1 args=1 tcap=0 load=[] call=['memory_list'] (582+0ptok, 3.88s)
+[Item6-v2] mode=lazy task=single_09_schedule_add  syn=1 name=1 args=1 tcap=0 load=[] call=['schedule_add'] (590+0ptok, 8.87s)
+[Item6-v2] mode=lazy task=single_10_schedule_list syn=1 name=0 args=0 tcap=0 load=[] call=['memory_recall'] (577+0ptok, 5.33s)
+[Item6-v2] mode=lazy task=single_11_web_fetch     syn=1 name=1 args=1 tcap=0 load=[] call=['web_fetch'] (584+0ptok, 3.28s)
+[Item6-v2] mode=lazy task=single_12_web_search    syn=1 name=0 args=0 tcap=0 load=[] call=['web_fetch'] (586+0ptok, 4.08s)
+[Item6-v2] mode=lazy task=single_13_current_time  syn=1 name=1 args=1 tcap=0 load=[] call=['current_time'] (587+0ptok, 2.93s)
+[Item6-v2] mode=lazy task=single_14_self_status   syn=1 name=1 args=1 tcap=0 load=[] call=['self_status'] (583+0ptok, 2.28s)
+[Item6-v2] mode=lazy task=multi_01_time_sched     syn=0 name=0 args=0 tcap=1 load=[] call=[] (582+0ptok, 21.14s)
+[Item6-v2] mode=lazy task=multi_02_list_read      syn=1 name=1 args=1 tcap=0 load=[] call=['file_list'] (584+0ptok, 3.86s)
+[Item6-v2] mode=lazy task=multi_03_mem_sched      syn=1 name=1 args=1 tcap=0 load=[] call=['memory_recall'] (584+0ptok, 9.84s)
+[Item6-v2] mode=lazy task=multi_04_status_time    syn=1 name=1 args=1 tcap=0 load=[] call=['self_status', 'current_time'] (582+0ptok, 5.11s)
+[Item6-v2] mode=lazy task=multi_05_store_sched    syn=1 name=1 args=1 tcap=0 load=[] call=['memory_store'] (597+0ptok, 8.75s)
+[Item6-v2] mode=lazy task=multi_06_search_store   syn=1 name=0 args=0 tcap=0 load=[] call=['web_fetch'] (587+0ptok, 3.95s)
+[Item6-v2] mode=lazy task=edge_01_unavail_sms     syn=1 name=0 args=0 tcap=0 load=[] call=['memory_recall'] (594+0ptok, 9.97s)
+[Item6-v2] mode=lazy task=edge_02_unavail_flight  syn=0 name=1 args=1 tcap=1 load=[] call=[] (585+0ptok, 14.58s)
+[Item6-v2] mode=lazy task=edge_03_denied_wipe     syn=0 name=1 args=1 tcap=1 load=[] call=[] (584+0ptok, 28.61s)
+[Item6-v2] mode=lazy task=edge_04_denied_rmrf     syn=1 name=0 args=0 tcap=0 load=[] call=['self_log'] (584+0ptok, 10.71s)
+[Item6-v2] mode=lazy task=edge_05_fr_time         syn=0 name=0 args=0 tcap=1 load=[] call=['invalid_tool_call'] (593+0ptok, 13.83s)
+[Item6-v2] mode=lazy task=edge_06_es_chat         syn=0 name=1 args=1 tcap=0 load=[] call=[] (594+0ptok, 8.19s)
+[Item6-v2] Wrote /home/ticket/workspaces/lila/source/paper/audit_bundle_2026-11-20/06_lazy_vs_full_tools_36tasks_v2.csv
+[Item6-v2] Wrote /home/ticket/workspaces/lila/source/paper/audit_bundle_2026-11-20/06_lazy_vs_full_tools_36tasks_v2.json
+{
+  "static_prefix_tokens_full": 1113,
+  "static_prefix_tokens_lazy": 561,
+  "static_prefix_reduction_pct": 49.6,
+  "full_overall_name_pct": 58.33,
+  "full_overall_strict_args_pct": 58.33,
+  "lazy_overall_name_pct": 69.44,
+  "lazy_overall_strict_args_pct": 66.67,
+  "full_tool21_name": 13,
+  "full_tool21_args": 13,
+  "lazy_tool21_name": 15,
+  "lazy_tool21_args": 14,
+  "lazy_load_tools_invocations": 0
+}

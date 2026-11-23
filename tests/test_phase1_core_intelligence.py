@@ -57,7 +57,7 @@ class Phase1CoreIntelligenceTests(unittest.TestCase):
 
         self.assertIn("Sammie prefers concise answers.", msg_system)
         self.assertIn("Sammie prefers concise answers.", txt_prompt)
-        self.assertIn("Conversational temperament & rules:", msg_system)
+        self.assertIn("IDENTITY AND TEMPERAMENT", msg_system)
         self.assertTrue(txt_prompt.startswith(msg_system))
 
     def test_tool_format_standardized_and_legacy_tags_cleaned(self) -> None:
@@ -80,6 +80,14 @@ class Phase1CoreIntelligenceTests(unittest.TestCase):
             'Hello <|tool_call|>self_status()<|/tool_call|> <tool_call>{"name":"self_status","arguments":{}}</tool_call> <think>secret'
         )
         self.assertEqual(cleaned, "Hello")
+        self.assertEqual(
+            core._clean_response("<think>first</think>leaked thought</think>\nClean reply."),
+            "Clean reply.",
+        )
+        self.assertEqual(
+            core._clean_response("</think>\nClean reply."),
+            "Clean reply.",
+        )
 
     def test_harness_cycle_strips_unclosed_think_before_parsing(self) -> None:
         core = LilaCore(api_mode=True)
@@ -148,22 +156,16 @@ class Phase1CoreIntelligenceTests(unittest.TestCase):
         self.assertEqual(by_name["good_tool"].output, "sibling ok")
 
     def test_gguf_vlm_boot_fallback_and_model_router_lease(self) -> None:
-        gguf = self.root / "Qwen3.5-0.8B-heretic-Q4_K_M-imatrix.gguf"
+        asi_file = self.root / "Qwen3.5-0.8B-heretic-Q4_K_M-imatrix.asi"
         mmproj = self.root / "mmproj-Qwen3.5-0.8B-heretic-Q8_0.gguf"
-        gguf.write_bytes(b"gguf")
+        asi_file.write_bytes(b"ASI\x00" + b"\x00" * 1024)
         mmproj.write_bytes(b"mmproj")
 
         fake_llm_instance = object()
-        fake_llama_cls = Mock(return_value=fake_llm_instance)
-        fake_handler_cls = Mock(side_effect=RuntimeError("unsupported projector"))
-        fake_llama_cpp = SimpleNamespace(Llama=fake_llama_cls)
-        fake_chat_format = SimpleNamespace(Qwen25VLChatHandler=fake_handler_cls)
+        fake_asi_cls = Mock(return_value=fake_llm_instance)
 
-        core = LilaCore(gguf_path=str(gguf), mmproj_path=str(mmproj))
-        with patch.dict(
-            sys.modules,
-            {"llama_cpp": fake_llama_cpp, "llama_cpp.llama_chat_format": fake_chat_format},
-        ):
+        core = LilaCore(gguf_path=str(asi_file), mmproj_path=str(mmproj))
+        with patch("src.core.asi_backend.AsiRuntime", fake_asi_cls):
             core._boot_gguf()
 
         self.assertIs(core._llm, fake_llm_instance)

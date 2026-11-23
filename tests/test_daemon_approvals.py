@@ -310,12 +310,41 @@ class DaemonApprovalApiTests(unittest.TestCase):
         self.assertNotIn(phrase, json.dumps(result))
         self.assertEqual(self.calls, [])
 
-    def test_remote_owner_bootstrap_route_does_not_exist(self):
-        status, _ = self.request(
+    def test_owner_enroll_enforces_auth_confirmation_and_blocks_reenroll(self):
+        status_unauth, _ = self.request(
             "owner/enroll", "POST",
-            {"phrase": "violet orchard window copper lantern river"}, self.token,
+            {"phrase": "violet orchard window copper lantern river", "confirmation": "violet orchard window copper lantern river"},
         )
-        self.assertEqual(status, 404)
+        self.assertEqual(status_unauth, 401)
+
+        self.daemon.owner_authentication_service = None
+        status_unavail, body_unavail = self.request(
+            "owner/enroll", "POST",
+            {"phrase": "violet orchard window copper lantern river", "confirmation": "violet orchard window copper lantern river"},
+            self.token,
+        )
+        self.assertEqual(status_unavail, 503)
+        self.assertEqual(body_unavail["code"], "owner_authentication.enrollment_failed")
+        self.assertEqual(body_unavail["error"], "owner_authentication.unavailable")
+
+        self.daemon.owner_authentication_service = SimpleNamespace(enrolled=False)
+        status_bad, body_bad = self.request(
+            "owner/enroll", "POST",
+            {"phrase": "violet orchard window copper lantern river"},
+            self.token,
+        )
+        self.assertEqual(status_bad, 400)
+        self.assertEqual(body_bad["code"], "owner_authentication.enrollment_failed")
+        self.assertEqual(body_bad["error"], "owner_authentication.request_invalid")
+
+        self.daemon.owner_authentication_service = SimpleNamespace(enrolled=True)
+        status_conflict, body_conflict = self.request(
+            "owner/enroll", "POST",
+            {"phrase": "violet orchard window copper lantern river", "confirmation": "violet orchard window copper lantern river"},
+            self.token,
+        )
+        self.assertEqual(status_conflict, 409)
+        self.assertEqual(body_conflict["code"], "owner_authentication.already_enrolled")
 
 
 if __name__ == "__main__":

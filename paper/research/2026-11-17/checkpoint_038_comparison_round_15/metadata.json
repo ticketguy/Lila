@@ -1,0 +1,61 @@
+{
+  "event": "comparison_round_15",
+  "note": "Completed 15 of 15 full comparison rounds. The experiment and working ASI produced the same tokens in these rounds. All speed and memory measurements are preserved. A speed verdict waits for the full test.",
+  "recorded_at_host_utc": "2026-11-17T03:39:25.817372+00:00",
+  "timestamp_limit": "Host clock drift exists; native performance durations use steady_clock",
+  "source_git_commit": "bf85dbec492d59bb2a80c4a53e5116b358d566bb",
+  "working_fingerprints": {
+    "engine/asi/liblila_asi.so": "c3a468f080cbf6c594e46fa46edef09dc6578f900753ed70b2a627eb4e7e0c3d",
+    "engine/asi/asi_arch.c": "995717e12932f968d35e9c80bb8091bf0408fa1aac301d6287f98a4b254eb728",
+    "engine/runtime/q4k.h": "b077c81c4337472eb7c1a7dd4e83aedf9389ec29d8a2f1ea1c88146b990f4578"
+  },
+  "saved_model_parity_matches_current_libraries": true,
+  "novelty_status": "unverified",
+  "progress": {
+    "comparison": {
+      "status": "running",
+      "required_blocks": 15,
+      "completed_blocks": 15,
+      "adoption_gate": null,
+      "error": null
+    }
+  },
+  "evidence": [
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/bench/build/tuning/selected/best_decode.json",
+      "copy": "paper/research/2026-11-17/checkpoint_038_comparison_round_15/evidence_00_best_decode.json",
+      "sha256": "cf7a8257269facbc0bd7e17a6987cc401742c160bd61a7faf5f95666578b2db3",
+      "size_bytes": 1877
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/bench/build/tuning/selected/best_lookup.json",
+      "copy": "paper/research/2026-11-17/checkpoint_038_comparison_round_15/evidence_01_best_lookup.json",
+      "sha256": "5ce0094cb54301d40c2b357e165b7de35efb2f7387cd2e7ceec2300213d4c0e1",
+      "size_bytes": 1877
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/bench/build/tuning/selected/best_prefill.json",
+      "copy": "paper/research/2026-11-17/checkpoint_038_comparison_round_15/evidence_02_best_prefill.json",
+      "sha256": "355f3738b0c9c3fd86ae37d3bd0c2703c7e9ec3ffb34db3b0d70b02b02970f48",
+      "size_bytes": 1638
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/bench/build/tuning/selected/best_total.json",
+      "copy": "paper/research/2026-11-17/checkpoint_038_comparison_round_15/evidence_03_best_total.json",
+      "sha256": "c02c8fa60915bfc324c3064c984d23ef4a5a6ba0622b824a24d080dfbbb2e703",
+      "size_bytes": 1636
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/bench/build/tuning/selected/best_exact_decode.json",
+      "copy": "paper/research/2026-11-17/checkpoint_038_comparison_round_15/evidence_04_best_exact_decode.json",
+      "sha256": "55d98d561c0cfda2048a8c24a8ed0640cf8c037cba511e993bbbb1ae95f38c2a",
+      "size_bytes": 1883
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/experiments/spec_verify/build/selected_cpp_e01_n15_2026-11-17.json",
+      "copy": "paper/research/2026-11-17/checkpoint_038_comparison_round_15/evidence_05_selected_cpp_e01_n15_2026-11-17.json",
+      "sha256": "c7ca1872af9141b12785c0bd1249d8990272665311a1d5b6f652d9882c2a54dc",
+      "size_bytes": 619347
+    }
+  ]
+}

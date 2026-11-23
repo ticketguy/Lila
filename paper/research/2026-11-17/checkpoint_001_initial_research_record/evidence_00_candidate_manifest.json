@@ -1,0 +1,95 @@
+{
+  "experiment": "exact contradiction pruning of later speculative LM-head positions",
+  "novelty_status": "unverified; see PRIOR_ART.md",
+  "built_at_utc": "2026-11-16T22:45:32.625720+00:00",
+  "source_git_commit": "bf85dbec492d59bb2a80c4a53e5116b358d566bb",
+  "compiler": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+  "compile_command": [
+    "gcc",
+    "-O3",
+    "-march=native",
+    "-mavx2",
+    "-mfma",
+    "-mf16c",
+    "-Wall",
+    "-Wextra",
+    "-std=c11",
+    "-pthread",
+    "-fPIC",
+    "-I",
+    "/home/ticket/workspaces/lila/source/engine/runtime",
+    "-I",
+    "/home/ticket/workspaces/lila/source/engine/asi",
+    "-I",
+    "/home/ticket/workspaces/lila/source/engine/experiments/spec_verify/include",
+    "-I",
+    "/home/ticket/workspaces/lila/source/engine/experiments/spec_verify/src",
+    "-fopenmp",
+    "-shared",
+    "-D_GNU_SOURCE",
+    "/home/ticket/workspaces/lila/source/engine/asi/asi_v2.c",
+    "/home/ticket/workspaces/lila/source/engine/experiments/spec_verify/build/asi_arch.c",
+    "/home/ticket/workspaces/lila/source/engine/asi/lila_asi.c",
+    "/home/ticket/workspaces/lila/source/engine/experiments/spec_verify/build/liblila_spec_verify.a",
+    "-lm",
+    "-lpthread",
+    "-fopenmp",
+    "-Wl,-z,noexecstack",
+    "-o",
+    "/home/ticket/workspaces/lila/source/engine/experiments/spec_verify/build/liblila_asi_candidate.so"
+  ],
+  "working_fingerprints": {
+    "engine/asi/asi_arch.c": "995717e12932f968d35e9c80bb8091bf0408fa1aac301d6287f98a4b254eb728",
+    "engine/runtime/q4k.h": "b077c81c4337472eb7c1a7dd4e83aedf9389ec29d8a2f1ea1c88146b990f4578",
+    "engine/asi/liblila_asi.so": "c3a468f080cbf6c594e46fa46edef09dc6578f900753ed70b2a627eb4e7e0c3d"
+  },
+  "sources": {
+    "engine/asi/asi.h": "26e6ef4592c343c267b555183b4323dc66a5c5e9e55e68312c3e1e5445852e73",
+    "engine/asi/asi_arch.c": "995717e12932f968d35e9c80bb8091bf0408fa1aac301d6287f98a4b254eb728",
+    "engine/asi/asi_arch.h": "06e722f88abad04f1746dab7f5334c72f062ab0322de1eacb38eedb306569602",
+    "engine/asi/asi_pool.h": "b6876fa2f6d611d3a17b498a0a91d6771ae540ae7e1f9223d14139eef3a9d6d2",
+    "engine/asi/asi_v2.c": "9d9bbd8c0f061cf925c369008fb752d18b12e15a40f7d0fbb28ee26c417256d1",
+    "engine/asi/asi_v2.h": "88ea5b8134de93ad4660cfc51530eb8b2c0a3c2dbab830a009a7251f9c0f714a",
+    "engine/asi/lila_asi.c": "50224c942c53c1d39309ce42ad447b3798d770c520360b887fb13ccb8821799d",
+    "engine/asi/lila_asi.h": "b54200f2135d9de5cdb5b693bb3dc6ba6f85345595450d2d9c60025c91a78fe9",
+    "engine/asi/lilavm.h": "cb075d0df6a2ff4f69d3be3179d46a32f1de931ca2573c90bfa1d68609cefbd5",
+    "engine/experiments/spec_verify/build_candidate.py": "afa66418af1c7e3397a677a067a696f6d5f08d8380f132c3d7d38262588b212d",
+    "engine/experiments/spec_verify/include/lila_spec_verify.h": "e7ba5dbacfbcc6e4ad98cea1b3f6317aa5803f116410dcb1a04e3462f67c674f",
+    "engine/experiments/spec_verify/probe_current.py": "16353c7a481c2abd37220ca93d2544bf8397fc32fad8f7e93796724819b57f82",
+    "engine/experiments/spec_verify/src/q6_head_verify_internal.h": "58f140e885a60817baf43dca15fe4aac4a767198aac1aa7f2424f21d1ecea452",
+    "engine/experiments/spec_verify/src/spec_verify.c": "326c04cfbace8aa92ac427350aa49939e54caf5940d652df075fbe2d6a42286c",
+    "engine/experiments/spec_verify/src/spec_verify_internal.h": "d9e299ea77206ff80e5d85ca92ec44fbe6b27beae3148cbd50be9c24fc87e688",
+    "engine/experiments/spec_verify/tests/test_spec_verify.c": "5fc65882065ff9b8c2bbcd38e629d0941e80123af6c2b927f76f387a58060af5",
+    "engine/runtime/attention.h": "00e7213f1e146d9464a60752af198ba0cf7d6e205d756c9d3b4dd66a0b7b839a",
+    "engine/runtime/detect.h": "83883c5016d15d1769de974497d5242821cdcf6200acc19ae1c2e7e164a8eb07",
+    "engine/runtime/dispatch.h": "4b49e4eb3e39bc6daebec5099cde389326504138ecfcfe824706dca7c196adc1",
+    "engine/runtime/model.h": "9e6f8f5bac122344f432edf4fb4e1075b620114c56d7f19debd45bb668b0f2bf",
+    "engine/runtime/q4k.h": "b077c81c4337472eb7c1a7dd4e83aedf9389ec29d8a2f1ea1c88146b990f4578",
+    "engine/runtime/tokenizer.h": "a6bdef046aa19e5f4df4be33f1edbc84e9d1a868c2de8c2f9f051bdfecb4df07",
+    "engine/runtime/transformer.h": "ab0892ace59da3454725faa0e4a14752d1bac478b762040bc3dceddc63af2931"
+  },
+  "generated_arch_sha256": "efc833e76cb2ce9f3ace446d9157de5b58d8e628f6937be915a796fa612ad688",
+  "artifacts": {
+    "liblila_asi_candidate.so": {
+      "path": "/home/ticket/workspaces/lila/source/engine/experiments/spec_verify/build/liblila_asi_candidate.so",
+      "sha256": "170ad85b59d44c6561988ed9f96bd21d9a17922fbe10231e57a0e50156f106d3"
+    },
+    "liblila_asi_working.so": {
+      "path": "/home/ticket/workspaces/lila/source/engine/experiments/spec_verify/build/liblila_asi_working.so",
+      "sha256": "c3a468f080cbf6c594e46fa46edef09dc6578f900753ed70b2a627eb4e7e0c3d"
+    },
+    "liblila_spec_verify.a": {
+      "path": "/home/ticket/workspaces/lila/source/engine/experiments/spec_verify/build/liblila_spec_verify.a",
+      "sha256": "b9fd349b66bbbe18e050d7d501f7537555f1bffe4fa0cf09f09c26b5fa0e3785"
+    },
+    "liblila_spec_verify.so": {
+      "path": "/home/ticket/workspaces/lila/source/engine/experiments/spec_verify/build/liblila_spec_verify.so",
+      "sha256": "200d0469541bad5e3b8e0cb5fa46598d85c851b1496fa9d1548a3caa6c4b4470"
+    },
+    "test_spec_verify": {
+      "path": "/home/ticket/workspaces/lila/source/engine/experiments/spec_verify/build/test_spec_verify",
+      "sha256": "dd8b95ebf76d0e2808047deeffd59119faee8a87582008a73ef104ca64cfc20e"
+    }
+  },
+  "sanitizer_tests": true
+}

@@ -1,0 +1,102 @@
+{
+  "1bit1024_k2048_gate": {
+    "exact_cases": 11,
+    "total_cases": 11,
+    "cases": {
+      "arabic": {
+        "match_len": 64,
+        "total": 64
+      },
+      "chinese": {
+        "match_len": 64,
+        "total": 64
+      },
+      "code": {
+        "match_len": 64,
+        "total": 64
+      },
+      "english_general": {
+        "match_len": 64,
+        "total": 64
+      },
+      "french": {
+        "match_len": 64,
+        "total": 64
+      },
+      "spanish": {
+        "match_len": 64,
+        "total": 64
+      },
+      "strict_t1": {
+        "match_len": 64,
+        "total": 64
+      },
+      "strict_t2": {
+        "match_len": 64,
+        "total": 64
+      },
+      "yoruba": {
+        "match_len": 64,
+        "total": 64
+      },
+      "sampled_english": {
+        "match_len": 64,
+        "total": 64
+      },
+      "forced_cache_divergence": {
+        "match_len": 64,
+        "total": 64
+      }
+    }
+  },
+  "2bit1024_k1024_gate": {
+    "exact_cases": 11,
+    "total_cases": 11,
+    "cases": {
+      "arabic": {
+        "match_len": 64,
+        "total": 64
+      },
+      "chinese": {
+        "match_len": 64,
+        "total": 64
+      },
+      "code": {
+        "match_len": 64,
+        "total": 64
+      },
+      "english_general": {
+        "match_len": 64,
+        "total": 64
+      },
+      "french": {
+        "match_len": 64,
+        "total": 64
+      },
+      "spanish": {
+        "match_len": 64,
+        "total": 64
+      },
+      "strict_t1": {
+        "match_len": 64,
+        "total": 64
+      },
+      "strict_t2": {
+        "match_len": 64,
+        "total": 64
+      },
+      "yoruba": {
+        "match_len": 64,
+        "total": 64
+      },
+      "sampled_english": {
+        "match_len": 64,
+        "total": 64
+      },
+      "forced_cache_divergence": {
+        "match_len": 64,
+        "total": 64
+      }
+    }
+  }
+}

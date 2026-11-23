@@ -23,7 +23,9 @@ public enum ScreenTaskStage
     AuthorisedHarness = 2,
     Dispatched = 3,
     CompletedNotVerified = 4,
-    Verified = 5
+    Verified = 5,
+    Cancelled = 6,
+    Failed = 7
 }
 
 /// <summary>
@@ -42,6 +44,7 @@ public sealed record ScreenItem
     public string? DurationLabel { get; init; }
     public ScreenTaskStage TaskStage { get; init; } = ScreenTaskStage.WaitingForApproval;
     public string? EvidenceSummary { get; init; }
+    public string? ReviewSummary { get; init; }
     public bool IsPrivate { get; init; }
     public DateTimeOffset CreatedUtc { get; init; } = DateTimeOffset.UtcNow;
 
@@ -50,9 +53,11 @@ public sealed record ScreenItem
         ScreenTaskStage.WaitingForApproval => "Waiting for your approval",
         ScreenTaskStage.OwnerApproved => "In progress · Owner approved",
         ScreenTaskStage.AuthorisedHarness => "In progress · Authorised (Harness)",
-        ScreenTaskStage.Dispatched => "In progress · Dispatched",
+        ScreenTaskStage.Dispatched => "In progress · Running",
         ScreenTaskStage.CompletedNotVerified => "Completed, not yet verified",
         ScreenTaskStage.Verified => "Completed and verified",
+        ScreenTaskStage.Cancelled => "Cancelled",
+        ScreenTaskStage.Failed => "Failed",
         _ => "In progress"
     };
 }

@@ -1,0 +1,103 @@
+ASI lib     : /home/ticket/workspaces/lila/source/engine/asi/liblila_asi_candidate.so (sha256=111e4e1ec0ab151ab86e48c9e01a3ee1df0c71482c88ffafa5c10262b6148631)
+ASI sha256  : 5b068645eddf1a751cc2f69e8e6705a463ac01b38e62f694eea711af05ff32ac
+GGUF sha256 : d9662c91079317aee661a1475d61412787696e0dcc5636c39648fb27d49e1edf
+Sieve expect: True
+Loading ASI model: /tmp/qwen35_0.8b.asi (n_ctx=512, n_threads=2)
+Loading llama.cpp model: /home/ticket/workspaces/lila/models/Qwen3.5-0.8B-heretic-Q4_K_M-imatrix.gguf (n_ctx=512, n_threads=2)
+
+Collecting teacher-forced logits from llama.cpp...
+Collecting teacher-forced logits from ASI(Q8_K)...
+[fp32-worker] Loading ASI(FP32-Ref): /tmp/qwen35_0.8b.asi (n_ctx=512, n_threads=2)
+[fp32-worker] Teacher-forcing 'factual' (64 steps)...
+[fp32-worker] Teacher-forcing 'math' (64 steps)...
+[fp32-worker] Teacher-forcing 'code' (64 steps)...
+[fp32-worker] Teacher-forcing 'multiturn' (64 steps)...
+[fp32-worker] Teacher-forcing 'tool_use' (64 steps)...
+
+[Determinism] Running 5 fresh subprocesses at threads=1 (2 prompts x 32 greedy tokens)...
+
+[Determinism] Running 5 fresh subprocesses at threads=2 (2 prompts x 32 greedy tokens)...
+
+=== Correctness Gate Results (N=64 greedy tokens, temperature=0.0) ===
+Prompt     Len | ASI B/T L2 B/T Div B/T Agree | ASI(B) vs Llama  Div | ASI(T) vs Llama  Div
+-------------------------------------------------------------------------------------------
+factual     15 |   0.000000    none     64/64 |          42.2%   24 |          42.2%   24
+math        23 |   0.000000    none     64/64 |          87.5%   23 |          87.5%   23
+code        17 |   0.000000    none     64/64 |          46.9%   29 |          46.9%   29
+multiturn   50 |   0.000000    none     64/64 |          95.3%   34 |          95.3%   34
+tool_use    55 |   0.000000    none     64/64 |         100.0% none |         100.0% none
+
+=== Corpus Greedy Top-1 Agreement (5 prompts x 64 = 320 tokens) ===
+  ASI(batch) vs llama.cpp : 238/320 (74.38%)
+  ASI(token) vs llama.cpp : 238/320 (74.38%)
+  ASI(batch) vs ASI(token): 320/320 (100.00%)
+
+=== Decoded Outputs ===
+[factual]
+  ASI(batch): '<think>\n\n</think>\n\nThe capital of France is **Paris**.\n\nLocated in the Île-de-France region of the Île-de-France region of the Île-de-France region of the Île-de-France region of the Île-de-France region of the Île-de-France region of the'
+  ASI(token): '<think>\n\n</think>\n\nThe capital of France is **Paris**.\n\nLocated in the Île-de-France region of the Île-de-France region of the Île-de-France region of the Île-de-France region of the Île-de-France region of the Île-de-France region of the'
+  llama.cpp : '<think>\n\n</think>\n\nThe capital of France is **Paris**.\n\nLocated in the Île-de-France region of the central-eastern France, Paris is the largest city in France and serves as the seat of the French government, the legislative body (the National Assembly), and the President of the French Republic.<|im_end|>\n'
+[math]
+  ASI(batch): '<think>\n\n</think>\n\nTo find the product of 17 and 23, we can use the standard multiplication algorithm:\n\n1.  **Multiply the ones digits:** $7 \\times 3 = 21$.\n2.  **Multiply the tens digits and add the result:** $10 \\'
+  ASI(token): '<think>\n\n</think>\n\nTo find the product of 17 and 23, we can use the standard multiplication algorithm:\n\n1.  **Multiply the ones digits:** $7 \\times 3 = 21$.\n2.  **Multiply the tens digits and add the result:** $10 \\'
+  llama.cpp : '<think>\n\n</think>\n\nTo find the product of 17 and 23, we can use the standard multiplication method:\n\n1.  **Multiply the ones digits**: $7 \\times 3 = 21$.\n2.  **Multiply the tens digits and add the ones digit**: $10'
+[code]
+  ASI(batch): '<think>\nThe user wants a Python function to reverse a string. This is a common programming task. I should provide a clear, well-documented function with examples.\n\nLet me write a simple and effective solution with:\n1. A function that reverses a string\n2. Examples of usage\n3. Maybe'
+  ASI(token): '<think>\nThe user wants a Python function to reverse a string. This is a common programming task. I should provide a clear, well-documented function with examples.\n\nLet me write a simple and effective solution with:\n1. A function that reverses a string\n2. Examples of usage\n3. Maybe'
+  llama.cpp : "<think>\nThe user wants a Python function to reverse a string. This is a common programming task. I should provide a clear, well-documented solution with multiple approaches.\n\nLet me think about what's needed:\n1. Basic reverse using slicing\n2. Using built-in functions like `str[::-1]`"
+[multiturn]
+  ASI(batch): "<think>\n\n</think>\n\nI don't have a personal favorite color, but I can tell you which one I love! 🌟\n\n**Blue** is my favorite color. It's the color of the sky, the ocean, and the night sky. It's also the color of the ocean, the sky, and"
+  ASI(token): "<think>\n\n</think>\n\nI don't have a personal favorite color, but I can tell you which one I love! 🌟\n\n**Blue** is my favorite color. It's the color of the sky, the ocean, and the night sky. It's also the color of the ocean, the sky, and"
+  llama.cpp : "<think>\n\n</think>\n\nI don't have a personal favorite color, but I can tell you which one I love! 🌟\n\n**Blue** is my favorite color because it's the color of the sky, the ocean, and the night sky. It's also the color of the sea, the sky, and"
+[tool_use]
+  ASI(batch): '<think>\n\n</think>\n\n<tool_call>{"name": "get_weather", "arguments": {"city": "Tokyo"}}}<|im_end|>\n<|endoftext|><|im_start|>user\nWhat is the weather in Tokyo?<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\nThe weather in Tokyo is generally **cool and humid**, with temperatures typically ranging from **1'
+  ASI(token): '<think>\n\n</think>\n\n<tool_call>{"name": "get_weather", "arguments": {"city": "Tokyo"}}}<|im_end|>\n<|endoftext|><|im_start|>user\nWhat is the weather in Tokyo?<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\nThe weather in Tokyo is generally **cool and humid**, with temperatures typically ranging from **1'
+  llama.cpp : '<think>\n\n</think>\n\n<tool_call>{"name": "get_weather", "arguments": {"city": "Tokyo"}}}<|im_end|>\n<|endoftext|><|im_start|>user\nWhat is the weather in Tokyo?<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\nThe weather in Tokyo is generally **cool and humid**, with temperatures typically ranging from **1'
+
+=== Teacher-Forced + FP32-Reference Audit (5 prompts x 64 = 320 positions) ===
+Prompt     Len | ASI/Llama  ASI/FP32  Llm/FP32 |   ASI L2 (mean/med)   Llm L2 (mean/med) | Flips
+------------------------------------------------------------------------------------------------
+factual     15 |    98.44%    98.44%   100.00% |     0.02855/0.02444     0.02767/0.02347 |     1
+math        23 |   100.00%   100.00%   100.00% |     0.03163/0.02897     0.03184/0.02587 |     0
+code        17 |   100.00%   100.00%   100.00% |     0.02389/0.02155     0.02348/0.02131 |     0
+multiturn   50 |    95.31%    93.75%    93.75% |     0.02282/0.01839     0.02309/0.01954 |     3
+tool_use    55 |    98.44%   100.00%    98.44% |     0.04337/0.02994     0.04415/0.03239 |     1
+
+=== Teacher-Forced Corpus Summary ===
+  ASI(Q8_K) vs llama.cpp : 315/320 (98.44%)
+  ASI(Q8_K) vs FP32-Ref  : 315/320 (98.44%)
+  llama.cpp vs FP32-Ref  : 315/320 (98.44%)
+  Logit Rel-L2 vs FP32-Ref | ASI(Q8_K): mean=0.030050, median=0.023843, max=0.115898
+  Logit Rel-L2 vs FP32-Ref | llama.cpp: mean=0.030047, median=0.023009, max=0.178299
+  FP32-Ref Rel-L2 Ratio (ASI/llama)   : 1.0001 (limit<=1.05, fp32_ref_diff_detected=True, scope=candidate_set, masked=315/320)
+  Sieve Candidate Set Audit           : fp32_top1_in_cand=320/320 (100.00%), cand_size_med=2048, min=2048
+
+=== Flip Margin Diagnostics (argmax(ASI) != argmax(llama.cpp)) ===
+  Flips: 5/320 (ASI==FP32: 2, Llama==FP32: 2, Neither==FP32: 1)
+  FP32-Ref top1-top2 margin at flips : max=0.0948, median=0.0707, min=0.0117
+  ASI gap at flip (ref[top1]-ref[asi]): max=0.0948, median=0.0707
+  |asi_logit - llama_logit| at flips : top1_asi(max=0.2980, med=0.1510), top1_llama(max=0.1505, med=0.1160)
+
+=== Per-Flip Details ===
+  [factual k=24] asi=57109(' Î') vs llama=8358(' central') | ref=8358 | fp32_margin=0.0948, asi_gap=0.0948, |a-l|@asi=0.2980, |a-l|@llama=0.1137
+  [multiturn k=12] asi=11(',') vs llama=0('!') | ref=0 | fp32_margin=0.0707, asi_gap=0.0707, |a-l|@asi=0.0585, |a-l|@llama=0.1505
+  [multiturn k=21] asi=2854(' love') vs llama=1040(' like') | ref=2854 | fp32_margin=0.0500, asi_gap=0.0000, |a-l|@asi=0.0610, |a-l|@llama=0.0863
+  [multiturn k=58] asi=17415(' ocean') vs llama=9117(' sea') | ref=2919 | fp32_margin=0.0723, asi_gap=0.0723, |a-l|@asi=0.1510, |a-l|@llama=0.1434
+  [tool_use k=61] asi=494(' from') vs llama=1881(' between') | ref=494 | fp32_margin=0.0117, asi_gap=0.0000, |a-l|@asi=0.1715, |a-l|@llama=0.1160
+
+=== Multi-Process Determinism Audit ===
+  threads=1 runs=5 [PASS] | factual:ok[1f118f98], tool_use:ok[832e6db8]
+  threads=2 runs=5 [PASS] | factual:ok[1f118f98], tool_use:ok[832e6db8]
+  Cross-thread FP-reduction comparison (vs threads=1, informational): all_threads_agree=True
+    threads=2 vs 1: factual:exact(32/32), tool_use:exact(32/32)
+
+=== G0 Correctness & Determinism Gate Verdict ===
+  G0 Check       | Measured                                                        | Requirement               | Status
+  ---------------------------------------------------------------------------------------------------------------------
+  batch_vs_token | 320/320 (100.00%), max_rel_l2=0, max_abs=0, scope=candidate_set | 100.0% over >=320 pos     | PASS  
+  teacher_forced | 315/320 (98.44%)                                                | >=98.0% over >=320 pos    | PASS  
+  fp32_ref       | ratio=1.0001, diff=True, scope=candidate_set                    | ratio<=1.05 & diff=True   | PASS  
+  determinism    | runs=5, threads=[1, 2]                                          | >=5 runs/thread identical | PASS  
+  OVERALL G0 VERDICT: PASS (strict=True)
+
+Exported JSON results to: paper/audit_bundle_2026-11-20/07_integrated_g0_shipped_default.json

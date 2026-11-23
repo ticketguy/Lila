@@ -1,0 +1,56 @@
+{
+  "event": "three_more_method_checks",
+  "note": "We checked three more related papers. One improves how randomly chosen guesses are accepted, but its authors say the extra benefit disappears when always choosing the top token. Another skips parts of the model and discusses accuracy tradeoffs. A third learns a smaller dictionary to search and sometimes misses the original top choice. Those results do not prove our experiment is new or faster. They reinforce why we are keeping every language and using exact rejection evidence before skipping work.",
+  "recorded_at_host_utc": "2026-11-17T02:01:05.017631+00:00",
+  "timestamp_limit": "Host clock drift exists; native performance durations use steady_clock",
+  "source_git_commit": "bf85dbec492d59bb2a80c4a53e5116b358d566bb",
+  "working_fingerprints": {
+    "engine/asi/liblila_asi.so": "c3a468f080cbf6c594e46fa46edef09dc6578f900753ed70b2a627eb4e7e0c3d",
+    "engine/asi/asi_arch.c": "995717e12932f968d35e9c80bb8091bf0408fa1aac301d6287f98a4b254eb728",
+    "engine/runtime/q4k.h": "b077c81c4337472eb7c1a7dd4e83aedf9389ec29d8a2f1ea1c88146b990f4578"
+  },
+  "saved_model_parity_matches_current_libraries": true,
+  "novelty_status": "unverified",
+  "progress": {
+    "tuning": {
+      "status": "running",
+      "completed_stages": [
+        "cores",
+        "features",
+        "batches",
+        "lookup-modes",
+        "lookup-combinations"
+      ],
+      "screened_configurations": 129,
+      "failed_configurations": 0,
+      "confirmation_measurements": 0,
+      "output_identity_failures": 0
+    }
+  },
+  "evidence": [
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/experiments/spec_verify/PRIOR_ART.md",
+      "copy": "paper/research/2026-11-17/checkpoint_017_three_more_method_checks/evidence_00_PRIOR_ART.md",
+      "sha256": "f5735b452a820d129bd7481e6c1734926c099a47de78ad76d4435c9f45b64408",
+      "size_bytes": 10505
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/paper/research/source_reviews/2026-11-17/early_rejection_metadata.json",
+      "copy": "paper/research/2026-11-17/checkpoint_017_three_more_method_checks/evidence_01_early_rejection_metadata.json",
+      "sha256": "a00d1e5af10f37b083708b1466c7da03d43b63d94b929c211c690945bf7c3a86",
+      "size_bytes": 31892
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/paper/research/source_reviews/2026-11-17/exact_rejection_methods.json",
+      "copy": "paper/research/2026-11-17/checkpoint_017_three_more_method_checks/evidence_02_exact_rejection_methods.json",
+      "sha256": "c7d0967b5120df02b7cd7876af724f5444f894e92c0a2601143283dc52072b82",
+      "size_bytes": 1198
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/bench/build/tuning/search.json",
+      "copy": "paper/research/2026-11-17/checkpoint_017_three_more_method_checks/evidence_03_search.json",
+      "sha256": "53a91ae1858e6157b3cace5be6dc690838d76a6d279d7e25d7b6e76befc7f300",
+      "size_bytes": 602503
+    }
+  ]
+}

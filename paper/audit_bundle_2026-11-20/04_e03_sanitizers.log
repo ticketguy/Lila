@@ -1,0 +1,6 @@
+PASS: API & parse_mode edge cases
+PASS: 1T/2T/4T bit-exact determinism, shapes V=63..2048, K=17..256, Q8K & FP32-Ref
+PASS: multi-lane spec forward (B=2..4, Q8K & FP32-Ref) & lila_asi_sample checks
+Cartridge 1bit512  build: 3898.87 ms | sketch=15.63 MiB | extra_rss=216.38 MiB
+Cartridge 1bit1024 build: 3755.12 ms | sketch=30.79 MiB | extra_rss=30.99 MiB
+Cartridge 2bit1024 build: 6101.43 ms | sketch=61.10 MiB | extra_rss=61.32 MiB

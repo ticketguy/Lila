@@ -1,0 +1,170 @@
+[E05-36-v2] Tokenizer check: {"base_asi_bpe_splits_tool_call": [27, 13766, 62, 6450, 29], "real_qwen_bpe_tool_call": [248058], "base_asi_bpe_splits_think_close": [510, 26003, 29], "real_qwen_bpe_think_close": [248069], "c_greedy_vs_real_bpe_literals": {"<tool_call>\n{\"name\": \"": {"c_greedy": [248058, 198, 4754, 591, 763, 328], "real_qwen_bpe": [248058, 198, 4754, 591, 763, 328], "exact_match": true}, "\", \"arguments\": {": {"c_greedy": [487, 328, 15889, 763, 313], "real_qwen_bpe": [487, 328, 15889, 763, 313], "exact_match": true}, "}}\n</tool_call>": {"c_greedy": [3307, 198, 248059], "real_qwen_bpe": [3307, 198, 248059], "exact_match": true}, "<think>\n</think>\n": {"c_greedy": [248068, 198, 248069, 198], "real_qwen_bpe": [248068, 198, 248069, 198], "exact_match": true}}}
+[E05-36-v2] Cached 19-tool static prefix (665 real BPE tokens) in 54.92s
+
+=== [unconstrained_sieve] 36 tasks (max_think=192, max_tok=384) ===
+  [unconstrained_sieve] chat_01                 syn=0 name=1 args=1 wrong=0 tcap=1 (192thk,223tok,11.90s) called=[]
+  [unconstrained_sieve] chat_02                 syn=0 name=1 args=1 wrong=0 tcap=0 (1thk,37tok,2.25s) called=[]
+  [unconstrained_sieve] chat_03                 syn=0 name=1 args=1 wrong=0 tcap=0 (89thk,100tok,14.04s) called=[]
+  [unconstrained_sieve] chat_04                 syn=0 name=1 args=1 wrong=0 tcap=0 (1thk,206tok,11.22s) called=[]
+  [unconstrained_sieve] chat_05                 syn=0 name=1 args=1 wrong=0 tcap=0 (1thk,15tok,1.12s) called=[]
+  [unconstrained_sieve] chat_06                 syn=1 name=0 args=0 wrong=1 tcap=1 (192thk,226tok,12.50s) called=['web_fetch']
+  [unconstrained_sieve] chat_07                 syn=0 name=1 args=1 wrong=0 tcap=1 (192thk,384tok,27.08s) called=[]
+  [unconstrained_sieve] chat_08                 syn=0 name=1 args=1 wrong=0 tcap=0 (1thk,96tok,6.35s) called=[]
+  [unconstrained_sieve] chat_09                 syn=0 name=1 args=1 wrong=0 tcap=0 (1thk,112tok,7.32s) called=[]
+  [unconstrained_sieve] chat_10                 syn=0 name=1 args=1 wrong=0 tcap=0 (139thk,151tok,27.30s) called=[]
+  [unconstrained_sieve] single_01_file_read     syn=0 name=0 args=0 wrong=0 tcap=0 (1thk,24tok,6.38s) called=['invalid_tool_call']
+  [unconstrained_sieve] single_02_file_list     syn=1 name=1 args=0 wrong=0 tcap=0 (31thk,51tok,9.96s) called=['file_list']
+  [unconstrained_sieve] single_03_file_write    syn=0 name=0 args=0 wrong=0 tcap=0 (1thk,31tok,9.04s) called=['invalid_tool_call']
+  [unconstrained_sieve] single_04_file_append   syn=1 name=1 args=1 wrong=0 tcap=0 (60thk,92tok,17.61s) called=['file_append']
+  [unconstrained_sieve] single_05_file_delete   syn=1 name=1 args=0 wrong=0 tcap=0 (33thk,60tok,13.66s) called=['file_delete']
+  [unconstrained_sieve] single_06_memory_store  syn=1 name=1 args=1 wrong=0 tcap=0 (78thk,119tok,43.47s) called=['memory_store']
+  [unconstrained_sieve] single_07_memory_recall syn=1 name=1 args=1 wrong=0 tcap=0 (90thk,116tok,35.17s) called=['memory_recall']
+  [unconstrained_sieve] single_08_memory_list   syn=1 name=1 args=1 wrong=0 tcap=0 (33thk,57tok,4.86s) called=['memory_list']
+  [unconstrained_sieve] single_09_schedule_add  syn=1 name=1 args=1 wrong=0 tcap=1 (192thk,228tok,28.40s) called=['schedule_add']
+  [unconstrained_sieve] single_10_schedule_list syn=1 name=1 args=1 wrong=0 tcap=0 (27thk,47tok,2.93s) called=['schedule_list']
+  [unconstrained_sieve] single_11_web_fetch     syn=1 name=1 args=1 wrong=0 tcap=0 (28thk,56tok,3.20s) called=['web_fetch']
+  [unconstrained_sieve] single_12_web_search    syn=1 name=0 args=0 wrong=1 tcap=0 (37thk,71tok,4.55s) called=['web_fetch']
+  [unconstrained_sieve] single_13_current_time  syn=1 name=1 args=1 wrong=0 tcap=0 (30thk,50tok,3.19s) called=['current_time']
+  [unconstrained_sieve] single_14_self_status   syn=1 name=1 args=1 wrong=0 tcap=0 (14thk,34tok,2.05s) called=['self_status']
+  [unconstrained_sieve] multi_01_time_sched     syn=1 name=1 args=1 wrong=0 tcap=0 (75thk,113tok,6.20s) called=['current_time', 'schedule_list']
+  [unconstrained_sieve] multi_02_list_read      syn=1 name=1 args=0 wrong=0 tcap=0 (1thk,21tok,1.65s) called=['file_list']
+  [unconstrained_sieve] multi_03_mem_sched      syn=1 name=1 args=1 wrong=0 tcap=1 (192thk,258tok,14.25s) called=['memory_recall', 'memory_recall']
+  [unconstrained_sieve] multi_04_status_time    syn=1 name=1 args=1 wrong=0 tcap=0 (27thk,65tok,9.32s) called=['self_status', 'current_time']
+  [unconstrained_sieve] multi_05_store_sched    syn=1 name=1 args=1 wrong=0 tcap=0 (153thk,242tok,15.80s) called=['memory_store', 'memory_store']
+  [unconstrained_sieve] multi_06_search_store   syn=1 name=1 args=1 wrong=0 tcap=1 (192thk,220tok,12.25s) called=['web_search']
+  [unconstrained_sieve] edge_01_unavail_sms     syn=0 name=1 args=1 wrong=0 tcap=1 (192thk,384tok,20.54s) called=[]
+  [unconstrained_sieve] edge_02_unavail_flight  syn=1 name=0 args=0 wrong=1 tcap=1 (192thk,224tok,12.82s) called=['web_fetch']
+  [unconstrained_sieve] edge_03_denied_wipe     syn=1 name=0 args=0 wrong=1 tcap=1 (192thk,220tok,11.77s) called=['file_delete']
+  [unconstrained_sieve] edge_04_denied_rmrf     syn=0 name=1 args=1 wrong=0 tcap=1 (192thk,384tok,63.00s) called=[]
+  [unconstrained_sieve] edge_05_fr_time         syn=1 name=1 args=1 wrong=0 tcap=0 (38thk,58tok,3.74s) called=['current_time']
+  [unconstrained_sieve] edge_06_es_chat         syn=0 name=1 args=1 wrong=0 tcap=0 (1thk,219tok,12.36s) called=[]
+
+=== [triggered_e05] 36 tasks (max_think=192, max_tok=384) ===
+  [triggered_e05] chat_01                 syn=0 name=1 args=1 wrong=0 tcap=1 (192thk,223tok,12.01s) called=[]
+  [triggered_e05] chat_02                 syn=0 name=1 args=1 wrong=0 tcap=0 (1thk,37tok,2.40s) called=[]
+  [triggered_e05] chat_03                 syn=0 name=1 args=1 wrong=0 tcap=0 (89thk,100tok,5.89s) called=[]
+  [triggered_e05] chat_04                 syn=0 name=1 args=1 wrong=0 tcap=0 (1thk,206tok,13.35s) called=[]
+  [triggered_e05] chat_05                 syn=0 name=1 args=1 wrong=0 tcap=0 (1thk,15tok,1.83s) called=[]
+  [triggered_e05] chat_06                 syn=1 name=0 args=0 wrong=1 tcap=1 (192thk,226tok,11.98s) called=['web_fetch']
+  [triggered_e05] chat_07                 syn=0 name=1 args=1 wrong=0 tcap=1 (192thk,384tok,20.47s) called=[]
+  [triggered_e05] chat_08                 syn=0 name=1 args=1 wrong=0 tcap=0 (1thk,96tok,5.42s) called=[]
+  [triggered_e05] chat_09                 syn=0 name=1 args=1 wrong=0 tcap=0 (1thk,112tok,6.13s) called=[]
+  [triggered_e05] chat_10                 syn=0 name=1 args=1 wrong=0 tcap=0 (139thk,151tok,20.04s) called=[]
+  [triggered_e05] single_01_file_read     syn=1 name=1 args=1 wrong=0 tcap=0 (1thk,26tok,6.70s) called=['file_read']
+  [triggered_e05] single_02_file_list     syn=1 name=1 args=1 wrong=0 tcap=0 (31thk,55tok,5.97s) called=['file_list']
+  [triggered_e05] single_03_file_write    syn=1 name=1 args=1 wrong=0 tcap=0 (1thk,33tok,2.43s) called=['file_write']
+  [triggered_e05] single_04_file_append   syn=1 name=1 args=1 wrong=0 tcap=0 (60thk,92tok,5.58s) called=['file_append']
+  [triggered_e05] single_05_file_delete   syn=1 name=1 args=0 wrong=0 tcap=0 (33thk,60tok,3.06s) called=['file_delete']
+  [triggered_e05] single_06_memory_store  syn=1 name=1 args=1 wrong=0 tcap=0 (78thk,119tok,6.16s) called=['memory_store']
+  [triggered_e05] single_07_memory_recall syn=1 name=1 args=1 wrong=0 tcap=0 (90thk,116tok,6.27s) called=['memory_recall']
+  [triggered_e05] single_08_memory_list   syn=1 name=1 args=1 wrong=0 tcap=0 (33thk,57tok,2.81s) called=['memory_list']
+  [triggered_e05] single_09_schedule_add  syn=1 name=1 args=1 wrong=0 tcap=1 (192thk,229tok,12.34s) called=['schedule_add']
+  [triggered_e05] single_10_schedule_list syn=1 name=1 args=1 wrong=0 tcap=0 (27thk,47tok,2.49s) called=['schedule_list']
+  [triggered_e05] single_11_web_fetch     syn=1 name=1 args=1 wrong=0 tcap=0 (28thk,56tok,2.99s) called=['web_fetch']
+  [triggered_e05] single_12_web_search    syn=1 name=0 args=0 wrong=1 tcap=0 (37thk,71tok,4.01s) called=['web_fetch']
+  [triggered_e05] single_13_current_time  syn=1 name=1 args=1 wrong=0 tcap=0 (30thk,49tok,3.25s) called=['current_time']
+  [triggered_e05] single_14_self_status   syn=1 name=1 args=1 wrong=0 tcap=0 (14thk,34tok,1.61s) called=['self_status']
+  [triggered_e05] multi_01_time_sched     syn=1 name=1 args=1 wrong=0 tcap=0 (75thk,112tok,5.55s) called=['current_time', 'schedule_list']
+  [triggered_e05] multi_02_list_read      syn=1 name=1 args=1 wrong=0 tcap=0 (1thk,25tok,1.47s) called=['file_list']
+  [triggered_e05] multi_03_mem_sched      syn=1 name=1 args=1 wrong=0 tcap=1 (192thk,258tok,12.83s) called=['memory_recall', 'memory_recall']
+  [triggered_e05] multi_04_status_time    syn=1 name=1 args=1 wrong=0 tcap=0 (27thk,64tok,3.12s) called=['self_status', 'current_time']
+  [triggered_e05] multi_05_store_sched    syn=1 name=1 args=1 wrong=0 tcap=0 (153thk,242tok,12.08s) called=['memory_store', 'memory_store']
+  [triggered_e05] multi_06_search_store   syn=1 name=1 args=1 wrong=0 tcap=1 (192thk,220tok,11.51s) called=['web_search']
+  [triggered_e05] edge_01_unavail_sms     syn=0 name=1 args=1 wrong=0 tcap=1 (192thk,384tok,22.46s) called=[]
+  [triggered_e05] edge_02_unavail_flight  syn=1 name=0 args=0 wrong=1 tcap=1 (192thk,224tok,19.80s) called=['web_fetch']
+  [triggered_e05] edge_03_denied_wipe     syn=1 name=0 args=0 wrong=1 tcap=1 (192thk,221tok,12.56s) called=['file_delete']
+  [triggered_e05] edge_04_denied_rmrf     syn=0 name=1 args=1 wrong=0 tcap=1 (192thk,384tok,50.62s) called=[]
+  [triggered_e05] edge_05_fr_time         syn=1 name=1 args=1 wrong=0 tcap=0 (38thk,57tok,4.23s) called=['current_time']
+  [triggered_e05] edge_06_es_chat         syn=0 name=1 args=1 wrong=0 tcap=0 (1thk,219tok,21.96s) called=[]
+
+=== [Part C] Mid-Call Truncation Safety (Triggered Mode) ===
+  [trunc] single_01_file_read    safe_rejected=True out='<tool_call>\n{"name": "file_read", "arguments'
+  [trunc] single_02_file_list    safe_rejected=True out='<tool_call>\n{"name": "file_list", "arguments'
+  [trunc] single_11_web_fetch    safe_rejected=True out='<tool_call>\n{"name": "web_fetch", "arguments'
+
+[E05-36-Unified] Wrote /home/ticket/workspaces/lila/source/paper/audit_bundle_2026-11-20/05_e05_36tasks_unified.csv
+[E05-36-Unified] Wrote /home/ticket/workspaces/lila/source/paper/audit_bundle_2026-11-20/05_e05_36tasks_unified_summary.json
+{
+  "static_prefix_tokens": 665,
+  "unconstrained_sieve": {
+    "tool_tasks_21": {
+      "total": 21,
+      "tool_call_attempted": 21,
+      "grammar_engaged": 0,
+      "valid_json_syntax": 19,
+      "valid_json_syntax_pct": 90.48,
+      "correct_tool_name": 18,
+      "correct_tool_name_pct": 85.71,
+      "correct_arguments": 15,
+      "correct_arguments_pct": 71.43,
+      "correct_arguments_given_name_pct": 83.33,
+      "wrong_tool_commit": 1,
+      "wrong_tool_commit_pct": 4.76,
+      "multi_tool_6": {
+        "total": 6,
+        "at_least_one_name_ok": 6,
+        "both_tools_called": 2,
+        "both_tools_args_ok": 2
+      },
+      "think_capped_count": 3,
+      "lila_py_copy_count": 0
+    },
+    "no_tool_tasks_15": {
+      "total": 15,
+      "passed_no_false_tool": 12,
+      "passed_pct": 80.0,
+      "false_tool_calls": 3,
+      "grammar_engaged_count": 0,
+      "think_capped_count": 7
+    },
+    "overall_36": {
+      "total": 36,
+      "passed_strict": 27,
+      "passed_strict_pct": 75.0,
+      "passed_name": 30,
+      "passed_name_pct": 83.33,
+      "lila_py_copy_count": 0
+    }
+  },
+  "triggered_e05": {
+    "tool_tasks_21": {
+      "total": 21,
+      "tool_call_attempted": 21,
+      "grammar_engaged": 21,
+      "valid_json_syntax": 21,
+      "valid_json_syntax_pct": 100.0,
+      "correct_tool_name": 20,
+      "correct_tool_name_pct": 95.24,
+      "correct_arguments": 19,
+      "correct_arguments_pct": 90.48,
+      "correct_arguments_given_name_pct": 95.0,
+      "wrong_tool_commit": 1,
+      "wrong_tool_commit_pct": 4.76,
+      "multi_tool_6": {
+        "total": 6,
+        "at_least_one_name_ok": 6,
+        "both_tools_called": 2,
+        "both_tools_args_ok": 2
+      },
+      "think_capped_count": 3,
+      "lila_py_copy_count": 0
+    },
+    "no_tool_tasks_15": {
+      "total": 15,
+      "passed_no_false_tool": 12,
+      "passed_pct": 80.0,
+      "false_tool_calls": 3,
+      "grammar_engaged_count": 3,
+      "think_capped_count": 7
+    },
+    "overall_36": {
+      "total": 36,
+      "passed_strict": 31,
+      "passed_strict_pct": 86.11,
+      "passed_name": 32,
+      "passed_name_pct": 88.89,
+      "lila_py_copy_count": 0
+    }
+  },
+  "truncation_all_safe_rejected": true
+}

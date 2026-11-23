@@ -1,0 +1,84 @@
+{
+  "generated_at_utc": "2026-11-23T00:00:31.553987+00:00",
+  "lib_path": "/home/ticket/workspaces/lila/source/engine/asi/liblila_asi_candidate.so",
+  "lib_sha256": "111e4e1ec0ab151ab86e48c9e01a3ee1df0c71482c88ffafa5c10262b6148631",
+  "asi_path": "/tmp/qwen35_0.8b.asi",
+  "asi_sha256": "5b068645eddf1a751cc2f69e8e6705a463ac01b38e62f694eea711af05ff32ac",
+  "elapsed_sec": 20.34,
+  "total_scenarios": 4,
+  "passed_scenarios": 4,
+  "all_pass": true,
+  "reference_pid": 230501,
+  "reference_final_rng_state": "0x02ff31053e827227",
+  "scenarios": [
+    {
+      "scenario": "truncated_last_record",
+      "fault_detail": {
+        "original_tail_line": "de37f852|T|13|1|3a82f0b854b373a3|1|1423",
+        "injected_tail_line": "de37f852|T|13|1|3a8"
+      },
+      "recovery_pid": 230518,
+      "checkpoint_n_tokens": 15,
+      "replayed_tail_tokens": 11,
+      "corrupt_tail_records_ignored": 1,
+      "resume_ms": 763.89,
+      "recovered_tokens_count": 21,
+      "tokens_exact_32_of_32": true,
+      "rng_exact": true,
+      "torn_ignored_ge_1": true,
+      "passed": true
+    },
+    {
+      "scenario": "corrupted_tail_crc",
+      "fault_detail": {
+        "original_tail_line": "de37f852|T|13|1|3a82f0b854b373a3|1|1423",
+        "injected_tail_line": "f137f852|T|13|1|3a82f0b854b373a3|1|1423"
+      },
+      "recovery_pid": 230523,
+      "checkpoint_n_tokens": 15,
+      "replayed_tail_tokens": 11,
+      "corrupt_tail_records_ignored": 1,
+      "resume_ms": 837.32,
+      "recovered_tokens_count": 21,
+      "tokens_exact_32_of_32": true,
+      "rng_exact": true,
+      "torn_ignored_ge_1": true,
+      "passed": true
+    },
+    {
+      "scenario": "partial_garbage_tail",
+      "fault_detail": {
+        "appended_tail": "deadbeef|T|999|1|partial_torn"
+      },
+      "recovery_pid": 230533,
+      "checkpoint_n_tokens": 15,
+      "replayed_tail_tokens": 12,
+      "corrupt_tail_records_ignored": 1,
+      "resume_ms": 757.5,
+      "recovered_tokens_count": 20,
+      "tokens_exact_32_of_32": true,
+      "rng_exact": true,
+      "torn_ignored_ge_1": true,
+      "passed": true
+    },
+    {
+      "scenario": "truncated_record_plus_orphan_ckpt_tmp",
+      "fault_detail": {
+        "original_tail_line": "de37f852|T|13|1|3a82f0b854b373a3|1|1423",
+        "injected_tail_line": "de37f852|T|13|1|3a8",
+        "orphan_tmp_file": "ckpt_orphan.tmp",
+        "orphan_tmp_bytes": 40
+      },
+      "recovery_pid": 230538,
+      "checkpoint_n_tokens": 15,
+      "replayed_tail_tokens": 11,
+      "corrupt_tail_records_ignored": 1,
+      "resume_ms": 944.29,
+      "recovered_tokens_count": 21,
+      "tokens_exact_32_of_32": true,
+      "rng_exact": true,
+      "torn_ignored_ge_1": true,
+      "passed": true
+    }
+  ]
+}

@@ -1,0 +1,63 @@
+{
+  "recorded_at_host_utc": "2026-11-17T03:01:09.990524+00:00",
+  "active_task": "Finish the isolated exact dictionary-work cancellation experiment against the strongest confirmed native C++ controls, then retain or improve it according to evidence.",
+  "working_engine": "engine/asi/liblila_asi.so remains unchanged; candidate build holds a byte-identical frozen copy.",
+  "tuning": {
+    "pid": 241451,
+    "evidence": "engine/bench/build/tuning/search.json",
+    "log": "engine/bench/build/tuning_search.log",
+    "selection_dir": "engine/bench/build/tuning/selected",
+    "status": "complete",
+    "selected_controls": {
+      "decode": "engine/bench/build/tuning/selected/best_decode.json",
+      "prefill": "engine/bench/build/tuning/selected/best_prefill.json",
+      "total": "engine/bench/build/tuning/selected/best_total.json",
+      "lookup": "engine/bench/build/tuning/selected/best_lookup.json",
+      "exact_decode": "engine/bench/build/tuning/selected/best_exact_decode.json"
+    },
+    "confirmation_measurements": 36
+  },
+  "journal_observer": {
+    "pid": 248382,
+    "interval_seconds": 600,
+    "status": "Completed its C++ search observation"
+  },
+  "continuation": {
+    "exec_session_id": 7776,
+    "command": "python3 -u engine/experiments/finish_spec_verify.py --tuning engine/bench/build/tuning/search.json --selection-dir engine/bench/build/tuning/selected --json-out engine/experiments/spec_verify/build/selected_cpp_e01_n15_2026-11-17.json --n 15 --n-gen 32",
+    "log": "engine/experiments/spec_verify/build/selected_cpp_e01_n15_2026-11-17.run.log",
+    "status": "Fresh candidate evidence checks and saved sanitizer execution passed; native comparison is running",
+    "comparison_status": "running",
+    "completed_rounds": 0,
+    "profiles": [
+      "working",
+      "candidate",
+      "llama_cpp",
+      "working_nospec",
+      "llama_cpp_prefill"
+    ]
+  },
+  "prepared_next_variant": "engine/experiments/spec_verify_probes remains unbuilt and untested. Added nine deliberate repeated-ID/tie/fallback cases and removed repeated checks of an already-proved rejection boundary. Build and validate only after the current timing run finishes.",
+  "evidence_check_change": "engine/experiments/check_evidence.py and tests/test_research_evidence.py added. Final continuation runs these tests after tuning and before performance; no passing result claimed yet.",
+  "not_done": [
+    "Final N>=15 tuned C++ comparison",
+    "Second variant validation and comparison if first is insufficient",
+    "Novelty confirmation",
+    "FP16 dataset/task quality",
+    "Static-prefix and lazy-tool experiment",
+    "Other models, chips and independent rerun"
+  ],
+  "constraints": [
+    "All languages remain available",
+    "No change to model weights or training for these candidates",
+    "Retain working ASI if a candidate regresses or evidence is weak",
+    "Use strongest recorded C++ controls including lookup; record quality failures separately",
+    "Journal entries in layman English; detailed evidence linked",
+    "Preserve unrelated working tree changes"
+  ],
+  "next_review_requirements": [
+    "E02 journal entries must point to E02 model checks rather than carry E01 parity forward. See engine/experiments/spec_verify/RUNTIME_REVIEW.md.",
+    "First compare the full fresh E01 result with working ASI and all selected C++ controls before drawing a speed conclusion.",
+    "The current frozen engine and candidate have not been replaced."
+  ]
+}

@@ -1,0 +1,20 @@
+=== [1/3] Running uninterrupted reference child process (32 tokens, temp=0.7) ===
+  Reference PID=29539: 32 tokens, final_rng=0x02ff31053e827227
+
+=== [2/3] Spawning WAL child process and sending REAL OS SIGKILL (-9) mid-generation ===
+  [crash child] CHECKPOINT_WRITTEN step=12 cp_id=2 pos=27
+  [crash child] READY_FOR_SIGKILL pid=29629 emitted=18 pos=33
+  Crash child PID=29629 exited with returncode=-9 (expected -9)
+  On-disk WAL artifacts after SIGKILL: ['sigkill_sess.ckpt_0001.asitree1', 'sigkill_sess.ckpt_0002.asitree1', 'sigkill_sess.wal']
+
+=== [3/3] Spawning brand-new recovery child process from WAL + checkpoint on disk ===
+  Recovery PID=29888: restored cp_id=1 (cp_ntok=27, replayed_tail=6, resume_ms=508.1ms), generated 14 remaining tokens, final_rng=0x02ff31053e827227
+
+[E06-SIGKILL] Verification: {
+  "distinct_os_pids": true,
+  "sigkill_exit_code_minus_9": true,
+  "tokens_bit_for_bit_identical": true,
+  "final_rng_state_bit_for_bit_identical": true,
+  "all_pass": true
+}
+[E06-SIGKILL] Wrote /home/ticket/workspaces/lila/source/paper/audit_bundle_2026-11-20/06_e06_sigkill_recovery.json

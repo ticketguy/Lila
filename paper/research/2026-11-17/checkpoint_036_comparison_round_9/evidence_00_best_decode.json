@@ -1,0 +1,50 @@
+{
+  "label": "build1/threads2/batch_threads4/pinned/ngram-mod/max4/checkpoint/max32",
+  "native_worker": "/home/ticket/workspaces/lila/source/engine/bench/build/blas/bin/lila-bench-worker",
+  "environment": {
+    "OMP_NUM_THREADS": "4",
+    "OPENBLAS_NUM_THREADS": "4"
+  },
+  "options": {
+    "n_threads": 2,
+    "n_threads_batch": 4,
+    "n_batch": 512,
+    "n_ubatch": 512,
+    "flash_attn": "on",
+    "backend_sampling": true,
+    "cpu_repack": true,
+    "llama_lookup": {
+      "type": "ngram-mod",
+      "n_max": 32,
+      "ngram_n": 16,
+      "n_min": 1,
+      "min_hits": 1,
+      "rollback": "checkpoint"
+    },
+    "cpu_ids": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "cpu_poll": 50
+  },
+  "purpose": "Fixed upstream speed control selected before final N>=15 comparison; output identity reported separately",
+  "objective": "decode",
+  "configuration_id": "9c6af0e72858b74d23b2",
+  "selected_at_utc": "2026-11-17T02:57:23.945580+00:00",
+  "confirmation_n": 3,
+  "confirmed_durations_s": {
+    "decode": 5.611563046,
+    "prefill": 26.701743417,
+    "total": 36.386344595
+  },
+  "exact_reference_ids": true,
+  "quality_status": "EXACT_GENERATED_IDS",
+  "matched_quality_claim_supported": false,
+  "search_evidence": "/home/ticket/workspaces/lila/source/engine/bench/build/tuning/search.json",
+  "native_worker_sha256": "1a49c4849ed56b64410a0377d16e1e28bde09f11f40a7b8b37eeaadd418f85de",
+  "native_build_manifest_sha256": "deb6df74f65d40af9158a53cd41676ddc9bf51cff77b6901aa69ce1103862844",
+  "gguf_sha256": "d9662c91079317aee661a1475d61412787696e0dcc5636c39648fb27d49e1edf",
+  "finite_search_limits": "Finite staged search, not proof of a global optimum. Same target GGUF, CPU-only, F16 KV, greedy. No external trained draft model. No samples discarded. Different greedy outputs are not a quality pass; no matched-quality win can be claimed from these timings."
+}

@@ -1,0 +1,54 @@
+{
+  "event": "second_variant_prepared",
+  "note": "We prepared a separate second variant that checks a few rival tokens before the big dictionary scan. If a rival has a real higher score, it can prove a guess wrong earlier and avoid later wasted calculations. The real answer still receives a full dictionary check, and every language remains available. These extra checks also cost time. This variant has not yet been built or tested; it will not run alongside the current performance job. The first experiment and working ASI remain preserved.",
+  "recorded_at_host_utc": "2026-11-17T01:16:26.505980+00:00",
+  "timestamp_limit": "Host clock drift exists; native performance durations use steady_clock",
+  "source_git_commit": "bf85dbec492d59bb2a80c4a53e5116b358d566bb",
+  "working_fingerprints": {
+    "engine/asi/liblila_asi.so": "c3a468f080cbf6c594e46fa46edef09dc6578f900753ed70b2a627eb4e7e0c3d",
+    "engine/asi/asi_arch.c": "995717e12932f968d35e9c80bb8091bf0408fa1aac301d6287f98a4b254eb728",
+    "engine/runtime/q4k.h": "b077c81c4337472eb7c1a7dd4e83aedf9389ec29d8a2f1ea1c88146b990f4578"
+  },
+  "saved_model_parity_matches_current_libraries": true,
+  "novelty_status": "unverified",
+  "progress": {
+    "tuning": {
+      "status": "running",
+      "completed_stages": [
+        "cores",
+        "features",
+        "batches"
+      ],
+      "screened_configurations": 84,
+      "failed_configurations": 0,
+      "confirmation_measurements": 0,
+      "output_identity_failures": 0
+    }
+  },
+  "evidence": [
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/experiments/spec_verify_probes/README.md",
+      "copy": "paper/research/2026-11-17/checkpoint_009_second_variant_prepared/evidence_00_README.md",
+      "sha256": "877c652fb349c1d1bcf1fd3430969eb174e752fde1accb635d1df6a102c80d71",
+      "size_bytes": 2833
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/experiments/spec_verify_probes/src/q6_head_probe_internal.h",
+      "copy": "paper/research/2026-11-17/checkpoint_009_second_variant_prepared/evidence_01_q6_head_probe_internal.h",
+      "sha256": "9cd3b4675b4a998c7b95caae90d77e837bdc15dfa67ca35b9fcdd05ba0d6db0b",
+      "size_bytes": 3550
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/experiments/spec_verify_probes/build_candidate.py",
+      "copy": "paper/research/2026-11-17/checkpoint_009_second_variant_prepared/evidence_02_build_candidate.py",
+      "sha256": "f7810830376e79b61208def23ad4c9b0b4478ecaa41acb91c6fc8e9392bd9712",
+      "size_bytes": 5303
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/bench/build/tuning/search.json",
+      "copy": "paper/research/2026-11-17/checkpoint_009_second_variant_prepared/evidence_03_search.json",
+      "sha256": "9beb7407ecca70a6ad0d51bfcd762d335e04ae041d93a2fa2c23e6b358d5ca4c",
+      "size_bytes": 405585
+    }
+  ]
+}

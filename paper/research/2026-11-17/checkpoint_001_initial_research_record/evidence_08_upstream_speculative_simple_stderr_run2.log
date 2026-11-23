@@ -1,0 +1,25 @@
+0.02.431.052 I cmn          init: llama threadpool init, n_threads = 2
+0.02.715.006 I speculative decoding will use checkpoints (context does not support partial sequence removal)
+0.09.055.344 I encoded   52 tokens in    1.451 seconds, speed:   35.833 t/s
+0.09.055.345 I decoded   34 tokens in    4.888 seconds, speed:    6.956 t/s
+0.09.055.345 I 
+0.09.055.346 I n_draft   = 2
+0.09.055.346 I n_predict = 34
+0.09.055.347 I n_drafted = 1
+0.09.055.347 I n_accept  = 1
+0.09.055.349 I accept    = 100.000%
+0.09.055.349 I 
+0.09.055.349 I draft:
+
+0.09.058.329 I 
+0.09.058.381 I target:
+
+0.09.058.394 I common_perf_print:    sampling time =      28.70 ms
+0.09.058.397 I common_perf_print:    samplers time =       9.80 ms /    18 tokens
+0.09.058.406 I common_perf_print:        load time =    1241.17 ms
+0.09.058.410 I common_perf_print: prompt eval time =    1853.60 ms /    59 tokens (   31.42 ms per token,    31.83 tokens per second)
+0.09.058.413 I common_perf_print:        eval time =    4237.64 ms /    31 runs   (  136.70 ms per token,     7.32 tokens per second)
+0.09.058.415 I common_perf_print:       total time =    6480.09 ms /    90 tokens
+0.09.058.417 I common_perf_print: unaccounted time =     360.16 ms /   5.6 %      (total - sampling - prompt eval - eval) / (total)
+0.09.058.420 I common_perf_print:    graphs reused =         31
+0.09.058.498 I common_perf_print:   graph reallocs =          0    /     0        (same size) / (changed size)

@@ -1,0 +1,404 @@
+{
+  "title": "E01 15-Round Analysis, E02 Isolated Build/Sanitizer/Model-Parity Validation, and Non-Repetitive Speculation Overhead Analysis",
+  "e01_n15_final_comparison": {
+    "evidence_path": "\\\\wsl.localhost\\Ubuntu-24.04\\home\\ticket\\workspaces\\lila\\source\\engine\\experiments\\spec_verify\\build\\selected_cpp_e01_n15_2026-11-17.json",
+    "log_path": "\\\\wsl.localhost\\Ubuntu-24.04\\home\\ticket\\workspaces\\lila\\source\\engine\\experiments\\spec_verify\\build\\selected_cpp_e01_n15_2026-11-17.run.log",
+    "completed_at_utc": "2026-11-17T03:39:35.094545+00:00",
+    "n_blocks": 15,
+    "adoption_gate": {
+      "decision": "RETAIN_WORKING",
+      "n_at_least_15": true,
+      "exact_generated_ids": true,
+      "metrics_without_proven_nonregression": [
+        "t1_ttft",
+        "t1_dec",
+        "t2_ttft",
+        "t2_dec",
+        "long_prefill_tps",
+        "rss_mb"
+      ],
+      "significant_primary_gains": [],
+      "rule": "N>=15; exact candidate/working IDs; all primary/RSS paired median gain CI lower bounds >=0; at least one primary gain with MWU p<0.05",
+      "limits": "One run and token parity do not establish full quality, novelty, portability or independent reproduction. No automatic installation."
+    },
+    "claim_verdicts": {
+      "candidate_vs_llama_cpp": {
+        "status": "DOES_NOT_BEAT",
+        "allowed_claim": "Does not beat llama.cpp on Intel(R) Core(TM) i5-5300U CPU @ 2.30GHz (t1_dec=LOSS (-4.3%); t2_dec=LOSS (-7.1%); only 1/5 primary WIN/STRONG WIN)",
+        "n_pairs": 15,
+        "g1_sample_size_met": true,
+        "primary_metrics": [
+          "t1_ttft",
+          "t1_dec",
+          "t2_ttft",
+          "t2_dec",
+          "long_prefill_tps"
+        ],
+        "memory_metric": "rss_mb",
+        "primary_strong_wins": 0,
+        "primary_wins_or_strong": 1,
+        "primary_parities": 2,
+        "primary_losses": 2,
+        "rss_verdict": "STRONG WIN",
+        "decode_not_loss": false,
+        "verdicts": {
+          "t1_ttft": "WIN",
+          "t1_dec": "LOSS",
+          "t2_ttft": "PARITY",
+          "t2_dec": "LOSS",
+          "long_prefill_tps": "PARITY",
+          "rss_mb": "STRONG WIN",
+          "load_s": "STRONG WIN"
+        },
+        "reasons": [
+          "t1_dec=LOSS (-4.3%)",
+          "t2_dec=LOSS (-7.1%)",
+          "only 1/5 primary WIN/STRONG WIN"
+        ]
+      },
+      "candidate_vs_llama_cpp_prefill": {
+        "status": "DOES_NOT_BEAT",
+        "allowed_claim": "Does not beat llama.cpp on Intel(R) Core(TM) i5-5300U CPU @ 2.30GHz (t1_ttft=LOSS (-17.5%); t2_ttft=LOSS (-20.5%); t2_dec=LOSS (-25.7%); long_prefill_tps=LOSS (-20.8%); only 0/5 primary WIN/STRONG WIN)",
+        "n_pairs": 15,
+        "g1_sample_size_met": true,
+        "primary_metrics": [
+          "t1_ttft",
+          "t1_dec",
+          "t2_ttft",
+          "t2_dec",
+          "long_prefill_tps"
+        ],
+        "memory_metric": "rss_mb",
+        "primary_strong_wins": 0,
+        "primary_wins_or_strong": 0,
+        "primary_parities": 1,
+        "primary_losses": 4,
+        "rss_verdict": "STRONG WIN",
+        "decode_not_loss": false,
+        "verdicts": {
+          "t1_ttft": "LOSS",
+          "t1_dec": "PARITY",
+          "t2_ttft": "LOSS",
+          "t2_dec": "LOSS",
+          "long_prefill_tps": "LOSS",
+          "rss_mb": "STRONG WIN",
+          "load_s": "STRONG WIN"
+        },
+        "reasons": [
+          "t1_ttft=LOSS (-17.5%)",
+          "t2_ttft=LOSS (-20.5%)",
+          "t2_dec=LOSS (-25.7%)",
+          "long_prefill_tps=LOSS (-20.8%)",
+          "only 0/5 primary WIN/STRONG WIN"
+        ]
+      },
+      "working_vs_llama_cpp": {
+        "status": "DOES_NOT_BEAT",
+        "allowed_claim": "Does not beat llama.cpp on Intel(R) Core(TM) i5-5300U CPU @ 2.30GHz (t2_dec=LOSS (-14.1%); only 1/5 primary WIN/STRONG WIN)",
+        "n_pairs": 15,
+        "g1_sample_size_met": true,
+        "primary_metrics": [
+          "t1_ttft",
+          "t1_dec",
+          "t2_ttft",
+          "t2_dec",
+          "long_prefill_tps"
+        ],
+        "memory_metric": "rss_mb",
+        "primary_strong_wins": 1,
+        "primary_wins_or_strong": 1,
+        "primary_parities": 3,
+        "primary_losses": 1,
+        "rss_verdict": "STRONG WIN",
+        "decode_not_loss": false,
+        "verdicts": {
+          "t1_ttft": "STRONG WIN",
+          "t1_dec": "PARITY",
+          "t2_ttft": "PARITY",
+          "t2_dec": "LOSS",
+          "long_prefill_tps": "PARITY",
+          "rss_mb": "STRONG WIN",
+          "load_s": "STRONG WIN"
+        },
+        "reasons": [
+          "t2_dec=LOSS (-14.1%)",
+          "only 1/5 primary WIN/STRONG WIN"
+        ]
+      },
+      "working_vs_llama_cpp_prefill": {
+        "status": "DOES_NOT_BEAT",
+        "allowed_claim": "Does not beat llama.cpp on Intel(R) Core(TM) i5-5300U CPU @ 2.30GHz (t1_ttft=LOSS (-23.0%); t2_ttft=LOSS (-17.8%); t2_dec=LOSS (-31.3%); long_prefill_tps=LOSS (-20.5%); only 0/5 primary WIN/STRONG WIN)",
+        "n_pairs": 15,
+        "g1_sample_size_met": true,
+        "primary_metrics": [
+          "t1_ttft",
+          "t1_dec",
+          "t2_ttft",
+          "t2_dec",
+          "long_prefill_tps"
+        ],
+        "memory_metric": "rss_mb",
+        "primary_strong_wins": 0,
+        "primary_wins_or_strong": 0,
+        "primary_parities": 1,
+        "primary_losses": 4,
+        "rss_verdict": "STRONG WIN",
+        "decode_not_loss": false,
+        "verdicts": {
+          "t1_ttft": "LOSS",
+          "t1_dec": "PARITY",
+          "t2_ttft": "LOSS",
+          "t2_dec": "LOSS",
+          "long_prefill_tps": "LOSS",
+          "rss_mb": "STRONG WIN",
+          "load_s": "STRONG WIN"
+        },
+        "reasons": [
+          "t1_ttft=LOSS (-23.0%)",
+          "t2_ttft=LOSS (-17.8%)",
+          "t2_dec=LOSS (-31.3%)",
+          "long_prefill_tps=LOSS (-20.5%)",
+          "only 0/5 primary WIN/STRONG WIN"
+        ]
+      },
+      "working_nospec_vs_llama_cpp": {
+        "status": "PARTIAL_ADVANTAGE",
+        "allowed_claim": "Does not beat llama.cpp on Intel(R) Core(TM) i5-5300U CPU @ 2.30GHz (only 1/5 primary WIN/STRONG WIN)",
+        "n_pairs": 15,
+        "g1_sample_size_met": true,
+        "primary_metrics": [
+          "t1_ttft",
+          "t1_dec",
+          "t2_ttft",
+          "t2_dec",
+          "long_prefill_tps"
+        ],
+        "memory_metric": "rss_mb",
+        "primary_strong_wins": 1,
+        "primary_wins_or_strong": 1,
+        "primary_parities": 4,
+        "primary_losses": 0,
+        "rss_verdict": "STRONG WIN",
+        "decode_not_loss": true,
+        "verdicts": {
+          "t1_ttft": "STRONG WIN",
+          "t1_dec": "PARITY",
+          "t2_ttft": "PARITY",
+          "t2_dec": "PARITY",
+          "long_prefill_tps": "PARITY",
+          "rss_mb": "STRONG WIN",
+          "load_s": "STRONG WIN"
+        },
+        "reasons": [
+          "only 1/5 primary WIN/STRONG WIN"
+        ]
+      },
+      "working_nospec_vs_llama_cpp_prefill": {
+        "status": "DOES_NOT_BEAT",
+        "allowed_claim": "Does not beat llama.cpp on Intel(R) Core(TM) i5-5300U CPU @ 2.30GHz (t1_ttft=LOSS (-25.7%); t2_ttft=LOSS (-17.2%); t2_dec=LOSS (-12.4%); long_prefill_tps=LOSS (-13.5%); only 0/5 primary WIN/STRONG WIN)",
+        "n_pairs": 15,
+        "g1_sample_size_met": true,
+        "primary_metrics": [
+          "t1_ttft",
+          "t1_dec",
+          "t2_ttft",
+          "t2_dec",
+          "long_prefill_tps"
+        ],
+        "memory_metric": "rss_mb",
+        "primary_strong_wins": 0,
+        "primary_wins_or_strong": 0,
+        "primary_parities": 1,
+        "primary_losses": 4,
+        "rss_verdict": "STRONG WIN",
+        "decode_not_loss": false,
+        "verdicts": {
+          "t1_ttft": "LOSS",
+          "t1_dec": "PARITY",
+          "t2_ttft": "LOSS",
+          "t2_dec": "LOSS",
+          "long_prefill_tps": "LOSS",
+          "rss_mb": "STRONG WIN",
+          "load_s": "STRONG WIN"
+        },
+        "reasons": [
+          "t1_ttft=LOSS (-25.7%)",
+          "t2_ttft=LOSS (-17.2%)",
+          "t2_dec=LOSS (-12.4%)",
+          "long_prefill_tps=LOSS (-13.5%)",
+          "only 0/5 primary WIN/STRONG WIN"
+        ]
+      }
+    },
+    "key_medians": {
+      "working": {
+        "t1_ttft": 1.166053638,
+        "t1_dec": 11.951974239467699,
+        "t2_ttft": 0.591693798,
+        "t2_dec": 10.240482184163362,
+        "long_prefill_tps": 43.672089525397794,
+        "rss_mb": 613.921875,
+        "load_s": 0.047032026000000005
+      },
+      "candidate": {
+        "t1_ttft": 1.114042436,
+        "t1_dec": 11.179801476708603,
+        "t2_ttft": 0.605142875,
+        "t2_dec": 11.070679118947627,
+        "long_prefill_tps": 43.4967984127331,
+        "rss_mb": 613.91796875,
+        "load_s": 0.043357100999999995
+      },
+      "working_nospec": {
+        "t1_ttft": 1.191545931,
+        "t1_dec": 12.92784398698561,
+        "t2_ttft": 0.588637455,
+        "t2_dec": 13.048337765014365,
+        "long_prefill_tps": 47.527354019743136,
+        "rss_mb": 609.765625,
+        "load_s": 0.053868568
+      },
+      "llama_cpp": {
+        "t1_ttft": 2.986358105,
+        "t1_dec": 11.679404211517095,
+        "t2_ttft": 0.689376368,
+        "t2_dec": 11.916690787103944,
+        "long_prefill_tps": 37.521520196686964,
+        "rss_mb": 924.85546875,
+        "load_s": 1.188845422
+      },
+      "llama_cpp_prefill": {
+        "t1_ttft": 0.948232631,
+        "t1_dec": 9.906516890223552,
+        "t2_ttft": 0.502222346,
+        "t2_dec": 14.897809962344297,
+        "long_prefill_tps": 54.92285054652854,
+        "rss_mb": 880.6640625,
+        "load_s": 0.98578169
+      }
+    }
+  },
+  "e02_validation": {
+    "candidate_manifest_path": "\\\\wsl.localhost\\Ubuntu-24.04\\home\\ticket\\workspaces\\lila\\source\\engine\\experiments\\spec_verify_probes\\build\\candidate_manifest.json",
+    "candidate_so_path": "\\\\wsl.localhost\\Ubuntu-24.04\\home\\ticket\\workspaces\\lila\\source\\engine\\experiments\\spec_verify_probes\\build\\liblila_asi_candidate.so",
+    "candidate_so_sha256": "73db74de68e143b097cde047c3d03f5262f2958fccb1986511bc61132f73808f",
+    "working_so_sha256": "c3a468f080cbf6c594e46fa46edef09dc6578f900753ed70b2a627eb4e7e0c3d",
+    "sanitizer_test_binary": "\\\\wsl.localhost\\Ubuntu-24.04\\home\\ticket\\workspaces\\lila\\source\\engine\\experiments\\spec_verify_probes\\build\\test_spec_verify",
+    "sanitizer_test_log": "\\\\wsl.localhost\\Ubuntu-24.04\\home\\ticket\\workspaces\\lila\\source\\engine\\experiments\\spec_verify_probes\\build\\test_spec_verify_sanitizers.log",
+    "sanitizer_matrix_cases": 1080,
+    "sanitizer_edge_cases": 9,
+    "model_parity_path": "\\\\wsl.localhost\\Ubuntu-24.04\\home\\ticket\\workspaces\\lila\\source\\engine\\experiments\\spec_verify_probes\\build\\model_parity.json",
+    "preflight_path": "\\\\wsl.localhost\\Ubuntu-24.04\\home\\ticket\\workspaces\\lila\\source\\engine\\experiments\\spec_verify_probes\\build\\e02_preflight.json",
+    "all_passed": true,
+    "total_logits_compared": 398801920,
+    "threads_tested": [
+      1,
+      2
+    ],
+    "lm_head_work_comparison_vs_e01": {
+      "total_speculative_batches_across_1t_2t": 142,
+      "full_unpruned_row_lanes": 141045760,
+      "e01": {
+        "streamed_row_lanes": 108078120,
+        "pre_scores": 426,
+        "extra_cross_position_scores": 0,
+        "total_row_lanes_with_pre_scores": 108078546,
+        "stream_avoided_row_lanes": 32967640,
+        "stream_avoided_pct": 23.373719280891535,
+        "net_avoided_with_pre_scores": 32967214,
+        "net_avoided_with_pre_scores_pct": 23.37341725125236,
+        "batches_reduced_before_stream": 0
+      },
+      "e02": {
+        "streamed_row_lanes": 108073878,
+        "unique_probed_rows": 382,
+        "pre_scores": 1146,
+        "extra_cross_position_scores": 720,
+        "total_row_lanes_with_pre_scores": 108075024,
+        "stream_avoided_row_lanes": 32971882,
+        "stream_avoided_pct": 23.376726815467553,
+        "net_avoided_with_pre_scores": 32970736,
+        "net_avoided_with_pre_scores_pct": 23.375914313198777,
+        "batches_reduced_before_stream": 14,
+        "additional_net_row_lanes_avoided_vs_e01": 3522,
+        "additional_avoided_pct_points_vs_e01": 0.002497061946417
+      }
+    }
+  },
+  "non_repetitive_speculation_overhead_analysis": {
+    "why_working_nospec_outperformed_working_and_e01_on_t1_t2": "On the strict T1 (53 prompt tokens, 32 decode steps) and T2 (27 delta tokens, 32 decode steps) general non-repetitive technical explanations, n-gram/think speculation triggers 7 batches of B=4 (21 drafted tokens: 2 in T1 at pos=53,66 and 5 in T2 at pos=112,116,134,136,138), accepting only 8 tokens total (6 in the two deterministic <think>\\n\\n</think>\\n\\n openers at pos=53 and pos=112, plus only 2 of 15 drafted tokens across the remaining 5 n-gram batches) with 5 misses. Even when E01/E02 prune ~50-75% of the LM-head (lm_head) vocabulary rows on the 5 missed batches (reducing batch lm_head time from ~60 ms to ~31-55 ms), every B=4 speculative batch still executes all 24 Transformer/DeltaNet trunk layers for all 4 tokens before the LM head runs. A B=4 trunk pass costs ~90-108 ms (mm + conv + ssm + attn + norm) vs ~45 ms for a single-token (B=1) trunk pass, plus ~11 ms of qwen35_advance_spec_deltanet state commit per accepted cache hit. When a 3-draft n-gram batch misses at draft 0 (4 of the 5 non-think batches: pos=66, 134, 138 accept 0/3; pos=116, 136 accept 1/3), the 3 wasted trunk positions add ~45-65 ms of pure overhead per missed batch that LM-head pruning cannot recover. Across 64 decode steps, the 5 low-hit n-gram batches cost ~262 ms more than single-token decoding in current_probe.json (2.749s + 2.551s = 5.300s for working_spec vs 2.487s + 2.496s = 4.983s for working_nospec), explaining why working_nospec achieved 12.928 / 13.048 tok/s median in the 15-round comparison vs 11.952 / 10.240 tok/s for working and 11.180 / 11.071 tok/s for E01, and why working_nospec had 0 primary losses against the strongest speculative C++ control (11.679 / 11.917 tok/s).",
+    "strict_t1_t2_spec_batch_breakdown": {
+      "total_decode_eval_calls": 64,
+      "speculative_batches": 7,
+      "drafted_tokens": 21,
+      "accepted_tokens": 8,
+      "cache_hits": 8,
+      "misses": 5,
+      "batches": [
+        {
+          "pos": 53,
+          "turn": "T1",
+          "kind": "<think> template",
+          "accepted": 3,
+          "live_lanes": 4,
+          "e01_row_lanes": 993280,
+          "e02_row_lanes": 993280
+        },
+        {
+          "pos": 66,
+          "turn": "T1",
+          "kind": "n-gram L=2/3",
+          "accepted": 0,
+          "live_lanes": 1,
+          "e01_row_lanes": 248476,
+          "e02_row_lanes": 248440
+        },
+        {
+          "pos": 112,
+          "turn": "T2",
+          "kind": "<think> template",
+          "accepted": 3,
+          "live_lanes": 4,
+          "e01_row_lanes": 993280,
+          "e02_row_lanes": 993280
+        },
+        {
+          "pos": 116,
+          "turn": "T2",
+          "kind": "n-gram L=2/3",
+          "accepted": 1,
+          "live_lanes": 2,
+          "e01_row_lanes": 506884,
+          "e02_row_lanes": 507004
+        },
+        {
+          "pos": 134,
+          "turn": "T2",
+          "kind": "n-gram L=2/3",
+          "accepted": 0,
+          "live_lanes": 1,
+          "e01_row_lanes": 254956,
+          "e02_row_lanes": 254878
+        },
+        {
+          "pos": 136,
+          "turn": "T2",
+          "kind": "n-gram L=2/3",
+          "accepted": 1,
+          "live_lanes": 2,
+          "e01_row_lanes": 496976,
+          "e02_row_lanes": 496640
+        },
+        {
+          "pos": 138,
+          "turn": "T2",
+          "kind": "n-gram L=2/3",
+          "accepted": 0,
+          "live_lanes": 1,
+          "e01_row_lanes": 248368,
+          "e02_row_lanes": 248386
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "scope": "Work counters from saved model-answer checks, not a speed benchmark. Model body work and full-vocabulary weight read for live positions remain.",
+  "runs": [
+    {
+      "threads": 1,
+      "guess_batches": 71,
+      "full_dictionary_row_position_calculations": 70522880,
+      "actual_dictionary_row_position_calculations": 54038808,
+      "skipped_pct": 23.374076611732253,
+      "source_log": "/home/ticket/workspaces/lila/source/engine/experiments/spec_verify/build/model_parity_1t.stderr.log",
+      "source_log_sha256": "dead6f69b414bafea1c6ecaabe615c13204322b9dd56a069faa0f08073d765ae"
+    },
+    {
+      "threads": 2,
+      "guess_batches": 71,
+      "full_dictionary_row_position_calculations": 70522880,
+      "actual_dictionary_row_position_calculations": 54039312,
+      "skipped_pct": 23.37336195005082,
+      "source_log": "/home/ticket/workspaces/lila/source/engine/experiments/spec_verify/build/model_parity_2t.stderr.log",
+      "source_log_sha256": "162774bcb4e98e4083e38f753ce5d523e6a259d54382b479d5a75f643c8e5d05"
+    }
+  ]
+}

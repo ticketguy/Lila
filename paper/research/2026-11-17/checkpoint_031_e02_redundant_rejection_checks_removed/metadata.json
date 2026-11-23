@@ -1,0 +1,72 @@
+{
+  "event": "e02_redundant_rejection_checks_removed",
+  "note": "The second variant now avoids checking an already-failed guess repeatedly. Only finding an earlier wrong guess can cut the remaining work further, so it checks those earlier positions instead. The real replacement still gets every dictionary score. This refinement is prepared code and has not been built or timed. The first experiment has now started its fresh 15-round comparison against the fixed C++ controls.",
+  "recorded_at_host_utc": "2026-11-17T03:00:14.983394+00:00",
+  "timestamp_limit": "Host clock drift exists; native performance durations use steady_clock",
+  "source_git_commit": "bf85dbec492d59bb2a80c4a53e5116b358d566bb",
+  "working_fingerprints": {
+    "engine/asi/liblila_asi.so": "c3a468f080cbf6c594e46fa46edef09dc6578f900753ed70b2a627eb4e7e0c3d",
+    "engine/asi/asi_arch.c": "995717e12932f968d35e9c80bb8091bf0408fa1aac301d6287f98a4b254eb728",
+    "engine/runtime/q4k.h": "b077c81c4337472eb7c1a7dd4e83aedf9389ec29d8a2f1ea1c88146b990f4578"
+  },
+  "saved_model_parity_matches_current_libraries": true,
+  "novelty_status": "unverified",
+  "progress": {
+    "tuning": {
+      "status": "complete",
+      "completed_stages": [
+        "cores",
+        "features",
+        "batches",
+        "lookup-modes",
+        "lookup-combinations",
+        "lookup-refinement",
+        "lookup-execution",
+        "confirmation"
+      ],
+      "screened_configurations": 153,
+      "failed_configurations": 0,
+      "confirmation_measurements": 36,
+      "output_identity_failures": 0
+    },
+    "comparison": {
+      "status": "running",
+      "required_blocks": 15,
+      "completed_blocks": 0,
+      "adoption_gate": null,
+      "error": null
+    }
+  },
+  "evidence": [
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/experiments/spec_verify_probes/src/q6_head_probe_internal.h",
+      "copy": "paper/research/2026-11-17/checkpoint_031_e02_redundant_rejection_checks_removed/evidence_00_q6_head_probe_internal.h",
+      "sha256": "1dccb25413d66171fac387a294da156e99b0511bc0c4873d53711f7ea17ac9e6",
+      "size_bytes": 7846
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/experiments/spec_verify_probes/tests/probe_edges.c",
+      "copy": "paper/research/2026-11-17/checkpoint_031_e02_redundant_rejection_checks_removed/evidence_01_probe_edges.c",
+      "sha256": "445187a66cf4b819c24defce4b2859a3c6e15a91da3743c81412618e7a783ab5",
+      "size_bytes": 4082
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/experiments/spec_verify_probes/README.md",
+      "copy": "paper/research/2026-11-17/checkpoint_031_e02_redundant_rejection_checks_removed/evidence_02_README.md",
+      "sha256": "1c15a1afd0abe4027bb9d49b27642e25b894fdad73a2a2692e050987795b34c9",
+      "size_bytes": 4170
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/bench/build/tuning/search.json",
+      "copy": "paper/research/2026-11-17/checkpoint_031_e02_redundant_rejection_checks_removed/evidence_03_search.json",
+      "sha256": "df759323c199ec4f63743f1c9cf80f34656fd10728b34fd42ed539306f1df499",
+      "size_bytes": 958006
+    },
+    {
+      "source": "/home/ticket/workspaces/lila/source/engine/experiments/spec_verify/build/selected_cpp_e01_n15_2026-11-17.json",
+      "copy": "paper/research/2026-11-17/checkpoint_031_e02_redundant_rejection_checks_removed/evidence_04_selected_cpp_e01_n15_2026-11-17.json",
+      "sha256": "5da9a4bb99b8d436f877dfdcef68c132ceae68a5441b6ee2abc2c7eab418daaf",
+      "size_bytes": 145161
+    }
+  ]
+}

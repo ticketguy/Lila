@@ -1,0 +1,64 @@
+{
+  "candidate": {
+    "passed": true,
+    "candidate_manifest": "/home/ticket/workspaces/lila/source/engine/experiments/spec_verify/build/candidate_manifest.json",
+    "candidate_manifest_sha256": "f5596ae48cc6104f20814c25098f0d49539b805aa6e823b73021a1f3e1f9cced",
+    "model_parity": "/home/ticket/workspaces/lila/source/engine/experiments/spec_verify/build/model_parity.json",
+    "model_parity_sha256": "77d93ce292e20add29d41513d21831cd2c935674f330a4168145c5529f302f63",
+    "threads": [
+      1,
+      2
+    ],
+    "minimum_generation_steps": 64,
+    "total_logits_compared": 398801920,
+    "scope": "Exact parity against working ASI on recorded cases; not FP16 dataset/task quality"
+  },
+  "cpp_controls": {
+    "passed": true,
+    "search": "/home/ticket/workspaces/lila/source/engine/bench/build/tuning/search.json",
+    "search_sha256": "df759323c199ec4f63743f1c9cf80f34656fd10728b34fd42ed539306f1df499",
+    "controls": [
+      {
+        "path": "/home/ticket/workspaces/lila/source/engine/bench/build/tuning/selected/best_decode.json",
+        "sha256": "cf7a8257269facbc0bd7e17a6987cc401742c160bd61a7faf5f95666578b2db3",
+        "objective": "decode",
+        "configuration_id": "9c6af0e72858b74d23b2",
+        "exact_reference_ids": true,
+        "quality_status": "EXACT_GENERATED_IDS"
+      },
+      {
+        "path": "/home/ticket/workspaces/lila/source/engine/bench/build/tuning/selected/best_lookup.json",
+        "sha256": "5ce0094cb54301d40c2b357e165b7de35efb2f7387cd2e7ceec2300213d4c0e1",
+        "objective": "lookup",
+        "configuration_id": "9c6af0e72858b74d23b2",
+        "exact_reference_ids": true,
+        "quality_status": "EXACT_GENERATED_IDS"
+      },
+      {
+        "path": "/home/ticket/workspaces/lila/source/engine/bench/build/tuning/selected/best_prefill.json",
+        "sha256": "355f3738b0c9c3fd86ae37d3bd0c2703c7e9ec3ffb34db3b0d70b02b02970f48",
+        "objective": "prefill",
+        "configuration_id": "0f16881002deb5fd90a3",
+        "exact_reference_ids": true,
+        "quality_status": "EXACT_GENERATED_IDS"
+      },
+      {
+        "path": "/home/ticket/workspaces/lila/source/engine/bench/build/tuning/selected/best_total.json",
+        "sha256": "c02c8fa60915bfc324c3064c984d23ef4a5a6ba0622b824a24d080dfbbb2e703",
+        "objective": "total",
+        "configuration_id": "0f16881002deb5fd90a3",
+        "exact_reference_ids": true,
+        "quality_status": "EXACT_GENERATED_IDS"
+      },
+      {
+        "path": "/home/ticket/workspaces/lila/source/engine/bench/build/tuning/selected/best_exact_decode.json",
+        "sha256": "55d98d561c0cfda2048a8c24a8ed0640cf8c037cba511e993bbbb1ae95f38c2a",
+        "objective": "exact_decode",
+        "configuration_id": "9c6af0e72858b74d23b2",
+        "exact_reference_ids": true,
+        "quality_status": "EXACT_GENERATED_IDS"
+      }
+    ],
+    "scope": "Strongest confirmed settings in the recorded finite search; output failures retained"
+  }
+}

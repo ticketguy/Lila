@@ -107,6 +107,28 @@ public sealed class ApiAndWslTests
     }
 
     [Fact]
+    public async Task IslandSendTextIncludesVideoPathsOnlyWhenAttached()
+    {
+        string? body = null;
+        var handler = new StubHandler(async (request, token) =>
+        {
+            body = await request.Content!.ReadAsStringAsync(token);
+            return JsonResponse("{\"response\":\"ok\"}");
+        });
+        using var http = NewHttpClient(handler);
+        var api = new LilaApiClient(http, new FakeCredentialStore("test-token"));
+
+        await api.SendTextAsync("inspect clip", null, null, new[] { @"C:\Users\USER\Videos\clip.mp4" });
+
+        Assert.NotNull(body);
+        using var doc = JsonDocument.Parse(body!);
+        Assert.Equal("inspect clip", doc.RootElement.GetProperty("text").GetString());
+        Assert.Equal(@"C:\Users\USER\Videos\clip.mp4", doc.RootElement.GetProperty("video_paths")[0].GetString());
+        Assert.False(doc.RootElement.TryGetProperty("images", out _));
+        Assert.False(doc.RootElement.TryGetProperty("stream", out _));
+    }
+
+    [Fact]
     public async Task IslandLoadsPendingApprovalFromAuthoritativeDaemonState()
     {
         var handler = new StubHandler((_, _) => Task.FromResult(JsonResponse(
@@ -354,6 +376,48 @@ public sealed class ApiAndWslTests
         Assert.Single(runner.Calls);
         Assert.Equal(new[] { "--distribution", "Ubuntu-24.04", "--exec", "systemctl", "--user", "show-environment" },
             runner.Calls[0].Arguments);
+    }
+
+    [Fact]
+    public async Task CancelActiveChatPostsToCancelEndpointAndReturnsFlag()
+    {
+        string? method = null;
+        string? path = null;
+        var handler = new StubHandler((request, _) =>
+        {
+            method = request.Method.Method;
+            path = request.RequestUri!.AbsolutePath;
+            return Task.FromResult(JsonResponse("{\"cancelled\":true}"));
+        });
+        using var http = NewHttpClient(handler);
+        var api = new LilaApiClient(http, new FakeCredentialStore("test-token"));
+
+        var cancelled = await api.CancelActiveChatAsync();
+
+        Assert.True(cancelled);
+        Assert.Equal("POST", method);
+        Assert.Equal("/chat/cancel", path);
+    }
+
+    [Fact]
+    public async Task SendTextWithInterruptSetsInterruptFlagInPayload()
+    {
+        string? body = null;
+        var handler = new StubHandler(async (request, token) =>
+        {
+            body = await request.Content!.ReadAsStringAsync(token);
+            return JsonResponse("{\"response\":\"ok\"}");
+        });
+        using var http = NewHttpClient(handler);
+        var api = new LilaApiClient(http, new FakeCredentialStore("test-token"));
+
+        var result = await api.SendTextAsync("override", null, null, null, CancellationToken.None, interrupt: true);
+
+        Assert.Equal("ok", result.Response);
+        Assert.NotNull(body);
+        using var doc = JsonDocument.Parse(body);
+        Assert.True(doc.RootElement.GetProperty("interrupt").GetBoolean());
+        Assert.Equal("override", doc.RootElement.GetProperty("text").GetString());
     }
 
     private static LilaApiClient NewApi(HttpResponseMessage response)

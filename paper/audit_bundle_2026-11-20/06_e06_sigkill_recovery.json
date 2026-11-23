@@ -1,0 +1,103 @@
+{
+  "generated_at_utc": "2026-11-20T19:07:14.635159+00:00",
+  "asi_path": "/tmp/qwen35_0.8b.asi",
+  "lib_path": "/home/ticket/workspaces/lila/source/engine/experiments/state_centric_c/build/liblila_asi_state_centric.so",
+  "elapsed_sec": 44.55,
+  "config": {
+    "n_gen": 32,
+    "temperature": 0.7,
+    "top_k": 40,
+    "top_p": 0.95,
+    "initial_seed": "0xdeadbeefcafebabe",
+    "lmhead_mode": "1bit1024",
+    "lmhead_k": 2048,
+    "n_threads": 2
+  },
+  "reference_process": {
+    "pid": 44286,
+    "tokens": [
+      248046,
+      198,
+      248045,
+      74455,
+      198,
+      248068,
+      198,
+      760,
+      1156,
+      6587,
+      310,
+      1423,
+      264,
+      3050,
+      5375,
+      25,
+      1510,
+      2349,
+      1074,
+      840,
+      20772,
+      1268,
+      64,
+      13,
+      1871,
+      4375,
+      27653,
+      1061,
+      7701,
+      310,
+      381,
+      264
+    ],
+    "final_rng_state": "0x02ff31053e827227"
+  },
+  "crash_process": {
+    "pid": 44304,
+    "signal_sent": "SIGKILL (9)",
+    "exit_code": -9,
+    "pre_crash_tokens_emitted": 18,
+    "wal_files_on_disk": [
+      "sigkill_sess.ckpt_0001.asitree1",
+      "sigkill_sess.ckpt_0002.asitree1",
+      "sigkill_sess.wal"
+    ],
+    "stdout_lines": [
+      "CHECKPOINT_WRITTEN step=12 cp_id=2 pos=27",
+      "READY_FOR_SIGKILL pid=44304 emitted=18 pos=33"
+    ]
+  },
+  "recovery_process": {
+    "pid": 44361,
+    "resume_ms": 2865.02,
+    "restored_cp_id": 1,
+    "checkpoint_n_tokens": 27,
+    "replayed_tail_tokens": 6,
+    "total_n_tokens_at_resume": 33,
+    "resumed_rng_state": "0x4bd7de871e313b0f",
+    "corrupt_tail_records_ignored": 0,
+    "recovered_tokens": [
+      1074,
+      840,
+      20772,
+      1268,
+      64,
+      13,
+      1871,
+      4375,
+      27653,
+      1061,
+      7701,
+      310,
+      381,
+      264
+    ],
+    "final_rng_state": "0x02ff31053e827227"
+  },
+  "verification": {
+    "distinct_os_pids": true,
+    "sigkill_exit_code_minus_9": true,
+    "tokens_bit_for_bit_identical": true,
+    "final_rng_state_bit_for_bit_identical": true,
+    "all_pass": true
+  }
+}
