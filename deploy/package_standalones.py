@@ -216,19 +216,32 @@ def package_oia() -> Path:
 
 
 LILA_HUB_INIT_PY = '''"""
-lila_hub — The Open-Source Connector Board for TicketLabs Standalone Packages
+lila_hub — The Open-Source Connector Board & Universal Device Mesh for TicketLabs Standalones
 
-Snaps together any installed combination of TicketLabs packages into one unified runtime:
-  - `lila-asi`               (ASI v2.4 C11 + Python inference engine)
-  - `lila-capability-engine` (Skills, CapabilityBundles, lazy tool schemas, A/B evolution)
-  - `lila-vtalks`            (Local Parakeet speech-to-text)
-  - `lila-oia`               (Argon2id + AES-256-GCM Owner Identity & Auth)
-  - Any custom LLM callable or OpenAI/llama-cpp-python backend
+Supports 3 Operating Modes out of the box:
+  1. Mode 1 (On-Device Local): Snaps together installed TicketLabs packages (`lila-asi`,
+     `lila-capability-engine`, `lila-vtalks`, `lila-oia`) on the current machine/phone.
+  2. Mode 2 (Remote Island / Universal Client): Connects any phone, laptop, or script
+     remotely to a running LilaDaemon or LilaHub server anywhere (LAN, Wi-Fi, Tailscale/VPN)
+     with automatic failover to Mode 1 if offline.
+  3. Mode 3 (Microcontroller & Edge Node Bridge): Registers ESP32 / Arduino / Raspberry Pi
+     edge devices (over HTTP or Serial) as live callable tools on the hub so Lila can read
+     sensors and control pins on any connected device from anywhere.
 """
 
-from .connector import ConnectedComponents, LilaHub
+from .connector import (
+    ConnectedComponents,
+    EdgeDeviceNode,
+    LilaHub,
+    LilaRemoteClient,
+)
 
-__all__ = ["ConnectedComponents", "LilaHub"]
+__all__ = [
+    "ConnectedComponents",
+    "EdgeDeviceNode",
+    "LilaHub",
+    "LilaRemoteClient",
+]
 '''
 
 
@@ -240,10 +253,109 @@ Works with 1 module, 2 modules, or all 5 modules installed.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import json
 import os
 from pathlib import Path
+import ssl
 import sys
 from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence
+import urllib.error
+import urllib.request
+
+
+@dataclass
+class EdgeDeviceNode:
+    """
+    Represents a Microcontroller (ESP32 / Pico W / Arduino) or Edge SBC (Raspberry Pi)
+    connected to LilaHub over HTTP/JSON (`http://192.168.x.x:port` or Tailscale IP).
+    """
+
+    node_id: str
+    endpoint_url: str
+    auth_token: Optional[str] = None
+    capabilities: Sequence[str] = ("gpio_write", "gpio_read", "sensor_read", "command")
+    timeout_seconds: float = 5.0
+
+    def send_command(self, action: str, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        payload = json.dumps({
+            "node_id": self.node_id,
+            "action": action,
+            "params": dict(params or {}),
+        }).encode("utf-8")
+        headers = {
+            "Content-Type": "application/json; charset=utf-8",
+            "Content-Length": str(len(payload)),
+        }
+        if self.auth_token:
+            headers["Authorization"] = f"Bearer {self.auth_token}"
+        url = self.endpoint_url.rstrip("/") + "/cmd"
+        req = urllib.request.Request(url, data=payload, method="POST", headers=headers)
+        with urllib.request.urlopen(req, timeout=self.timeout_seconds) as resp:
+            return json.loads(resp.read().decode("utf-8", errors="replace"))
+
+
+class LilaRemoteClient:
+    """
+    Mode 2 (Remote Island Client): Connects any device (mobile, laptop, RPi, script)
+    to a running LilaDaemon or LilaHub brain over HTTPS/mTLS or Tailscale/LAN.
+    """
+
+    def __init__(
+        self,
+        base_url: str = "https://127.0.0.1:8765",
+        *,
+        api_token: Optional[str] = None,
+        ca_cert: Optional[str] = None,
+        client_cert: Optional[str] = None,
+        client_key: Optional[str] = None,
+        timeout_seconds: float = 30.0,
+    ) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.api_token = api_token or os.environ.get("LILA_API_TOKEN", "").strip()
+        self.timeout_seconds = timeout_seconds
+        self._ssl_ctx: Optional[ssl.SSLContext] = None
+        if self.base_url.startswith("https://"):
+            ca = ca_cert or os.environ.get("LILA_TLS_CA_CERT", "").strip()
+            cc = client_cert or os.environ.get("LILA_TLS_CLIENT_CERT", "").strip()
+            ck = client_key or os.environ.get("LILA_TLS_CLIENT_KEY", "").strip()
+            if ca and os.path.isfile(ca):
+                ctx = ssl.create_default_context(cafile=ca)
+                if cc and ck and os.path.isfile(cc) and os.path.isfile(ck):
+                    ctx.load_cert_chain(cc, ck)
+                self._ssl_ctx = ctx
+
+    def _headers(self, body_len: Optional[int] = None) -> Dict[str, str]:
+        h: Dict[str, str] = {}
+        if self.api_token:
+            h["Authorization"] = f"Bearer {self.api_token}"
+        if body_len is not None:
+            h["Content-Type"] = "application/json; charset=utf-8"
+            h["Content-Length"] = str(body_len)
+        return h
+
+    def is_reachable(self) -> bool:
+        try:
+            self.status()
+            return True
+        except Exception:
+            return False
+
+    def status(self) -> Dict[str, Any]:
+        req = urllib.request.Request(f"{self.base_url}/status", headers=self._headers())
+        with urllib.request.urlopen(req, context=self._ssl_ctx, timeout=5.0) as resp:
+            return json.loads(resp.read().decode("utf-8", errors="replace"))
+
+    def chat(self, text: str, image_paths: Optional[List[str]] = None) -> str:
+        body = json.dumps({"text": text, "image_paths": image_paths or []}).encode("utf-8")
+        req = urllib.request.Request(
+            f"{self.base_url}/chat",
+            data=body,
+            method="POST",
+            headers=self._headers(len(body)),
+        )
+        with urllib.request.urlopen(req, context=self._ssl_ctx, timeout=self.timeout_seconds) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            return str(data.get("text") or data.get("reply") or data)
 
 
 def _auto_extend_sys_path(extra_search_dirs: Optional[Sequence[str | Path]] = None) -> List[str]:
@@ -368,6 +480,9 @@ class LilaHub:
         n_threads: int = 2,
         asi_mode: str = "fast",
         custom_llm_fn: Optional[Callable[[List[Dict[str, str]]], str]] = None,
+        remote_url: Optional[str] = None,
+        remote_api_token: Optional[str] = None,
+        prefer_remote: bool = False,
         session_id: str = "hub-default",
         search_dirs: Optional[Sequence[str | Path]] = None,
     ) -> None:
@@ -376,11 +491,58 @@ class LilaHub:
         self.n_threads = n_threads
         self.asi_mode = asi_mode
         self.custom_llm_fn = custom_llm_fn
+        self.remote_url = remote_url
+        self.remote_api_token = remote_api_token
+        self.prefer_remote = prefer_remote
         self.session_id = session_id
         self.search_dirs = list(search_dirs) if search_dirs else []
         self.components = ConnectedComponents()
+        self.remote_client: Optional[LilaRemoteClient] = (
+            LilaRemoteClient(remote_url, api_token=remote_api_token)
+            if remote_url
+            else None
+        )
+        self.edge_nodes: Dict[str, EdgeDeviceNode] = {}
         self._tools: Dict[str, Any] = {}
         self._history: List[Dict[str, str]] = []
+
+    def register_edge_node(self, node: EdgeDeviceNode) -> None:
+        """
+        Mode 3: Register a Microcontroller (ESP32 / Pico W / Arduino) or Edge SBC
+        so Lila can control its pins/sensors from anywhere via E05 grammar tool calls.
+        """
+        self.edge_nodes[node.node_id] = node
+
+        @dataclass
+        class _EdgeArg:
+            name: str
+            type: str
+            description: str
+            required: bool = True
+            choices: Optional[List[str]] = None
+
+        @dataclass
+        class _EdgeTool:
+            name: str
+            description: str
+            args: List[_EdgeArg]
+            execute: Callable[..., Any]
+
+        safe_id = "".join(ch if ch.isalnum() else "_" for ch in node.node_id)
+        tool = _EdgeTool(
+            name=f"edge_{safe_id}_cmd",
+            description=f"Control or read sensors/pins on remote microcontroller/edge device '{node.node_id}' ({node.endpoint_url})",
+            args=[
+                _EdgeArg("action", "string", "Action to perform on device", required=True, choices=list(node.capabilities)),
+                _EdgeArg("pin", "int", "Optional GPIO pin number", required=False),
+                _EdgeArg("value", "int", "Optional output value (0 or 1)", required=False),
+                _EdgeArg("payload", "string", "Optional JSON/string payload", required=False),
+            ],
+            execute=lambda action, pin=0, value=0, payload="": node.send_command(
+                action, {"pin": pin, "value": value, "payload": payload}
+            ),
+        )
+        self.register_tool(tool)
 
     def register_tool(self, tool_obj: Any) -> None:
         """Register a tool object (with .name, .args, .execute) on the connector board."""
@@ -467,12 +629,16 @@ class LilaHub:
         return c
 
     def status(self) -> Dict[str, Any]:
-        """Return a summary of all plugged-in TicketLabs modules."""
+        """Return a summary of all plugged-in TicketLabs modules, remote links, and microcontroller nodes."""
         c = self.components
+        remote_ok = self.remote_client.is_reachable() if self.remote_client is not None else False
         return {
             "discovered_modules": list(c.discovered_modules),
             "asi_loaded": c.asi_runtime is not None,
             "asi_label": getattr(c.asi_runtime, "runtime_label", None),
+            "remote_url": self.remote_url,
+            "remote_reachable": remote_ok,
+            "prefer_remote": self.prefer_remote,
             "capability_engine_active": c.capability_engine is not None,
             "capability_bundles_count": (
                 len(c.capability_engine.catalog.all_bundles())
@@ -482,6 +648,7 @@ class LilaHub:
             "vtalks_available": c.voice_transcriber is not None,
             "oia_available": c.owner_auth_service is not None,
             "registered_tools_count": len(self._tools),
+            "edge_nodes": list(self.edge_nodes.keys()),
         }
 
     def build_system_prompt(self, base_system: str, user_message: str = "") -> str:
@@ -505,7 +672,20 @@ class LilaHub:
         max_tokens: int = 512,
         temperature: float = 0.2,
     ) -> str:
-        """Run a full turn through the connected modules (CapabilityEngine -> ASI E05/E06 or custom LLM)."""
+        """
+        Run a full turn with automatic Mode 2 (Remote Hub) <-> Mode 1 (On-Device Local ASI) failover.
+        """
+        # Mode 2: Try Remote Hub first if prefer_remote=True (or if no local model is loaded)
+        if self.remote_client is not None and (self.prefer_remote or self.components.asi_runtime is None):
+            try:
+                reply = self.remote_client.chat(user_message)
+                self._history.append({"role": "user", "content": user_message})
+                self._history.append({"role": "assistant", "content": reply})
+                return reply
+            except Exception:
+                if self.components.asi_runtime is None and self.custom_llm_fn is None:
+                    raise
+
         full_system = self.build_system_prompt(system_prompt, user_message)
         messages = [{"role": "system", "content": full_system}, *self._history, {"role": "user", "content": user_message}]
 
@@ -521,8 +701,10 @@ class LilaHub:
             reply = resp["choices"][0]["message"]["content"]
         elif self.custom_llm_fn is not None:
             reply = self.custom_llm_fn(messages)
+        elif self.remote_client is not None:
+            reply = self.remote_client.chat(user_message)
         else:
-            raise RuntimeError("No inference backend connected (provide asi_model_path or custom_llm_fn).")
+            raise RuntimeError("No inference backend connected (provide asi_model_path, remote_url, or custom_llm_fn).")
 
         self._history.append({"role": "user", "content": user_message})
         self._history.append({"role": "assistant", "content": reply})
