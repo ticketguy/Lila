@@ -45,6 +45,23 @@ DETERMINISM_RUNS = 5
 DETERMINISM_THREADS = "1,2"
 DETERMINISM_PROMPT_NAMES = ("factual", "tool_use")
 DETERMINISM_MAX_GEN = 32
+MASKED_LOGIT_THRESHOLD = -1e20
+
+
+def _expect_sieve_masked_logits() -> bool:
+    """Match engine/asi Sieve gating so masked -1e30 logits are only expected when Sieve is active."""
+    lhm = (os.environ.get("LILA_ASI_LMHEAD_MODE") or "").strip().lower().replace("_", "").replace("-", "")
+    if lhm:
+        return lhm not in ("off", "none", "0", "false")
+    preset = (os.environ.get("LILA_ASI_MODE") or "").strip().lower()
+    return preset != "exact"
+
+
+def _resolved_asi_lib_path() -> str:
+    env_lib = (os.environ.get("LILA_ASI_LIB") or "").strip()
+    if env_lib:
+        return str(Path(env_lib).resolve())
+    return str((ROOT / "engine" / "asi" / "liblila_asi.so").resolve())
 
 
 def _sha256_file(path: str) -> str:
@@ -536,6 +553,7 @@ def _run_determinism_suite(
 def _evaluate_teacher_forced_corpus(
     tf_records: Sequence[Dict[str, object]],
     tokenizer: AsiBpeTokenizer,
+    expect_sieve_masked: bool = False,
 ) -> Tuple[List[Dict[str, object]], Dict[str, object]]:
     """Compute per-prompt and corpus-wide teacher-forced & FP32-Ref audit metrics."""
     all_asi_rel_l2: List[float] = []
@@ -549,6 +567,12 @@ def _evaluate_teacher_forced_corpus(
     total_asi_vs_fp32 = 0
     total_llama_vs_fp32 = 0
     max_abs_q8_vs_fp32 = 0.0
+    masked_positions = 0
+    cand_counts: List[int] = []
+    fp32_top1_in_cand = 0
+    llama_top1_in_cand = 0
+    ref_or_llama_contaminated = False
+    unexpected_masked_logits = False
 
     per_prompt_tf: List[Dict[str, object]] = []
     for rec in tf_records:
@@ -572,13 +596,34 @@ def _evaluate_teacher_forced_corpus(
                 a_vec = asi_logits[k]
                 r_vec = ref_logits[k]
 
-                step_max_diff = float(np.max(np.abs(a_vec - r_vec)))
-                if step_max_diff > max_abs_q8_vs_fp32:
-                    max_abs_q8_vs_fp32 = step_max_diff
+                if np.any(r_vec <= MASKED_LOGIT_THRESHOLD) or np.any(l_vec <= MASKED_LOGIT_THRESHOLD):
+                    ref_or_llama_contaminated = True
 
                 top1_asi = int(np.argmax(a_vec))
                 top1_llama = int(np.argmax(l_vec))
                 top1_ref = int(np.argmax(r_vec))
+
+                a_mask = a_vec > MASKED_LOGIT_THRESHOLD
+                n_cand = int(np.sum(a_mask))
+                if n_cand < int(a_vec.shape[0]):
+                    if expect_sieve_masked and n_cand > 0:
+                        masked_positions += 1
+                        cand_counts.append(n_cand)
+                        fp32_top1_in_cand += int(bool(a_mask[top1_ref]))
+                        llama_top1_in_cand += int(bool(a_mask[top1_llama]))
+                        a_cmp, l_cmp, r_cmp = a_vec[a_mask], l_vec[a_mask], r_vec[a_mask]
+                    else:
+                        if not expect_sieve_masked:
+                            unexpected_masked_logits = True
+                        a_cmp, l_cmp, r_cmp = a_vec, l_vec, r_vec
+                else:
+                    fp32_top1_in_cand += 1
+                    llama_top1_in_cand += 1
+                    a_cmp, l_cmp, r_cmp = a_vec, l_vec, r_vec
+
+                step_max_diff = float(np.max(np.abs(a_cmp - r_cmp)))
+                if step_max_diff > max_abs_q8_vs_fp32:
+                    max_abs_q8_vs_fp32 = step_max_diff
 
                 if top1_asi == top1_llama:
                     p_asi_vs_llama += 1
@@ -587,8 +632,8 @@ def _evaluate_teacher_forced_corpus(
                 if top1_llama == top1_ref:
                     p_llama_vs_fp32 += 1
 
-                rel_l2_asi = _rel_l2_vs_ref(a_vec, r_vec)
-                rel_l2_llama = _rel_l2_vs_ref(l_vec, r_vec)
+                rel_l2_asi = _rel_l2_vs_ref(a_cmp, r_cmp)
+                rel_l2_llama = _rel_l2_vs_ref(l_cmp, r_cmp)
                 p_asi_rel_l2.append(rel_l2_asi)
                 p_llama_rel_l2.append(rel_l2_llama)
                 all_asi_rel_l2.append(rel_l2_asi)
@@ -697,8 +742,17 @@ def _evaluate_teacher_forced_corpus(
     else:
         fp32_ref_rel_l2_ratio = None
 
+    comparison_scope = "candidate_set" if (expect_sieve_masked and masked_positions > 0) else "full_vocab"
     tf_summary: Dict[str, object] = {
         "total_positions": total_positions,
+        "comparison_scope": comparison_scope,
+        "masked_positions": masked_positions,
+        "candidate_set_size": _agg_stats(cand_counts),
+        "fp32_top1_in_candidates_positions": fp32_top1_in_cand,
+        "fp32_top1_in_candidates_pct": 100.0 * fp32_top1_in_cand / total_positions if total_positions else 0.0,
+        "llama_top1_in_candidates_positions": llama_top1_in_cand,
+        "ref_or_llama_contaminated": ref_or_llama_contaminated,
+        "unexpected_masked_logits": unexpected_masked_logits,
         "fp32_ref_diff_detected": max_abs_q8_vs_fp32 > 0.0,
         "max_abs_q8_vs_fp32_logit_diff": max_abs_q8_vs_fp32,
         "asi_vs_llama_agree_positions": total_asi_vs_llama,
@@ -840,8 +894,17 @@ def _print_teacher_forced_report(results: Sequence[Dict[str, object]], tf_summar
     ratio = tf_summary.get("fp32_ref_rel_l2_ratio")
     print(
         f"  FP32-Ref Rel-L2 Ratio (ASI/llama)   : "
-        f"{_fmt_opt(ratio, '.4f')} (limit<=1.05, fp32_ref_diff_detected={tf_summary['fp32_ref_diff_detected']})"
+        f"{_fmt_opt(ratio, '.4f')} (limit<=1.05, fp32_ref_diff_detected={tf_summary['fp32_ref_diff_detected']}, "
+        f"scope={tf_summary.get('comparison_scope', 'full_vocab')}, masked={tf_summary.get('masked_positions', 0)}/{total_pos})"
     )
+    if tf_summary.get("comparison_scope") == "candidate_set":
+        cs = tf_summary.get("candidate_set_size") or {}
+        print(
+            f"  Sieve Candidate Set Audit           : "
+            f"fp32_top1_in_cand={tf_summary.get('fp32_top1_in_candidates_positions')}/{total_pos} "
+            f"({tf_summary.get('fp32_top1_in_candidates_pct', 0.0):.2f}%), "
+            f"cand_size_med={_fmt_opt(cs.get('median'), '.0f')}, min={_fmt_opt(cs.get('min'), '.0f')}"
+        )
 
     flips_info = tf_summary["flips_asi_vs_llama"]
     fm = flips_info["fp32_ref_margin"]
@@ -935,6 +998,8 @@ def _evaluate_g0_verdict(
     tf_summary: Optional[Dict[str, object]],
     determinism_result: Dict[str, Any],
     strict: bool,
+    bt_comparison_scope: str = "full_vocab",
+    bt_all_top1_in_candidates: bool = True,
 ) -> Dict[str, Any]:
     """Evaluate all G0 correctness and determinism gate criteria."""
     checks: Dict[str, Dict[str, Any]] = {}
@@ -947,6 +1012,7 @@ def _evaluate_g0_verdict(
         and total_bt_agree == total_tokens
         and corpus_bt_pct == 100.0
         and bvt_rel_l2_ok
+        and bool(bt_all_top1_in_candidates)
     )
     if bvt_passed:
         bvt_detail = "PASS"
@@ -958,10 +1024,14 @@ def _evaluate_g0_verdict(
             reasons.append(f"agree={total_bt_agree}/{total_tokens} ({corpus_bt_pct:.2f}%) != 100.0%")
         if not bvt_rel_l2_ok:
             reasons.append(f"max_rel_l2={bt_max_rel_l2:.6g} > 1e-4")
+        if not bt_all_top1_in_candidates:
+            reasons.append("top1_outside_candidate_set")
         bvt_detail = "FAILED: " + "; ".join(reasons)
         failures.append(f"batch_vs_token ({bvt_detail})")
     checks["batch_vs_token"] = {
         "passed": bvt_passed,
+        "comparison_scope": bt_comparison_scope,
+        "all_top1_in_candidates": bool(bt_all_top1_in_candidates),
         "total_positions": total_tokens,
         "agree_positions": total_bt_agree,
         "agree_pct": corpus_bt_pct,
@@ -1007,6 +1077,9 @@ def _evaluate_g0_verdict(
         fp32_detail = "MISSING/SKIPPED: --no-teacher-forced passed"
         checks["fp32_ref"] = {
             "passed": False,
+            "comparison_scope": "full_vocab",
+            "masked_positions": 0,
+            "fp32_top1_in_candidates_pct": None,
             "fp32_ref_diff_detected": None,
             "asi_rel_l2_mean": None,
             "llama_rel_l2_mean": None,
@@ -1020,28 +1093,46 @@ def _evaluate_g0_verdict(
         llama_mean = (tf_summary.get("llama_rel_l2_vs_fp32") or {}).get("mean")
         max_abs_q8_fp32 = tf_summary.get("max_abs_q8_vs_fp32_logit_diff")
         ratio = tf_summary.get("fp32_ref_rel_l2_ratio")
+        comparison_scope = str(tf_summary.get("comparison_scope") or "full_vocab")
+        masked_positions = int(tf_summary.get("masked_positions") or 0)
+        fp32_top1_in_cand_pct = float(tf_summary.get("fp32_top1_in_candidates_pct") or 0.0)
+        ref_or_llama_contaminated = bool(tf_summary.get("ref_or_llama_contaminated"))
+        unexpected_masked_logits = bool(tf_summary.get("unexpected_masked_logits"))
+
         sanity_max_abs_ok = (max_abs_q8_fp32 is None) or (float(max_abs_q8_fp32) <= 1e6)
         sanity_llama_l2_ok = (llama_mean is None) or (float(llama_mean) <= 0.5)
+        cand_recall_ok = (comparison_scope != "candidate_set") or (fp32_top1_in_cand_pct >= 99.0)
         fp32_passed = (
             diff_detected
             and (ratio is not None)
             and (float(ratio) <= 1.05)
             and sanity_max_abs_ok
             and sanity_llama_l2_ok
+            and (not ref_or_llama_contaminated)
+            and (not unexpected_masked_logits)
+            and cand_recall_ok
         )
         if fp32_passed:
             fp32_detail = "PASS"
         elif not diff_detected:
             fp32_detail = "FAILED: fp32_ref_diff_detected is False (LILA_ASI_FP32_REF=1 inactive)"
+        elif ref_or_llama_contaminated:
+            fp32_detail = "FAILED: FP32-Ref or llama.cpp logits contained masked (-1e30) values"
+        elif unexpected_masked_logits:
+            fp32_detail = "FAILED: masked (-1e30) ASI logits appeared while Sieve expected OFF"
         elif not sanity_max_abs_ok:
             fp32_detail = (
                 f"FAILED: max_abs_q8_vs_fp32_logit_diff={float(max_abs_q8_fp32):.6g} > 1e6 "
-                "(masked/Sieve logits contaminated FP32-Ref)"
+                "(masked/Sieve logits contaminated comparison)"
             )
         elif not sanity_llama_l2_ok:
             fp32_detail = (
                 f"FAILED: llama_rel_l2_vs_fp32.mean={float(llama_mean):.6f} > 0.5 "
-                "(masked/Sieve logits contaminated FP32-Ref)"
+                "(masked/Sieve logits contaminated comparison)"
+            )
+        elif not cand_recall_ok:
+            fp32_detail = (
+                f"FAILED: fp32_top1_in_candidates_pct={fp32_top1_in_cand_pct:.2f}% < 99.0%"
             )
         elif ratio is None:
             fp32_detail = "FAILED: fp32_ref_rel_l2_ratio missing (llama_mean <= 0 or None)"
@@ -1054,6 +1145,9 @@ def _evaluate_g0_verdict(
             failures.append(f"fp32_ref ({fp32_detail})")
         checks["fp32_ref"] = {
             "passed": fp32_passed,
+            "comparison_scope": comparison_scope,
+            "masked_positions": masked_positions,
+            "fp32_top1_in_candidates_pct": fp32_top1_in_cand_pct,
             "fp32_ref_diff_detected": diff_detected,
             "asi_rel_l2_mean": float(asi_mean) if asi_mean is not None else None,
             "llama_rel_l2_mean": float(llama_mean) if llama_mean is not None else None,
@@ -1093,7 +1187,8 @@ def _print_g0_verdict_report(g0_verdict: Dict[str, Any]) -> None:
         (
             "batch_vs_token",
             f"{bvt['agree_positions']}/{bvt['total_positions']} ({bvt['agree_pct']:.2f}%), "
-            f"max_rel_l2={bvt['max_rel_l2']:.6g}, max_abs={bvt['max_abs_diff']:.6g}",
+            f"max_rel_l2={bvt['max_rel_l2']:.6g}, max_abs={bvt['max_abs_diff']:.6g}, "
+            f"scope={bvt.get('comparison_scope', 'full_vocab')}",
             "100.0% over >=320 pos",
             "PASS" if bvt["passed"] else "FAIL",
         ),
@@ -1110,7 +1205,8 @@ def _print_g0_verdict_report(g0_verdict: Dict[str, Any]) -> None:
         (
             "fp32_ref",
             (
-                f"ratio={fp['fp32_ref_rel_l2_ratio']:.4f}, diff={fp['fp32_ref_diff_detected']}"
+                f"ratio={fp['fp32_ref_rel_l2_ratio']:.4f}, diff={fp['fp32_ref_diff_detected']}, "
+                f"scope={fp.get('comparison_scope', 'full_vocab')}"
                 if fp["fp32_ref_rel_l2_ratio"] is not None
                 else f"missing (diff={fp['fp32_ref_diff_detected']})"
             ),
@@ -1205,12 +1301,17 @@ def main() -> int:
     tf_summary: Optional[Dict[str, object]] = None
     encoded_prompts: List[Tuple[str, List[int]]] = []
     vocab_compared: Optional[int] = None
+    expect_sieve_masked = _expect_sieve_masked_logits()
+    asi_lib_path = _resolved_asi_lib_path()
+    asi_lib_sha256 = _sha256_file(asi_lib_path) if Path(asi_lib_path).exists() else None
     asi_sha256 = _sha256_file(args.asi)
     gguf_sha256 = _sha256_file(args.gguf)
 
     try:
+        print(f"ASI lib     : {asi_lib_path} (sha256={asi_lib_sha256})")
         print(f"ASI sha256  : {asi_sha256}")
         print(f"GGUF sha256 : {gguf_sha256}")
+        print(f"Sieve expect: {expect_sieve_masked}")
         print(f"Loading ASI model: {args.asi} (n_ctx={args.n_ctx}, n_threads={args.n_threads})")
         asi = AsiRuntime(args.asi, n_ctx=args.n_ctx, n_threads=args.n_threads)
         print(f"Loading llama.cpp model: {args.gguf} (n_ctx={args.n_ctx}, n_threads={args.n_threads})")
@@ -1248,8 +1349,33 @@ def main() -> int:
             logits_bat, gen_bat = _asi_generate_batch(asi, prompt_ids, n_gen)
             gen_llama = _llama_generate(llama, prompt_ids, n_gen)
 
-            rel_l2 = _rel_l2(logits_tok, logits_bat)
-            bt_max_abs_diff = float(np.max(np.abs(logits_tok - logits_bat)))
+            has_masked = bool(
+                np.any(logits_tok <= MASKED_LOGIT_THRESHOLD)
+                or np.any(logits_bat <= MASKED_LOGIT_THRESHOLD)
+            )
+            if has_masked and expect_sieve_masked:
+                common_mask = (logits_tok > MASKED_LOGIT_THRESHOLD) & (logits_bat > MASKED_LOGIT_THRESHOLD)
+                n_common = int(np.sum(common_mask))
+                top1_in_cand = bool(
+                    n_common > 0
+                    and common_mask[int(np.argmax(logits_bat))]
+                    and common_mask[int(np.argmax(logits_tok))]
+                )
+                if n_common > 0:
+                    rel_l2 = _rel_l2(logits_tok[common_mask], logits_bat[common_mask])
+                    bt_max_abs_diff = float(np.max(np.abs(logits_tok[common_mask] - logits_bat[common_mask])))
+                else:
+                    rel_l2 = _rel_l2(logits_tok, logits_bat)
+                    bt_max_abs_diff = float(np.max(np.abs(logits_tok - logits_bat)))
+                bt_scope = "candidate_set"
+                bt_cand_count = n_common
+            else:
+                rel_l2 = _rel_l2(logits_tok, logits_bat)
+                bt_max_abs_diff = float(np.max(np.abs(logits_tok - logits_bat)))
+                bt_scope = "full_vocab"
+                bt_cand_count = int(logits_tok.shape[0])
+                top1_in_cand = not has_masked
+
             bt_first_div = _first_divergence(gen_tok, gen_bat)
             bt_agree = sum(1 for a, b in zip(gen_tok, gen_bat) if a == b)
 
@@ -1268,6 +1394,9 @@ def main() -> int:
                     "n_gen": n_gen,
                     "rel_l2": rel_l2,
                     "bt_max_abs_diff": bt_max_abs_diff,
+                    "bt_comparison_scope": bt_scope,
+                    "bt_candidate_count": bt_cand_count,
+                    "bt_top1_in_candidates": top1_in_cand,
                     "bt_first_div": bt_first_div,
                     "bt_agree": bt_agree,
                     "bat_vs_llama_agree": bat_vs_llama_agree,
@@ -1375,7 +1504,9 @@ def main() -> int:
                     check=True,
                 )
 
-                per_prompt_tf, tf_summary = _evaluate_teacher_forced_corpus(tf_records, tokenizer)
+                per_prompt_tf, tf_summary = _evaluate_teacher_forced_corpus(
+                    tf_records, tokenizer, expect_sieve_masked=expect_sieve_masked
+                )
                 for res, p_tf in zip(results, per_prompt_tf):
                     res["teacher_forced"] = p_tf
     finally:
@@ -1410,6 +1541,12 @@ def main() -> int:
     corpus_tok_vs_llama_pct = 100.0 * total_tok_vs_llama_agree / total_tokens if total_tokens else 0.0
     bt_max_rel_l2 = max((float(r["rel_l2"]) for r in results), default=0.0)
     bt_max_abs_diff = max((float(r["bt_max_abs_diff"]) for r in results), default=0.0)
+    bt_comparison_scope = (
+        "candidate_set"
+        if any(r.get("bt_comparison_scope") == "candidate_set" for r in results)
+        else "full_vocab"
+    )
+    bt_all_top1_in_candidates = all(bool(r.get("bt_top1_in_candidates", False)) for r in results)
 
     g0_verdict = _evaluate_g0_verdict(
         total_tokens=total_tokens,
@@ -1420,6 +1557,8 @@ def main() -> int:
         tf_summary=tf_summary,
         determinism_result=determinism_result,
         strict=bool(args.strict),
+        bt_comparison_scope=bt_comparison_scope,
+        bt_all_top1_in_candidates=bt_all_top1_in_candidates,
     )
 
     _print_greedy_report(
@@ -1450,6 +1589,8 @@ def main() -> int:
             "bt_max_abs_diff": bt_max_abs_diff,
             "bt_max_rel_l2": bt_max_rel_l2,
             "batch_vs_token": {
+                "comparison_scope": bt_comparison_scope,
+                "all_top1_in_candidates": bt_all_top1_in_candidates,
                 "total_positions": total_tokens,
                 "agree_positions": total_bt_agree,
                 "agree_pct": corpus_bt_pct,
@@ -1465,6 +1606,8 @@ def main() -> int:
             summary_payload["teacher_forced"] = tf_summary
 
         config_payload: Dict[str, object] = {
+            "asi_lib_path": asi_lib_path,
+            "asi_lib_sha256": asi_lib_sha256,
             "asi_path": args.asi,
             "asi_sha256": asi_sha256,
             "gguf_path": args.gguf,
@@ -1477,6 +1620,17 @@ def main() -> int:
             "determinism_runs": args.determinism_runs,
             "determinism_threads": det_threads,
             "strict": bool(args.strict),
+            "expect_sieve_masked": expect_sieve_masked,
+            "comparison_scope": (
+                str(tf_summary.get("comparison_scope") or bt_comparison_scope)
+                if tf_summary is not None
+                else bt_comparison_scope
+            ),
+            "env_asi_mode": os.environ.get("LILA_ASI_MODE", ""),
+            "env_lmhead_mode": os.environ.get("LILA_ASI_LMHEAD_MODE", ""),
+            "env_lmhead_k": os.environ.get("LILA_ASI_LMHEAD_K", ""),
+            "env_speculative": os.environ.get("LILA_ASI_SPECULATIVE", ""),
+            "env_spec_gate": os.environ.get("LILA_ASI_SPEC_GATE", ""),
         }
         if vocab_compared is not None:
             config_payload["vocab_compared"] = vocab_compared

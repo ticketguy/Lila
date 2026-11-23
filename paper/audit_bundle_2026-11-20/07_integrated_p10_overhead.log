@@ -1,0 +1,38 @@
+=== Noise-Robust Interleaved p10 Per-Token Latency Benchmark ===
+working   : /home/ticket/workspaces/lila/source/engine/asi/liblila_asi_promoted_sieve.so (sha256=56c0b61ba77bb800717824d66484e74beb8274926f22ba99550c58b89173a67b)
+candidate : /home/ticket/workspaces/lila/source/engine/asi/liblila_asi_candidate.so (sha256=111e4e1ec0ab151ab86e48c9e01a3ee1df0c71482c88ffafa5c10262b6148631)
+model     : /tmp/qwen35_0.8b.asi (sha256=5b068645eddf1a751cc2f69e8e6705a463ac01b38e62f694eea711af05ff32ac)
+mode      : keep_idle_service=True
+prompt_tokens=57, blocks=20, tokens_per_episode=128 (2560/arm)
+LILA_ASI_DISABLE_E05=1 check: ok=True (py_ensure=False, c_enabled_sparse=16, c_dis_lm_calls=0, c_dis_sparse=0, parity=True)
+initial lila.service=active MainPID=229435
+idle-service guard: pid=229435 cpu_1s=0.0
+settled loadavg=(0.69, 1.41, 1.7)
+persistent workers spawned cleanly
+warmup working: 64 tokens done
+warmup candidate: 64 tokens done
+Block  1/20 (work->cand) | all p10: work=39.57ms cand=39.41ms | fwd p10: work=39.57ms cand=39.41ms | parity=True svc=active(pid=229435,cpu=0.249%) load=1.30
+Block  2/20 (cand->work) | all p10: work=39.54ms cand=39.69ms | fwd p10: work=39.54ms cand=39.69ms | parity=True svc=active(pid=229435,cpu=0.239%) load=1.56
+Block  3/20 (work->cand) | all p10: work=46.51ms cand=40.18ms | fwd p10: work=46.51ms cand=40.18ms | parity=True svc=active(pid=229435,cpu=0.533%) load=1.77
+Block  4/20 (cand->work) | all p10: work=45.06ms cand=43.11ms | fwd p10: work=45.06ms cand=43.11ms | parity=True svc=active(pid=229435,cpu=0.365%) load=1.84
+Block  5/20 (work->cand) | all p10: work=45.91ms cand=45.81ms | fwd p10: work=45.91ms cand=45.81ms | parity=True svc=active(pid=229435,cpu=0.368%) load=1.88
+Block  6/20 (cand->work) | all p10: work=43.79ms cand=54.07ms | fwd p10: work=43.79ms cand=54.07ms | parity=True svc=active(pid=229435,cpu=0.426%) load=2.00
+Block  7/20 (work->cand) | all p10: work=59.14ms cand=82.70ms | fwd p10: work=59.14ms cand=82.70ms | parity=True svc=active(pid=229435,cpu=0.449%) load=1.86
+Block  8/20 (cand->work) | all p10: work=46.56ms cand=50.86ms | fwd p10: work=46.56ms cand=50.86ms | parity=True svc=active(pid=229435,cpu=0.551%) load=1.85
+Block  9/20 (work->cand) | all p10: work=42.46ms cand=41.98ms | fwd p10: work=42.46ms cand=41.98ms | parity=True svc=active(pid=229435,cpu=0.312%) load=1.90
+Block 10/20 (cand->work) | all p10: work=38.89ms cand=40.22ms | fwd p10: work=38.89ms cand=40.22ms | parity=True svc=active(pid=229435,cpu=0.28%) load=1.99
+Block 11/20 (work->cand) | all p10: work=41.08ms cand=42.57ms | fwd p10: work=41.08ms cand=42.57ms | parity=True svc=active(pid=229435,cpu=0.295%) load=2.07
+Block 12/20 (cand->work) | all p10: work=41.56ms cand=42.57ms | fwd p10: work=41.56ms cand=42.57ms | parity=True svc=active(pid=229435,cpu=0.241%) load=2.06
+Block 13/20 (work->cand) | all p10: work=43.56ms cand=52.67ms | fwd p10: work=43.56ms cand=52.67ms | parity=True svc=active(pid=229435,cpu=0.51%) load=2.11
+Block 14/20 (cand->work) | all p10: work=44.71ms cand=44.65ms | fwd p10: work=44.71ms cand=44.65ms | parity=True svc=active(pid=229435,cpu=0.421%) load=2.08
+Block 15/20 (work->cand) | all p10: work=48.41ms cand=42.90ms | fwd p10: work=48.41ms cand=42.90ms | parity=True svc=active(pid=229435,cpu=0.459%) load=2.05
+Block 16/20 (cand->work) | all p10: work=38.81ms cand=40.68ms | fwd p10: work=38.81ms cand=40.68ms | parity=True svc=active(pid=229435,cpu=0.251%) load=2.11
+Block 17/20 (work->cand) | all p10: work=42.29ms cand=40.02ms | fwd p10: work=42.29ms cand=40.02ms | parity=True svc=active(pid=229435,cpu=0.384%) load=2.15
+Block 18/20 (cand->work) | all p10: work=94.37ms cand=88.12ms | fwd p10: work=94.37ms cand=88.12ms | parity=True svc=active(pid=229435,cpu=190.159%) load=3.14
+Block 19/20 (work->cand) | all p10: work=85.95ms cand=81.92ms | fwd p10: work=85.95ms cand=81.92ms | parity=True svc=active(pid=229435,cpu=196.085%) load=3.60
+Block 20/20 (cand->work) | all p10: work=82.35ms cand=83.95ms | fwd p10: work=82.35ms cand=83.95ms | parity=True svc=active(pid=229435,cpu=198.618%) load=3.64
+
+=== Summary ===
+All tokens (n=2560/arm): working p10=42.535ms (23.51 tok/s), candidate p10=43.067ms (23.22 tok/s) | pooled=+1.252% 95%CI [-0.328%, +2.707%] | paired_cluster=+1.252% [-2.997%, +5.243%]
+Forward-pass-only (>=5.0ms; spec hits work=0, cand=0): working p10=42.535ms (23.51 tok/s), candidate p10=43.067ms (23.22 tok/s) | pooled=+1.252% 95%CI [-0.298%, +2.722%] | paired_cluster=+1.252% [-2.950%, +5.204%]
+Wrote /home/ticket/workspaces/lila/source/paper/audit_bundle_2026-11-20/07_integrated_p10_overhead.csv, /home/ticket/workspaces/lila/source/paper/audit_bundle_2026-11-20/07_integrated_p10_overhead.json

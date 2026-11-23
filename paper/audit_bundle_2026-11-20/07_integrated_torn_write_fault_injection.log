@@ -1,0 +1,11 @@
+=== Partial-Write / Torn-WAL Fault-Injection Recovery Test ===
+lib : /home/ticket/workspaces/lila/source/engine/asi/liblila_asi_candidate.so (sha256=111e4e1ec0ab151ab86e48c9e01a3ee1df0c71482c88ffafa5c10262b6148631)
+asi : /tmp/qwen35_0.8b.asi (sha256=5b068645eddf1a751cc2f69e8e6705a463ac01b38e62f694eea711af05ff32ac)
+[Ref PID=230501] 32 tokens, final_rng=0x02ff31053e827227
+[Base WAL] created 1 checkpoint + 12 appended token records
+[truncated_last_record] torn_ignored=1 replayed=11 rec_gen=21 tokens_exact=True rng_exact=True pass=True
+[corrupted_tail_crc] torn_ignored=1 replayed=11 rec_gen=21 tokens_exact=True rng_exact=True pass=True
+[partial_garbage_tail] torn_ignored=1 replayed=12 rec_gen=20 tokens_exact=True rng_exact=True pass=True
+[truncated_record_plus_orphan_ckpt_tmp] torn_ignored=1 replayed=11 rec_gen=21 tokens_exact=True rng_exact=True pass=True
+
+[TORN-WAL] Passed 4/4 -> /home/ticket/workspaces/lila/source/paper/audit_bundle_2026-11-20/07_integrated_torn_write_fault_injection.json
