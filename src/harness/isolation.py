@@ -374,6 +374,7 @@ class LinuxNamespacesSandboxBackend(SandboxBackend):
         'mount -t tmpfs -o size=16m tmpfs /media || exit 126; '
         'mkdir -p /media/nr && mount -t tmpfs -o size=16m tmpfs /media/nr || exit 126; '
         'mkdir -p /media/nr/usr /media/nr/proc /media/nr/dev /media/nr/tmp /media/nr/workspace /media/nr/old_root || exit 126; '
+        'mount -t tmpfs -o size=64m,nosuid,nodev tmpfs /media/nr/tmp && chmod 1777 /media/nr/tmp || exit 126; '
         'mount --rbind /usr /media/nr/usr || exit 126; '
         'mount -o remount,ro,bind /media/nr/usr 2>/dev/null || true; '
         'mount --rbind /proc /media/nr/proc || exit 126; '
@@ -1018,3 +1019,291 @@ class StagedPatchWorkspace:
 
     def __exit__(self, exc_type, exc, tb) -> None:
         self.cleanup()
+
+
+SANDBOX_LANGUAGE_SPECS: dict[str, dict[str, Any]] = {
+    "python": {
+        "aliases": ("py", "python3"),
+        "binaries": ("python3",),
+        "ext": ".py",
+        "kind": "python",
+    },
+    "bash": {
+        "aliases": ("shell",),
+        "binaries": ("bash",),
+        "ext": ".sh",
+        "kind": "interpreter",
+    },
+    "sh": {
+        "aliases": ("posix-sh",),
+        "binaries": ("sh",),
+        "ext": ".sh",
+        "kind": "interpreter",
+    },
+    "c": {
+        "aliases": ("gcc", "c11"),
+        "binaries": ("gcc", "cc", "clang"),
+        "ext": ".c",
+        "kind": "c_compile",
+    },
+    "cpp": {
+        "aliases": ("c++", "cxx", "g++", "cpp17"),
+        "binaries": ("g++", "clang++"),
+        "ext": ".cpp",
+        "kind": "cpp_compile",
+    },
+    "javascript": {
+        "aliases": ("js", "node", "nodejs"),
+        "binaries": ("node", "nodejs"),
+        "ext": ".js",
+        "kind": "interpreter",
+    },
+    "typescript": {
+        "aliases": ("ts",),
+        "binaries": ("tsx", "ts-node"),
+        "ext": ".ts",
+        "kind": "interpreter",
+    },
+    "perl": {
+        "aliases": ("pl",),
+        "binaries": ("perl",),
+        "ext": ".pl",
+        "kind": "interpreter",
+    },
+    "awk": {
+        "aliases": ("gawk", "mawk"),
+        "binaries": ("gawk", "mawk", "awk"),
+        "ext": ".awk",
+        "kind": "awk",
+    },
+    "ruby": {
+        "aliases": ("rb",),
+        "binaries": ("ruby",),
+        "ext": ".rb",
+        "kind": "interpreter",
+    },
+    "php": {
+        "aliases": (),
+        "binaries": ("php",),
+        "ext": ".php",
+        "kind": "interpreter",
+    },
+    "lua": {
+        "aliases": (),
+        "binaries": ("lua", "lua5.4", "lua5.3"),
+        "ext": ".lua",
+        "kind": "interpreter",
+    },
+    "go": {
+        "aliases": ("golang",),
+        "binaries": ("go",),
+        "ext": ".go",
+        "kind": "go",
+    },
+    "rust": {
+        "aliases": ("rs", "rustc"),
+        "binaries": ("rustc",),
+        "ext": ".rs",
+        "kind": "rust_compile",
+    },
+    "java": {
+        "aliases": (),
+        "binaries": ("java",),
+        "ext": ".java",
+        "kind": "interpreter",
+    },
+    "r": {
+        "aliases": ("rscript",),
+        "binaries": ("Rscript", "rscript"),
+        "ext": ".R",
+        "kind": "interpreter",
+    },
+    "sql": {
+        "aliases": ("sqlite", "sqlite3"),
+        "binaries": ("sqlite3", "python3"),
+        "ext": ".sql",
+        "kind": "sql",
+    },
+}
+
+
+def resolve_sandbox_language(language: str) -> tuple[str, dict[str, Any]]:
+    """Resolve a language name or alias to its canonical SANDBOX_LANGUAGE_SPECS entry."""
+    norm = str(language or "python").strip().lower() or "python"
+    if norm in SANDBOX_LANGUAGE_SPECS:
+        return norm, SANDBOX_LANGUAGE_SPECS[norm]
+    for canon, spec in SANDBOX_LANGUAGE_SPECS.items():
+        if norm in spec.get("aliases", ()):
+            return canon, spec
+    supported = ", ".join(sorted(SANDBOX_LANGUAGE_SPECS.keys()))
+    raise ValueError(f"Unsupported sandbox language '{language}'. Supported languages: {supported}")
+
+
+def _find_language_binary(spec: dict[str, Any]) -> str | None:
+    import sys
+
+    if spec.get("kind") in ("python", "sql") and sys.executable and os.path.isfile(sys.executable):
+        if spec.get("kind") == "python":
+            return sys.executable
+    for b in spec.get("binaries", ()):
+        found = shutil.which(b)
+        if found:
+            return found
+    if spec.get("kind") == "sql" and sys.executable and os.path.isfile(sys.executable):
+        return sys.executable
+    return None
+
+
+def list_available_sandbox_languages() -> dict[str, str]:
+    """Return mapping of currently installed/available canonical sandbox languages to their host binary."""
+    avail: dict[str, str] = {}
+    for lang, spec in SANDBOX_LANGUAGE_SPECS.items():
+        exe = _find_language_binary(spec)
+        if exe:
+            avail[lang] = exe
+    return avail
+
+
+def execute_in_m3_sandbox(
+    code: str,
+    test_code: str = "",
+    *,
+    language: str = "python",
+    timeout_seconds: float = 10.0,
+    max_output_bytes: int = 16384,
+) -> ProcessExecutionOutcome:
+    """Execute code (and optional test_code) in any supported language inside the isolated M3 namespace sandbox."""
+    import sys
+
+    clean_code = str(code or "")
+    clean_tests = str(test_code or "").strip()
+    if not clean_code.strip():
+        raise ValueError("Sandbox code must not be empty.")
+
+    canon_lang, lang_spec = resolve_sandbox_language(language)
+    exe_path = _find_language_binary(lang_spec)
+    if not exe_path:
+        avail_list = ", ".join(sorted(list_available_sandbox_languages().keys()))
+        needed = "/".join(lang_spec.get("binaries", (canon_lang,)))
+        raise RuntimeError(
+            f"Runtime/compiler for language '{canon_lang}' ({needed}) is not installed on this host. "
+            f"Currently available sandbox runtimes: {avail_list}"
+        )
+
+    ns_backend = LinuxNamespacesSandboxBackend()
+    sandbox_impl: SandboxBackend = (
+        ns_backend
+        if (
+            ns_backend.is_available()
+            and ns_backend.is_strong_isolation
+            and ns_backend.supports_filesystem_isolation
+        )
+        else FailClosedSandboxBackend()
+    )
+    broker = BoundedProcessBroker(
+        lease_manager=ResourceLeaseManager(),
+        sandbox_backend=sandbox_impl,
+    )
+    bounded_timeout = max(1.0, min(float(timeout_seconds), 30.0))
+    kind = lang_spec["kind"]
+
+    with tempfile.TemporaryDirectory(prefix=f"lila_m3_{canon_lang}_") as tmpdir:
+        explicit_env: dict[str, str] = {"TMPDIR": "/tmp", "HOME": "/workspace"}
+        if kind == "python":
+            mod_path = os.path.join(tmpdir, "sandbox_mod.py")
+            Path(mod_path).write_text(clean_code, encoding="utf-8")
+            entry_path = mod_path
+            if clean_tests:
+                test_path = os.path.join(tmpdir, "test_sandbox_mod.py")
+                Path(test_path).write_text(
+                    "from sandbox_mod import *\n" + clean_tests + "\n",
+                    encoding="utf-8",
+                )
+                entry_path = test_path
+            argv: tuple[str, ...] = (sys.executable, entry_path)
+            explicit_env["PYTHONPATH"] = tmpdir
+        elif kind == "sql":
+            sql_body = clean_code + ("\n" + clean_tests if clean_tests else "")
+            sql_path = os.path.join(tmpdir, "query.sql")
+            Path(sql_path).write_text(sql_body, encoding="utf-8")
+            runner_path = os.path.join(tmpdir, "run_sql.py")
+            Path(runner_path).write_text(
+                "import sqlite3, pathlib\n"
+                "sql = pathlib.Path('query.sql').read_text(encoding='utf-8')\n"
+                "conn = sqlite3.connect(':memory:')\n"
+                "cur = conn.cursor()\n"
+                "for stmt in [s.strip() for s in sql.split(';') if s.strip()]:\n"
+                "    cur.execute(stmt)\n"
+                "    if cur.description:\n"
+                "        cols = [d[0] for d in cur.description]\n"
+                "        print('\\t'.join(cols))\n"
+                "        for row in cur.fetchall():\n"
+                "            print('\\t'.join(str(v) for v in row))\n"
+                "conn.commit()\n",
+                encoding="utf-8",
+            )
+            argv = (sys.executable, runner_path)
+        elif kind in ("c_compile", "cpp_compile", "rust_compile"):
+            ext = lang_spec["ext"]
+            src_name = f"main{ext}"
+            src_path = os.path.join(tmpdir, src_name)
+            combined = clean_code + ("\n" + clean_tests if clean_tests else "")
+            Path(src_path).write_text(combined, encoding="utf-8")
+            runner_sh = os.path.join(tmpdir, "build_and_run.sh")
+            if kind == "c_compile":
+                build_cmd = f'"{exe_path}" -O2 -std=c11 -Wall "/workspace/{src_name}" -o /workspace/a.out -lm && /workspace/a.out'
+            elif kind == "cpp_compile":
+                build_cmd = f'"{exe_path}" -O2 -std=c++17 -Wall "/workspace/{src_name}" -o /workspace/a.out -lm && /workspace/a.out'
+            else:
+                build_cmd = f'"{exe_path}" -O "/workspace/{src_name}" -o /workspace/a.out && /workspace/a.out'
+            Path(runner_sh).write_text("set -e\n" + build_cmd + "\n", encoding="utf-8")
+            sh_bin = shutil.which("sh") or "/bin/sh"
+            argv = (sh_bin, runner_sh)
+        elif kind == "awk":
+            prog_path = os.path.join(tmpdir, "prog.awk")
+            Path(prog_path).write_text(clean_code, encoding="utf-8")
+            input_path = os.path.join(tmpdir, "input.txt")
+            Path(input_path).write_text(clean_tests, encoding="utf-8")
+            argv = (exe_path, "-f", prog_path, input_path)
+        elif kind == "go":
+            src_path = os.path.join(tmpdir, "main.go")
+            combined = clean_code + ("\n" + clean_tests if clean_tests else "")
+            Path(src_path).write_text(combined, encoding="utf-8")
+            explicit_env["GOCACHE"] = "/tmp/gocache"
+            argv = (exe_path, "run", src_path)
+        else:
+            ext = lang_spec["ext"]
+            src_path = os.path.join(tmpdir, f"main{ext}")
+            combined = clean_code + ("\n" + clean_tests if clean_tests else "")
+            Path(src_path).write_text(combined, encoding="utf-8")
+            argv = (exe_path, src_path)
+
+        spec = ProcessExecutionSpec(
+            argv=argv,
+            cwd=tmpdir,
+            execution_backend="sandbox-required",
+            resource_class=ResourceClass.CPU_HEAVY,
+            timeout_seconds=bounded_timeout,
+            max_output_bytes=max_output_bytes,
+            allow_network_egress=False,
+            idempotency="idempotent",
+            explicit_env=explicit_env,
+        )
+        return broker.execute(spec)
+
+
+def execute_python_in_m3_sandbox(
+    code: str,
+    test_code: str = "",
+    *,
+    timeout_seconds: float = 10.0,
+    max_output_bytes: int = 16384,
+) -> ProcessExecutionOutcome:
+    """Execute Python code (and optional tests) inside the isolated M3 namespace sandbox."""
+    return execute_in_m3_sandbox(
+        code=code,
+        test_code=test_code,
+        language="python",
+        timeout_seconds=timeout_seconds,
+        max_output_bytes=max_output_bytes,
+    )

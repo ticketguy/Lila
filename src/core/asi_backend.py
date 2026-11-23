@@ -6,6 +6,7 @@ Zero dependency on llama.cpp; exposes the create_chat_completion() interface use
 from __future__ import annotations
 
 import codecs
+from collections import deque
 import ctypes
 import hashlib
 import json
@@ -250,6 +251,7 @@ class _AsiToolArgSchema(ctypes.Structure):
         ("max_digits", ctypes.c_uint32),
         ("enum_values", ctypes.c_char_p * 16),
         ("n_enum_values", ctypes.c_uint32),
+        ("optional", ctypes.c_int),
     ]
 
 
@@ -697,7 +699,7 @@ class AsiRuntime:
             self._e05_vocab_loaded = False
         self._e05_tool_sig = None
 
-    def _ensure_e05_grammar_locked(self) -> bool:
+    def _ensure_e05_grammar_locked(self, active_tools: Optional[Sequence[Any]] = None) -> bool:
         """Lazily compile/refresh the model-triggered E05 C11 <tool_call> grammar from registered tools."""
         if not getattr(self, "_supports_e05", False):
             return False
@@ -707,22 +709,41 @@ class AsiRuntime:
             return False
 
         try:
-            from src.harness.tools import get_registry
-            from src.harness.system_tools import register_all_system_tools
-            from src.harness.extended_tools import register_extended_tools
+            if active_tools is not None:
+                raw_tools = list(active_tools)
+            else:
+                from src.harness.tools import get_registry
+                from src.harness.system_tools import register_all_system_tools
+                from src.harness.extended_tools import register_extended_tools
 
-            reg = get_registry()
-            if not reg.get("file_read"):
-                register_all_system_tools()
-                register_extended_tools()
-            all_tools = sorted(reg.list_tools(), key=lambda t: t.name)[:32]
-        except Exception:
+                reg = get_registry()
+                if not reg.get("file_read"):
+                    register_all_system_tools()
+                    register_extended_tools()
+                raw_tools = reg.all() if hasattr(reg, "all") else reg.list_tools()
+            all_tools = sorted(raw_tools, key=lambda t: t.name)[:512]
+        except Exception as exc:
+            logger.warning("E05 tool discovery failed: %s", exc)
             return False
 
         if not all_tools:
             return False
 
-        sig = tuple((t.name, tuple((a.name, a.type) for a in t.args[:16])) for t in all_tools)
+        sig = tuple(
+            (
+                t.name,
+                tuple(
+                    (
+                        a.name,
+                        a.type,
+                        bool(getattr(a, "required", True)),
+                        tuple(getattr(a, "choices", ()) or ()),
+                    )
+                    for a in t.args[:16]
+                ),
+            )
+            for t in all_tools
+        )
         if getattr(self, "_e05_grammar", None) and getattr(self, "_e05_tool_sig", None) == sig:
             return True
 
@@ -758,12 +779,28 @@ class AsiRuntime:
                 ab = a.name.encode("utf-8")
                 keepalive.append(ab)
                 c_tools[i].args[j].name = ab
-                c_tools[i].args[j].type = type_map.get(str(a.type).lower(), 0)
-                c_tools[i].args[j].max_len = 64
-                c_tools[i].args[j].max_digits = 6
-                c_tools[i].args[j].n_enum_values = 0
+                atype_str = str(a.type).lower()
+                raw_choices = getattr(a, "choices", None) or []
+                str_choices = [
+                    str(c)
+                    for c in raw_choices
+                    if isinstance(c, str) and c and len(c.encode("utf-8")) < 120
+                ]
+                if atype_str in ("string", "path") and 0 < len(str_choices) <= 16 and len(str_choices) == len(raw_choices):
+                    c_tools[i].args[j].type = 4  # ASI_ARG_ENUM
+                    c_tools[i].args[j].n_enum_values = len(str_choices)
+                    for k, choice_val in enumerate(str_choices):
+                        cb = choice_val.encode("utf-8")
+                        keepalive.append(cb)
+                        c_tools[i].args[j].enum_values[k] = cb
+                else:
+                    c_tools[i].args[j].type = type_map.get(atype_str, 0)
+                    c_tools[i].args[j].n_enum_values = 0
+                c_tools[i].args[j].max_len = 0  # 0 -> unbounded RFC-8259 escaped JSON string
+                c_tools[i].args[j].max_digits = 9
+                c_tools[i].args[j].optional = 0 if getattr(a, "required", True) else 1
 
-        gcfg = _AsiGrammarConfig(wrap_xml=1, default_max_str=64, default_max_digits=6, sparse_limit=2048)
+        gcfg = _AsiGrammarConfig(wrap_xml=1, default_max_str=0, default_max_digits=9, sparse_limit=2048)
         g = self._lib.asi_grammar_create(
             ctypes.byref(self._e05_vocab),
             c_tools,
@@ -771,6 +808,7 @@ class AsiRuntime:
             ctypes.byref(gcfg),
         )
         if not g:
+            logger.warning("E05 asi_grammar_create returned NULL for %d tools", len(all_tools))
             return False
         self._e05_keepalive = keepalive
         self._e05_grammar = g
@@ -1162,6 +1200,7 @@ class AsiRuntime:
         top_p: float,
         top_k: int,
         cancel_event: Optional[threading.Event] = None,
+        active_tools: Optional[Sequence[Any]] = None,
     ) -> Iterator[Dict]:
         has_system_prefix = len(messages) > 1 and messages[0].get("role") == "system"
         sys_text = ""
@@ -1292,7 +1331,7 @@ class AsiRuntime:
                 self._lib.lila_asi_session_reset(self._session)
                 self._session_token_ids = []
 
-            e05_ready = self._ensure_e05_grammar_locked()
+            e05_ready = self._ensure_e05_grammar_locked(active_tools=active_tools)
             V = int(self._cfg.vocab_size)
             H = int(getattr(self._cfg, "hidden_size", 1024) or 1024)
             if e05_ready:
@@ -1318,10 +1357,27 @@ class AsiRuntime:
             in_think = False
             n_emitted = 0
             inc_decoder = self.tokenizer.create_incremental_decoder()
+            recent_tokens: deque[int] = deque(maxlen=64)
+            try:
+                repeat_penalty = float(os.environ.get("LILA_ASI_REPEAT_PENALTY", "1.12"))
+            except ValueError:
+                repeat_penalty = 1.12
+            skip_penalty_ids = {eos, im_end_id, think_open_id, think_close_id, tc_open_id}
+            vocab_cap = int(getattr(self._cfg, "vocab_size", 0) or 0)
             try:
                 while n_emitted < max_tokens:
                     if cancel_event is not None and cancel_event.is_set():
                         break
+                    if repeat_penalty > 1.0 and not grammar_active and recent_tokens and self._logits is not None and vocab_cap > 0:
+                        try:
+                            for prev_id in set(recent_tokens):
+                                if 0 <= prev_id < vocab_cap and prev_id not in skip_penalty_ids:
+                                    logit_val = self._logits[prev_id]
+                                    self._logits[prev_id] = (
+                                        (logit_val / repeat_penalty) if logit_val > 0.0 else (logit_val * repeat_penalty)
+                                    )
+                        except (TypeError, IndexError, ValueError):
+                            pass
                     tok = int(
                         self._lib.lila_asi_sample(
                             self._logits,
@@ -1336,6 +1392,7 @@ class AsiRuntime:
                         break
                     if tok < 0:
                         break
+                    recent_tokens.append(tok)
                     piece = inc_decoder.decode_token(tok, final=False)
                     if piece:
                         yield {"choices": [{"delta": {"content": piece}}]}
@@ -1498,12 +1555,29 @@ class AsiRuntime:
         top_k: int = 20,
         stream: bool = False,
         cancel_event: Optional[threading.Event] = None,
+        active_tools: Optional[Sequence[Any]] = None,
         **_: object,
     ):
         if stream:
-            return self._stream_tokens(messages, max_tokens, temperature, top_p, top_k, cancel_event=cancel_event)
+            return self._stream_tokens(
+                messages,
+                max_tokens,
+                temperature,
+                top_p,
+                top_k,
+                cancel_event=cancel_event,
+                active_tools=active_tools,
+            )
         text = "".join(
             ev["choices"][0]["delta"]["content"]
-            for ev in self._stream_tokens(messages, max_tokens, temperature, top_p, top_k, cancel_event=cancel_event)
+            for ev in self._stream_tokens(
+                messages,
+                max_tokens,
+                temperature,
+                top_p,
+                top_k,
+                cancel_event=cancel_event,
+                active_tools=active_tools,
+            )
         )
         return {"choices": [{"message": {"role": "assistant", "content": text}}]}

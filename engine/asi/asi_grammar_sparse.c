@@ -425,14 +425,14 @@ void asi_grammar_vocab_free(AsiGrammarVocab *vocab) {
 }
 
 /* ============================================================================
- * 2. Compact Character-Level DFA (ASCII 0..127 flat transition table)
+ * 2. Compact Character-Level DFA (Full 0..255 byte flat transition table)
  * ============================================================================ */
 
 typedef struct {
-    int32_t next[128];
-    uint8_t out_chars[128];
-    uint8_t out_count;
-    uint8_t accepting;
+    int32_t  next[256];
+    uint8_t  out_chars[256];
+    uint16_t out_count;
+    uint8_t  accepting;
 } DfaState;
 
 typedef struct {
@@ -449,7 +449,7 @@ static int dfa_init(CharDfa *dfa) {
     if (!dfa->states) return -1;
     dfa->n_states = 1u;
     dfa->start_state = 0;
-    for (int c = 0; c < 128; ++c) dfa->states[0].next[c] = -1;
+    for (int c = 0; c < 256; ++c) dfa->states[0].next[c] = -1;
     dfa->states[0].out_count = 0;
     dfa->states[0].accepting = 0;
     return 0;
@@ -470,14 +470,14 @@ static int32_t dfa_new_state(CharDfa *dfa, uint8_t accepting) {
     }
     int32_t sid = (int32_t)dfa->n_states++;
     DfaState *st = &dfa->states[sid];
-    for (int c = 0; c < 128; ++c) st->next[c] = -1;
+    for (int c = 0; c < 256; ++c) st->next[c] = -1;
     st->out_count = 0;
     st->accepting = accepting;
     return sid;
 }
 
 static int dfa_add_edge(CharDfa *dfa, int32_t src, uint8_t ch, int32_t dst) {
-    if (src < 0 || dst < 0 || ch >= 128u) return -1;
+    if (src < 0 || dst < 0) return -1;
     DfaState *st = &dfa->states[src];
     if (st->next[ch] >= 0) {
         return (st->next[ch] == dst) ? 0 : -1;
@@ -491,7 +491,6 @@ static int32_t dfa_add_literal_chain(CharDfa *dfa, int32_t src, const char *lit)
     int32_t cur = src;
     for (const char *p = lit; *p; ++p) {
         uint8_t ch = (uint8_t)*p;
-        if (ch >= 128u) return -1;
         int32_t nxt = dfa->states[cur].next[ch];
         if (nxt < 0) {
             nxt = dfa_new_state(dfa, 0);
@@ -513,7 +512,6 @@ static int dfa_add_trie(CharDfa *dfa, int32_t src,
         int32_t cur = src;
         for (size_t k = 0; k < slen; ++k) {
             uint8_t ch = (uint8_t)s[k];
-            if (ch >= 128u) return -1;
             int is_last = (k + 1u == slen);
             int32_t nxt = dfa->states[cur].next[ch];
             if (nxt < 0) {
@@ -536,7 +534,6 @@ static inline int32_t dfa_advance_bytes(const CharDfa *dfa, int32_t state,
     const DfaState *states = dfa->states;
     for (uint32_t i = 0; i < len; ++i) {
         uint8_t ch = (uint8_t)bytes[i];
-        if (ch >= 128u) return -1;
         cur = states[cur].next[ch];
         if (cur < 0) return -1;
     }
@@ -583,8 +580,49 @@ static int attach_literal_exits(CharDfa *dfa, ExitList *exits, const char *lit) 
     return 0;
 }
 
+static int add_hex_edges(CharDfa *dfa, int32_t src, int32_t dst) {
+    static const char kHexDigits[] = "0123456789abcdefABCDEF";
+    for (const char *p = kHexDigits; *p; ++p) {
+        if (dfa_add_edge(dfa, src, (uint8_t)*p, dst) != 0) return -1;
+    }
+    return 0;
+}
+
 static int compile_string_arg(CharDfa *dfa, int32_t src, int32_t end, uint32_t max_len) {
-    if (max_len == 0u) max_len = 32u;
+    /* max_len == 0u -> unbounded RFC-8259 JSON string with escapes (\" \\ \/ \b \f \n \r \t \uXXXX),
+     * empty string "", and full UTF-8 bytes (0x20..0xFF). */
+    if (max_len == 0u) {
+        int32_t body = dfa_new_state(dfa, 0);
+        int32_t esc  = dfa_new_state(dfa, 0);
+        int32_t u1   = dfa_new_state(dfa, 0);
+        int32_t u2   = dfa_new_state(dfa, 0);
+        int32_t u3   = dfa_new_state(dfa, 0);
+        if (body < 0 || esc < 0 || u1 < 0 || u2 < 0 || u3 < 0) return -1;
+
+        if (dfa_add_edge(dfa, src, (uint8_t)'"', body) != 0) return -1;
+        /* Closing quote (also supports empty string "") */
+        if (dfa_add_edge(dfa, body, (uint8_t)'"', end) != 0) return -1;
+        /* Escape prefix '\\' */
+        if (dfa_add_edge(dfa, body, (uint8_t)'\\', esc) != 0) return -1;
+        /* Unescaped printable ASCII + UTF-8 continuation/lead bytes (0x20..0xFF except '"' and '\\') */
+        for (uint32_t b = 0x20u; b <= 0xFFu; ++b) {
+            if (b == (uint32_t)'"' || b == (uint32_t)'\\') continue;
+            if (dfa_add_edge(dfa, body, (uint8_t)b, body) != 0) return -1;
+        }
+        /* Standard 1-char JSON escapes */
+        static const char kEscChars[] = "\"\\/bfnrt";
+        for (const char *p = kEscChars; *p; ++p) {
+            if (dfa_add_edge(dfa, esc, (uint8_t)*p, body) != 0) return -1;
+        }
+        /* \uXXXX 4-hex-digit escape */
+        if (dfa_add_edge(dfa, esc, (uint8_t)'u', u1) != 0) return -1;
+        if (add_hex_edges(dfa, u1, u2) != 0) return -1;
+        if (add_hex_edges(dfa, u2, u3) != 0) return -1;
+        if (add_hex_edges(dfa, u3, body) != 0) return -1;
+        return 0;
+    }
+
+    /* Bounded string chain (1..max_len chars) for deterministic termination tests */
     if (max_len > 128u) max_len = 128u;
     int32_t open_q = dfa_new_state(dfa, 0);
     if (open_q < 0) return -1;
@@ -592,9 +630,15 @@ static int compile_string_arg(CharDfa *dfa, int32_t src, int32_t end, uint32_t m
     int32_t cur = open_q;
     for (uint32_t step = 0; step < max_len; ++step) {
         int32_t nxt = dfa_new_state(dfa, 0);
-        if (nxt < 0) return -1;
+        int32_t esc = dfa_new_state(dfa, 0);
+        if (nxt < 0 || esc < 0) return -1;
         for (const char *p = kSafeJsonStrChars; *p; ++p) {
             if (dfa_add_edge(dfa, cur, (uint8_t)*p, nxt) != 0) return -1;
+        }
+        if (dfa_add_edge(dfa, cur, (uint8_t)'\\', esc) != 0) return -1;
+        static const char kEscChars[] = "\"\\/bfnrt";
+        for (const char *p = kEscChars; *p; ++p) {
+            if (dfa_add_edge(dfa, esc, (uint8_t)*p, nxt) != 0) return -1;
         }
         if (step >= 1u) {
             if (dfa_add_edge(dfa, cur, (uint8_t)'"', end) != 0) return -1;
@@ -711,6 +755,34 @@ static int compile_arg_value(CharDfa *dfa, int32_t src, const AsiToolArgSchema *
     return -1;
 }
 
+static int attach_exits_to_target(CharDfa *dfa, const ExitList *exits, const char *lit, int32_t target) {
+    size_t len = strlen(lit);
+    if (len == 0u || exits->count == 0u || target < 0) return -1;
+    if (len == 1u) {
+        for (uint32_t i = 0; i < exits->count; ++i) {
+            if (dfa_add_edge(dfa, exits->states[i], (uint8_t)lit[0], target) != 0) return -1;
+        }
+        return 0;
+    }
+    int32_t merged = dfa_new_state(dfa, 0);
+    if (merged < 0) return -1;
+    for (uint32_t i = 0; i < exits->count; ++i) {
+        if (dfa_add_edge(dfa, exits->states[i], (uint8_t)lit[0], merged) != 0) return -1;
+    }
+    int32_t cur = merged;
+    for (size_t c = 1u; c < len; ++c) {
+        if (c + 1u == len) {
+            if (dfa_add_edge(dfa, cur, (uint8_t)lit[c], target) != 0) return -1;
+        } else {
+            int32_t nxt = dfa_new_state(dfa, 0);
+            if (nxt < 0) return -1;
+            if (dfa_add_edge(dfa, cur, (uint8_t)lit[c], nxt) != 0) return -1;
+            cur = nxt;
+        }
+    }
+    return 0;
+}
+
 static int compile_tool_schemas(CharDfa *dfa,
                                 const AsiToolSchema *tools,
                                 uint32_t n_tools,
@@ -719,7 +791,7 @@ static int compile_tool_schemas(CharDfa *dfa,
     if (dfa_init(dfa) != 0) return -1;
 
     int wrap_xml = cfg ? cfg->wrap_xml : 1;
-    uint32_t def_str = (cfg && cfg->default_max_str) ? cfg->default_max_str : 32u;
+    uint32_t def_str = cfg ? cfg->default_max_str : 0u;
     uint32_t def_dig = (cfg && cfg->default_max_digits) ? cfg->default_max_digits : 6u;
 
     const char *prefix = wrap_xml ? "<tool_call>\n{\"name\": \"" : "{\"name\": \"";
@@ -728,75 +800,120 @@ static int compile_tool_schemas(CharDfa *dfa,
     int32_t after_name_open = dfa_add_literal_chain(dfa, dfa->start_state, prefix);
     if (after_name_open < 0) return -1;
 
-    char quoted_names[ASI_GRAMMAR_MAX_TOOLS][128];
-    const char *qname_ptrs[ASI_GRAMMAR_MAX_TOOLS];
-    int32_t name_ends[ASI_GRAMMAR_MAX_TOOLS];
+    char (*quoted_names)[128] = (char (*)[128])calloc(n_tools, sizeof(*quoted_names));
+    const char **qname_ptrs = (const char **)calloc(n_tools, sizeof(const char *));
+    int32_t *name_ends = (int32_t *)calloc(n_tools, sizeof(int32_t));
+    if (!quoted_names || !qname_ptrs || !name_ends) {
+        free(quoted_names);
+        free(qname_ptrs);
+        free(name_ends);
+        return -1;
+    }
+
+    int rc = -1;
     for (uint32_t i = 0; i < n_tools; ++i) {
-        if (!tools[i].name || !tools[i].name[0]) return -1;
+        if (!tools[i].name || !tools[i].name[0]) goto cleanup;
         int n = snprintf(quoted_names[i], sizeof(quoted_names[i]), "%s\"", tools[i].name);
-        if (n <= 0 || (size_t)n >= sizeof(quoted_names[i])) return -1;
+        if (n <= 0 || (size_t)n >= sizeof(quoted_names[i])) goto cleanup;
         qname_ptrs[i] = quoted_names[i];
     }
     if (dfa_add_trie(dfa, after_name_open, qname_ptrs, n_tools, -1, name_ends) != 0)
-        return -1;
+        goto cleanup;
 
     int32_t final_accept = dfa_new_state(dfa, 1);
-    if (final_accept < 0) return -1;
+    if (final_accept < 0) goto cleanup;
 
     for (uint32_t t = 0; t < n_tools; ++t) {
-        ExitList exits;
-        exits.states[0] = name_ends[t];
-        exits.count = 1u;
+        uint32_t n_args = tools[t].n_args;
+        if (n_args > ASI_GRAMMAR_MAX_ARGS) goto cleanup;
 
-        if (attach_literal_exits(dfa, &exits, ", \"arguments\": {") != 0) return -1;
+        ExitList open_exits;
+        open_exits.states[0] = name_ends[t];
+        open_exits.count = 1u;
+        if (attach_literal_exits(dfa, &open_exits, ", \"arguments\": {") != 0) goto cleanup;
+        int32_t open_brace_st = open_exits.states[0];
 
-        for (uint32_t a = 0; a < tools[t].n_args; ++a) {
-            if (a > 0u) {
-                if (attach_literal_exits(dfa, &exits, ", ") != 0) return -1;
-            }
-            char key_lit[128];
-            int n = snprintf(key_lit, sizeof(key_lit), "\"%s\": ", tools[t].args[a].name);
-            if (n <= 0 || (size_t)n >= sizeof(key_lit)) return -1;
-            if (attach_literal_exits(dfa, &exits, key_lit) != 0) return -1;
-
-            ExitList val_exits;
-            if (compile_arg_value(dfa, exits.states[0], &tools[t].args[a],
-                                  def_str, def_dig, &val_exits) != 0)
-                return -1;
-            exits = val_exits;
+        if (n_args == 0u) {
+            if (attach_exits_to_target(dfa, &open_exits, suffix, final_accept) != 0)
+                goto cleanup;
+            continue;
         }
 
-        /* Attach closing suffix converging on final_accept */
-        size_t slen = strlen(suffix);
-        if (slen == 1u) {
-            for (uint32_t i = 0; i < exits.count; ++i) {
-                if (dfa_add_edge(dfa, exits.states[i], (uint8_t)suffix[0], final_accept) != 0)
-                    return -1;
+        /* Compile each argument's value DFA once from a dedicated entry state */
+        int32_t val_entry[ASI_GRAMMAR_MAX_ARGS];
+        ExitList val_exits[ASI_GRAMMAR_MAX_ARGS];
+        const char *key_ptrs[ASI_GRAMMAR_MAX_ARGS];
+        char key_lits[ASI_GRAMMAR_MAX_ARGS][128];
+
+        for (uint32_t a = 0; a < n_args; ++a) {
+            if (!tools[t].args[a].name || !tools[t].args[a].name[0]) goto cleanup;
+            int n = snprintf(key_lits[a], sizeof(key_lits[a]), "\"%s\": ", tools[t].args[a].name);
+            if (n <= 0 || (size_t)n >= sizeof(key_lits[a])) goto cleanup;
+            key_ptrs[a] = key_lits[a];
+
+            val_entry[a] = dfa_new_state(dfa, 0);
+            if (val_entry[a] < 0) goto cleanup;
+            if (compile_arg_value(dfa, val_entry[a], &tools[t].args[a],
+                                  def_str, def_dig, &val_exits[a]) != 0)
+                goto cleanup;
+        }
+
+        /* Route from open_brace_st (before any arg) to legal first args [0 .. r0] */
+        uint32_t r0 = n_args;
+        for (uint32_t j = 0; j < n_args; ++j) {
+            if (!tools[t].args[j].optional) { r0 = j; break; }
+        }
+        uint32_t max_first = (r0 < n_args) ? r0 : (n_args - 1u);
+        for (uint32_t j = 0; j <= max_first; ++j) {
+            int32_t key_end = dfa_add_literal_chain(dfa, open_brace_st, key_ptrs[j]);
+            if (key_end < 0) goto cleanup;
+            /* Merge key_end into val_entry[j] by copying val_entry[j]'s outgoing edges */
+            const DfaState *vest = &dfa->states[val_entry[j]];
+            for (uint32_t k = 0; k < vest->out_count; ++k) {
+                uint8_t ch = vest->out_chars[k];
+                if (dfa_add_edge(dfa, key_end, ch, vest->next[ch]) != 0) goto cleanup;
             }
-        } else {
-            int32_t merged = dfa_new_state(dfa, 0);
-            if (merged < 0) return -1;
-            for (uint32_t i = 0; i < exits.count; ++i) {
-                if (dfa_add_edge(dfa, exits.states[i], (uint8_t)suffix[0], merged) != 0)
-                    return -1;
+        }
+        if (r0 == n_args) {
+            /* All arguments are optional: allow empty arguments "{}" */
+            if (attach_exits_to_target(dfa, &open_exits, suffix, final_accept) != 0)
+                goto cleanup;
+        }
+
+        /* Route from each argument a's value exits to legal next args [a+1 .. r_next] or closing suffix */
+        for (uint32_t a = 0; a < n_args; ++a) {
+            uint32_t r_next = n_args;
+            for (uint32_t j = a + 1u; j < n_args; ++j) {
+                if (!tools[t].args[j].optional) { r_next = j; break; }
             }
-            int32_t cur = merged;
-            for (size_t c = 1u; c < slen; ++c) {
-                if (c + 1u == slen) {
-                    if (dfa_add_edge(dfa, cur, (uint8_t)suffix[c], final_accept) != 0)
-                        return -1;
-                } else {
-                    int32_t nxt = dfa_new_state(dfa, 0);
-                    if (nxt < 0) return -1;
-                    if (dfa_add_edge(dfa, cur, (uint8_t)suffix[c], nxt) != 0)
-                        return -1;
-                    cur = nxt;
+            if (a + 1u < n_args) {
+                ExitList comma_exits = val_exits[a];
+                if (attach_literal_exits(dfa, &comma_exits, ", ") != 0) goto cleanup;
+                int32_t after_comma = comma_exits.states[0];
+                uint32_t max_next = (r_next < n_args) ? r_next : (n_args - 1u);
+                for (uint32_t j = a + 1u; j <= max_next; ++j) {
+                    int32_t key_end = dfa_add_literal_chain(dfa, after_comma, key_ptrs[j]);
+                    if (key_end < 0) goto cleanup;
+                    const DfaState *vest = &dfa->states[val_entry[j]];
+                    for (uint32_t k = 0; k < vest->out_count; ++k) {
+                        uint8_t ch = vest->out_chars[k];
+                        if (dfa_add_edge(dfa, key_end, ch, vest->next[ch]) != 0) goto cleanup;
+                    }
                 }
+            }
+            if (r_next == n_args) {
+                if (attach_exits_to_target(dfa, &val_exits[a], suffix, final_accept) != 0)
+                    goto cleanup;
             }
         }
     }
 
-    return 0;
+    rc = 0;
+cleanup:
+    free(quoted_names);
+    free(qname_ptrs);
+    free(name_ends);
+    return rc;
 }
 
 /* ============================================================================
@@ -821,9 +938,9 @@ struct AsiGrammarEngine {
     uint32_t sparse_limit;
     AsiGrammarTelemetry telemetry;
 
-    /* First-byte vocabulary buckets (only ASCII 0..127 tokens can match our DFA) */
+    /* First-byte vocabulary buckets (full 0..255 byte range for ASCII + UTF-8 tokens) */
     int32_t *bucket_data;
-    uint32_t bucket_off[129];
+    uint32_t bucket_off[257];
 
     /* Hash map: token bytes -> token_id (for greedy longest-match forced prefixes) */
     VocabHashEntry *htab;
@@ -954,53 +1071,43 @@ AsiGrammarEngine *asi_grammar_create(const AsiGrammarVocab *vocab,
     }
     g->state = g->dfa.start_state;
 
-    /* Build first-byte buckets for all pure-ASCII non-empty tokens */
-    uint32_t counts[128];
+    /* Build first-byte buckets for all non-empty tokens (ASCII + UTF-8) */
+    uint32_t counts[256];
     memset(counts, 0, sizeof(counts));
-    uint32_t ascii_total = 0u;
+    uint32_t tok_total = 0u;
     for (uint32_t i = 0; i < vocab->vocab_size; ++i) {
         const char *s = vocab->tokens[i];
         uint32_t len = vocab->token_lens[i];
         if (!s || len == 0u) continue;
-        int all_ascii = 1;
-        for (uint32_t k = 0; k < len; ++k) {
-            if ((uint8_t)s[k] >= 128u) { all_ascii = 0; break; }
-        }
-        if (!all_ascii) continue;
         counts[(uint8_t)s[0]]++;
-        ascii_total++;
+        tok_total++;
     }
 
-    g->bucket_data = (int32_t *)malloc((size_t)(ascii_total > 0u ? ascii_total : 1u) * sizeof(int32_t));
+    g->bucket_data = (int32_t *)malloc((size_t)(tok_total > 0u ? tok_total : 1u) * sizeof(int32_t));
     if (!g->bucket_data) {
         asi_grammar_free(g);
         return NULL;
     }
     uint32_t cur_off = 0u;
-    for (int b = 0; b < 128; ++b) {
+    for (int b = 0; b < 256; ++b) {
         g->bucket_off[b] = cur_off;
         cur_off += counts[b];
     }
-    g->bucket_off[128] = cur_off;
+    g->bucket_off[256] = cur_off;
 
-    uint32_t write_pos[128];
-    memcpy(write_pos, g->bucket_off, 128u * sizeof(uint32_t));
+    uint32_t write_pos[256];
+    memcpy(write_pos, g->bucket_off, 256u * sizeof(uint32_t));
     for (uint32_t i = 0; i < vocab->vocab_size; ++i) {
         const char *s = vocab->tokens[i];
         uint32_t len = vocab->token_lens[i];
         if (!s || len == 0u) continue;
-        int all_ascii = 1;
-        for (uint32_t k = 0; k < len; ++k) {
-            if ((uint8_t)s[k] >= 128u) { all_ascii = 0; break; }
-        }
-        if (!all_ascii) continue;
         uint8_t b0 = (uint8_t)s[0];
         g->bucket_data[write_pos[b0]++] = (int32_t)i;
     }
 
     /* Build hash map for fast greedy tokenization of forced prefixes */
     uint32_t hcap = 1024u;
-    while (hcap < ascii_total * 2u + 64u) hcap <<= 1u;
+    while (hcap < tok_total * 2u + 64u) hcap <<= 1u;
     g->htab = (VocabHashEntry *)malloc((size_t)hcap * sizeof(VocabHashEntry));
     if (!g->htab) {
         asi_grammar_free(g);
@@ -1009,7 +1116,7 @@ AsiGrammarEngine *asi_grammar_create(const AsiGrammarVocab *vocab,
     for (uint32_t i = 0; i < hcap; ++i) { g->htab[i].token_id = -1; g->htab[i].hash = 0; }
     g->htab_mask = hcap - 1u;
     g->max_tok_len = 1u;
-    for (uint32_t idx = 0; idx < ascii_total; ++idx) {
+    for (uint32_t idx = 0; idx < tok_total; ++idx) {
         int32_t tid = g->bucket_data[idx];
         uint32_t len = vocab->token_lens[tid];
         if (len > 64u) continue;
@@ -1093,7 +1200,7 @@ int asi_grammar_get_legal_ids(AsiGrammarEngine *g,
 
     /* Upper bound on candidates from active first-byte buckets */
     uint32_t cand_bound = 0u;
-    for (uint8_t k = 0; k < st->out_count; ++k) {
+    for (uint32_t k = 0; k < (uint32_t)st->out_count; ++k) {
         uint8_t b = st->out_chars[k];
         cand_bound += (g->bucket_off[b + 1u] - g->bucket_off[b]);
     }
@@ -1103,7 +1210,7 @@ int asi_grammar_get_legal_ids(AsiGrammarEngine *g,
     if (cand_bound > 0u) {
         tmp = (int32_t *)malloc((size_t)cand_bound * sizeof(int32_t));
         if (!tmp) return -1;
-        for (uint8_t k = 0; k < st->out_count; ++k) {
+        for (uint32_t k = 0; k < (uint32_t)st->out_count; ++k) {
             uint8_t b = st->out_chars[k];
             uint32_t b_start = g->bucket_off[b];
             uint32_t b_end = g->bucket_off[b + 1u];
@@ -1596,6 +1703,10 @@ static int expect_char(const char **p, char c) {
     return 1;
 }
 
+static int is_hex_digit_char(char c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+
 static int parse_strict_json_string(const char **p, char *out, size_t cap) {
     skip_ws(p);
     if (**p != '"') return 0;
@@ -1603,13 +1714,41 @@ static int parse_strict_json_string(const char **p, char *out, size_t cap) {
     size_t len = 0u;
     while (**p && **p != '"') {
         unsigned char c = (unsigned char)**p;
-        if (c < 0x20u || c == '\\') return 0; /* disallow raw control chars; escape not emitted by DFA */
-        if (len + 1u < cap) out[len++] = (char)c;
+        if (c < 0x20u) return 0; /* RFC 8259 disallows raw unescaped control chars 0x00..0x1F */
+        if (c == '\\') {
+            (*p)++;
+            char esc = **p;
+            if (!esc) return 0;
+            char decoded = esc;
+            switch (esc) {
+                case '"':  decoded = '"';  (*p)++; break;
+                case '\\': decoded = '\\'; (*p)++; break;
+                case '/':  decoded = '/';  (*p)++; break;
+                case 'b':  decoded = '\b'; (*p)++; break;
+                case 'f':  decoded = '\f'; (*p)++; break;
+                case 'n':  decoded = '\n'; (*p)++; break;
+                case 'r':  decoded = '\r'; (*p)++; break;
+                case 't':  decoded = '\t'; (*p)++; break;
+                case 'u':
+                    (*p)++;
+                    for (int h = 0; h < 4; ++h) {
+                        if (!is_hex_digit_char((*p)[h])) return 0;
+                    }
+                    (*p) += 4;
+                    decoded = '?';
+                    break;
+                default:
+                    return 0;
+            }
+            if (out && cap > 0u && len + 1u < cap) out[len++] = decoded;
+            continue;
+        }
+        if (out && cap > 0u && len + 1u < cap) out[len++] = (char)c;
         (*p)++;
     }
     if (**p != '"') return 0;
     (*p)++;
-    if (cap > 0u) out[len] = '\0';
+    if (out && cap > 0u) out[len] = '\0';
     return 1;
 }
 
@@ -1711,8 +1850,12 @@ int asi_grammar_validate_tool_call(const char *text,
     }
 
     uint32_t seen_mask = 0u;
-    for (uint32_t a = 0; a < tool->n_args; ++a) {
-        if (a > 0u && !expect_char(&p, ',')) {
+    int last_found = -1;
+    uint32_t parsed_args = 0u;
+
+    skip_ws(&p);
+    while (*p && *p != '}') {
+        if (parsed_args > 0u && !expect_char(&p, ',')) {
             if (err_buf && err_cap) snprintf(err_buf, err_cap, "expected ',' between args");
             return 0;
         }
@@ -1725,17 +1868,20 @@ int asi_grammar_validate_tool_call(const char *text,
         for (uint32_t j = 0; j < tool->n_args; ++j) {
             if (strcmp(tool->args[j].name, akey) == 0) { found = (int)j; break; }
         }
-        if (found < 0 || (seen_mask & (1u << found))) {
-            if (err_buf && err_cap) snprintf(err_buf, err_cap, "unexpected/dup arg '%s'", akey);
+        if (found < 0 || (seen_mask & (1u << found)) || found <= last_found) {
+            if (err_buf && err_cap) snprintf(err_buf, err_cap, "unexpected/dup/out-of-order arg '%s'", akey);
             return 0;
         }
         seen_mask |= (1u << found);
+        last_found = found;
+        parsed_args++;
+
         const AsiToolArgSchema *arg = &tool->args[found];
         char sval[256];
         int ok = 0;
         switch (arg->type) {
             case ASI_ARG_STRING:
-                ok = parse_strict_json_string(&p, sval, sizeof(sval)) && sval[0] != '\0';
+                ok = parse_strict_json_string(&p, sval, sizeof(sval));
                 break;
             case ASI_ARG_INT:
                 ok = parse_strict_int(&p);
@@ -1756,6 +1902,15 @@ int asi_grammar_validate_tool_call(const char *text,
         }
         if (!ok) {
             if (err_buf && err_cap) snprintf(err_buf, err_cap, "invalid value for arg '%s'", akey);
+            return 0;
+        }
+        skip_ws(&p);
+    }
+
+    /* Verify every non-optional argument was present */
+    for (uint32_t j = 0; j < tool->n_args; ++j) {
+        if (!tool->args[j].optional && !(seen_mask & (1u << j))) {
+            if (err_buf && err_cap) snprintf(err_buf, err_cap, "missing required arg '%s'", tool->args[j].name);
             return 0;
         }
     }

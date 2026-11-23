@@ -29,7 +29,7 @@
 extern "C" {
 #endif
 
-#define ASI_GRAMMAR_MAX_TOOLS        32u
+#define ASI_GRAMMAR_MAX_TOOLS        512u
 #define ASI_GRAMMAR_MAX_ARGS         16u
 #define ASI_GRAMMAR_MAX_ENUM_VALS    16u
 #define ASI_GRAMMAR_NEG_INF_FILL     (-1e30f)
@@ -46,10 +46,11 @@ typedef enum {
 typedef struct {
     const char *name;
     AsiArgType type;
-    uint32_t max_len;                                /* for ASI_ARG_STRING (0 -> default 32) */
+    uint32_t max_len;                                /* for ASI_ARG_STRING (0 -> unbounded RFC-8259 JSON string with escapes & UTF-8) */
     uint32_t max_digits;                             /* for ASI_ARG_INT/FLOAT (0 -> default 6) */
     const char *enum_values[ASI_GRAMMAR_MAX_ENUM_VALS]; /* for ASI_ARG_ENUM (unquoted strings) */
     uint32_t n_enum_values;
+    int optional;                                    /* 0 -> required, 1 -> optional (may be omitted in JSON) */
 } AsiToolArgSchema;
 
 typedef struct {
@@ -60,7 +61,7 @@ typedef struct {
 
 typedef struct {
     int wrap_xml;               /* 1: <tool_call>\n{...}\n</tool_call>, 0: raw {...} */
-    uint32_t default_max_str;   /* default 32 if 0 */
+    uint32_t default_max_str;   /* 0 -> unbounded looping RFC-8259 string; >0 -> bounded max_len */
     uint32_t default_max_digits;/* default 6 if 0 */
     uint32_t sparse_limit;      /* Case 2 threshold, default 2048 if 0 */
 } AsiGrammarConfig;

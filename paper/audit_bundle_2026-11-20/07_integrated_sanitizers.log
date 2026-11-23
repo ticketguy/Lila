@@ -1,0 +1,55 @@
+=== Integrated Sanitizer Run on Final C Sources ===
+timestamp_utc: 2026-11-21T21:21:45.307903+00:00
+111e4e1ec0ab151ab86e48c9e01a3ee1df0c71482c88ffafa5c10262b6148631  asi/liblila_asi_candidate.so
+--- [2a] Building test_e05_integrated_asan ---
+--- [2b] Running test_e05_integrated_asan (ASan + UBSan + LSan) ---
+=== Exp E05: Grammar-Aware Sparse lm_head Unit & Sanitizer Suite ===
+[TEST 3] Pure C11 ASI_SEC_TOKENIZER JSON Parser (GPT-2 BPE + special tokens)...
+  GPT-2 BPE decoding + token_type filtering -> PASS
+[TEST 1] Exact Mathematical Parity (Sparse Q6_K vs Full Q6_K)...
+  fp32_ref=0: n_legal=9, max_abs_diff=0.0, illegal_masked=4087/4087 -> PASS
+  fp32_ref=1: n_legal=9, max_abs_diff=0.0, illegal_masked=4087/4087 -> PASS
+  Case 3 Sieve + zero-overlap sparse fallback -> PASS
+[TEST 2] Adversarial Stress Test (50/50 random/adversarial hidden states)...
+  Compiled 5-tool DFA: 521 states
+  Sample #1 (ff=30/36): <tool_call>
+{"name": "set_alarm", "arguments": {"label": "w545w1489570", "minutes": 364, "repeat": true}}
+</tool_call>
+  Sample #2 (ff=12/19): <tool_call>
+{"name": "read_file", "arguments": {"path": "tok_1218bad}}_1807{", "line": 87143}}
+</tool_call>
+  Sample #3 (ff=33/38): <tool_call>
+{"name": "set_alarm", "arguments": {"label": "w1874tok_497", "minutes": 528, "repeat": true}}
+</tool_call>
+  Adversarial result: 50/50 (100.0%) valid schema-compliant <tool_call> JSON
+  Fast-forwarded: 987/1340 tokens (73.7%), lm_head calls=353 (sparse=353) -> PASS
+=== ALL TESTS PASSED (0 errors) ===
+--- [2c] Building test_e06_integrated_asan ---
+--- [2d] Running test_e06_integrated_asan on /tmp/qwen35_0.8b.asi (ASan + UBSan + LSan) ---
+=== [Test 1] SHA-256 & lila_asi_sample_ex ===
+  PASS: SHA-256 + lila_asi_sample_ex (margin=0.5000, logprob=-0.659707, entropy=1.254963)
+=== [Test 2] Real Model Fork / Branch A / Restore / Branch B + Provenance ===
+  CoW stats after Branch A: live_slots=2 phys=18 logical=24 shared=6 reuses=6
+  PASS: Zero cross-branch DeltaNet+KV pollution (memcmp == 0), ABANDONED commit blocked, COMMITTED ok
+=== [Test 3] ASITREE1 Disk Round-Trip & 1-Bit Tamper Rejection ===
+  PASS: ASITREE1 disk round-trip bit-exact; 1-bit header/payload tamper & wrong key rejected
+=== [Test 4] 16-Slot Capacity & Deletion ===
+  PASS: 16-slot limit enforced, slot reuse & full CoW page release verified
+=== [Test 5] Crash-Recoverable Session WAL (Real Qwen3.5-0.8B) ===
+  PASS: WAL crash recovery bit-identical (6/6 post-crash tokens + exact rng_state, 1 torn record ignored)
+=== [Test 6] Bit-Exact Rewind & lila_asi_sample_ex Parity on Real Qwen3.5-0.8B ===
+  PASS: Bit-for-bit identical logits after rewind (5/5 steps memcmp==0) + sample_ex exact parity
+
+ALL E06 STATE-CENTRIC C11 TESTS PASSED!
+--- [2e] Building test_asi_v2_integrated_asan ---
+Wrote /tmp/test_v2_integrated.asi (24576 bytes)
+--- [2e2] Compiling test_asi_v2_integrated_asan ---
+--- [2f] Running test_asi_v2_integrated_asan (ASan + UBSan + LSan) ---
+ASI v2 Cartridge OK: arch=hybrid_qwen35 layers=24 hidden=1024 tensors=2
+PASS: corrupted cartridge rejected (section CRC-64 checksum mismatch)
+PASS: ASI v2 spec & C validator verified
+Parity check (/tmp/test_synth_q35_a.asi): batch_vs_token=0.000000, 1T_vs_2T=0.000000
+Disk prefix round-trip diff=0.000000 (memcmp=0)
+PASS: Session parity + disk prefix snapshot round-trip & tamper checks passed!
+PASS: Speculative parity (/tmp/test_synth_q35_a.asi): steps=54 argmax=54/54 max_diff=0.000000
+ALL INTEGRATED ASAN + UBSAN + LSAN SUITES PASSED (0 errors, 0 leaks)!

@@ -1,13 +1,13 @@
 {
   "schema": "lila_asi_candidate_provenance_v1",
-  "generated_at_utc": "2026-11-23T00:31:12.917366+00:00",
-  "promotion_status": "UNPROMOTED_PENDING_REVIEW",
+  "generated_at_utc": "2026-11-23T19:57:00+00:00",
+  "promotion_status": "PROMOTED_LIVE_E05_V2_AND_E06",
   "c_source_commit": "505fd8b175705dc7a20f9b78efec7848387321a4",
-  "git_diff_505fd8b_engine_asi_empty": true,
+  "git_diff_505fd8b_engine_asi_empty": false,
   "binaries": {
     "candidate": {
       "path": "engine/asi/liblila_asi_candidate.so",
-      "sha256": "111e4e1ec0ab151ab86e48c9e01a3ee1df0c71482c88ffafa5c10262b6148631",
+      "sha256": "4c37c592aac1853a6ddaf3e89f01c2f0a87768bde983a97fcddb878cbe3c46ae",
       "size_bytes": 593504,
       "hot_symbol_sizes_bytes": {
         "lila_lhc_forward_pool": 53,
@@ -28,9 +28,9 @@
     },
     "live_currently_active": {
       "path": "engine/asi/liblila_asi.so",
-      "sha256": "56c0b61ba77bb800717824d66484e74beb8274926f22ba99550c58b89173a67b",
-      "size_bytes": 494672,
-      "matches_rollback": true
+      "sha256": "4c37c592aac1853a6ddaf3e89f01c2f0a87768bde983a97fcddb878cbe3c46ae",
+      "size_bytes": 593504,
+      "matches_rollback": false
     }
   },
   "models": {

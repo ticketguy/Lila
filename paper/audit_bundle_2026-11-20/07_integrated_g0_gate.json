@@ -1,7 +1,7 @@
 {
   "config": {
     "asi_lib_path": "/home/ticket/workspaces/lila/source/engine/asi/liblila_asi_candidate.so",
-    "asi_lib_sha256": "111e4e1ec0ab151ab86e48c9e01a3ee1df0c71482c88ffafa5c10262b6148631",
+    "asi_lib_sha256": "4c37c592aac1853a6ddaf3e89f01c2f0a87768bde983a97fcddb878cbe3c46ae",
     "asi_path": "/tmp/qwen35_0.8b.asi",
     "asi_sha256": "5b068645eddf1a751cc2f69e8e6705a463ac01b38e62f694eea711af05ff32ac",
     "gguf_path": "/home/ticket/workspaces/lila/models/Qwen3.5-0.8B-heretic-Q4_K_M-imatrix.gguf",
@@ -17,10 +17,10 @@
       2
     ],
     "strict": true,
-    "expect_sieve_masked": false,
+    "expect_sieve_masked": true,
     "comparison_scope": "full_vocab",
     "env_asi_mode": "exact",
-    "env_lmhead_mode": "off",
+    "env_lmhead_mode": "exact",
     "env_lmhead_k": "",
     "env_speculative": "",
     "env_spec_gate": "",
