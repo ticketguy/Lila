@@ -2393,25 +2393,39 @@ def _make_api_handler(daemon: LilaDaemon, expected_token: str, *,
                             "code": "service_not_ready",
                         })
                         return
-                    self.connection.settimeout(180)
+                    self.connection.settimeout(600)
                     self.send_response(200)
                     self.send_header("Content-Type", "text/event-stream; charset=utf-8")
                     self.send_header("Cache-Control", "no-cache")
                     self.send_header("Connection", "close")
                     self.end_headers()
                     cancel_event = threading.Event()
+                    sse_write_lock = threading.Lock()
 
-                    def _write_sse(event_payload: dict) -> bool:
+                    def _write_raw_sse(raw_bytes: bytes) -> bool:
                         if cancel_event.is_set():
                             return False
-                        frame = b"data: " + encode_json_utf8(event_payload) + b"\n\n"
-                        try:
-                            self.wfile.write(frame)
-                            self.wfile.flush()
-                            return True
-                        except (BrokenPipeError, ConnectionResetError, OSError):
-                            cancel_event.set()
-                            return False
+                        with sse_write_lock:
+                            if cancel_event.is_set():
+                                return False
+                            try:
+                                self.wfile.write(raw_bytes)
+                                self.wfile.flush()
+                                return True
+                            except (BrokenPipeError, ConnectionResetError, OSError):
+                                cancel_event.set()
+                                return False
+
+                    def _write_sse(event_payload: dict) -> bool:
+                        return _write_raw_sse(b"data: " + encode_json_utf8(event_payload) + b"\n\n")
+
+                    def _heartbeat_loop() -> None:
+                        while not cancel_event.wait(5.0):
+                            if not _write_raw_sse(b": heartbeat\n\n"):
+                                break
+
+                    hb_thread = threading.Thread(target=_heartbeat_loop, daemon=True)
+                    hb_thread.start()
 
                     def _on_stream_event(ev: dict) -> None:
                         if cancel_event.is_set():
@@ -2434,6 +2448,7 @@ def _make_api_handler(daemon: LilaDaemon, expected_token: str, *,
                             detail = str(exc).casefold()
                             code = "service_not_ready" if "not ready" in detail else "chat_failed"
                             _write_sse({"type": "error", "error": str(exc), "code": code})
+                        cancel_event.set()
                         return
                     except Exception as exc:
                         if not cancel_event.is_set():
@@ -2442,6 +2457,7 @@ def _make_api_handler(daemon: LilaDaemon, expected_token: str, *,
                                 "error": f"Request failed ({type(exc).__name__}).",
                                 "code": "internal_error",
                             })
+                        cancel_event.set()
                         return
 
                     if not cancel_event.is_set():
@@ -2451,6 +2467,7 @@ def _make_api_handler(daemon: LilaDaemon, expected_token: str, *,
                             **stream_result,
                         }
                         _write_sse(done_event)
+                    cancel_event.set()
                     return
 
                 operation = lambda: _chat_payload(

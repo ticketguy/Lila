@@ -65,13 +65,13 @@ public sealed class LilaApiClient(HttpClient http, ICredentialStore credentials)
         if (onPartialResponse is null)
         {
             using var response = await SendAsync(HttpMethod.Post, "chat", payload,
-                TimeSpan.FromSeconds(180), cancellationToken).ConfigureAwait(false);
+                TimeSpan.FromSeconds(600), cancellationToken).ConfigureAwait(false);
             return await ReadAsync<ChatResult>(response, cancellationToken).ConfigureAwait(false);
         }
 
         payload["stream"] = true;
         using var streamResponse = await SendAsync(HttpMethod.Post, "chat", payload,
-            TimeSpan.FromSeconds(180), cancellationToken).ConfigureAwait(false);
+            TimeSpan.FromSeconds(600), cancellationToken).ConfigureAwait(false);
         var mediaType = streamResponse.Content.Headers.ContentType?.MediaType;
         if (!string.Equals(mediaType, "text/event-stream", StringComparison.OrdinalIgnoreCase) &&
             !string.Equals(mediaType, "application/x-ndjson", StringComparison.OrdinalIgnoreCase))

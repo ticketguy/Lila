@@ -1255,6 +1255,7 @@ class AsiRuntime:
         top_k: int,
         cancel_event: Optional[threading.Event] = None,
         active_tools: Optional[Sequence[Any]] = None,
+        max_think_tokens: int = 0,
     ) -> Iterator[Dict]:
         has_system_prefix = len(messages) > 1 and messages[0].get("role") == "system"
         sys_text = ""
@@ -1409,6 +1410,15 @@ class AsiRuntime:
             grammar = self._e05_grammar if e05_ready else None
             grammar_active = False
             in_think = False
+            think_tokens_count = 0
+            think_finished = False
+            eff_max_think = int(max_think_tokens or 0)
+            if eff_max_think <= 0:
+                try:
+                    eff_max_think = int(os.environ.get("LILA_MAX_THINK_TOKENS", "0") or 0)
+                except ValueError:
+                    eff_max_think = 0
+            newline_ids = self.tokenizer.encode("\n", allow_special=False)
             n_emitted = 0
             inc_decoder = self.tokenizer.create_incremental_decoder()
             recent_tokens: deque[int] = deque(maxlen=64)
@@ -1422,6 +1432,9 @@ class AsiRuntime:
                 while n_emitted < max_tokens:
                     if cancel_event is not None and cancel_event.is_set():
                         break
+                    # Prevent the model from opening a second <think> block after thinking has completed
+                    if think_finished and not grammar_active and 0 <= think_open_id < vocab_cap:
+                        self._logits[think_open_id] = -1e30
                     if repeat_penalty > 1.0 and not grammar_active and recent_tokens and self._logits is not None and vocab_cap > 0:
                         try:
                             for prev_id in set(recent_tokens):
@@ -1432,16 +1445,20 @@ class AsiRuntime:
                                     )
                         except (TypeError, IndexError, ValueError):
                             pass
-                    tok = int(
-                        self._lib.lila_asi_sample(
-                            self._logits,
-                            self._cfg.vocab_size,
-                            float(temperature),
-                            int(top_k),
-                            float(top_p),
-                            ctypes.byref(self._rng),
+                    # If the in-stream thinking budget is reached, force </think> right here without restarting the stream
+                    if in_think and eff_max_think > 0 and think_tokens_count >= eff_max_think and think_close_id >= 0:
+                        tok = int(think_close_id)
+                    else:
+                        tok = int(
+                            self._lib.lila_asi_sample(
+                                self._logits,
+                                self._cfg.vocab_size,
+                                float(temperature),
+                                int(top_k),
+                                float(top_p),
+                                ctypes.byref(self._rng),
+                            )
                         )
-                    )
                     if not grammar_active and (tok == eos or tok == im_end_id or tok < 0):
                         break
                     if tok < 0:
@@ -1454,6 +1471,35 @@ class AsiRuntime:
                     if cancel_event is not None and cancel_event.is_set():
                         break
 
+                    if not grammar_active:
+                        if tok == think_open_id:
+                            in_think = True
+                            think_tokens_count = 0
+                        elif in_think and tok == think_close_id:
+                            was_forced_close = (eff_max_think > 0 and think_tokens_count >= eff_max_think)
+                            in_think = False
+                            think_finished = True
+                            if was_forced_close and newline_ids:
+                                if e05_ready:
+                                    self._lib.e05_hook_set_skip_lm_head(0)
+                                    self._lib.e05_hook_configure(0, None, V, H)
+                                if self._lib.lila_asi_eval_token(self._session, tok, pos, self._logits) != 0:
+                                    break
+                                self._session_token_ids.append(tok)
+                                pos += 1
+                                nl_tok = int(newline_ids[0])
+                                nl_piece = inc_decoder.decode_token(nl_tok, final=False)
+                                if nl_piece:
+                                    yield {"choices": [{"delta": {"content": nl_piece}}]}
+                                n_emitted += 1
+                                if self._lib.lila_asi_eval_token(self._session, nl_tok, pos, self._logits) != 0:
+                                    break
+                                self._session_token_ids.append(nl_tok)
+                                pos += 1
+                                continue
+                        elif in_think:
+                            think_tokens_count += 1
+
                     if not e05_ready:
                         if self._lib.lila_asi_eval_token(self._session, tok, pos, self._logits) != 0:
                             break
@@ -1462,11 +1508,6 @@ class AsiRuntime:
                         continue
 
                     if not grammar_active:
-                        if tok == think_open_id:
-                            in_think = True
-                        elif in_think and tok == think_close_id:
-                            in_think = False
-
                         if not in_think and tok == tc_open_id:
                             grammar_active = True
                             self._lib.asi_grammar_reset(grammar)
@@ -1610,6 +1651,7 @@ class AsiRuntime:
         stream: bool = False,
         cancel_event: Optional[threading.Event] = None,
         active_tools: Optional[Sequence[Any]] = None,
+        max_think_tokens: int = 0,
         **_: object,
     ):
         if stream:
@@ -1621,6 +1663,7 @@ class AsiRuntime:
                 top_k,
                 cancel_event=cancel_event,
                 active_tools=active_tools,
+                max_think_tokens=max_think_tokens,
             )
         text = "".join(
             ev["choices"][0]["delta"]["content"]
@@ -1632,6 +1675,7 @@ class AsiRuntime:
                 top_k,
                 cancel_event=cancel_event,
                 active_tools=active_tools,
+                max_think_tokens=max_think_tokens,
             )
         )
         return {"choices": [{"message": {"role": "assistant", "content": text}}]}

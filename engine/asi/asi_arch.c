@@ -162,6 +162,8 @@ typedef struct {
     float *fgb;
     float *fub;
     LilaQ8KBlock *qx_h;
+    float *thread_scores_blk;
+    size_t thread_scores_cap;
 } Qwen35Scratch;
 
 typedef struct {
@@ -1385,6 +1387,7 @@ static void qwen35_free_session(AsiArchSession *s)
     free(s->scratch.fgb);
     free(s->scratch.fub);
     free(s->scratch.qx_h);
+    free(s->scratch.thread_scores_blk);
     free(s);
 }
 
@@ -1395,7 +1398,20 @@ static void qwen35_reset_state(AsiArchSession *s)
     uint32_t qkv_dim = c->ssm_inner_size * 3;
     uint32_t conv_hist = (c->ssm_conv_kernel > 1) ? (c->ssm_conv_kernel - 1) : 0;
     uint32_t ssm_head_dim = (c->ssm_group_count > 0) ? (c->ssm_inner_size / c->ssm_group_count) : 0;
-    size_t kv_elems = (size_t)s->max_ctx * c->n_kv_heads * c->head_dim;
+    uint32_t used_tokens = s->history_len;
+    if (s->prompt_len > used_tokens) used_tokens = s->prompt_len;
+    if (s->prefix_len > used_tokens) used_tokens = s->prefix_len;
+    /* Add margin for any speculative draft tokens written past history_len */
+    if (used_tokens > 0)
+    {
+        used_tokens += 16u;
+        if (used_tokens > s->max_ctx) used_tokens = s->max_ctx;
+    }
+    else
+    {
+        used_tokens = s->max_ctx;
+    }
+    size_t kv_elems = (size_t)used_tokens * c->n_kv_heads * c->head_dim;
 
     for (uint32_t i = 0; i < c->n_layers; ++i)
     {
@@ -1551,6 +1567,13 @@ static int qwen35_init_session(const AsiV2Cartridge *cart,
     s->scratch.alpha = (float *)calloc(c->ssm_time_step_rank, sizeof(float));
     s->scratch.beta = (float *)calloc(c->ssm_time_step_rank, sizeof(float));
     s->scratch.v_pred = (float *)calloc(c->ssm_state_size, sizeof(float));
+    {
+        uint32_t n_rep_max = (c->n_kv_heads > 0) ? (c->n_heads / c->n_kv_heads) : 4u;
+        if (n_rep_max < 4u) n_rep_max = 4u;
+        s->scratch.thread_scores_cap = (size_t)4u * n_rep_max * s->max_ctx;
+        s->scratch.thread_scores_blk = (float *)calloc(
+            (size_t)s->n_threads * s->scratch.thread_scores_cap, sizeof(float));
+    }
     if (c->rope_dim >= 2)
     {
         uint32_t half = c->rope_dim / 2;
@@ -2458,6 +2481,8 @@ typedef struct {
     const uint16_t *v_cache;
     const float *qn_w;
     const float *rope_inv_freq;
+    float *thread_scores_blk;
+    size_t thread_scores_cap;
     uint32_t B;
     uint32_t pos_start;
     uint32_t n_heads;
@@ -2475,7 +2500,6 @@ typedef struct {
 
 static void asi_full_attn_batch_worker(int tid, int n_threads, void *vctx)
 {
-    (void)tid;
     AsiFullAttnBatchCtx *ctx = (AsiFullAttnBatchCtx *)vctx;
     uint32_t max_pos = ctx->pos_start + ctx->B;
     uint32_t hd = ctx->hd;
@@ -2493,7 +2517,21 @@ static void asi_full_attn_batch_worker(int tid, int n_threads, void *vctx)
         uint32_t nt_max = (ctx->B < 4u) ? ctx->B : 4u;
         size_t scores_cap = (size_t)nt_max * n_rep * max_pos;
         float stack_scores[4096];
-        float *scores_blk = (scores_cap <= 4096) ? stack_scores : (float *)malloc(scores_cap * sizeof(float));
+        float *scores_blk = NULL;
+        int heap_alloc = 0;
+        if (scores_cap <= 4096)
+        {
+            scores_blk = stack_scores;
+        }
+        else if (ctx->thread_scores_blk && tid >= 0 && scores_cap <= ctx->thread_scores_cap)
+        {
+            scores_blk = ctx->thread_scores_blk + (size_t)tid * ctx->thread_scores_cap;
+        }
+        else
+        {
+            scores_blk = (float *)malloc(scores_cap * sizeof(float));
+            heap_alloc = 1;
+        }
         if (!scores_blk) return;
 
         _Alignas(32) float q_blk[4 * 8 * 256];
@@ -2670,13 +2708,27 @@ static void asi_full_attn_batch_worker(int tid, int n_threads, void *vctx)
                 }
             }
         }
-        if (scores_blk != stack_scores) free(scores_blk);
+        if (heap_alloc) free(scores_blk);
         return;
     }
 #endif
 
     float stack_scores[2048];
-    float *scores = (max_pos <= 2048) ? stack_scores : (float *)malloc((size_t)max_pos * sizeof(float));
+    float *scores = NULL;
+    int scalar_heap = 0;
+    if (max_pos <= 2048)
+    {
+        scores = stack_scores;
+    }
+    else if (ctx->thread_scores_blk && tid >= 0 && (size_t)max_pos <= ctx->thread_scores_cap)
+    {
+        scores = ctx->thread_scores_blk + (size_t)tid * ctx->thread_scores_cap;
+    }
+    else
+    {
+        scores = (float *)malloc((size_t)max_pos * sizeof(float));
+        scalar_heap = 1;
+    }
     if (!scores) return;
 
     for (int h_idx = 0;; )
@@ -2723,7 +2775,7 @@ static void asi_full_attn_batch_worker(int tid, int n_threads, void *vctx)
             asi_mul_sigmoid_vec(oh, gh, hd);
         }
     }
-    if (scores != stack_scores) free(scores);
+    if (scalar_heap) free(scores);
 }
 
 typedef struct {
@@ -2897,6 +2949,8 @@ static void qwen35_step_full_attn(AsiArchSession *s, uint32_t layer_idx, uint32_
     fctx.v_cache = kv->v_cache;
     fctx.qn_w = qn_w;
     fctx.rope_inv_freq = s->rope_inv_freq;
+    fctx.thread_scores_blk = sc->thread_scores_blk;
+    fctx.thread_scores_cap = sc->thread_scores_cap;
     fctx.B = 1u;
     fctx.pos_start = pos;
     fctx.n_heads = n_heads;
@@ -3401,6 +3455,8 @@ static int qwen35_forward_chunk_ex(AsiArchSession *s,
             fctx.v_cache = kv->v_cache;
             fctx.qn_w = qn_w;
             fctx.rope_inv_freq = s->rope_inv_freq;
+            fctx.thread_scores_blk = s->scratch.thread_scores_blk;
+            fctx.thread_scores_cap = s->scratch.thread_scores_cap;
             fctx.B = B;
             fctx.pos_start = pos_start;
             fctx.n_heads = n_heads;

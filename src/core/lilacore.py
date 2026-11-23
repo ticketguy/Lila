@@ -303,11 +303,11 @@ class LilaCore:
         # registered its tools. Core does not own identity credentials or OIA.
         self.approval_service_factory = approval_service_factory
         self.identity = LilaIdentity()
-        self.n_ctx = _env_int("LILA_N_CTX", 4096, minimum=512)
+        self.n_ctx = _env_int("LILA_N_CTX", 16384, minimum=512)
         self.n_batch = _env_int("LILA_N_BATCH", 128, minimum=1)
         self.n_threads = _env_int("LILA_N_THREADS", 2, minimum=1)
         self.n_gpu_layers = _env_int("LILA_N_GPU_LAYERS", 0, minimum=0)
-        self.max_tokens = _env_int("LILA_MAX_TOKENS", 1024, minimum=1)
+        self.max_tokens = _env_int("LILA_MAX_TOKENS", 2048, minimum=1)
         self.max_think_tokens = _env_int("LILA_MAX_THINK_TOKENS", 0, minimum=0)
         self.max_tool_rounds = _env_int("LILA_MAX_TOOL_ROUNDS", 8, minimum=1)
         self.session_id = uuid.uuid4().hex[:12]
@@ -889,29 +889,44 @@ class LilaCore:
         from src.harness.tools import rescue_trailing_tool_calls_from_unclosed_think
         return rescue_trailing_tool_calls_from_unclosed_think(text)
 
-    @staticmethod
-    def _estimate_tokens(text: Any) -> int:
+    def _estimate_tokens(self, text: Any) -> int:
         if isinstance(text, list):
             total = 0
             for part in text:
                 if isinstance(part, dict) and part.get("type") == "text":
-                    total += max(1, len(str(part.get("text", ""))) // 4)
+                    total += self._estimate_tokens(part.get("text", ""))
                 else:
                     total += 256
             return total
-        return max(1, len(str(text or "")) // 4)
+        raw_str = str(text or "")
+        if not raw_str:
+            return 1
+        llm = getattr(self, "_llm", None)
+        tok = getattr(llm, "tokenizer", None) if llm is not None else getattr(self, "_tokenizer", None)
+        if tok is not None and callable(getattr(tok, "encode", None)):
+            try:
+                try:
+                    return max(1, len(tok.encode(raw_str, allow_special=False)))
+                except TypeError:
+                    return max(1, len(tok.encode(raw_str)))
+            except Exception:
+                pass
+        return max(1, (len(raw_str) + 2) // 3)
 
     def _trimmed_history(self, system_prompt: str, current_input: str) -> List[Dict]:
         """Select the newest conversation turns that fit within n_ctx."""
-        n_ctx = int(getattr(self, "n_ctx", 4096))
-        max_tokens = int(getattr(self, "max_tokens", 1024))
+        n_ctx = int(getattr(self, "n_ctx", 16384))
+        max_tokens = int(getattr(self, "max_tokens", 2048))
+        note = self._format_working_state_note()
+        note_tokens = (self._estimate_tokens(note) + 6) if note else 0
         reserved = (
             self._estimate_tokens(system_prompt)
             + self._estimate_tokens(current_input)
             + min(max_tokens, n_ctx // 2)
+            + note_tokens
             + 64
         )
-        budget = max(128, n_ctx - reserved)
+        budget = max(0, n_ctx - reserved)
         selected: List[Dict] = []
         used = 0
         for msg in reversed(self._conversation_history):
@@ -924,10 +939,8 @@ class LilaCore:
             selected.append(msg)
             used += msg_tokens
         selected.reverse()
-        if len(selected) < len(self._conversation_history):
-            note = self._format_working_state_note()
-            if note:
-                selected.insert(0, {"role": "user", "content": note})
+        if len(selected) < len(self._conversation_history) and note:
+            selected.insert(0, {"role": "user", "content": note})
         return selected
 
     @staticmethod
@@ -1525,15 +1538,18 @@ class LilaCore:
             "top_k": 20,
             "stream": True,
         }
-        if cancel_event is not None:
-            try:
-                sig = inspect.signature(self._llm.create_chat_completion)
-                if "cancel_event" in sig.parameters or any(
-                    p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
-                ):
-                    completion_kwargs["cancel_event"] = cancel_event
-            except (TypeError, ValueError):
-                pass
+        max_think_tokens = int(getattr(self, "max_think_tokens", 0))
+        native_think_cap = False
+        try:
+            sig = inspect.signature(self._llm.create_chat_completion)
+            has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+            if cancel_event is not None and ("cancel_event" in sig.parameters or has_varkw):
+                completion_kwargs["cancel_event"] = cancel_event
+            if max_think_tokens > 0 and "max_think_tokens" in sig.parameters:
+                completion_kwargs["max_think_tokens"] = max_think_tokens
+                native_think_cap = True
+        except (TypeError, ValueError):
+            pass
 
         stream = self._llm.create_chat_completion(**completion_kwargs)
 
@@ -1542,7 +1558,6 @@ class LilaCore:
         chunks = 0
         think_chunks = 0
         think_capped = False
-        max_think_tokens = int(getattr(self, "max_think_tokens", 0))
         reasoning_announced = False
         answer_announced = False
         last_cot_hint = ""
@@ -1566,7 +1581,7 @@ class LilaCore:
 
                 if "<think>" in accumulated and "</think>" not in accumulated[accumulated.rfind("<think>"):]:
                     think_chunks += 1
-                    if max_think_tokens > 0 and think_chunks >= max_think_tokens:
+                    if not native_think_cap and max_think_tokens > 0 and think_chunks >= max_think_tokens:
                         think_capped = True
                         break
 
