@@ -1,0 +1,176 @@
+=== Step 2 Truly Quiet N=15 Start ===
+initial lila.service=active
+lila.service stopped cleanly.
+settled loadavg=0.08 0.02 0.01 2/235 194534
+=== top processes before run ===
+USER         PID %CPU %MEM    VSZ   RSS TTY      STAT START   TIME COMMAND
+ticket    194535  9.0  0.0   8348  4444 pts/0    R+   19:39   0:00 ps aux --sort=-%cpu
+ticket    194527  2.5  0.2  16988 12100 pts/0    Ss+  19:39   0:00 python3 -
+root           7  1.1  0.0   5032  3384 hvc0     Sl+  Nov21  14:19 plan9 --control-socket 7 --log-level 4 --server-fd 8 --pipe-fd 10 --log-truncate
+ticket     81663  0.3  0.4 1571544 29240 pts/2   Sl+  06:43   2:48 /home/ticket/workspaces/outerflow/source/node_modules/@esbuild/linux-x64/bin/esbuild --service=0.25.12 --ping
+root          97  0.3  0.1  25080  6520 ?        Ss   Nov21   4:25 /usr/lib/systemd/systemd-udevd
+ticket     81655  0.3  3.2 10235316 192500 pts/2 Sl+  06:43   2:27 node /home/ticket/workspaces/outerflow/source/node_modules/.bin/vite --host 0.0.0.0 --port 5173
+root      194523  0.2  0.0  25084  4212 ?        S    19:39   0:00 (udev-worker)
+root      194524  0.2  0.0  25084  4212 ?        S    19:39   0:00 (udev-worker)
+ticket       358  0.1  0.1  20628 11916 ?        Ss   Nov21   1:25 /usr/lib/systemd/systemd --user
+systemd_inhibit=False cmd=/home/ticket/workspaces/lila/environment/.venv/bin/python -u run_step2_quiet_n15.py
+Pre-run host state: {'lila_service_state': 'inactive', 'loadavg_1m': 0.08, 'loadavg_5m': 0.02, 'loadavg_15m': 0.01}
+Warmup: working
+Warmup: e06_only
+Warmup: candidate
+Warmup: llama_cpp_decode
+Warmup: llama_cpp_prefill
+Block 1/15: working
+  T1=8.863 T2=16.229 tok/s; t1_ttft=2.265s; prefill=50.896; RSS=644.8 MiB
+Block 1/15: e06_only
+  T1=7.426 T2=15.675 tok/s; t1_ttft=1.146s; prefill=47.865; RSS=644.9 MiB
+Block 1/15: candidate
+  T1=14.410 T2=13.626 tok/s; t1_ttft=0.914s; prefill=36.665; RSS=644.9 MiB
+Block 1/15: llama_cpp_decode
+  T1=14.548 T2=10.819 tok/s; t1_ttft=3.850s; prefill=37.155; RSS=924.7 MiB
+Block 1/15: llama_cpp_prefill
+  T1=6.795 T2=14.092 tok/s; t1_ttft=0.948s; prefill=44.443; RSS=880.7 MiB
+Block 2/15: e06_only
+  T1=16.928 T2=12.551 tok/s; t1_ttft=2.609s; prefill=43.861; RSS=645.0 MiB
+Block 2/15: candidate
+  T1=17.816 T2=18.419 tok/s; t1_ttft=0.925s; prefill=49.138; RSS=645.0 MiB
+Block 2/15: llama_cpp_decode
+  T1=15.161 T2=12.112 tok/s; t1_ttft=2.783s; prefill=43.497; RSS=924.6 MiB
+Block 2/15: llama_cpp_prefill
+  T1=13.068 T2=12.152 tok/s; t1_ttft=1.918s; prefill=53.770; RSS=880.7 MiB
+Block 2/15: working
+  T1=18.445 T2=20.800 tok/s; t1_ttft=0.881s; prefill=54.573; RSS=644.8 MiB
+Block 3/15: candidate
+  T1=21.671 T2=22.067 tok/s; t1_ttft=0.800s; prefill=55.604; RSS=645.0 MiB
+Block 3/15: llama_cpp_decode
+  T1=9.864 T2=12.271 tok/s; t1_ttft=5.893s; prefill=51.145; RSS=924.6 MiB
+Block 3/15: llama_cpp_prefill
+  T1=7.128 T2=5.601 tok/s; t1_ttft=0.980s; prefill=53.990; RSS=880.5 MiB
+Block 3/15: working
+  T1=15.748 T2=20.219 tok/s; t1_ttft=1.228s; prefill=54.868; RSS=644.8 MiB
+Block 3/15: e06_only
+  T1=17.904 T2=14.483 tok/s; t1_ttft=1.051s; prefill=45.622; RSS=644.9 MiB
+Block 4/15: llama_cpp_decode
+  T1=6.132 T2=7.655 tok/s; t1_ttft=3.819s; prefill=34.630; RSS=924.7 MiB
+Block 4/15: llama_cpp_prefill
+  T1=2.126 T2=3.883 tok/s; t1_ttft=2.309s; prefill=61.881; RSS=880.5 MiB
+Block 4/15: working
+  T1=18.866 T2=17.889 tok/s; t1_ttft=0.833s; prefill=43.279; RSS=644.9 MiB
+Block 4/15: e06_only
+  T1=24.723 T2=21.332 tok/s; t1_ttft=1.003s; prefill=56.533; RSS=645.0 MiB
+Block 4/15: candidate
+  T1=22.711 T2=21.266 tok/s; t1_ttft=0.861s; prefill=59.115; RSS=645.0 MiB
+Block 5/15: llama_cpp_prefill
+  T1=15.524 T2=13.791 tok/s; t1_ttft=1.020s; prefill=65.871; RSS=880.7 MiB
+Block 5/15: working
+  T1=19.370 T2=19.547 tok/s; t1_ttft=0.846s; prefill=57.930; RSS=644.8 MiB
+Block 5/15: e06_only
+  T1=23.848 T2=21.655 tok/s; t1_ttft=0.893s; prefill=59.838; RSS=644.9 MiB
+Block 5/15: candidate
+  T1=23.097 T2=22.214 tok/s; t1_ttft=0.868s; prefill=45.243; RSS=645.0 MiB
+Block 5/15: llama_cpp_decode
+  T1=16.003 T2=16.203 tok/s; t1_ttft=2.443s; prefill=50.003; RSS=924.6 MiB
+Block 6/15: llama_cpp_prefill
+  T1=15.070 T2=14.274 tok/s; t1_ttft=0.917s; prefill=66.257; RSS=880.6 MiB
+Block 6/15: llama_cpp_decode
+  T1=15.869 T2=14.319 tok/s; t1_ttft=2.534s; prefill=51.747; RSS=924.6 MiB
+Block 6/15: candidate
+  T1=18.486 T2=21.970 tok/s; t1_ttft=0.781s; prefill=49.577; RSS=645.0 MiB
+Block 6/15: e06_only
+  T1=19.739 T2=17.655 tok/s; t1_ttft=1.234s; prefill=49.781; RSS=645.0 MiB
+Block 6/15: working
+  T1=24.191 T2=22.132 tok/s; t1_ttft=0.888s; prefill=58.506; RSS=644.9 MiB
+Block 7/15: llama_cpp_decode
+  T1=15.442 T2=17.190 tok/s; t1_ttft=2.107s; prefill=52.856; RSS=924.6 MiB
+Block 7/15: candidate
+  T1=25.847 T2=19.919 tok/s; t1_ttft=1.092s; prefill=51.386; RSS=645.0 MiB
+Block 7/15: e06_only
+  T1=22.149 T2=21.717 tok/s; t1_ttft=0.873s; prefill=59.438; RSS=644.9 MiB
+Block 7/15: working
+  T1=23.550 T2=21.817 tok/s; t1_ttft=0.885s; prefill=56.277; RSS=644.8 MiB
+Block 7/15: llama_cpp_prefill
+  T1=15.545 T2=14.738 tok/s; t1_ttft=1.022s; prefill=65.043; RSS=880.6 MiB
+Block 8/15: candidate
+  T1=21.862 T2=21.856 tok/s; t1_ttft=0.835s; prefill=58.180; RSS=645.0 MiB
+Block 8/15: e06_only
+  T1=23.653 T2=22.120 tok/s; t1_ttft=0.880s; prefill=56.814; RSS=645.0 MiB
+Block 8/15: working
+  T1=22.959 T2=21.792 tok/s; t1_ttft=0.875s; prefill=59.350; RSS=644.9 MiB
+Block 8/15: llama_cpp_prefill
+  T1=15.069 T2=15.460 tok/s; t1_ttft=0.929s; prefill=66.100; RSS=880.5 MiB
+Block 8/15: llama_cpp_decode
+  T1=13.071 T2=15.401 tok/s; t1_ttft=2.308s; prefill=50.232; RSS=924.7 MiB
+Block 9/15: e06_only
+  T1=15.393 T2=15.319 tok/s; t1_ttft=1.414s; prefill=57.328; RSS=645.0 MiB
+Block 9/15: working
+  T1=22.864 T2=22.627 tok/s; t1_ttft=0.909s; prefill=54.547; RSS=644.9 MiB
+Block 9/15: llama_cpp_prefill
+  T1=15.201 T2=14.804 tok/s; t1_ttft=0.905s; prefill=60.044; RSS=880.7 MiB
+Block 9/15: llama_cpp_decode
+  T1=1.571 T2=1.429 tok/s; t1_ttft=13.535s; prefill=10.927; RSS=924.7 MiB
+Block 9/15: candidate
+  T1=16.793 T2=21.793 tok/s; t1_ttft=0.849s; prefill=49.270; RSS=645.0 MiB
+Block 10/15: working
+  T1=13.782 T2=17.578 tok/s; t1_ttft=1.048s; prefill=48.105; RSS=644.8 MiB
+Block 10/15: llama_cpp_prefill
+  T1=15.131 T2=15.495 tok/s; t1_ttft=1.060s; prefill=64.402; RSS=880.7 MiB
+Block 10/15: llama_cpp_decode
+  T1=15.381 T2=15.392 tok/s; t1_ttft=2.971s; prefill=51.332; RSS=924.6 MiB
+Block 10/15: candidate
+  T1=15.560 T2=17.996 tok/s; t1_ttft=1.040s; prefill=56.731; RSS=645.0 MiB
+Block 10/15: e06_only
+  T1=22.817 T2=22.182 tok/s; t1_ttft=0.901s; prefill=48.765; RSS=644.9 MiB
+Block 11/15: working
+  T1=22.829 T2=21.827 tok/s; t1_ttft=0.914s; prefill=48.596; RSS=644.9 MiB
+Block 11/15: e06_only
+  T1=23.566 T2=22.338 tok/s; t1_ttft=0.914s; prefill=55.252; RSS=645.0 MiB
+Block 11/15: candidate
+  T1=23.000 T2=21.695 tok/s; t1_ttft=0.888s; prefill=58.110; RSS=644.9 MiB
+Block 11/15: llama_cpp_decode
+  T1=13.099 T2=15.873 tok/s; t1_ttft=2.402s; prefill=49.974; RSS=924.6 MiB
+Block 11/15: llama_cpp_prefill
+  T1=14.699 T2=3.046 tok/s; t1_ttft=0.946s; prefill=58.160; RSS=880.5 MiB
+Block 12/15: e06_only
+  T1=19.515 T2=18.871 tok/s; t1_ttft=0.890s; prefill=53.348; RSS=644.9 MiB
+Block 12/15: candidate
+  T1=22.949 T2=21.438 tok/s; t1_ttft=0.880s; prefill=54.294; RSS=645.0 MiB
+Block 12/15: llama_cpp_decode
+  T1=15.165 T2=15.329 tok/s; t1_ttft=2.461s; prefill=47.302; RSS=924.7 MiB
+Block 12/15: llama_cpp_prefill
+  T1=13.640 T2=14.630 tok/s; t1_ttft=0.810s; prefill=65.527; RSS=880.7 MiB
+Block 12/15: working
+  T1=16.632 T2=17.319 tok/s; t1_ttft=1.174s; prefill=53.220; RSS=644.8 MiB
+Block 13/15: candidate
+  T1=21.452 T2=20.515 tok/s; t1_ttft=0.959s; prefill=46.628; RSS=644.9 MiB
+Block 13/15: llama_cpp_decode
+  T1=14.895 T2=15.211 tok/s; t1_ttft=2.441s; prefill=44.942; RSS=924.7 MiB
+Block 13/15: llama_cpp_prefill
+  T1=14.060 T2=12.870 tok/s; t1_ttft=0.787s; prefill=60.061; RSS=880.7 MiB
+Block 13/15: working
+  T1=19.929 T2=21.049 tok/s; t1_ttft=0.867s; prefill=52.298; RSS=644.8 MiB
+Block 13/15: e06_only
+  T1=18.424 T2=11.597 tok/s; t1_ttft=1.198s; prefill=49.250; RSS=645.0 MiB
+Block 14/15: llama_cpp_decode
+  T1=14.475 T2=13.272 tok/s; t1_ttft=2.636s; prefill=41.784; RSS=924.7 MiB
+Block 14/15: llama_cpp_prefill
+  T1=3.703 T2=12.415 tok/s; t1_ttft=3.076s; prefill=49.016; RSS=880.6 MiB
+Block 14/15: working
+  T1=13.699 T2=15.358 tok/s; t1_ttft=1.387s; prefill=41.253; RSS=644.9 MiB
+Block 14/15: e06_only
+  T1=15.808 T2=16.403 tok/s; t1_ttft=1.108s; prefill=44.806; RSS=645.0 MiB
+Block 14/15: candidate
+  T1=21.131 T2=20.391 tok/s; t1_ttft=0.957s; prefill=44.993; RSS=644.8 MiB
+Block 15/15: llama_cpp_prefill
+  T1=10.478 T2=8.884 tok/s; t1_ttft=1.334s; prefill=52.187; RSS=880.6 MiB
+Block 15/15: working
+  T1=11.138 T2=18.978 tok/s; t1_ttft=0.985s; prefill=48.209; RSS=644.9 MiB
+Block 15/15: e06_only
+  T1=13.916 T2=14.961 tok/s; t1_ttft=1.204s; prefill=41.259; RSS=645.0 MiB
+Block 15/15: candidate
+  T1=14.599 T2=15.808 tok/s; t1_ttft=1.345s; prefill=44.168; RSS=644.9 MiB
+Block 15/15: llama_cpp_decode
+  T1=14.876 T2=14.433 tok/s; t1_ttft=2.606s; prefill=38.564; RSS=924.6 MiB
+Saved /home/ticket/workspaces/lila/source/paper/audit_bundle_2026-11-20/07_integrated_ab_n15_quiet.json and /home/ticket/workspaces/lila/source/paper/audit_bundle_2026-11-20/07_integrated_ab_n15_quiet_per_trial.csv
+run_step2_quiet_n15.py rc=0 loadavg_after=2.72 2.76 2.60 1/238 200087
+=== Restoring lila.service in finally ===
+restored lila.service state=active

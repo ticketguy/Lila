@@ -6,7 +6,7 @@ ASI Backend Qualification Suite (items 1-6):
 3. Cancellation, session isolation, and simultaneous inference requests
 4. Memory cleanup, model unloading, and prefix-cache invalidation
 5. Actual Lila daemon (LilaDaemon HTTP /chat) with LILA_BACKEND=asi
-6. Controlled N=5 benchmark medians against llama-cpp-python on the same machine
+6. Controlled N=5 native C++ timing sanity check on the same machine
 """
 
 from __future__ import annotations
@@ -31,11 +31,12 @@ if hasattr(sys.stderr, "reconfigure"):
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from src.core.asi_backend import AsiLlamaAdapter, _AsiV2ModelConfig
+from src.core.asi_backend import AsiRuntime, _AsiV2ModelConfig
 
 GGUF_PATH = "/home/ticket/workspaces/lila/models/Qwen3.5-0.8B-heretic-Q4_K_M-imatrix.gguf"
 ASI_PATH = "/tmp/qwen35_0.8b.asi"
 N_THREADS = 2
+NATIVE_BENCH_WORKER = os.environ.get("LILA_NATIVE_BENCH_WORKER") or None
 
 
 def _rss_mb() -> float:
@@ -52,7 +53,7 @@ def _free_port() -> int:
 
 def test_1_correctness() -> None:
     print("\n[1] Real-model inference correctness (batch vs token-by-token parity)...", flush=True)
-    llm = AsiLlamaAdapter(ASI_PATH, n_ctx=512, n_threads=N_THREADS)
+    llm = AsiRuntime(ASI_PATH, n_ctx=512, n_threads=N_THREADS)
     try:
         ids = llm.tokenizer.encode("<|im_start|>user\nWhat is 2+2?<|im_end|>\n<|im_start|>assistant\n")
         assert len(ids) >= 8, f"unexpected token count: {len(ids)}"
@@ -91,7 +92,7 @@ def test_1_correctness() -> None:
 
 def test_2_multiturn_long_toolcall() -> None:
     print("\n[2] Multi-turn conversations, long prompts, tool-call outputs, and disk prefix cache...", flush=True)
-    llm = AsiLlamaAdapter(ASI_PATH, n_ctx=512, n_threads=N_THREADS)
+    llm = AsiRuntime(ASI_PATH, n_ctx=512, n_threads=N_THREADS)
     try:
         # Multi-turn
         msgs = [
@@ -152,7 +153,7 @@ def test_2_multiturn_long_toolcall() -> None:
             {"role": "user", "content": user_prompt},
         ]
 
-        adapter_a = AsiLlamaAdapter(
+        adapter_a = AsiRuntime(
             ASI_PATH, n_ctx=512, n_threads=N_THREADS, prefix_cache_dir=td
         )
         try:
@@ -172,7 +173,7 @@ def test_2_multiturn_long_toolcall() -> None:
         finally:
             adapter_a.close()
 
-        adapter_b = AsiLlamaAdapter(
+        adapter_b = AsiRuntime(
             ASI_PATH, n_ctx=512, n_threads=N_THREADS, prefix_cache_dir=td
         )
         try:
@@ -212,8 +213,8 @@ def test_2_multiturn_long_toolcall() -> None:
 def test_3_cancel_isolation_simultaneous() -> None:
     print("\n[3] Cancellation, session isolation, and simultaneous inference...", flush=True)
     # 3a. Cancellation via cancel_event & early stream close
-    llm1 = AsiLlamaAdapter(ASI_PATH, n_ctx=512, n_threads=N_THREADS)
-    llm2 = AsiLlamaAdapter(ASI_PATH, n_ctx=512, n_threads=N_THREADS)
+    llm1 = AsiRuntime(ASI_PATH, n_ctx=512, n_threads=N_THREADS)
+    llm2 = AsiRuntime(ASI_PATH, n_ctx=512, n_threads=N_THREADS)
     try:
         cancel = threading.Event()
         gen = llm1.create_chat_completion(
@@ -302,7 +303,7 @@ def test_3_cancel_isolation_simultaneous() -> None:
 def test_4_memory_and_prefix_invalidation() -> None:
     print("\n[4] Memory cleanup, model unloading, and prefix-cache invalidation...", flush=True)
     # 4a. Prefix-cache invalidation
-    llm = AsiLlamaAdapter(ASI_PATH, n_ctx=512, n_threads=N_THREADS)
+    llm = AsiRuntime(ASI_PATH, n_ctx=512, n_threads=N_THREADS)
     try:
         sys_a = [{"role": "system", "content": "Always include the word MANGO."}, {"role": "user", "content": "Hi"}]
         sys_b = [{"role": "system", "content": "Always include the word ZEBRA."}, {"role": "user", "content": "Hi"}]
@@ -329,7 +330,7 @@ def test_4_memory_and_prefix_invalidation() -> None:
     libc.malloc_trim(0)
     rss_start = _rss_mb()
     for _ in range(5):
-        a = AsiLlamaAdapter(ASI_PATH, n_ctx=256, n_threads=N_THREADS)
+        a = AsiRuntime(ASI_PATH, n_ctx=256, n_threads=N_THREADS)
         a.create_chat_completion([{"role": "user", "content": "Hi"}], max_tokens=4, temperature=0.0)
         a.close()
         del a
@@ -428,7 +429,7 @@ def test_5_daemon_with_lila_backend_asi() -> None:
             except urllib.error.HTTPError as err:
                 raise RuntimeError(f"HTTP {err.code}: {err.read().decode('utf-8', 'replace')}") from err
             elapsed_req = time.monotonic() - t_req
-            assert isinstance(daemon.lila._llm, AsiLlamaAdapter), f"Expected AsiLlamaAdapter, got {type(daemon.lila._llm)}"
+            assert isinstance(daemon.lila._llm, AsiRuntime), f"Expected AsiRuntime, got {type(daemon.lila._llm)}"
             reply = body.get("reply") or body.get("response") or ""
             assert isinstance(reply, str) and reply.strip(), f"Empty daemon reply: {body}"
             print(f"  PASS daemon mTLS /chat (HTTPS 200 in {elapsed_req:.1f}s): {reply.strip()[:120]!r}", flush=True)
@@ -446,46 +447,50 @@ def test_5_daemon_with_lila_backend_asi() -> None:
 
 
 def test_6_controlled_medians() -> None:
-    print("\n[6] Controlled N=5 benchmark medians + [min..max] spread (Lila ASI v2 vs llama-cpp-python)...", flush=True)
-    from llama_cpp import Llama
+    print("\n[6] Controlled N=5 native C++ timing sanity check (ASI vs upstream llama.cpp)...", flush=True)
+    import importlib.util
 
-    messages = [
-        {"role": "system", "content": "You are Lila, a concise local AI assistant."},
-        {"role": "user", "content": "Give me a 1-sentence greeting and explain what 2+2 equals."},
-    ]
+    script = Path(__file__).with_name("bench_strict_bar.py")
+    spec = importlib.util.spec_from_file_location("lila_qualification_native_bench", script)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Cannot load native benchmark harness: {script}")
+    bench = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bench)
+    prompt = (
+        "<|im_start|>system\nYou are Lila, a concise local AI assistant.<|im_end|>\n"
+        "<|im_start|>user\nGive me a 1-sentence greeting and explain what 2+2 equals."
+        "<|im_end|>\n<|im_start|>assistant\n"
+    )
+    turn2 = (
+        "<|im_end|>\n<|im_start|>user\nNow say what 3+3 equals in one sentence."
+        "<|im_end|>\n<|im_start|>assistant\n"
+    )
+    token_result = bench._native_request(
+        {"op": "tokenize", "model_path": GGUF_PATH,
+         "prompts": {"t1": prompt, "t2": turn2, "long": prompt}},
+        NATIVE_BENCH_WORKER,
+    )
+    tokens = bench._validate_tokens(token_result)
+    tokens_json = json.dumps(tokens)
+    lib_path = str(ROOT / "engine" / "asi" / "liblila_asi.so")
 
-    def run_once(loader):
-        t0 = time.monotonic()
-        llm = loader()
-        load_s = time.monotonic() - t0
-        res = {"load": load_s}
-        try:
-            for turn in (1, 2):
-                t1 = time.monotonic()
-                ttft = None
-                chunks = 0
-                for ev in llm.create_chat_completion(
-                    messages=messages, max_tokens=20, temperature=0.0, top_p=1.0, top_k=1, stream=True
-                ):
-                    delta = (ev.get("choices") or [{}])[0].get("delta", {}).get("content")
-                    if delta:
-                        if ttft is None:
-                            ttft = time.monotonic() - t1
-                        chunks += 1
-                total = time.monotonic() - t1
-                gen_s = max(1e-6, total - (ttft or total))
-                dec = max(0, chunks - 1) / gen_s
-                res[f"t{turn}_ttft"] = ttft or total
-                res[f"t{turn}_dec"] = dec
-        finally:
-            if hasattr(llm, "close"):
-                llm.close()
-        return res
+    def run_once(engine):
+        return bench._run_worker_subprocess(
+            engine, ASI_PATH, GGUF_PATH, lib_path, tokens_json,
+            512, N_THREADS, 128, 20, True,
+            native_worker=NATIVE_BENCH_WORKER, llama_flash_attn="off",
+        )
 
-    asi_runs = [run_once(lambda: AsiLlamaAdapter(ASI_PATH, n_ctx=512, n_threads=N_THREADS, verbose=False)) for _ in range(5)]
-    llc_runs = [run_once(lambda: Llama(model_path=GGUF_PATH, n_ctx=512, n_threads=N_THREADS, verbose=False)) for _ in range(5)]
+    for engine in ("asi", "llama"):
+        run_once(engine)  # Discarded page-cache warmup.
+    asi_runs, llc_runs = [], []
+    for index in range(5):
+        order = ("asi", "llama") if index % 2 == 0 else ("llama", "asi")
+        for engine in order:
+            result = run_once(engine)
+            (asi_runs if engine == "asi" else llc_runs).append(result)
 
-    for metric in ("load", "t1_ttft", "t1_dec", "t2_ttft", "t2_dec"):
+    for metric in ("load_s", "t1_ttft", "t1_dec", "t2_ttft", "t2_dec"):
         a_vals = [r[metric] for r in asi_runs]
         l_vals = [r[metric] for r in llc_runs]
         a_med, a_min, a_max = statistics.median(a_vals), min(a_vals), max(a_vals)
@@ -493,7 +498,7 @@ def test_6_controlled_medians() -> None:
         unit = "tok/s" if "dec" in metric else "s"
         print(
             f"  {metric:8s}: ASI = {a_med:6.2f} [{a_min:.2f}..{a_max:.2f}] {unit}"
-            f"  |  llama.cpp = {l_med:6.2f} [{l_min:.2f}..{l_max:.2f}] {unit}",
+            f"  |  llama.cpp C++ = {l_med:6.2f} [{l_min:.2f}..{l_max:.2f}] {unit}",
             flush=True,
         )
 

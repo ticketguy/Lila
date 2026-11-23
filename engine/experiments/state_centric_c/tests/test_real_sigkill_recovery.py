@@ -39,7 +39,7 @@ EXP_DIR = Path(__file__).resolve().parents[1]
 ENGINE_DIR = EXP_DIR.parents[1]
 ROOT_DIR = ENGINE_DIR.parent
 AUDIT_DIR = ROOT_DIR / "paper" / "audit_bundle_2026-11-20"
-LIB_PATH = EXP_DIR / "build" / "liblila_asi_state_centric.so"
+LIB_PATH = Path(os.environ.get("LILA_ASI_LIB") or (EXP_DIR / "build" / "liblila_asi_state_centric.so"))
 ASI_PATH = "/tmp/qwen35_0.8b.asi"
 
 # Fixed real Qwen3.5 prompt tokens ("<|im_start|>user\nExplain how a compass works.<|im_end|>\n<|im_start|>assistant\n")
@@ -398,7 +398,7 @@ def run_parent() -> int:
                 "all_pass": bool(distinct_pids and rc_crash == -9 and tokens_exact_match and rng_exact_match),
             },
         }
-        out_json = AUDIT_DIR / "06_e06_sigkill_recovery.json"
+        out_json = Path(os.environ.get("LILA_SIGKILL_OUT_JSON") or (AUDIT_DIR / "06_e06_sigkill_recovery.json"))
         out_json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         print(f"\n[E06-SIGKILL] Verification: {json.dumps(report['verification'], indent=2)}", flush=True)
         print(f"[E06-SIGKILL] Wrote {out_json}", flush=True)

@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """
 Strict, apples-to-apples benchmark harness: Lila ASI (liblila_asi.so C ABI)
-vs llama-cpp-python (Llama.eval + Llama.sample) on identical token IDs.
+vs upstream llama.cpp C++ on identical token IDs. Python only orchestrates
+trials and statistics; both engines execute all timed loops in a native worker.
 
 Requirements enforced:
 1. Identical integer token IDs tokenized once and fed to both engines.
 2. Verified KV/prefix reuse on Turn 2 (only new Turn-2 tokens evaluated).
 3. Matched settings: n_ctx=2048, n_threads=2, n_threads_batch=2, n_batch=512,
-   use_mmap=True, flash_attn=False, greedy (temperature=0.0 / argmax).
-4. Page-cache warmup (1 discarded trial per engine) + N interleaved pairs.
+   use_mmap=True, llama flash_attn=off by default, greedy (temperature=0.0 / argmax).
+4. Page-cache warmup (1 discarded trial per engine) + N interleaved pairs
+   with alternating engine order and recorded build/run provenance.
 5. Fair load measurement by default: load_open_s (open/map) + populate_s
    (MADV_WILLNEED + touch 1 byte per 4 KiB page right after open) -> load_s
    (pass --no-prepopulate for lazy load only).
@@ -19,18 +21,16 @@ Requirements enforced:
    (STRONG WIN, WIN, PARITY, LOSS -> STRICTLY_BEATS / BEATS /
    PARTIAL_ADVANTAGE / DOES_NOT_BEAT), and backward-compatible strict bar.
 8. Per-trial OS/hypervisor telemetry: /proc/stat CPU jiffies deltas
-   (steal, iowait, user, system, total) and resource.getrusage(RUSAGE_SELF)
+   (steal, iowait, user, system, total) and native getrusage(RUSAGE_SELF)
    (ru_minflt, ru_majflt, ru_nvcsw, ru_nivcsw).
 """
 
 from __future__ import annotations
 
 import argparse
-import ctypes
 import hashlib
 import json
 import math
-import mmap
 import os
 import platform
 import random
@@ -38,18 +38,16 @@ import re
 import statistics
 import subprocess
 import sys
-import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
-
-try:
-    import resource
-except ImportError:  # pragma: no cover - non-Unix fallback
-    resource = None
 
 DEFAULT_ASI_PATH = "/tmp/qwen35_0.8b.asi"
 DEFAULT_GGUF_PATH = "/home/ticket/workspaces/lila/models/Qwen3.5-0.8B-heretic-Q4_K_M-imatrix.gguf"
 DEFAULT_LIB_PATH = str(Path(__file__).resolve().parent.parent / "asi" / "liblila_asi.so")
+DEFAULT_NATIVE_WORKER = str(
+    Path(__file__).resolve().parent.parent / "bench" / "build" / "bin" / "lila-bench-worker"
+)
 
 
 def _sha256_file(path: str) -> str:
@@ -116,45 +114,6 @@ LONG_PROMPT = (
 )
 
 
-class _AsiV2ModelConfig(ctypes.Structure):
-    _fields_ = [
-        ("arch_id", ctypes.c_uint32),
-        ("n_layers", ctypes.c_uint32),
-        ("hidden_size", ctypes.c_uint32),
-        ("intermediate_size", ctypes.c_uint32),
-        ("n_heads", ctypes.c_uint32),
-        ("n_kv_heads", ctypes.c_uint32),
-        ("head_dim", ctypes.c_uint32),
-        ("vocab_size", ctypes.c_uint32),
-        ("max_seq_len", ctypes.c_uint32),
-        ("rope_dim", ctypes.c_uint32),
-        ("rope_theta", ctypes.c_float),
-        ("rms_norm_eps", ctypes.c_float),
-        ("embed_scale", ctypes.c_float),
-        ("full_attention_interval", ctypes.c_uint32),
-        ("ssm_conv_kernel", ctypes.c_uint32),
-        ("ssm_state_size", ctypes.c_uint32),
-        ("ssm_group_count", ctypes.c_uint32),
-        ("ssm_inner_size", ctypes.c_uint32),
-        ("ssm_time_step_rank", ctypes.c_uint32),
-        ("default_quant_type", ctypes.c_uint32),
-        ("reserved", ctypes.c_uint32 * 4),
-    ]
-
-
-def _get_mem_mb() -> Tuple[float, float]:
-    """Return (VmRSS_MiB, VmHWM_MiB) from /proc/self/status."""
-    rss_mb = 0.0
-    hwm_mb = 0.0
-    with open("/proc/self/status", "r", encoding="utf-8") as f:
-        for line in f:
-            if line.startswith("VmRSS:"):
-                rss_mb = int(line.split()[1]) / 1024.0
-            elif line.startswith("VmHWM:"):
-                hwm_mb = int(line.split()[1]) / 1024.0
-    return rss_mb, hwm_mb
-
-
 def _read_proc_stat_cpu() -> Optional[Dict[str, int]]:
     """Read aggregate CPU jiffies from /proc/stat (user, system, iowait, steal, total)."""
     try:
@@ -175,19 +134,6 @@ def _read_proc_stat_cpu() -> Optional[Dict[str, int]]:
     except OSError:
         return None
     return None
-
-
-def _get_rusage_stats() -> Dict[str, int]:
-    """Return process page-fault and context-switch counters via resource.getrusage(RUSAGE_SELF)."""
-    if resource is None:
-        return {"ru_minflt": 0, "ru_majflt": 0, "ru_nvcsw": 0, "ru_nivcsw": 0}
-    ru = resource.getrusage(resource.RUSAGE_SELF)
-    return {
-        "ru_minflt": int(ru.ru_minflt),
-        "ru_majflt": int(ru.ru_majflt),
-        "ru_nvcsw": int(ru.ru_nvcsw),
-        "ru_nivcsw": int(ru.ru_nivcsw),
-    }
 
 
 def _collect_lila_asi_env() -> Dict[str, str]:
@@ -301,64 +247,105 @@ def _print_hardware_passport(passport: Dict[str, Any], lila_asi_env: Dict[str, s
     print(f"LILA_ASI_* env: {env_str}")
 
 
-def _prepopulate_file(path: str) -> float:
-    """Advise MADV_WILLNEED and touch one byte per 4 KiB page; return elapsed seconds."""
-    t0 = time.perf_counter()
-    with open(path, "rb") as f:
-        with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mm:
-            if hasattr(mm, "madvise") and hasattr(mmap, "MADV_WILLNEED"):
-                mm.madvise(mmap.MADV_WILLNEED)
-            size = len(mm)
-            acc = 0
-            for off in range(0, size, 4096):
-                acc ^= mm[off]
-            if acc == -1:  # never true; keeps loop from being elided
-                raise RuntimeError("unreachable")
-    return time.perf_counter() - t0
+def _native_worker_path(native_worker: Optional[str] = None) -> Path:
+    """Resolve an explicitly built native worker; never fall back to Python."""
+    path = Path(
+        native_worker or os.environ.get("LILA_NATIVE_BENCH_WORKER") or DEFAULT_NATIVE_WORKER
+    ).expanduser().resolve()
+    if not path.is_file():
+        raise FileNotFoundError(
+            f"Native C++ benchmark worker not found: {path}. "
+            "Build the worker under engine/bench or pass --native-worker PATH."
+        )
+    if not os.access(path, os.X_OK):
+        raise PermissionError(f"Native C++ benchmark worker is not executable: {path}")
+    return path
 
 
-def _bind_asi_lib(lib_path: str) -> ctypes.CDLL:
-    lib = ctypes.CDLL(lib_path)
-    lib.lila_asi_open.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_size_t]
-    lib.lila_asi_open.restype = ctypes.c_void_p
-    lib.lila_asi_close.argtypes = [ctypes.c_void_p]
-    lib.lila_asi_model_info.argtypes = [ctypes.c_void_p, ctypes.POINTER(_AsiV2ModelConfig)]
-    lib.lila_asi_model_info.restype = ctypes.c_int
-    lib.lila_asi_session_create.argtypes = [
-        ctypes.c_void_p,
-        ctypes.c_uint32,
-        ctypes.c_uint32,
-        ctypes.c_char_p,
-        ctypes.c_size_t,
-    ]
-    lib.lila_asi_session_create.restype = ctypes.c_void_p
-    lib.lila_asi_session_free.argtypes = [ctypes.c_void_p]
-    lib.lila_asi_session_reset.argtypes = [ctypes.c_void_p]
-    lib.lila_asi_eval_token.argtypes = [
-        ctypes.c_void_p,
-        ctypes.c_int32,
-        ctypes.c_uint32,
-        ctypes.POINTER(ctypes.c_float),
-    ]
-    lib.lila_asi_eval_token.restype = ctypes.c_int
-    lib.lila_asi_eval_batch.argtypes = [
-        ctypes.c_void_p,
-        ctypes.POINTER(ctypes.c_int32),
-        ctypes.c_uint32,
-        ctypes.c_uint32,
-        ctypes.POINTER(ctypes.c_float),
-    ]
-    lib.lila_asi_eval_batch.restype = ctypes.c_int
-    lib.lila_asi_sample.argtypes = [
-        ctypes.POINTER(ctypes.c_float),
-        ctypes.c_uint32,
-        ctypes.c_float,
-        ctypes.c_uint32,
-        ctypes.c_float,
-        ctypes.POINTER(ctypes.c_uint64),
-    ]
-    lib.lila_asi_sample.restype = ctypes.c_int32
-    return lib
+def _native_request(
+    request: Dict[str, Any], native_worker: Optional[str] = None
+) -> Dict[str, Any]:
+    """Execute one native operation, using stdin to preserve exact JSON/tokens."""
+    worker = _native_worker_path(native_worker)
+    try:
+        proc = subprocess.run(
+            [str(worker)],
+            input=json.dumps(request, ensure_ascii=False) + "\n",
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
+    except OSError as exc:
+        raise RuntimeError(f"Unable to start native benchmark worker {worker}: {exc}") from exc
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "no diagnostic output").strip()[-4000:]
+        raise RuntimeError(
+            f"Native benchmark {request.get('op', 'operation')} failed "
+            f"(exit {proc.returncode}): {detail}"
+        )
+    try:
+        result = json.loads(proc.stdout)
+    except (ValueError, TypeError) as exc:
+        raise RuntimeError(
+            "Native benchmark worker must return exactly one JSON object on stdout; "
+            f"stderr: {proc.stderr.strip()[-2000:]}"
+        ) from exc
+    if not isinstance(result, dict):
+        raise RuntimeError("Native benchmark worker returned a JSON value instead of an object")
+    if request.get("op") in ("trial", "diagnose") and proc.stderr:
+        result["native_stderr"] = proc.stderr[-20000:]
+        result["native_stderr_truncated"] = len(proc.stderr) > 20000
+    return result
+
+
+def _validate_tokens(tokens: Dict[str, Any]) -> Dict[str, List[int]]:
+    """Reject malformed input before timing or allowing either engine to run."""
+    if not isinstance(tokens, dict):
+        raise ValueError("Token input must contain t1, t2 and long arrays")
+    validated = {}
+    for name in ("t1", "t2", "long"):
+        ids = tokens.get(name)
+        if not isinstance(ids, list) or not ids:
+            raise ValueError(f"{name} must be a nonempty token array")
+        if any(type(token) is not int or token < 0 or token > 2147483647 for token in ids):
+            raise ValueError(f"{name} must contain nonnegative int32 token IDs")
+        validated[name] = list(ids)
+    return validated
+
+
+def _validate_trial_result(
+    result: Dict[str, Any], engine: str, tokens: Dict[str, List[int]], n_gen: int
+) -> None:
+    if result.get("engine") != engine or result.get("native") is not True:
+        raise RuntimeError(f"Worker returned an invalid native {engine} trial identity")
+    if result.get("validation_only"):
+        raise RuntimeError("Diagnostic/teacher-forced results cannot enter performance statistics")
+    for name in (
+        "load_s", "load_open_s", "populate_s", "t1_ttft", "t1_dec", "t2_ttft",
+        "t2_dec", "long_prefill_tps", "rss_mb", "vm_hwm_mb",
+    ):
+        value = result.get(name)
+        if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+            raise RuntimeError(f"Native {engine} trial has invalid metric {name}: {value!r}")
+        if name in ("t1_dec", "t2_dec", "long_prefill_tps") and value == 0:
+            raise RuntimeError(f"Native {engine} trial has zero throughput for {name}")
+    for name in ("ru_minflt", "ru_majflt", "ru_nvcsw", "ru_nivcsw"):
+        if type(result.get(name)) is not int or result[name] < 0:
+            raise RuntimeError(f"Native {engine} trial has invalid counter {name}")
+    if type(result.get("t2_eval_tokens")) is not int or result["t2_eval_tokens"] != len(tokens["t2"]):
+        raise RuntimeError(f"Native {engine} did not evaluate exactly the Turn-2 suffix")
+    if type(result.get("t2_pos_before")) is not int or result["t2_pos_before"] != len(tokens["t1"]) + n_gen:
+        raise RuntimeError(f"Native {engine} did not preserve the Turn-1 state for Turn 2")
+    for turn in ("t1", "t2"):
+        ids = result.get(f"{turn}_generated_ids")
+        if (
+            not isinstance(ids, list) or len(ids) != n_gen + 1
+            or any(type(token) is not int or token < 0 or token > 2147483647 for token in ids)
+            or type(result.get(f"{turn}_first_tok")) is not int
+            or result[f"{turn}_first_tok"] != ids[0]
+        ):
+            raise RuntimeError(f"Native {engine} has invalid generated token IDs for {turn}")
 
 
 def run_asi_trial(
@@ -372,117 +359,18 @@ def run_asi_trial(
     n_batch: int,
     n_gen: int,
     prepopulate: bool = True,
+    *,
+    native_worker: Optional[str] = None,
+    gguf_path: str = DEFAULT_GGUF_PATH,
+    llama_flash_attn: str = "off",
 ) -> Dict:
-    lib = _bind_asi_lib(lib_path)
-    err = ctypes.create_string_buffer(256)
-
-    t_load0 = time.perf_counter()
-    model = lib.lila_asi_open(asi_path.encode("utf-8"), err, 256)
-    if not model:
-        raise RuntimeError(f"lila_asi_open failed: {err.value.decode('utf-8', 'replace')}")
-    cfg = _AsiV2ModelConfig()
-    if lib.lila_asi_model_info(model, ctypes.byref(cfg)) != 0:
-        raise RuntimeError("lila_asi_model_info failed")
-    sess = lib.lila_asi_session_create(model, n_ctx, n_threads, err, 256)
-    if not sess:
-        raise RuntimeError(f"lila_asi_session_create failed: {err.value.decode('utf-8', 'replace')}")
-    load_open_s = time.perf_counter() - t_load0
-
-    populate_s = _prepopulate_file(asi_path) if prepopulate else 0.0
-    load_s = load_open_s + populate_s
-
-    logits = (ctypes.c_float * cfg.vocab_size)()
-    rng = ctypes.c_uint64(42)
-
-    # --- Turn 1 ---
-    lib.lila_asi_session_reset(sess)
-    t1_arr = (ctypes.c_int32 * len(t1_ids))(*t1_ids)
-    t0 = time.perf_counter()
-    for off in range(0, len(t1_ids), n_batch):
-        chunk = t1_ids[off : min(len(t1_ids), off + n_batch)]
-        c_arr = (ctypes.c_int32 * len(chunk))(*chunk)
-        if lib.lila_asi_eval_batch(sess, c_arr, len(chunk), off, logits) != 0:
-            raise RuntimeError("ASI Turn 1 eval_batch failed")
-    tok = int(lib.lila_asi_sample(logits, cfg.vocab_size, 0.0, 1, 1.0, ctypes.byref(rng)))
-    t1_ttft = time.perf_counter() - t0
-
-    pos = len(t1_ids)
-    t1_gen = [tok]
-    t_dec0 = time.perf_counter()
-    for _ in range(n_gen):
-        if lib.lila_asi_eval_token(sess, tok, pos, logits) != 0:
-            raise RuntimeError("ASI Turn 1 eval_token failed")
-        pos += 1
-        tok = int(lib.lila_asi_sample(logits, cfg.vocab_size, 0.0, 1, 1.0, ctypes.byref(rng)))
-        t1_gen.append(tok)
-    t1_dec_s = time.perf_counter() - t_dec0
-    t1_dec = n_gen / t1_dec_s
-
-    # --- Turn 2 (reuse Turn 1 KV/DeltaNet state, NO reset) ---
-    pos_before_t2 = pos
-    assert pos_before_t2 == len(t1_ids) + n_gen, f"ASI pos mismatch: {pos_before_t2}"
-    t0 = time.perf_counter()
-    t2_eval_count = 0
-    for off in range(0, len(t2_ids), n_batch):
-        chunk = t2_ids[off : min(len(t2_ids), off + n_batch)]
-        c_arr = (ctypes.c_int32 * len(chunk))(*chunk)
-        if lib.lila_asi_eval_batch(sess, c_arr, len(chunk), pos_before_t2 + off, logits) != 0:
-            raise RuntimeError("ASI Turn 2 eval_batch failed")
-        t2_eval_count += len(chunk)
-    tok = int(lib.lila_asi_sample(logits, cfg.vocab_size, 0.0, 1, 1.0, ctypes.byref(rng)))
-    t2_ttft = time.perf_counter() - t0
-    assert t2_eval_count == len(t2_ids), f"ASI Turn 2 eval count {t2_eval_count} != {len(t2_ids)}"
-
-    pos = pos_before_t2 + t2_eval_count
-    t2_gen = [tok]
-    t_dec0 = time.perf_counter()
-    for _ in range(n_gen):
-        if lib.lila_asi_eval_token(sess, tok, pos, logits) != 0:
-            raise RuntimeError("ASI Turn 2 eval_token failed")
-        pos += 1
-        tok = int(lib.lila_asi_sample(logits, cfg.vocab_size, 0.0, 1, 1.0, ctypes.byref(rng)))
-        t2_gen.append(tok)
-    t2_dec_s = time.perf_counter() - t_dec0
-    t2_dec = n_gen / t2_dec_s
-
-    # --- Long Prefill (~860 tokens) ---
-    lib.lila_asi_session_reset(sess)
-    t0 = time.perf_counter()
-    for off in range(0, len(long_ids), n_batch):
-        chunk = long_ids[off : min(len(long_ids), off + n_batch)]
-        c_arr = (ctypes.c_int32 * len(chunk))(*chunk)
-        if lib.lila_asi_eval_batch(sess, c_arr, len(chunk), off, logits) != 0:
-            raise RuntimeError("ASI long prefill eval_batch failed")
-    long_s = time.perf_counter() - t0
-    long_prefill_tps = len(long_ids) / long_s
-
-    rss_mb, vm_hwm_mb = _get_mem_mb()
-    ru_stats = _get_rusage_stats()
-
-    lib.lila_asi_session_free(sess)
-    lib.lila_asi_close(model)
-
-    return {
-        "engine": "asi",
-        "load_s": load_s,
-        "load_open_s": load_open_s,
-        "populate_s": populate_s,
-        "t1_ttft": t1_ttft,
-        "t1_dec": t1_dec,
-        "t2_ttft": t2_ttft,
-        "t2_dec": t2_dec,
-        "long_prefill_tps": long_prefill_tps,
-        "rss_mb": rss_mb,
-        "vm_hwm_mb": vm_hwm_mb,
-        "ru_minflt": ru_stats["ru_minflt"],
-        "ru_majflt": ru_stats["ru_majflt"],
-        "ru_nvcsw": ru_stats["ru_nvcsw"],
-        "ru_nivcsw": ru_stats["ru_nivcsw"],
-        "t2_eval_tokens": t2_eval_count,
-        "t2_pos_before": pos_before_t2,
-        "t1_first_tok": t1_gen[0],
-        "t2_first_tok": t2_gen[0],
-    }
+    """Run ASI's unchanged C ABI inside the native benchmark process."""
+    return _run_worker_subprocess(
+        "asi", asi_path, gguf_path, lib_path,
+        json.dumps({"t1": t1_ids, "t2": t2_ids, "long": long_ids}),
+        n_ctx, n_threads, n_batch, n_gen, prepopulate,
+        native_worker=native_worker, llama_flash_attn=llama_flash_attn,
+    )
 
 
 def run_llama_trial(
@@ -495,97 +383,20 @@ def run_llama_trial(
     n_batch: int,
     n_gen: int,
     prepopulate: bool = True,
+    *,
+    native_worker: Optional[str] = None,
+    asi_path: str = DEFAULT_ASI_PATH,
+    asi_lib_path: str = DEFAULT_LIB_PATH,
+    llama_flash_attn: str = "off",
+    llama_options: Optional[Dict[str, Any]] = None,
 ) -> Dict:
-    from llama_cpp import Llama
-
-    t_load0 = time.perf_counter()
-    llm = Llama(
-        model_path=gguf_path,
-        n_ctx=n_ctx,
-        n_threads=n_threads,
-        n_threads_batch=n_threads,
-        n_batch=n_batch,
-        use_mmap=True,
-        flash_attn=False,
-        n_gpu_layers=0,
-        verbose=False,
+    """Run upstream llama.cpp directly, with no Python inference binding."""
+    return _run_worker_subprocess(
+        "llama", asi_path, gguf_path, asi_lib_path,
+        json.dumps({"t1": t1_ids, "t2": t2_ids, "long": long_ids}),
+        n_ctx, n_threads, n_batch, n_gen, prepopulate,
+        native_worker=native_worker, llama_flash_attn=llama_flash_attn, llama_options=llama_options,
     )
-    load_open_s = time.perf_counter() - t_load0
-
-    populate_s = _prepopulate_file(gguf_path) if prepopulate else 0.0
-    load_s = load_open_s + populate_s
-
-    def sample_greedy() -> int:
-        return int(llm.sample(temp=0.0, top_k=1, top_p=1.0, min_p=0.0, repeat_penalty=1.0))
-
-    # --- Turn 1 ---
-    llm.reset()
-    t0 = time.perf_counter()
-    llm.eval(t1_ids)
-    tok = sample_greedy()
-    t1_ttft = time.perf_counter() - t0
-
-    t1_gen = [tok]
-    t_dec0 = time.perf_counter()
-    for _ in range(n_gen):
-        llm.eval([tok])
-        tok = sample_greedy()
-        t1_gen.append(tok)
-    t1_dec_s = time.perf_counter() - t_dec0
-    t1_dec = n_gen / t1_dec_s
-
-    # --- Turn 2 (reuse Turn 1 KV/recurrent state, NO reset) ---
-    n_before_t2 = int(llm.n_tokens)
-    assert n_before_t2 == len(t1_ids) + n_gen, f"llama n_tokens mismatch: {n_before_t2}"
-    t0 = time.perf_counter()
-    llm.eval(t2_ids)
-    tok = sample_greedy()
-    t2_ttft = time.perf_counter() - t0
-    n_after_t2 = int(llm.n_tokens)
-    t2_eval_count = n_after_t2 - n_before_t2
-    assert t2_eval_count == len(t2_ids), f"llama Turn 2 eval count {t2_eval_count} != {len(t2_ids)}"
-
-    t2_gen = [tok]
-    t_dec0 = time.perf_counter()
-    for _ in range(n_gen):
-        llm.eval([tok])
-        tok = sample_greedy()
-        t2_gen.append(tok)
-    t2_dec_s = time.perf_counter() - t_dec0
-    t2_dec = n_gen / t2_dec_s
-
-    # --- Long Prefill (~860 tokens) ---
-    llm.reset()
-    t0 = time.perf_counter()
-    llm.eval(long_ids)
-    long_s = time.perf_counter() - t0
-    long_prefill_tps = len(long_ids) / long_s
-
-    rss_mb, vm_hwm_mb = _get_mem_mb()
-    ru_stats = _get_rusage_stats()
-    llm.close()
-
-    return {
-        "engine": "llama",
-        "load_s": load_s,
-        "load_open_s": load_open_s,
-        "populate_s": populate_s,
-        "t1_ttft": t1_ttft,
-        "t1_dec": t1_dec,
-        "t2_ttft": t2_ttft,
-        "t2_dec": t2_dec,
-        "long_prefill_tps": long_prefill_tps,
-        "rss_mb": rss_mb,
-        "vm_hwm_mb": vm_hwm_mb,
-        "ru_minflt": ru_stats["ru_minflt"],
-        "ru_majflt": ru_stats["ru_majflt"],
-        "ru_nvcsw": ru_stats["ru_nvcsw"],
-        "ru_nivcsw": ru_stats["ru_nivcsw"],
-        "t2_eval_tokens": t2_eval_count,
-        "t2_pos_before": n_before_t2,
-        "t1_first_tok": t1_gen[0],
-        "t2_first_tok": t2_gen[0],
-    }
 
 
 def _bootstrap_median_ci(xs: Sequence[float], n_boot: int = 10000, seed: int = 42) -> Tuple[float, float]:
@@ -1025,15 +836,19 @@ def _summarize_and_print(
     return summary_export, overall_verdict, claim_verdict, telemetry
 
 
-def _tokenize_once(gguf_path: str) -> Dict[str, List[int]]:
-    from llama_cpp import Llama
-
-    llm = Llama(model_path=gguf_path, vocab_only=True, verbose=False)
-    t1_ids = llm.tokenize(T1_PROMPT.encode("utf-8"), add_bos=False, special=True)
-    t2_ids = llm.tokenize(T2_DELTA.encode("utf-8"), add_bos=False, special=True)
-    long_ids = llm.tokenize(LONG_PROMPT.encode("utf-8"), add_bos=False, special=True)
-    llm.close()
-    return {"t1": list(t1_ids), "t2": list(t2_ids), "long": list(long_ids)}
+def _tokenize_once(
+    gguf_path: str, native_worker: Optional[str] = None
+) -> Dict[str, List[int]]:
+    """Use upstream C++ tokenization once; send identical IDs to both engines."""
+    result = _native_request(
+        {
+            "op": "tokenize",
+            "model_path": gguf_path,
+            "prompts": {"t1": T1_PROMPT, "t2": T2_DELTA, "long": LONG_PROMPT},
+        },
+        native_worker,
+    )
+    return _validate_tokens(result)
 
 
 def _run_worker_subprocess(
@@ -1047,51 +862,202 @@ def _run_worker_subprocess(
     n_batch: int,
     n_gen: int,
     prepopulate: bool = True,
+    *,
+    native_worker: Optional[str] = None,
+    llama_flash_attn: str = "off",
+    llama_options: Optional[Dict[str, Any]] = None,
 ) -> Dict:
-    cmd = [
-        sys.executable,
-        str(Path(__file__).resolve()),
-        "--worker",
-        engine,
-        "--asi",
-        asi_path,
-        "--gguf",
-        gguf_path,
-        "--lib",
-        lib_path,
-        "--tokens-json",
-        tokens_json,
-        "--n-ctx",
-        str(n_ctx),
-        "--n-threads",
-        str(n_threads),
-        "--n-batch",
-        str(n_batch),
-        "--n-gen",
-        str(n_gen),
-        "--prepopulate" if prepopulate else "--no-prepopulate",
-    ]
+    if engine not in ("asi", "llama"):
+        raise ValueError(f"Unknown benchmark engine: {engine}")
+    if llama_flash_attn not in ("off", "on", "auto"):
+        raise ValueError(f"Invalid llama.cpp flash-attention mode: {llama_flash_attn}")
+    for name, value in (("n_ctx", n_ctx), ("n_threads", n_threads), ("n_batch", n_batch), ("n_gen", n_gen)):
+        if type(value) is not int or value < 1:
+            raise ValueError(f"{name} must be a positive integer")
+    tokens = _validate_tokens(json.loads(tokens_json))
+    required_context = max(
+        len(tokens["t1"]) + len(tokens["t2"]) + 2 * n_gen, len(tokens["long"])
+    )
+    if required_context > n_ctx:
+        raise ValueError(f"n_ctx={n_ctx} is smaller than required context {required_context}")
+    request = {
+        "op": "trial",
+        "engine": engine,
+        "asi_path": asi_path,
+        "gguf_path": gguf_path,
+        "asi_lib_path": str(Path(lib_path).expanduser().resolve()),
+        "n_ctx": n_ctx,
+        "n_threads": n_threads,
+        "n_batch": n_batch,
+        "n_gen": n_gen,
+        "prepopulate": prepopulate,
+        "flash_attn": llama_flash_attn,
+        "tokens": tokens,
+    }
+    if engine == "llama" and llama_options:
+        request.update(_validate_llama_options(llama_options))
     cpu_before = _read_proc_stat_cpu()
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=True)
+    result = _native_request(request, native_worker)
     cpu_after = _read_proc_stat_cpu()
-    for line in reversed(proc.stdout.strip().splitlines()):
-        line = line.strip()
-        if line.startswith("{") and line.endswith("}"):
-            res = json.loads(line)
-            if cpu_before is not None and cpu_after is not None:
-                res["steal_jiffies"] = max(0, cpu_after["steal"] - cpu_before["steal"])
-                res["iowait_jiffies"] = max(0, cpu_after["iowait"] - cpu_before["iowait"])
-                res["user_jiffies"] = max(0, cpu_after["user"] - cpu_before["user"])
-                res["system_jiffies"] = max(0, cpu_after["system"] - cpu_before["system"])
-                res["total_jiffies"] = max(0, cpu_after["total"] - cpu_before["total"])
-            else:
-                res["steal_jiffies"] = 0
-                res["iowait_jiffies"] = 0
-                res["user_jiffies"] = 0
-                res["system_jiffies"] = 0
-                res["total_jiffies"] = 0
-            return res
-    raise RuntimeError(f"Worker {engine} produced no JSON output:\n{proc.stdout}\n{proc.stderr}")
+    _validate_trial_result(result, engine, tokens, n_gen)
+    for name in ("steal", "iowait", "user", "system", "total"):
+        result[f"{name}_jiffies"] = (
+            max(0, cpu_after[name] - cpu_before[name])
+            if cpu_before is not None and cpu_after is not None else 0
+        )
+    return result
+
+
+def _validate_llama_options(options: Dict[str, Any]) -> Dict[str, Any]:
+    """Allow tuning native CPU settings without overriding models or workloads."""
+    permitted = {"n_threads", "n_threads_batch", "n_batch", "n_ubatch", "flash_attn", "backend_sampling", "cpu_repack", "llama_lookup", "cpu_poll", "cpu_ids"}
+    if not isinstance(options, dict) or set(options) - permitted:
+        raise ValueError("Invalid native llama.cpp configuration fields")
+    for name in ("n_threads", "n_threads_batch", "n_batch", "n_ubatch"):
+        if name in options and (type(options[name]) is not int or options[name] < 1):
+            raise ValueError(name + " must be a positive integer")
+    if "flash_attn" in options and options["flash_attn"] not in ("off", "on", "auto"):
+        raise ValueError("Invalid native flash-attention mode")
+    if "backend_sampling" in options and type(options["backend_sampling"]) is not bool:
+        raise ValueError("backend_sampling must be boolean")
+    if "cpu_repack" in options and type(options["cpu_repack"]) is not bool:
+        raise ValueError("cpu_repack must be boolean")
+    if "cpu_poll" in options and (type(options["cpu_poll"]) is not int or not 0 <= options["cpu_poll"] <= 100):
+        raise ValueError("cpu_poll must be 0..100")
+    if "cpu_ids" in options:
+        value = options["cpu_ids"]
+        if not isinstance(value, list) or not value or any(type(id) is not int or id < 0 or id >= 512 for id in value):
+            raise ValueError("cpu_ids must contain nonnegative CPU indices below 512")
+    if "llama_lookup" in options:
+        value = options["llama_lookup"]
+        if not isinstance(value, dict) or set(value) - {"type", "n_max", "ngram_n", "ngram_mod_n", "min_hits", "n_min", "rollback"}:
+            raise ValueError("Invalid native lookup configuration fields")
+        type_value = value.get("type", "none")
+        kinds = type_value.split(",") if isinstance(type_value, str) else []
+        if not kinds or len(kinds) != len(set(kinds)) or (len(kinds) > 1 and "none" in kinds) or any(
+            kind not in ("none", "ngram-simple", "ngram-map-k", "ngram-map-k4v", "ngram-mod", "ngram-cache") for kind in kinds):
+            raise ValueError("Invalid native lookup mode")
+        for name in ("n_max", "ngram_n", "ngram_mod_n", "min_hits", "n_min"):
+            if name in value and (type(value[name]) is not int or value[name] < 1):
+                raise ValueError("Invalid lookup " + name)
+        if value.get("rollback", "snapshots") not in ("snapshots", "checkpoint"):
+            raise ValueError("Invalid lookup rollback policy")
+    return dict(options)
+
+
+def _load_llama_config(path: Optional[str]) -> Optional[Dict[str, Any]]:
+    if not path:
+        return None
+    value = json.loads(Path(path).read_text(encoding="utf-8"))
+    if isinstance(value, dict) and "options" in value:
+        value = value["options"]
+    return _validate_llama_options(value)
+
+
+def _source_provenance() -> Dict[str, Any]:
+    root = Path(__file__).resolve().parents[2]
+    try:
+        commit = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=root, capture_output=True,
+            text=True, check=True,
+        ).stdout.strip()
+        status = subprocess.run(
+            ["git", "status", "--porcelain=v1"], cwd=root, capture_output=True,
+            text=True, check=True,
+        ).stdout
+        return {"commit": commit, "dirty": bool(status.strip()), "status": status.splitlines()}
+    except (OSError, subprocess.CalledProcessError):
+        return {"commit": None, "dirty": None, "status": None}
+
+
+def _collect_run_provenance(args: argparse.Namespace) -> Dict[str, Any]:
+    worker = _native_worker_path(args.native_worker)
+    native_build = _native_request({"op": "info"}, str(worker))
+    library_paths = native_build.get("library_paths", [])
+    if not isinstance(library_paths, list):
+        raise RuntimeError("Native worker info has invalid library_paths")
+    native_libraries = []
+    for entry in library_paths:
+        if (
+            not isinstance(entry, dict)
+            or not isinstance(entry.get("component"), str) or not entry["component"]
+            or not isinstance(entry.get("path"), str) or not entry["path"]
+            or not Path(entry["path"]).is_absolute()
+        ):
+            raise RuntimeError(f"Native worker reported an invalid library path: {entry!r}")
+        try:
+            digest = _sha256_file(entry["path"])
+        except OSError as exc:
+            raise RuntimeError(
+                f"Unable to fingerprint loaded native library {entry['component']}: {entry['path']}"
+            ) from exc
+        native_libraries.append({**entry, "sha256": digest})
+    provenance = {
+        "baseline_kind": "llama.cpp-cpp",
+        "native_worker": str(worker),
+        "native_worker_sha256": _sha256_file(str(worker)),
+        "asi_runtime_path": str(Path(args.lib).expanduser().resolve()),
+        "asi_runtime_sha256": _sha256_file(str(Path(args.lib).expanduser().resolve())),
+        "native_build": native_build,
+        "native_libraries": native_libraries,
+        "upstream_manifest_verified": False,
+        "source_git": _source_provenance(),
+        "runner": "native-cpp-both-engines",
+        "tokenizer": "llama.cpp-cpp:add_bos=false,special=true",
+        "cpu_execution_env": {
+            name: os.environ[name]
+            for name in (
+                "OMP_NUM_THREADS", "OMP_PROC_BIND", "OMP_PLACES",
+                "GOMP_CPU_AFFINITY", "LD_LIBRARY_PATH",
+            )
+            if name in os.environ
+        },
+    }
+    manifest = worker.parent.parent / "native_build_manifest.json"
+    if manifest.exists():
+        try:
+            manifest_data = json.loads(manifest.read_text(encoding="utf-8"))
+            manifest_digest = _sha256_file(str(manifest))
+        except (OSError, ValueError) as exc:
+            raise RuntimeError(f"Unable to fingerprint native build manifest: {manifest}") from exc
+        if (
+            not isinstance(manifest_data, dict)
+            or not isinstance(manifest_data.get("llama_cpp"), dict)
+            or manifest_data["llama_cpp"].get("clean") is not True
+            or manifest_data["llama_cpp"].get("revision") != native_build.get("upstream_commit")
+            or not isinstance(manifest_data.get("artifacts"), list)
+        ):
+            raise RuntimeError("Native build manifest does not match the reported clean upstream revision")
+        expected_hashes = {}
+        for entry in manifest_data["artifacts"]:
+            if (
+                not isinstance(entry, dict) or not isinstance(entry.get("relative_path"), str)
+                or not isinstance(entry.get("sha256"), str)
+            ):
+                raise RuntimeError("Native build manifest has an invalid artifact")
+            artifact_path = (manifest.parent / entry["relative_path"]).resolve()
+            expected_hashes[str(artifact_path)] = entry["sha256"]
+        required_components = {"native_bench", "llama", "ggml_base", "ggml_backend", "ggml_cpu"}
+        if native_build.get("ggml_blas"):
+            required_components.update({"ggml_blas", "blas_vendor"})
+        if not required_components.issubset({entry["component"] for entry in native_libraries}):
+            raise RuntimeError("Native worker did not identify all libraries required to verify the upstream build")
+        actual_artifacts = [{"path": str(worker), "sha256": provenance["native_worker_sha256"]}, *native_libraries]
+        for entry in actual_artifacts:
+            if expected_hashes.get(str(Path(entry["path"]).resolve())) != entry["sha256"]:
+                raise RuntimeError(
+                    f"Loaded native artifact does not match the build manifest: {entry['path']}; "
+                    "rebuild the native benchmark and check LD_LIBRARY_PATH"
+                )
+        provenance["native_build_manifest"] = {
+            "path": str(manifest), "sha256": manifest_digest, "data": manifest_data,
+        }
+        provenance["upstream_manifest_verified"] = True
+    return provenance
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
 
 
 def _parse_threads_list(threads_list_arg: Optional[str], default_threads: int) -> List[int]:
@@ -1131,9 +1097,10 @@ def _run_benchmark_for_threads(
     gguf_sha256: str,
 ) -> Dict[str, Any]:
     """Run warmup + N interleaved trials for a single thread count and return export payload."""
+    started_at_utc = _utc_now()
     passport = _collect_hardware_passport(n_threads)
     lila_asi_env = _collect_lila_asi_env()
-    print("\n=== Strict Apples-to-Apples Benchmark: Lila ASI vs llama.cpp ===")
+    print("\n=== Strict Apples-to-Apples Benchmark: Native ASI vs llama.cpp C++ ===")
     _print_hardware_passport(passport, lila_asi_env)
     print(f"ASI model   : {args.asi}")
     print(f"ASI sha256  : {asi_sha256}")
@@ -1142,7 +1109,7 @@ def _run_benchmark_for_threads(
     print(
         f"Settings    : n_ctx={args.n_ctx}, n_threads={n_threads}, "
         f"n_threads_batch={n_threads}, n_batch={args.n_batch}, "
-        f"use_mmap=True, flash_attn=False, temp=0.0 (greedy), n_gen={args.n_gen}, "
+        f"use_mmap=True, llama_flash_attn={args.llama_flash_attn}, temp=0.0 (greedy), n_gen={args.n_gen}, "
         f"N={args.n}, prepopulate={args.prepopulate}"
     )
     print(
@@ -1156,11 +1123,14 @@ def _run_benchmark_for_threads(
         "asi", args.asi, args.gguf, args.lib, tokens_json,
         args.n_ctx, n_threads, args.n_batch, args.n_gen,
         prepopulate=args.prepopulate,
+        native_worker=args.native_worker, llama_flash_attn=args.llama_flash_attn,
     )
     w_llama = _run_worker_subprocess(
         "llama", args.asi, args.gguf, args.lib, tokens_json,
         args.n_ctx, n_threads, args.n_batch, args.n_gen,
         prepopulate=args.prepopulate,
+        native_worker=args.native_worker, llama_flash_attn=args.llama_flash_attn,
+        llama_options=getattr(args, "llama_options", None),
     )
     print(
         f"[KV/Prefix Reuse Verified] "
@@ -1170,20 +1140,21 @@ def _run_benchmark_for_threads(
 
     asi_runs: List[Dict] = []
     llama_runs: List[Dict] = []
-    print(f"\n[Trials] Running {args.n} interleaved (ASI, llama.cpp) pairs (n_threads={n_threads})...")
+    pair_orders: List[List[str]] = []
+    print(f"\n[Trials] Running {args.n} interleaved pairs with alternating engine order (n_threads={n_threads})...")
     for idx in range(1, args.n + 1):
-        r_asi = _run_worker_subprocess(
-            "asi", args.asi, args.gguf, args.lib, tokens_json,
-            args.n_ctx, n_threads, args.n_batch, args.n_gen,
-            prepopulate=args.prepopulate,
-        )
-        r_llama = _run_worker_subprocess(
-            "llama", args.asi, args.gguf, args.lib, tokens_json,
-            args.n_ctx, n_threads, args.n_batch, args.n_gen,
-            prepopulate=args.prepopulate,
-        )
-        assert r_asi["t2_eval_tokens"] == len(toks["t2"])
-        assert r_llama["t2_eval_tokens"] == len(toks["t2"])
+        order = ["asi", "llama"] if idx % 2 else ["llama", "asi"]
+        pair_orders.append(order)
+        pair = {}
+        for engine in order:
+            pair[engine] = _run_worker_subprocess(
+                engine, args.asi, args.gguf, args.lib, tokens_json,
+                args.n_ctx, n_threads, args.n_batch, args.n_gen,
+                prepopulate=args.prepopulate,
+                native_worker=args.native_worker, llama_flash_attn=args.llama_flash_attn,
+                llama_options=getattr(args, "llama_options", None),
+            )
+        r_asi, r_llama = pair["asi"], pair["llama"]
         asi_runs.append(r_asi)
         llama_runs.append(r_llama)
         asi_steal = _format_steal_tag(r_asi)
@@ -1236,6 +1207,17 @@ def _run_benchmark_for_threads(
             "n_gen": args.n_gen,
             "n_pairs": args.n,
             "prepopulate": args.prepopulate,
+            "llama_flash_attn": args.llama_flash_attn,
+            "llama_native_options": getattr(args, "llama_options", None),
+            "use_mmap": True,
+            "n_gpu_layers": 0,
+            "sampling": "greedy",
+            "decode_steps_per_turn": args.n_gen,
+            "generated_tokens_per_turn": args.n_gen + 1,
+            "trial_order": "alternating:asi,llama;llama,asi",
+            "started_at_utc": started_at_utc,
+            "completed_at_utc": _utc_now(),
+            "tokens_sha256": hashlib.sha256(tokens_json.encode("utf-8")).hexdigest(),
             "token_counts": {
                 "t1": len(toks["t1"]),
                 "t2": len(toks["t2"]),
@@ -1243,9 +1225,10 @@ def _run_benchmark_for_threads(
             },
             "hardware_passport": passport,
             "lila_asi_env": lila_asi_env,
+            **args.run_provenance,
         },
         "pairs": [
-            {"pair": i + 1, "asi": a, "llama": l}
+            {"pair": i + 1, "order": pair_orders[i], "asi": a, "llama": l}
             for i, (a, l) in enumerate(zip(asi_runs, llama_runs))
         ],
         "telemetry": telemetry,
@@ -1261,6 +1244,16 @@ def main() -> int:
     parser.add_argument("--asi", default=DEFAULT_ASI_PATH)
     parser.add_argument("--gguf", default=DEFAULT_GGUF_PATH)
     parser.add_argument("--lib", default=DEFAULT_LIB_PATH)
+    parser.add_argument(
+        "--native-worker",
+        default=None,
+        help="Path to the native C++ benchmark worker (no Python inference fallback)",
+    )
+    parser.add_argument(
+        "--llama-flash-attn", choices=("off", "on", "auto"), default="off",
+        help="Upstream llama.cpp flash attention; recorded separately from ASI settings (default: off)",
+    )
+    parser.add_argument("--llama-config", help="JSON with tuned native C++ CPU/lookup options; models and workloads cannot be overridden")
     parser.add_argument("--n-ctx", type=int, default=N_CTX)
     parser.add_argument("--n-threads", type=int, default=N_THREADS)
     parser.add_argument(
@@ -1284,31 +1277,57 @@ def main() -> int:
     parser.add_argument("--worker", choices=["asi", "llama"], default=None, help=argparse.SUPPRESS)
     parser.add_argument("--tokens-json", default=None, help=argparse.SUPPRESS)
     args = parser.parse_args()
+    args.llama_options = _load_llama_config(args.llama_config)
+    selected_cpp = json.loads(Path(args.llama_config).read_text()) if args.llama_config else {}
+    args.native_worker = args.native_worker or os.environ.get("LILA_NATIVE_BENCH_WORKER") or selected_cpp.get("native_worker") or DEFAULT_NATIVE_WORKER
+    if args.llama_options:
+        args.llama_flash_attn = args.llama_options.get("flash_attn", args.llama_flash_attn)
 
+    for option in ("n", "n_ctx", "n_batch", "n_gen"):
+        if getattr(args, option) < 1:
+            parser.error(f"--{option.replace('_', '-')} must be >= 1")
+    threads_list = _parse_threads_list(args.threads_list, args.n_threads)
+    if selected_cpp.get("exact_reference_ids") is False:
+        print("C++ output identity FAILED; timings do not establish matched quality", file=sys.stderr)
+    if selected_cpp.get("native_worker_sha256") and _sha256_file(args.native_worker) != selected_cpp["native_worker_sha256"]:
+        raise RuntimeError("Selected C++ worker changed after tuning")
+    if selected_cpp.get("native_build_manifest_sha256"):
+        manifest = Path(args.native_worker).resolve().parent.parent / "native_build_manifest.json"
+        if not manifest.is_file() or _sha256_file(str(manifest)) != selected_cpp["native_build_manifest_sha256"]:
+            raise RuntimeError("Selected C++ build changed after tuning")
+    if selected_cpp.get("gguf_sha256") and _sha256_file(args.gguf) != selected_cpp["gguf_sha256"]:
+        raise RuntimeError("Selected C++ control was tuned on different weights")
+    cpu_environment = selected_cpp.get("environment", {})
+    if not isinstance(cpu_environment, dict) or any(not isinstance(key, str) or not isinstance(value, str)
+                                                   for key, value in cpu_environment.items()):
+        raise ValueError("Native CPU environment must map strings to strings")
+    permitted_environment = {"OMP_NUM_THREADS", "OMP_PROC_BIND", "OMP_PLACES", "OMP_WAIT_POLICY", "GOMP_CPU_AFFINITY",
+                             "GOMP_SPINCOUNT", "OPENBLAS_NUM_THREADS", "OPENBLAS_MAIN_FREE", "LD_LIBRARY_PATH"}
+    if set(cpu_environment) - permitted_environment:
+        raise ValueError("Selected C++ environment contains fields unrelated to native CPU execution")
+    os.environ.update(cpu_environment)
     if args.worker is not None:
-        toks = json.loads(args.tokens_json)
-        if args.worker == "asi":
-            res = run_asi_trial(
-                args.asi, args.lib, toks["t1"], toks["t2"], toks["long"],
-                args.n_ctx, args.n_threads, args.n_batch, args.n_gen,
-                prepopulate=args.prepopulate,
-            )
-        else:
-            res = run_llama_trial(
-                args.gguf, toks["t1"], toks["t2"], toks["long"],
-                args.n_ctx, args.n_threads, args.n_batch, args.n_gen,
-                prepopulate=args.prepopulate,
-            )
+        if args.tokens_json is None:
+            parser.error("--worker requires --tokens-json")
+        res = _run_worker_subprocess(
+            args.worker, args.asi, args.gguf, args.lib, args.tokens_json,
+            args.n_ctx, args.n_threads, args.n_batch, args.n_gen,
+            prepopulate=args.prepopulate,
+            native_worker=args.native_worker, llama_flash_attn=args.llama_flash_attn,
+            llama_options=args.llama_options,
+        )
         print(json.dumps(res))
         return 0
 
-    if args.n < 1:
-        raise ValueError(f"--n must be >= 1, got {args.n}")
-    threads_list = _parse_threads_list(args.threads_list, args.n_threads)
-
+    args.run_provenance = _collect_run_provenance(args)
+    if args.llama_config:
+        args.run_provenance["llama_config_file"] = {
+            "path": str(Path(args.llama_config).resolve()), "sha256": _sha256_file(args.llama_config),
+            "data": selected_cpp,
+        }
     asi_sha256 = _sha256_file(args.asi)
     gguf_sha256 = _sha256_file(args.gguf)
-    toks = _tokenize_once(args.gguf)
+    toks = _tokenize_once(args.gguf, args.native_worker)
     tokens_json = json.dumps(toks)
 
     runs_by_threads: Dict[str, Dict[str, Any]] = {}
@@ -1345,8 +1364,14 @@ def main() -> int:
                     "n_gen": args.n_gen,
                     "n_pairs": args.n,
                     "prepopulate": args.prepopulate,
+                    "llama_flash_attn": args.llama_flash_attn,
+                    "trial_order": "alternating:asi,llama;llama,asi",
+                    "started_at_utc": runs_by_threads[str(threads_list[0])]["config"]["started_at_utc"],
+                    "completed_at_utc": runs_by_threads[str(threads_list[-1])]["config"]["completed_at_utc"],
+                    "tokens_sha256": hashlib.sha256(tokens_json.encode("utf-8")).hexdigest(),
                     "hardware_passport": runs_by_threads[str(threads_list[0])]["config"]["hardware_passport"],
                     "lila_asi_env": runs_by_threads[str(threads_list[0])]["config"]["lila_asi_env"],
+                    **args.run_provenance,
                 },
                 "runs": runs_by_threads,
             }

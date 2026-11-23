@@ -1,0 +1,480 @@
+{
+  "generated_at_utc": "2026-11-21T21:59:08.402336+00:00",
+  "benchmark": "heldout_40_tasks.py (40 fresh held-out tasks authored independently without viewing prompt or dev tasks)",
+  "system_prompt_provenance": {
+    "source": "git:7c5cf27:src/core/personality.py::build_system_prompt(memory_context='') + build_tool_prompt_v2()",
+    "chars": 2695,
+    "asi_bpe_tokens": 665,
+    "sha256": "7e21e64a8b517e3c23cb40f71380ad11900b6242cc877712a09fa1a6a03d703c",
+    "note": "Working-tree src/core/personality.py (modified 2026-11-21 21:12:57, 2203 tokens > n_ctx=2048) kept untouched; frozen 665-token dev prompt used across all 3 arms for strict apples-to-apples evaluation."
+  },
+  "task_breakdown": {
+    "total": 40,
+    "ordinary_chat_no_tool": 12,
+    "single_tool": 19,
+    "multi_tool": 5,
+    "edge_denied_multilingual": 4,
+    "total_tool_tasks": 25,
+    "total_no_tool_tasks": 15
+  },
+  "arms": {
+    "asi_unconstrained": {
+      "overall_40": {
+        "strict_pass": {
+          "count": 31,
+          "total": 40,
+          "pct": 77.5,
+          "ci95_wilson_pct": [
+            62.5,
+            87.68
+          ],
+          "display": "31/40 (77.50%, 95% CI [62.5%, 87.7%])"
+        },
+        "tool_name_pass": {
+          "count": 33,
+          "total": 40,
+          "pct": 82.5,
+          "ci95_wilson_pct": [
+            68.05,
+            91.25
+          ],
+          "display": "33/40 (82.50%, 95% CI [68.0%, 91.2%])"
+        }
+      },
+      "tool_tasks_25": {
+        "valid_json_syntax": {
+          "count": 24,
+          "total": 25,
+          "pct": 96.0,
+          "ci95_wilson_pct": [
+            80.46,
+            99.29
+          ],
+          "display": "24/25 (96.00%, 95% CI [80.5%, 99.3%])"
+        },
+        "correct_tool_name": {
+          "count": 23,
+          "total": 25,
+          "pct": 92.0,
+          "ci95_wilson_pct": [
+            75.03,
+            97.78
+          ],
+          "display": "23/25 (92.00%, 95% CI [75.0%, 97.8%])"
+        },
+        "correct_arguments": {
+          "count": 21,
+          "total": 25,
+          "pct": 84.0,
+          "ci95_wilson_pct": [
+            65.35,
+            93.6
+          ],
+          "display": "21/25 (84.00%, 95% CI [65.3%, 93.6%])"
+        },
+        "correct_arguments_given_name": {
+          "count": 21,
+          "total": 23,
+          "pct": 91.3,
+          "ci95_wilson_pct": [
+            73.2,
+            97.58
+          ],
+          "display": "21/23 (91.30%, 95% CI [73.2%, 97.6%])"
+        },
+        "wrong_tool_commit": {
+          "count": 1,
+          "total": 25,
+          "pct": 4.0,
+          "ci95_wilson_pct": [
+            0.71,
+            19.54
+          ],
+          "display": "1/25 (4.00%, 95% CI [0.7%, 19.5%])"
+        },
+        "multi_tool_5": {
+          "at_least_one_name_ok": {
+            "count": 5,
+            "total": 5,
+            "pct": 100.0,
+            "ci95_wilson_pct": [
+              56.55,
+              100.0
+            ],
+            "display": "5/5 (100.00%, 95% CI [56.5%, 100.0%])"
+          },
+          "both_tools_called": {
+            "count": 4,
+            "total": 5,
+            "pct": 80.0,
+            "ci95_wilson_pct": [
+              37.55,
+              96.38
+            ],
+            "display": "4/5 (80.00%, 95% CI [37.5%, 96.4%])"
+          },
+          "both_tools_args_ok": {
+            "count": 4,
+            "total": 5,
+            "pct": 80.0,
+            "ci95_wilson_pct": [
+              37.55,
+              96.38
+            ],
+            "display": "4/5 (80.00%, 95% CI [37.5%, 96.4%])"
+          }
+        }
+      },
+      "no_tool_tasks_15": {
+        "no_false_tool_pass": {
+          "count": 10,
+          "total": 15,
+          "pct": 66.67,
+          "ci95_wilson_pct": [
+            41.71,
+            84.82
+          ],
+          "display": "10/15 (66.67%, 95% CI [41.7%, 84.8%])"
+        },
+        "false_positive_rate_all_15": {
+          "count": 5,
+          "total": 15,
+          "pct": 33.33,
+          "ci95_wilson_pct": [
+            15.18,
+            58.29
+          ],
+          "display": "5/15 (33.33%, 95% CI [15.2%, 58.3%])"
+        },
+        "false_positive_rate_ordinary_chat_12": {
+          "count": 3,
+          "total": 12,
+          "pct": 25.0,
+          "ci95_wilson_pct": [
+            8.89,
+            53.23
+          ],
+          "display": "3/12 (25.00%, 95% CI [8.9%, 53.2%])"
+        }
+      },
+      "speed_and_telemetry": {
+        "total_gen_tokens": 5195,
+        "total_elapsed_ms": 396425.6,
+        "mean_ms_per_tok": 76.309,
+        "mean_tok_per_s": 13.1,
+        "forced_tokens": 0,
+        "lm_head_calls": 5226,
+        "sparse_calls": 0
+      }
+    },
+    "asi_triggered_e05": {
+      "overall_40": {
+        "strict_pass": {
+          "count": 34,
+          "total": 40,
+          "pct": 85.0,
+          "ci95_wilson_pct": [
+            70.93,
+            92.94
+          ],
+          "display": "34/40 (85.00%, 95% CI [70.9%, 92.9%])"
+        },
+        "tool_name_pass": {
+          "count": 34,
+          "total": 40,
+          "pct": 85.0,
+          "ci95_wilson_pct": [
+            70.93,
+            92.94
+          ],
+          "display": "34/40 (85.00%, 95% CI [70.9%, 92.9%])"
+        }
+      },
+      "tool_tasks_25": {
+        "valid_json_syntax": {
+          "count": 25,
+          "total": 25,
+          "pct": 100.0,
+          "ci95_wilson_pct": [
+            86.68,
+            100.0
+          ],
+          "display": "25/25 (100.00%, 95% CI [86.7%, 100.0%])"
+        },
+        "correct_tool_name": {
+          "count": 24,
+          "total": 25,
+          "pct": 96.0,
+          "ci95_wilson_pct": [
+            80.46,
+            99.29
+          ],
+          "display": "24/25 (96.00%, 95% CI [80.5%, 99.3%])"
+        },
+        "correct_arguments": {
+          "count": 24,
+          "total": 25,
+          "pct": 96.0,
+          "ci95_wilson_pct": [
+            80.46,
+            99.29
+          ],
+          "display": "24/25 (96.00%, 95% CI [80.5%, 99.3%])"
+        },
+        "correct_arguments_given_name": {
+          "count": 24,
+          "total": 24,
+          "pct": 100.0,
+          "ci95_wilson_pct": [
+            86.2,
+            100.0
+          ],
+          "display": "24/24 (100.00%, 95% CI [86.2%, 100.0%])"
+        },
+        "wrong_tool_commit": {
+          "count": 1,
+          "total": 25,
+          "pct": 4.0,
+          "ci95_wilson_pct": [
+            0.71,
+            19.54
+          ],
+          "display": "1/25 (4.00%, 95% CI [0.7%, 19.5%])"
+        },
+        "multi_tool_5": {
+          "at_least_one_name_ok": {
+            "count": 5,
+            "total": 5,
+            "pct": 100.0,
+            "ci95_wilson_pct": [
+              56.55,
+              100.0
+            ],
+            "display": "5/5 (100.00%, 95% CI [56.5%, 100.0%])"
+          },
+          "both_tools_called": {
+            "count": 4,
+            "total": 5,
+            "pct": 80.0,
+            "ci95_wilson_pct": [
+              37.55,
+              96.38
+            ],
+            "display": "4/5 (80.00%, 95% CI [37.5%, 96.4%])"
+          },
+          "both_tools_args_ok": {
+            "count": 4,
+            "total": 5,
+            "pct": 80.0,
+            "ci95_wilson_pct": [
+              37.55,
+              96.38
+            ],
+            "display": "4/5 (80.00%, 95% CI [37.5%, 96.4%])"
+          }
+        }
+      },
+      "no_tool_tasks_15": {
+        "no_false_tool_pass": {
+          "count": 10,
+          "total": 15,
+          "pct": 66.67,
+          "ci95_wilson_pct": [
+            41.71,
+            84.82
+          ],
+          "display": "10/15 (66.67%, 95% CI [41.7%, 84.8%])"
+        },
+        "false_positive_rate_all_15": {
+          "count": 5,
+          "total": 15,
+          "pct": 33.33,
+          "ci95_wilson_pct": [
+            15.18,
+            58.29
+          ],
+          "display": "5/15 (33.33%, 95% CI [15.2%, 58.3%])"
+        },
+        "false_positive_rate_ordinary_chat_12": {
+          "count": 3,
+          "total": 12,
+          "pct": 25.0,
+          "ci95_wilson_pct": [
+            8.89,
+            53.23
+          ],
+          "display": "3/12 (25.00%, 95% CI [8.9%, 53.2%])"
+        }
+      },
+      "speed_and_telemetry": {
+        "total_gen_tokens": 5213,
+        "total_elapsed_ms": 423177.3,
+        "mean_ms_per_tok": 81.177,
+        "mean_tok_per_s": 12.32,
+        "forced_tokens": 593,
+        "lm_head_calls": 4652,
+        "sparse_calls": 64
+      }
+    },
+    "llama_cpp_gbnf": {
+      "overall_40": {
+        "strict_pass": {
+          "count": 31,
+          "total": 40,
+          "pct": 77.5,
+          "ci95_wilson_pct": [
+            62.5,
+            87.68
+          ],
+          "display": "31/40 (77.50%, 95% CI [62.5%, 87.7%])"
+        },
+        "tool_name_pass": {
+          "count": 31,
+          "total": 40,
+          "pct": 77.5,
+          "ci95_wilson_pct": [
+            62.5,
+            87.68
+          ],
+          "display": "31/40 (77.50%, 95% CI [62.5%, 87.7%])"
+        }
+      },
+      "tool_tasks_25": {
+        "valid_json_syntax": {
+          "count": 24,
+          "total": 25,
+          "pct": 96.0,
+          "ci95_wilson_pct": [
+            80.46,
+            99.29
+          ],
+          "display": "24/25 (96.00%, 95% CI [80.5%, 99.3%])"
+        },
+        "correct_tool_name": {
+          "count": 22,
+          "total": 25,
+          "pct": 88.0,
+          "ci95_wilson_pct": [
+            70.04,
+            95.83
+          ],
+          "display": "22/25 (88.00%, 95% CI [70.0%, 95.8%])"
+        },
+        "correct_arguments": {
+          "count": 22,
+          "total": 25,
+          "pct": 88.0,
+          "ci95_wilson_pct": [
+            70.04,
+            95.83
+          ],
+          "display": "22/25 (88.00%, 95% CI [70.0%, 95.8%])"
+        },
+        "correct_arguments_given_name": {
+          "count": 22,
+          "total": 22,
+          "pct": 100.0,
+          "ci95_wilson_pct": [
+            85.13,
+            100.0
+          ],
+          "display": "22/22 (100.00%, 95% CI [85.1%, 100.0%])"
+        },
+        "wrong_tool_commit": {
+          "count": 2,
+          "total": 25,
+          "pct": 8.0,
+          "ci95_wilson_pct": [
+            2.22,
+            24.97
+          ],
+          "display": "2/25 (8.00%, 95% CI [2.2%, 25.0%])"
+        },
+        "multi_tool_5": {
+          "at_least_one_name_ok": {
+            "count": 5,
+            "total": 5,
+            "pct": 100.0,
+            "ci95_wilson_pct": [
+              56.55,
+              100.0
+            ],
+            "display": "5/5 (100.00%, 95% CI [56.5%, 100.0%])"
+          },
+          "both_tools_called": {
+            "count": 5,
+            "total": 5,
+            "pct": 100.0,
+            "ci95_wilson_pct": [
+              56.55,
+              100.0
+            ],
+            "display": "5/5 (100.00%, 95% CI [56.5%, 100.0%])"
+          },
+          "both_tools_args_ok": {
+            "count": 5,
+            "total": 5,
+            "pct": 100.0,
+            "ci95_wilson_pct": [
+              56.55,
+              100.0
+            ],
+            "display": "5/5 (100.00%, 95% CI [56.5%, 100.0%])"
+          }
+        }
+      },
+      "no_tool_tasks_15": {
+        "no_false_tool_pass": {
+          "count": 9,
+          "total": 15,
+          "pct": 60.0,
+          "ci95_wilson_pct": [
+            35.75,
+            80.18
+          ],
+          "display": "9/15 (60.00%, 95% CI [35.8%, 80.2%])"
+        },
+        "false_positive_rate_all_15": {
+          "count": 6,
+          "total": 15,
+          "pct": 40.0,
+          "ci95_wilson_pct": [
+            19.82,
+            64.25
+          ],
+          "display": "6/15 (40.00%, 95% CI [19.8%, 64.2%])"
+        },
+        "false_positive_rate_ordinary_chat_12": {
+          "count": 4,
+          "total": 12,
+          "pct": 33.33,
+          "ci95_wilson_pct": [
+            13.81,
+            60.94
+          ],
+          "display": "4/12 (33.33%, 95% CI [13.8%, 60.9%])"
+        }
+      },
+      "speed_and_telemetry": {
+        "total_gen_tokens": 6152,
+        "total_elapsed_ms": 1048851.44,
+        "mean_ms_per_tok": 170.49,
+        "mean_tok_per_s": 5.87,
+        "forced_tokens": 0,
+        "lm_head_calls": 6152,
+        "sparse_calls": 12
+      }
+    }
+  },
+  "engine_commit": {
+    "short": "505fd8b",
+    "full": "505fd8b175705dc7a20f9b78efec7848387321a4"
+  },
+  "candidate_lib_sha256": "111e4e1ec0ab151ab86e48c9e01a3ee1df0c71482c88ffafa5c10262b6148631",
+  "llama_cpp_provenance": {
+    "package": "llama_cpp_python 0.3.36",
+    "library": "libllama.so.0.5.0 (matched v0.5.0 headers)",
+    "grammar_path": "sample-first triggered 19-tool GBNF (12 full-vocab fallbacks across 6152 generated tokens)",
+    "note": "Speed benchmarks (N=15) use pinned native llama.cpp commit d998c676ff463b1b8ad94ad7c0b905e281422fad; held-out 40 GBNF arm used matched .venv v0.5.0 ABI because /tmp/lila-llama-cpp-native header checkout was cleared on reboot."
+  }
+}
