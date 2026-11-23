@@ -12,6 +12,7 @@ from urllib.request import Request, urlopen
 
 from src.daemon.service import LilaDaemon, _make_api_handler
 from src.harness.orchestration import DurableCheckpointStore, TaskNode, TaskState
+from src.oia import OwnerAuthenticationService, OwnerProfileStore
 
 
 class DaemonM6M8HttpTests(unittest.TestCase):
@@ -228,7 +229,13 @@ class DaemonM6M8HttpTests(unittest.TestCase):
             evaluated = svc.evaluate_candidate(cand.capability_id)
             self.assertTrue(evaluated.tests_passed)
             orig_svc = self.daemon.capability_learning
+            orig_owner = self.daemon.owner_authentication_service
+            owner_phrase = "open-lila-m6m8-promote-test"
+            oia_store = OwnerProfileStore(Path(tmp) / "oia_profile.json")
+            oia_store.enroll(owner_phrase, owner_phrase)
+            oia_svc = OwnerAuthenticationService(oia_store)
             self.daemon.capability_learning = svc
+            self.daemon.owner_authentication_service = oia_svc
             try:
                 st_get, raw_get = self._get("/capabilities/candidates")
                 self.assertEqual(st_get, 200)
@@ -236,11 +243,20 @@ class DaemonM6M8HttpTests(unittest.TestCase):
                 self.assertEqual(listed["catalog_version"]["version"], 1)
                 self.assertEqual(listed["candidates"][0]["capability_id"], cand.capability_id)
 
+                with self.assertRaises(HTTPError) as blocked_ctx:
+                    self._post(
+                        f"/capabilities/candidates/{cand.capability_id}/promote",
+                        {"owner_approved": True},
+                    )
+                self.assertEqual(blocked_ctx.exception.code, 403)
+                blocked_ctx.exception.close()
+
                 st_prom, prom = self._post(
                     f"/capabilities/candidates/{cand.capability_id}/promote",
-                    {"owner_approved": True},
+                    {"phrase": owner_phrase},
                 )
                 self.assertEqual(st_prom, 200)
+                self.assertTrue(prom["oia_proof"]["oia_verified"])
                 prom_ver = prom["catalog"]["version"] if "catalog" in prom else prom["version"]
                 self.assertGreaterEqual(prom_ver, 2)
 
@@ -259,6 +275,7 @@ class DaemonM6M8HttpTests(unittest.TestCase):
                 self.assertNotIn(cand.capability_id, reloaded_after.current_catalog.active_capabilities)
             finally:
                 self.daemon.capability_learning = orig_svc
+                self.daemon.owner_authentication_service = orig_owner
 
 
 if __name__ == "__main__":

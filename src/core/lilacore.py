@@ -317,6 +317,8 @@ class LilaCore:
         self._vision_enabled = False
         self._booted = False
         self._conversation_history = []
+        self._history_trim_start: int = 0
+        self._history_compaction_note: Optional[str] = None
         self._working_state: Dict[str, Any] = self._new_working_state()
         self._training_log = []
         self._harness = None
@@ -761,6 +763,8 @@ class LilaCore:
         """Clear active conversation history and start a fresh session ID."""
         old_session_id = getattr(self, "session_id", "default")
         self._conversation_history.clear()
+        self._history_trim_start = 0
+        self._history_compaction_note = None
         self._working_state = self._new_working_state()
         if getattr(self, "capability_engine", None) is not None:
             try:
@@ -918,7 +922,7 @@ class LilaCore:
         return max(1, (len(raw_str) + 2) // 3)
 
     def _trimmed_history(self, system_prompt: str, current_input: str) -> List[Dict]:
-        """Select the newest conversation turns that fit within n_ctx."""
+        """Select conversation turns with a sticky compaction watermark so KV prefixes stay warm."""
         n_ctx = int(getattr(self, "n_ctx", 16384))
         max_tokens = int(getattr(self, "max_tokens", 2048))
         note = self._format_working_state_note()
@@ -931,21 +935,77 @@ class LilaCore:
             + 64
         )
         budget = max(0, n_ctx - reserved)
-        selected: List[Dict] = []
-        used = 0
-        for msg in reversed(self._conversation_history):
-            msg_tokens = self._estimate_tokens(msg.get("content", "")) + 6
-            if selected and used + msg_tokens > budget:
+
+        history = self._conversation_history
+        if not history:
+            self._history_trim_start = 0
+            self._history_compaction_note = None
+            return []
+
+        trim_start = int(getattr(self, "_history_trim_start", 0) or 0)
+        frozen_note = getattr(self, "_history_compaction_note", None)
+        if trim_start <= 0 or trim_start >= len(history):
+            trim_start = 0
+            frozen_note = None
+
+        active = history[trim_start:]
+        active_tokens = sum(self._estimate_tokens(m.get("content", "")) + 6 for m in active)
+        frozen_note_tokens = (self._estimate_tokens(frozen_note) + 6) if (trim_start > 0 and frozen_note) else 0
+
+        # Fast path: keep the existing front boundary and frozen compaction note unchanged
+        # so AsiRuntime._session_token_ids retains its full DeltaNet + KV prefix across turns.
+        if active_tokens + frozen_note_tokens <= budget:
+            self._history_trim_start = trim_start
+            self._history_compaction_note = frozen_note
+            if trim_start > 0 and frozen_note:
+                return [{"role": "user", "content": frozen_note}] + list(active)
+            return list(active)
+
+        # Chunked hysteresis compaction: advance the front watermark leaving ~25% headroom
+        # so subsequent turns stay on the prefix-preserving fast path without re-prefill.
+        target_budget = max(0, int(budget * 0.75))
+        fresh_note = note or None
+        fresh_note_tokens = (self._estimate_tokens(fresh_note) + 6) if fresh_note else 0
+
+        msg_costs = [self._estimate_tokens(m.get("content", "")) + 6 for m in active]
+        total_tokens = sum(msg_costs)
+        offset = 0
+        n_active = len(active)
+        while offset < n_active:
+            rem_count = n_active - offset
+            if total_tokens + fresh_note_tokens <= target_budget:
                 break
-            if not selected and msg_tokens > budget:
-                # Always allow at least a truncated most-recent turn if possible.
+            if rem_count <= 1:
+                if total_tokens + fresh_note_tokens <= budget:
+                    break
+                if total_tokens <= budget:
+                    fresh_note = None
+                    fresh_note_tokens = 0
+                    break
+                total_tokens -= msg_costs[offset]
+                offset += 1
                 break
-            selected.append(msg)
-            used += msg_tokens
-        selected.reverse()
-        if len(selected) < len(self._conversation_history) and note:
-            selected.insert(0, {"role": "user", "content": note})
-        return selected
+            step = 1
+            if (
+                rem_count > 2
+                and active[offset].get("role") == "user"
+                and active[offset + 1].get("role") == "assistant"
+            ):
+                step = 2
+            for k in range(step):
+                total_tokens -= msg_costs[offset + k]
+            offset += step
+
+        new_start = trim_start + offset
+        selected = history[new_start:]
+        if new_start > 0 and fresh_note and sum(self._estimate_tokens(m.get("content", "")) + 6 for m in selected) + fresh_note_tokens <= budget:
+            self._history_trim_start = new_start
+            self._history_compaction_note = fresh_note
+            return [{"role": "user", "content": fresh_note}] + list(selected)
+
+        self._history_trim_start = new_start
+        self._history_compaction_note = None
+        return list(selected)
 
     @staticmethod
     def _encode_image_to_data_uri(image_path: Path) -> Optional[str]:
@@ -1719,8 +1779,13 @@ class LilaCore:
             args_json = str(args)
         return (name, args_json)
 
-    def _compact_working_messages_in_place(self, messages: List[Dict]) -> None:
-        """Automatically compact oversized earlier tool results or old turns when approaching n_ctx - max_tokens."""
+    def _compact_working_messages_in_place(
+        self,
+        messages: List[Dict],
+        *,
+        cached_prefix_count: Optional[int] = None,
+    ) -> None:
+        """Compact oversized messages from the uncached tail first so ASI KV prefixes stay warm."""
         n_ctx = int(getattr(self, "n_ctx", 4096))
         max_tokens = int(getattr(self, "max_tokens", 1024))
         safe_budget = max(256, n_ctx - min(max_tokens, n_ctx // 2) - 64)
@@ -1731,19 +1796,33 @@ class LilaCore:
         if _total_est(messages) <= safe_budget or len(messages) <= 2:
             return
 
-        # Step 1: Compact older tool result messages (preserve the most recent 2 messages intact)
-        for idx in range(1, max(1, len(messages) - 2)):
+        from src.harness.executor import HarnessExecutor
+
+        # Stage 0: Compact uncached tail messages first so 100% of cached_prefix_count stays intact.
+        if cached_prefix_count is not None and 1 <= cached_prefix_count < len(messages):
+            for idx in range(cached_prefix_count, len(messages)):
+                content = messages[idx].get("content", "")
+                if isinstance(content, str) and len(content) > 600:
+                    messages[idx]["content"] = HarnessExecutor._truncate_head_tail(content, 480)
+                    if _total_est(messages) <= safe_budget:
+                        return
+
+        # Stage 1: Compact remaining messages newest-to-oldest (preserving earliest cached prefix as long as possible).
+        upper_bound = max(1, len(messages) - 2)
+        if cached_prefix_count is not None and 1 <= cached_prefix_count < upper_bound:
+            upper_bound = cached_prefix_count
+        for idx in range(upper_bound - 1, 0, -1):
             content = messages[idx].get("content", "")
             if isinstance(content, str) and len(content) > 600:
-                from src.harness.executor import HarnessExecutor
                 messages[idx]["content"] = HarnessExecutor._truncate_head_tail(content, 480)
                 if _total_est(messages) <= safe_budget:
                     return
 
-        # Step 2: Drop oldest intermediate history/turn pairs after system message (index 0)
-        # while keeping system message, original user request (or latest context), and latest turn
+        # Stage 2: Chunked hysteresis drop of oldest intermediate turns after messages[0],
+        # aiming for 75% of safe_budget so subsequent rounds don't thrash the front again.
+        target_budget = max(256, int(safe_budget * 0.75))
         dropped = False
-        while len(messages) > 4 and _total_est(messages) > safe_budget:
+        while len(messages) > 4 and _total_est(messages) > target_budget:
             del messages[1:3]
             dropped = True
 
@@ -1804,6 +1883,7 @@ class LilaCore:
                         "text": "",
                     },
                 )
+                cached_prefix_count = len(messages)
                 messages.append({
                     "role": "assistant",
                     "content": candidate,
@@ -1812,7 +1892,9 @@ class LilaCore:
                     "role": "user",
                     "content": schema_block,
                 })
-                self._compact_working_messages_in_place(messages)
+                self._compact_working_messages_in_place(
+                    messages, cached_prefix_count=cached_prefix_count
+                )
                 response_text = self._invoke_generate_gguf(
                     messages,
                     stream_callback=stream_callback,
@@ -1839,6 +1921,7 @@ class LilaCore:
                         "text": "",
                     },
                 )
+                cached_prefix_count = len(messages)
                 messages.append({
                     "role": "assistant",
                     "content": candidate,
@@ -1851,7 +1934,9 @@ class LilaCore:
                         "answer now from the results already gathered.]"
                     ),
                 })
-                self._compact_working_messages_in_place(messages)
+                self._compact_working_messages_in_place(
+                    messages, cached_prefix_count=cached_prefix_count
+                )
                 response_text = self._invoke_generate_gguf(
                     messages,
                     stream_callback=stream_callback,
@@ -1915,6 +2000,7 @@ class LilaCore:
                     "output": output[:200],
                 })
 
+            cached_prefix_count = len(messages)
             messages.append({
                 "role": "assistant",
                 "content": candidate,
@@ -1923,7 +2009,9 @@ class LilaCore:
                 "role": "user",
                 "content": self._format_harness_result_message(results),
             })
-            self._compact_working_messages_in_place(messages)
+            self._compact_working_messages_in_place(
+                messages, cached_prefix_count=cached_prefix_count
+            )
 
             if cancel_event is not None and cancel_event.is_set():
                 break

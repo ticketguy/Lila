@@ -402,6 +402,10 @@ class CapabilityPromotionService:
         with self._lock:
             return [c.to_dict() for c in self._candidates.values()]
 
+    def get_candidate(self, capability_id: str) -> Optional[CandidateCapability]:
+        with self._lock:
+            return self._candidates.get(capability_id)
+
     def submit_candidate(
         self,
         *,

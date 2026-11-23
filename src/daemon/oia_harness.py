@@ -327,6 +327,123 @@ def authenticate_spoken_decision(
     )
 
 
+class _CapabilityPromotionProofEncoder:
+    """Bind OIA owner proof bytes to a specific capability candidate ID and SHA-256 digest."""
+
+    def __init__(
+        self,
+        capability_id: str,
+        source_digest: str,
+        challenge_id: str,
+        key_id: str,
+    ) -> None:
+        self._capability_id = capability_id
+        self._source_digest = source_digest
+        self._challenge_id = challenge_id
+        self._key_id = key_id
+
+    def encode(self, challenge: AuthenticationChallenge, response: str) -> bytes:
+        if (
+            challenge.challenge_id != self._challenge_id
+            or challenge.key_id != self._key_id
+            or challenge.context_id != self._capability_id
+            or challenge.context_digest != self._source_digest
+            or challenge.purpose != "capability.promote"
+        ):
+            raise OIAError("owner_authentication.challenge_binding_mismatch")
+        if response != OwnerDecision.APPROVE.value:
+            raise OIAError("owner_authentication.response_invalid")
+        payload = {
+            "domain": "lila.capability.promote.v1",
+            "challenge_id": challenge.challenge_id,
+            "key_id": challenge.key_id,
+            "capability_id": self._capability_id,
+            "source_digest": self._source_digest,
+            "challenge_material": challenge.challenge_material.hex(),
+            "response": response,
+        }
+        return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def authenticate_capability_promotion(
+    owner: OwnerAuthenticationService,
+    *,
+    capability_id: str,
+    source_digest: str,
+    phrase: str,
+    promote_fn,
+):
+    """Require cryptographic OIA owner proof before promoting a capability candidate."""
+    profile = owner.owner_profile()
+    if profile is None:
+        raise OIAError("owner_authentication.not_enrolled")
+    if (
+        not isinstance(phrase, str)
+        or not 1 <= len(phrase) <= 512
+        or not str(capability_id or "").strip()
+        or not str(source_digest or "").strip()
+    ):
+        raise OIAError("owner_authentication.request_invalid")
+
+    now = time.monotonic()
+    challenge_id = f"cap-prom-{secrets.token_hex(12)}"
+    challenge = AuthenticationChallenge(
+        challenge_id=challenge_id,
+        key_id=profile.key_id,
+        context_id=capability_id,
+        context_digest=source_digest,
+        challenge_material=secrets.token_bytes(32),
+        issued_at_monotonic=now,
+        expires_at_monotonic=now + 60.0,
+        purpose="capability.promote",
+    )
+    request = AuthenticationRequest(
+        challenge=challenge,
+        allowed_responses=(OwnerDecision.APPROVE.value,),
+    )
+    encoder = _CapabilityPromotionProofEncoder(
+        capability_id,
+        source_digest,
+        challenge_id,
+        profile.key_id,
+    )
+
+    def _verify_and_promote(evidence, verifier_key):
+        if time.monotonic() > challenge.expires_at_monotonic:
+            raise OIAError("owner_authentication.challenge_expired")
+        if (
+            evidence.challenge_id != challenge_id
+            or evidence.key_id != profile.key_id
+            or evidence.context_id != capability_id
+            or evidence.context_digest != source_digest
+            or evidence.response != OwnerDecision.APPROVE.value
+        ):
+            raise OIAError("owner_authentication.proof_binding_mismatch")
+        expected_proof = hmac.new(
+            bytes(verifier_key),
+            encoder.encode(challenge, OwnerDecision.APPROVE.value),
+            "sha256",
+        ).digest()
+        if not hmac.compare_digest(evidence.proof, expected_proof):
+            raise OIAError("owner_authentication.proof_invalid")
+        return promote_fn({
+            "oia_verified": True,
+            "challenge_id": challenge_id,
+            "key_id": profile.key_id,
+            "source_digest": source_digest,
+            "proof_sha256": hashlib.sha256(evidence.proof).hexdigest(),
+        })
+
+    return owner.authenticate(
+        request,
+        phrase,
+        response=OwnerDecision.APPROVE.value,
+        proof_encoder=encoder,
+        source="typed",
+        consumer=_verify_and_promote,
+    )
+
+
 def build_approval_service(
     owner_authentication,
     tool_registry,

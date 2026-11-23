@@ -7,6 +7,7 @@ import unittest
 from http.server import ThreadingHTTPServer
 from types import SimpleNamespace
 from unittest import mock
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from src.daemon.approvals import ApprovalApi
@@ -298,6 +299,7 @@ class HarnessCompletionTests(unittest.TestCase):
             # Verify HTTP promote/rollback emits SSE events on daemon.event_stream
             token = "daemon-test-token-with-sufficient-length-123456"
             daemon = LilaDaemon(port=8765, api_token=token, voice=False)
+            daemon.owner_authentication_service = self.owner
             daemon.lila = SimpleNamespace(approval_continuation_service=self.approval_service)
             svc2 = CapabilityPromotionService(initial_catalog={"file_read": "sha-v1"}, storage_dir=cap_dir + "_http")
             svc2.submit_candidate(
@@ -316,8 +318,23 @@ class HarnessCompletionTests(unittest.TestCase):
             thread.start()
             try:
                 cursor = daemon.event_stream.current_cursor
+                # Bare boolean approval without OIA proof must be rejected
+                blocked_req = Request(
+                    f"http://127.0.0.1:{server.server_port}/capabilities/candidates/cap.sse.triple/promote",
+                    data=json.dumps({"owner_approved": True}).encode("utf-8"),
+                    method="POST",
+                    headers={
+                        "Authorization": f"Bearer {token}",
+                        "Content-Type": "application/json",
+                    },
+                )
+                with self.assertRaises(HTTPError) as ctx:
+                    urlopen(blocked_req, timeout=3)
+                self.assertEqual(ctx.exception.code, 403)
+                ctx.exception.close()
+
                 for route, body in (
-                    ("capabilities/candidates/cap.sse.triple/promote", {"owner_approved": True}),
+                    ("capabilities/candidates/cap.sse.triple/promote", {"phrase": PHRASE}),
                     ("capabilities/rollback", {"target_version": 1}),
                 ):
                     req = Request(
@@ -331,6 +348,9 @@ class HarnessCompletionTests(unittest.TestCase):
                     )
                     with urlopen(req, timeout=3) as resp:
                         self.assertEqual(resp.status, 200)
+                        if route.endswith("/promote"):
+                            prom_body = json.loads(resp.read().decode("utf-8"))
+                            self.assertTrue(prom_body["oia_proof"]["oia_verified"])
                 batch = daemon.event_stream.poll_since(cursor)
                 ev_types = [e["event_type"] for e in batch["events"]]
                 self.assertIn("capability.promoted", ev_types)

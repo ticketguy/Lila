@@ -2326,10 +2326,55 @@ def _make_api_handler(daemon: LilaDaemon, expected_token: str, *,
                 self._send_json(code_status, resp_body)
                 return
             if cap_promote_match:
+                from src.daemon.oia_harness import authenticate_capability_promotion
+                from src.oia import OIAError
+
                 cid = cap_promote_match.group(1)
-                owner_approved = payload.get("owner_approved") is True
+                phrase = ""
                 try:
-                    ver = daemon.capability_learning.promote(cid, owner_approved=owner_approved)
+                    cand = daemon.capability_learning.get_candidate(cid)
+                    if cand is None:
+                        self._send_json(400, {"error": f"Unknown capability candidate: {cid}", "code": "promotion_failed"})
+                        return
+                    owner = (
+                        getattr(daemon.lila, "owner_authentication_service", None)
+                        if daemon.lila is not None else None
+                    ) or daemon.owner_authentication_service
+                    if owner is None or owner.owner_profile() is None:
+                        self._send_json(403, {
+                            "error": "Owner identity authentication (OIA) enrollment is required to promote capabilities.",
+                            "code": "owner_authentication.not_enrolled",
+                        })
+                        return
+                    phrase_value = payload.get("phrase")
+                    if not isinstance(phrase_value, str) or not 1 <= len(phrase_value) <= 512:
+                        self._send_json(403, {
+                            "error": "Cryptographic OIA owner authentication proof is required to promote capabilities.",
+                            "code": "owner_authentication.required",
+                        })
+                        return
+                    expected_digest = payload.get("expected_source_digest")
+                    if expected_digest is not None and (
+                        not isinstance(expected_digest, str)
+                        or not hmac.compare_digest(expected_digest.strip(), cand.source_digest)
+                    ):
+                        self._send_json(403, {
+                            "error": "Candidate source digest does not match reviewed digest.",
+                            "code": "owner_authentication.digest_mismatch",
+                        })
+                        return
+                    phrase = phrase_value
+
+                    ver, oia_proof = authenticate_capability_promotion(
+                        owner,
+                        capability_id=cid,
+                        source_digest=cand.source_digest,
+                        phrase=phrase,
+                        promote_fn=lambda meta: (
+                            daemon.capability_learning.promote(cid, owner_approved=True),
+                            meta,
+                        ),
+                    )
                     assigned_bundle = None
                     cap_eng = getattr(daemon, "capability_engine", None)
                     if cap_eng is not None:
@@ -2345,15 +2390,30 @@ def _make_api_handler(daemon: LilaDaemon, expected_token: str, *,
                         "bundle_id": assigned_bundle,
                         "active_capabilities": list(ver.active_capabilities.keys()),
                         "hot_loaded": cid in getattr(daemon.capability_learning, "hot_loaded_tools", ()),
+                        "oia_proof": oia_proof,
                     })
                     body = ver.to_dict()
+                    body["oia_proof"] = oia_proof
                     if assigned_bundle is not None:
                         body["bundle_id"] = assigned_bundle
                     self._send_json(200, body)
+                except OIAError as exc:
+                    self._send_json(403, {
+                        "error": "Owner identity authentication failed.",
+                        "code": getattr(exc, "reason_code", "owner_authentication.failed"),
+                    })
                 except PermissionError as exc:
                     self._send_json(403, {"error": str(exc), "code": "owner_approval_required"})
                 except (KeyError, RuntimeError) as exc:
                     self._send_json(400, {"error": str(exc), "code": "promotion_failed"})
+                finally:
+                    phrase = ""
+                    if isinstance(payload, dict):
+                        if "phrase" in payload:
+                            payload["phrase"] = ""
+                        payload.clear()
+                    for index in range(len(raw_body)):
+                        raw_body[index] = 0
                 return
             if self.path == "/capabilities/rollback":
                 target_v = payload.get("target_version")

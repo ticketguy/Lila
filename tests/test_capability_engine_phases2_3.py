@@ -29,6 +29,7 @@ from src.harness.executor import HarnessExecutor
 from src.harness.extended_tools import register_extended_tools
 from src.harness.system_tools import register_all_system_tools
 from src.harness.tools import Tool, ToolArg, ToolResult, get_registry
+from src.oia import OwnerAuthenticationService, OwnerProfileStore
 from src.workstation.tools import register_workstation_tools
 
 
@@ -434,11 +435,34 @@ class CapabilityEnginePhases2And3Tests(unittest.TestCase):
                 self.assertTrue(dev["tests_passed"])
                 self.assertTrue(dev["awaiting_owner_approval"])
 
+                owner_phrase = "open-lila-cap-promote-test"
+                oia_store = OwnerProfileStore(self.root / "oia_profile.json")
+                oia_store.enroll(owner_phrase, owner_phrase)
+                oia_svc = OwnerAuthenticationService(oia_store)
+                daemon.owner_authentication_service = oia_svc
+
                 s8, blocked_prom = call("POST", "/capabilities/candidates/api_adder/promote", {"owner_approved": False})
                 self.assertEqual(s8, 403)
 
-                s9, ok_prom = call("POST", "/capabilities/candidates/api_adder/promote", {"owner_approved": True})
+                # Bare boolean owner_approved=True without OIA proof must be rejected fail-closed.
+                s8b, bare_bool_prom = call("POST", "/capabilities/candidates/api_adder/promote", {"owner_approved": True})
+                self.assertEqual(s8b, 403)
+                self.assertEqual(bare_bool_prom["code"], "owner_authentication.required")
+
+                s8c, wrong_phrase = call("POST", "/capabilities/candidates/api_adder/promote", {"phrase": "wrong-phrase"})
+                self.assertEqual(s8c, 403)
+
+                s8d, bad_digest = call(
+                    "POST",
+                    "/capabilities/candidates/api_adder/promote",
+                    {"phrase": owner_phrase, "expected_source_digest": "0" * 64},
+                )
+                self.assertEqual(bad_digest["code"], "owner_authentication.digest_mismatch")
+                self.assertEqual(s8d, 403)
+
+                s9, ok_prom = call("POST", "/capabilities/candidates/api_adder/promote", {"phrase": owner_phrase})
                 self.assertEqual(s9, 200)
+                self.assertTrue(ok_prom["oia_proof"]["oia_verified"])
                 self.assertEqual(ok_prom["bundle_id"], "cap.learned-tools")
                 self.assertIsNotNone(self.registry.get("api_adder"))
 
