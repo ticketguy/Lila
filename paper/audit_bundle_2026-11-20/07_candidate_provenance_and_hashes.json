@@ -1,6 +1,6 @@
 {
   "schema": "lila_asi_candidate_provenance_v1",
-  "generated_at_utc": "2026-11-23T00:21:10.232269+00:00",
+  "generated_at_utc": "2026-11-23T00:31:12.917366+00:00",
   "promotion_status": "UNPROMOTED_PENDING_REVIEW",
   "c_source_commit": "505fd8b175705dc7a20f9b78efec7848387321a4",
   "git_diff_505fd8b_engine_asi_empty": true,
@@ -528,7 +528,139 @@
       }
     },
     "p10_e05_disabled_timed_arm": {
-      "status": "pending_idle_host_check"
+      "status": "complete",
+      "ran_after_commit": "12141147ee66e69a75f3d6a48e7409e451b9e842",
+      "csv": "paper/audit_bundle_2026-11-20/07_integrated_p10_e05_disabled.csv",
+      "json": "paper/audit_bundle_2026-11-20/07_integrated_p10_e05_disabled.json",
+      "log": "paper/audit_bundle_2026-11-20/07_integrated_p10_e05_disabled.log",
+      "token_parity": {
+        "blocks_exact": 20,
+        "total_blocks": 20,
+        "tokens_exact": 2560,
+        "total_tokens": 2560,
+        "exact_100pct": true
+      },
+      "lila_service_restarted_any": false,
+      "lila_service_max_block_cpu_pct": 0.249,
+      "all_tokens": {
+        "working": {
+          "n": 2560,
+          "min_ms": 36.5319,
+          "p05_ms": 40.5452,
+          "p10_ms": 43.1298,
+          "p25_ms": 47.1602,
+          "p50_ms": 53.3041,
+          "p90_ms": 101.0404,
+          "mean_ms": 66.3672,
+          "max_ms": 423.5352,
+          "p10_implied_tok_s": 23.186,
+          "p50_implied_tok_s": 18.76,
+          "mean_implied_tok_s": 15.068
+        },
+        "candidate_e05_disabled": {
+          "n": 2560,
+          "min_ms": 36.4376,
+          "p05_ms": 41.1665,
+          "p10_ms": 43.5352,
+          "p25_ms": 48.1699,
+          "p50_ms": 55.1533,
+          "p90_ms": 125.0378,
+          "mean_ms": 71.9369,
+          "max_ms": 331.6437,
+          "p10_implied_tok_s": 22.97,
+          "p50_implied_tok_s": 18.131,
+          "mean_implied_tok_s": 13.901
+        },
+        "pooled_p10_bootstrap": {
+          "working_p10_ms": 43.1298,
+          "candidate_p10_ms": 43.5352,
+          "delta_p10_ms": 0.4054,
+          "pct_diff": 0.94,
+          "ci95_lo_pct": -0.284,
+          "ci95_hi_pct": 2.84,
+          "equivalent_within_pm3pct": true,
+          "no_slowdown_gt_3pct": true
+        },
+        "paired_cluster_p10_bootstrap": {
+          "working_p10_ms": 43.1298,
+          "candidate_p10_ms": 43.5352,
+          "pct_diff": 0.94,
+          "ci95_lo_pct": -2.466,
+          "ci95_hi_pct": 5.649,
+          "equivalent_within_pm3pct": false,
+          "no_slowdown_gt_3pct": false
+        }
+      },
+      "order_breakdown": {
+        "ab_odd_blocks": {
+          "n_blocks": 10,
+          "working": {
+            "n": 1280,
+            "min_ms": 37.3916,
+            "p05_ms": 41.8922,
+            "p10_ms": 44.2219,
+            "p25_ms": 48.7988,
+            "p50_ms": 56.4339,
+            "p90_ms": 116.3234,
+            "mean_ms": 70.922,
+            "max_ms": 423.5352,
+            "p10_implied_tok_s": 22.613,
+            "p50_implied_tok_s": 17.72,
+            "mean_implied_tok_s": 14.1
+          },
+          "candidate": {
+            "n": 1280,
+            "min_ms": 36.4376,
+            "p05_ms": 41.9099,
+            "p10_ms": 44.2973,
+            "p25_ms": 49.2123,
+            "p50_ms": 58.1474,
+            "p90_ms": 139.3603,
+            "mean_ms": 75.9386,
+            "max_ms": 325.5996,
+            "p10_implied_tok_s": 22.575,
+            "p50_implied_tok_s": 17.198,
+            "mean_implied_tok_s": 13.169
+          },
+          "p10_delta_pct": 0.171,
+          "p50_delta_pct": 3.036,
+          "p90_delta_pct": 19.804
+        },
+        "ba_even_blocks": {
+          "n_blocks": 10,
+          "working": {
+            "n": 1280,
+            "min_ms": 36.5319,
+            "p05_ms": 39.7854,
+            "p10_ms": 42.0108,
+            "p25_ms": 45.716,
+            "p50_ms": 51.13,
+            "p90_ms": 90.0514,
+            "mean_ms": 61.8124,
+            "max_ms": 302.0089,
+            "p10_implied_tok_s": 23.803,
+            "p50_implied_tok_s": 19.558,
+            "mean_implied_tok_s": 16.178
+          },
+          "candidate": {
+            "n": 1280,
+            "min_ms": 36.4441,
+            "p05_ms": 40.4681,
+            "p10_ms": 43.1459,
+            "p25_ms": 47.2686,
+            "p50_ms": 52.9773,
+            "p90_ms": 113.0219,
+            "mean_ms": 67.9351,
+            "max_ms": 331.6437,
+            "p10_implied_tok_s": 23.177,
+            "p50_implied_tok_s": 18.876,
+            "mean_implied_tok_s": 14.72
+          },
+          "p10_delta_pct": 2.702,
+          "p50_delta_pct": 3.613,
+          "p90_delta_pct": 25.508
+        }
+      }
     }
   },
   "promotion_and_rollback": {
@@ -542,5 +674,6 @@
       "systemctl --user restart lila.service"
     ],
     "kill_switch_without_binary_swap": "Set LILA_ASI_DISABLE_E05=1 in ~/.config/lila/service.env and run: systemctl --user restart lila.service"
-  }
+  },
+  "pre_run_locked_commit": "12141147ee66e69a75f3d6a48e7409e451b9e842"
 }
