@@ -552,7 +552,6 @@ def _auto_extend_sys_path(extra_search_dirs: Optional[Sequence[str | Path]] = No
             root / "lila-asi-linux-x86_64" / "python",
             root / "lila-asi" / "python",
             root / "lila-capability-engine" / "src",
-            root / "lila-security-intel" / "src",
             root / "lila-vtalks" / "src",
             root / "lila-oia" / "src",
         ])
@@ -616,7 +615,6 @@ class ConnectedComponents:
     harness_capability_adapter: Optional[Any] = None
     voice_transcriber: Optional[Any] = None
     owner_auth_service: Optional[Any] = None
-    security_intel_provider: Optional[Any] = None
     discovered_modules: List[str] = field(default_factory=list)
 
 
@@ -787,17 +785,6 @@ class LilaHub:
         except ImportError:
             pass
 
-        # Security definitions remain metadata until an embedding Harness
-        # authorizes dispatch; attachment never adds direct Hub executors.
-        try:
-            from security_intel import SecurityIntelProvider, attach_security_intel_plugin
-            c.security_intel_provider = SecurityIntelProvider()
-            if c.capability_engine is not None:
-                attach_security_intel_plugin(c.capability_engine, provider=c.security_intel_provider)
-            c.discovered_modules.append("lila-security-intel")
-        except ModuleNotFoundError as exc:
-            if exc.name != "security_intel":
-                raise
         self.components = c
         return c
 
@@ -820,7 +807,6 @@ class LilaHub:
             ),
             "vtalks_available": c.voice_transcriber is not None,
             "oia_available": c.owner_auth_service is not None,
-            "security_intel_available": c.security_intel_provider is not None,
             "registered_tools_count": len(self._tools),
             "edge_nodes": list(self.edge_nodes.keys()),
         }
@@ -885,12 +871,6 @@ class LilaHub:
         return reply
 
     def close(self) -> None:
-        if self.components.security_intel_provider is not None:
-            from security_intel import detach_security_intel_plugin
-            if self.components.capability_engine is not None:
-                detach_security_intel_plugin(self.components.capability_engine, session_ids=(self.session_id,))
-            self.components.security_intel_provider.close()
-            self.components.security_intel_provider = None
         if self.components.asi_runtime is not None:
             self.components.asi_runtime.close()
             self.components.asi_runtime = None
