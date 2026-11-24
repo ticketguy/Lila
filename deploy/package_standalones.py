@@ -21,6 +21,7 @@ Usage:
   python3 deploy/package_standalones.py --target lila-capability-engine
   python3 deploy/package_standalones.py --target lila-vtalks
   python3 deploy/package_standalones.py --target lila-oia
+  python3 deploy/package_standalones.py --target lila-security-intel
   python3 deploy/package_standalones.py --target all
 """
 
@@ -31,12 +32,64 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
+import uuid
 from pathlib import Path
 from typing import Dict, List
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DIST_ROOT = REPO_ROOT / "dist"
+AGPL_LICENSE_PATH = REPO_ROOT / "deploy" / "licenses" / "AGPL-3.0.txt"
+
+
+def write_agpl_license_and_notice(out_dir: Path, project_title: str) -> None:
+    """Write verbatim GNU AGPL-3.0 LICENSE and clean Harboria Labs / TicketLabs NOTICE."""
+    if not AGPL_LICENSE_PATH.is_file():
+        raise FileNotFoundError(f"Missing AGPL-3.0 license file: {AGPL_LICENSE_PATH}")
+    shutil.copy2(AGPL_LICENSE_PATH, out_dir / "LICENSE")
+    (out_dir / "NOTICE").write_text(
+        f"{project_title}\n"
+        "Copyright (c) 2026 Harboria Labs / TicketLabs\n\n"
+        "Developed and maintained by TicketLabs, part of the Harboria Labs technology portfolio.\n"
+        "Licensed under the GNU Affero General Public License v3.0 (AGPL-3.0-only).\n"
+        "See LICENSE for the full license text.\n",
+        encoding="utf-8",
+    )
+
+
+def write_proprietary_license_and_notice(out_dir: Path, project_title: str) -> None:
+    """Write Proprietary / All Rights Reserved LICENSE and NOTICE for private repositories."""
+    text = (
+        f"{project_title}\n"
+        "Proprietary Software — All Rights Reserved\n\n"
+        "Copyright (c) 2026 Harboria Labs / TicketLabs. All rights reserved.\n\n"
+        "This software and its source code are private and confidential.\n"
+        "No license is granted to copy, modify, publish, distribute, sublicense,\n"
+        "or sell any part of this software without explicit written authorization\n"
+        "from Harboria Labs / TicketLabs.\n"
+    )
+    (out_dir / "LICENSE").write_text(text, encoding="utf-8")
+    (out_dir / "NOTICE").write_text(
+        f"{project_title}\n"
+        "Copyright (c) 2026 Harboria Labs / TicketLabs. All rights reserved.\n"
+        "Private and confidential; not licensed for public redistribution.\n",
+        encoding="utf-8",
+    )
+
+
+def write_python_gitignore(out_dir: Path) -> None:
+    (out_dir / ".gitignore").write_text(
+        "__pycache__/\n*.py[cod]\n*.egg-info/\ndist/\nbuild/\n.pytest_cache/\n.venv/\n",
+        encoding="utf-8",
+    )
+
+
+def write_dotnet_gitignore(out_dir: Path) -> None:
+    (out_dir / ".gitignore").write_text(
+        "**/bin/\n**/obj/\n.vs/\n*.user\n*.suo\ndist/\npublish/\nTestResults/\n",
+        encoding="utf-8",
+    )
 
 
 MODULES: Dict[str, Dict[str, str]] = {
@@ -72,7 +125,7 @@ MODULES: Dict[str, Dict[str, str]] = {
         "title": "Lila Island & Screen Overlay (Windows .NET 10 Desktop UI)",
         "source_path": "windows/Lila.Desktop.Core/ + windows/Lila.Desktop/",
         "connected_via": "LilaApiClient over mTLS (https://127.0.0.1:8765) + SSE /events/stream",
-        "standalone_dist": "dist/LilaIsland-win-x64 (via deploy/windows/Package-LilaIsland.ps1)",
+        "standalone_dist": "dist/lila-island",
         "description": "Translucent Windows Dynamic Island, click-through screen cards, work drawer, and global push-to-talk hotkey listener.",
     },
     "lila-hub": {
@@ -81,6 +134,13 @@ MODULES: Dict[str, Dict[str, str]] = {
         "connected_via": "LilaHub.connect() -> auto-discovers lila_asi, capability_engine, vtalks, oia",
         "standalone_dist": "dist/lila-hub",
         "description": "Zero-dependency open-source connector board so TicketLabs users can snap any combination of standalone packages into one unified runtime.",
+    },
+    "lila-security-intel": {
+        "title": "Native Security & Intelligence",
+        "source_path": "../plugins/security_intel/security_intel/",
+        "connected_via": "SecurityIntelProvider -> CapabilityEngine.providers; explicit Harness binding",
+        "standalone_dist": "dist/lila-security-intel",
+        "description": "Standalone Python research/evidence/safety engines with optional Capability Engine attachment and native accelerator.",
     },
 }
 
@@ -136,15 +196,16 @@ def package_capability_engine() -> Path:
     )
     tests_dir = out_dir / "tests"
     tests_dir.mkdir(parents=True, exist_ok=True)
-    if (REPO_ROOT / "tests" / "test_capability_engine.py").is_file():
-        shutil.copy2(REPO_ROOT / "tests" / "test_capability_engine.py", tests_dir / "test_capability_engine.py")
+    standalone_test_src = REPO_ROOT / "tests" / "test_capability_engine_standalone.py"
+    if standalone_test_src.is_file():
+        shutil.copy2(standalone_test_src, tests_dir / "test_capability_engine_standalone.py")
 
     (out_dir / "pyproject.toml").write_text(
         '[build-system]\nrequires = ["setuptools>=64"]\nbuild-backend = "setuptools.build_meta"\n\n'
         '[project]\nname = "lila-capability-engine"\nversion = "1.0.0"\n'
         'description = "Standalone Capability & Skill Orchestration Engine with Lazy Tool Schemas and A/B Evolution"\n'
-        'readme = "README.md"\nrequires-python = ">=3.10"\nlicense = {text = "Apache-2.0"}\n'
-        'authors = [{name = "TicketLabs"}]\ndependencies = []\n\n'
+        'readme = "README.md"\nrequires-python = ">=3.10"\nlicense = {text = "AGPL-3.0-only"}\n'
+        'authors = [{name = "TicketLabs (Harboria Labs)"}]\ndependencies = []\n\n'
         '[tool.setuptools.packages.find]\nwhere = ["src"]\n',
         encoding="utf-8",
     )
@@ -153,7 +214,54 @@ def package_capability_engine() -> Path:
         shutil.copy2(readme_src, out_dir / "README.md")
     else:
         (out_dir / "README.md").write_text("# Lila Capability Engine (`lila-capability-engine`)\n", encoding="utf-8")
+    write_agpl_license_and_notice(out_dir, "Lila Capability Engine (`lila-capability-engine`)")
+    write_python_gitignore(out_dir)
     print(f"✅ Packaged standalone Capability Engine to: {out_dir}")
+    return out_dir
+
+
+def package_security_intel() -> Path:
+    """Export a fresh native package cleanly for private distribution."""
+    source = REPO_ROOT.parent / "plugins" / "security_intel"
+    out_dir = DIST_ROOT / "lila-security-intel"
+    DIST_ROOT.mkdir(parents=True, exist_ok=True)
+    if out_dir.is_symlink() or (out_dir.exists() and not out_dir.is_dir()):
+        raise ValueError("Security export destination must be a directory, not a symlink or file.")
+    backup = None
+    # Build completely before replacing the live export. Copying onto an old
+    # tree can silently retain retired executable adapters or stale modules.
+    with tempfile.TemporaryDirectory(prefix=".security-export-", dir=DIST_ROOT) as tmp:
+        staged = Path(tmp) / out_dir.name
+        package = staged / "src" / "security_intel"
+        package.parent.mkdir(parents=True)
+        shutil.copytree(source / "security_intel", package,
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        shutil.copytree(source / "native", package / "native")
+        shutil.copytree(source / "docs", staged / "docs")
+        metadata = (source / "pyproject.toml").read_text(encoding="utf-8")
+        metadata = metadata.replace('where = ["."]', 'where = ["src"]')
+        if "license =" not in metadata:
+            metadata = metadata.replace(
+                "dependencies = []",
+                'license = {text = "LicenseRef-Proprietary"}\nauthors = [{name = "TicketLabs (Harboria Labs)"}]\ndependencies = []',
+            )
+        (staged / "pyproject.toml").write_text(metadata, encoding="utf-8")
+        for filename in ("README.md", "STANDALONE.md"):
+            shutil.copy2(source / filename, staged / filename)
+        write_proprietary_license_and_notice(staged, "Lila Security & Intelligence (lila-security-intel)")
+        write_python_gitignore(staged)
+        if out_dir.exists():
+            backup = DIST_ROOT / f"{out_dir.name}.previous-{uuid.uuid4().hex}"
+            out_dir.rename(backup)
+        try:
+            staged.rename(out_dir)
+        except BaseException:
+            if backup is not None:
+                backup.rename(out_dir)
+            raise
+    # Retain the previous tree: it can contain user notes or other files that
+    # are not part of the generated package. Cleanup is an explicit user task.
+    print(f"Packaged standalone native Security & Intelligence to: {out_dir}")
     return out_dir
 
 
@@ -172,8 +280,8 @@ def package_vtalks() -> Path:
         '[build-system]\nrequires = ["setuptools>=64"]\nbuild-backend = "setuptools.build_meta"\n\n'
         '[project]\nname = "lila-vtalks"\nversion = "1.0.0"\n'
         'description = "Standalone Local Parakeet Speech-to-Text & Streaming EdgeGuard"\n'
-        'readme = "README.md"\nrequires-python = ">=3.10"\nlicense = {text = "Apache-2.0"}\n'
-        'authors = [{name = "TicketLabs"}]\ndependencies = ["numpy"]\n\n'
+        'readme = "README.md"\nrequires-python = ">=3.10"\nlicense = {text = "AGPL-3.0-only"}\n'
+        'authors = [{name = "TicketLabs (Harboria Labs)"}]\ndependencies = ["numpy"]\n\n'
         '[tool.setuptools.packages.find]\nwhere = ["src"]\n',
         encoding="utf-8",
     )
@@ -182,6 +290,8 @@ def package_vtalks() -> Path:
         shutil.copy2(readme_src, out_dir / "README.md")
     else:
         (out_dir / "README.md").write_text("# Lila vTalks (`lila-vtalks`)\n", encoding="utf-8")
+    write_agpl_license_and_notice(out_dir, "Lila vTalks (`lila-vtalks`)")
+    write_python_gitignore(out_dir)
     print(f"✅ Packaged standalone vTalks to: {out_dir}")
     return out_dir
 
@@ -197,12 +307,18 @@ def package_oia() -> Path:
         pkg_dir,
         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
     )
+    tests_dir = out_dir / "tests"
+    tests_dir.mkdir(parents=True, exist_ok=True)
+    for test_name in ("test_oia_public_api.py", "test_oia_credentials.py"):
+        src_test = REPO_ROOT / "tests" / test_name
+        if src_test.is_file():
+            shutil.copy2(src_test, tests_dir / test_name)
     (out_dir / "pyproject.toml").write_text(
         '[build-system]\nrequires = ["setuptools>=64"]\nbuild-backend = "setuptools.build_meta"\n\n'
         '[project]\nname = "lila-oia"\nversion = "1.0.0"\n'
         'description = "Standalone Owner Identity & Challenge-Bound Authentication (Argon2id + AES-256-GCM)"\n'
-        'readme = "README.md"\nrequires-python = ">=3.10"\nlicense = {text = "Apache-2.0"}\n'
-        'authors = [{name = "TicketLabs"}]\ndependencies = ["argon2-cffi>=23.1.0", "cryptography>=42.0.0"]\n\n'
+        'readme = "README.md"\nrequires-python = ">=3.10"\nlicense = {text = "AGPL-3.0-only"}\n'
+        'authors = [{name = "TicketLabs (Harboria Labs)"}]\ndependencies = ["argon2-cffi>=23.1.0", "cryptography>=42.0.0"]\n\n'
         '[tool.setuptools.packages.find]\nwhere = ["src"]\n',
         encoding="utf-8",
     )
@@ -211,7 +327,52 @@ def package_oia() -> Path:
         shutil.copy2(readme_src, out_dir / "README.md")
     else:
         (out_dir / "README.md").write_text("# Lila OIA (`lila-oia`)\n", encoding="utf-8")
+    write_agpl_license_and_notice(out_dir, "Lila OIA (`lila-oia`)")
+    write_python_gitignore(out_dir)
     print(f"✅ Packaged standalone OIA to: {out_dir}")
+    return out_dir
+
+
+def package_lila_island() -> Path:
+    """Export a clean .NET 10 source repository for Lila Island (`lila-island`)."""
+    out_dir = DIST_ROOT / "lila-island"
+    if out_dir.exists():
+        shutil.rmtree(out_dir)
+
+    ignore = shutil.ignore_patterns("bin", "obj", ".vs", "*.user", "*.suo", "TestResults")
+    win_src = REPO_ROOT / "windows"
+    win_dst = out_dir / "windows"
+    for proj_name in ("Lila.Desktop", "Lila.Desktop.Core", "Lila.Desktop.Tests"):
+        src_proj = win_src / proj_name
+        if src_proj.is_dir():
+            shutil.copytree(src_proj, win_dst / proj_name, ignore=ignore)
+
+    win_gitignore = win_src / ".gitignore"
+    if win_gitignore.is_file():
+        shutil.copy2(win_gitignore, win_dst / ".gitignore")
+
+    pkg_ps1_src = REPO_ROOT / "deploy" / "windows" / "Package-LilaIsland.ps1"
+    if pkg_ps1_src.is_file():
+        pkg_ps1_dst = out_dir / "deploy" / "windows" / "Package-LilaIsland.ps1"
+        pkg_ps1_dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(pkg_ps1_src, pkg_ps1_dst)
+
+    readme_src = win_src / "README.md"
+    if readme_src.is_file():
+        readme_text = readme_src.read_text(encoding="utf-8")
+    else:
+        readme_text = "# Lila Island (`lila-island`)\n\nWindows .NET 10 floating Dynamic Island desktop client for Lila.\n"
+    if "## License" not in readme_text:
+        readme_text = (
+            readme_text.rstrip()
+            + "\n\n## License\n\n"
+            + "Developed and maintained by TicketLabs, part of the Harboria Labs technology portfolio.\n"
+            + "Licensed under the GNU Affero General Public License v3.0 (`AGPL-3.0-only`). See [LICENSE](LICENSE) and [NOTICE](NOTICE).\n"
+        )
+    (out_dir / "README.md").write_text(readme_text, encoding="utf-8")
+    write_agpl_license_and_notice(out_dir, "Lila Island (`lila-island`)")
+    write_dotnet_gitignore(out_dir)
+    print(f"✅ Packaged standalone Lila Island source repo to: {out_dir}")
     return out_dir
 
 
@@ -247,7 +408,7 @@ __all__ = [
 
 LILA_HUB_CONNECTOR_PY = '''"""
 LilaHub Connector Board — auto-discovers and wires TicketLabs standalone modules together.
-Works with 1 module, 2 modules, or all 5 modules installed.
+Works with 1 module, 2 modules, or all public modules installed.
 """
 
 from __future__ import annotations
@@ -378,14 +539,12 @@ def _auto_extend_sys_path(extra_search_dirs: Optional[Sequence[str | Path]] = No
 
     here = Path(__file__).resolve().parent
     # Relative to lila_hub/connector.py (e.g. inside dist/lila-hub/src/lila_hub)
-    for root in (
-        here.parents[2],              # e.g. dist/ or parent directory of cloned repos
-        here.parents[3],              # e.g. repo root above dist/
+    for root in [*list(here.parents)[2:4],
         Path.cwd(),
         Path.cwd() / "dist",
         Path.home() / "ticketlabs",
         Path.home() / ".local" / "share" / "lila" / "packages",
-    ):
+    ]:
         if not root.is_dir():
             continue
         candidates.extend([
@@ -393,6 +552,7 @@ def _auto_extend_sys_path(extra_search_dirs: Optional[Sequence[str | Path]] = No
             root / "lila-asi-linux-x86_64" / "python",
             root / "lila-asi" / "python",
             root / "lila-capability-engine" / "src",
+            root / "lila-security-intel" / "src",
             root / "lila-vtalks" / "src",
             root / "lila-oia" / "src",
         ])
@@ -456,6 +616,7 @@ class ConnectedComponents:
     harness_capability_adapter: Optional[Any] = None
     voice_transcriber: Optional[Any] = None
     owner_auth_service: Optional[Any] = None
+    security_intel_provider: Optional[Any] = None
     discovered_modules: List[str] = field(default_factory=list)
 
 
@@ -555,6 +716,7 @@ class LilaHub:
 
     def connect(self) -> ConnectedComponents:
         """Auto-discover and wire all installed or downloaded TicketLabs standalone packages."""
+        self.close()
         _auto_extend_sys_path(self.search_dirs)
         resolved_model = _auto_find_asi_model(self.asi_model_path)
         if resolved_model:
@@ -625,6 +787,17 @@ class LilaHub:
         except ImportError:
             pass
 
+        # Security definitions remain metadata until an embedding Harness
+        # authorizes dispatch; attachment never adds direct Hub executors.
+        try:
+            from security_intel import SecurityIntelProvider, attach_security_intel_plugin
+            c.security_intel_provider = SecurityIntelProvider()
+            if c.capability_engine is not None:
+                attach_security_intel_plugin(c.capability_engine, provider=c.security_intel_provider)
+            c.discovered_modules.append("lila-security-intel")
+        except ModuleNotFoundError as exc:
+            if exc.name != "security_intel":
+                raise
         self.components = c
         return c
 
@@ -647,6 +820,7 @@ class LilaHub:
             ),
             "vtalks_available": c.voice_transcriber is not None,
             "oia_available": c.owner_auth_service is not None,
+            "security_intel_available": c.security_intel_provider is not None,
             "registered_tools_count": len(self._tools),
             "edge_nodes": list(self.edge_nodes.keys()),
         }
@@ -711,6 +885,12 @@ class LilaHub:
         return reply
 
     def close(self) -> None:
+        if self.components.security_intel_provider is not None:
+            from security_intel import detach_security_intel_plugin
+            if self.components.capability_engine is not None:
+                detach_security_intel_plugin(self.components.capability_engine, session_ids=(self.session_id,))
+            self.components.security_intel_provider.close()
+            self.components.security_intel_provider = None
         if self.components.asi_runtime is not None:
             self.components.asi_runtime.close()
             self.components.asi_runtime = None
@@ -719,7 +899,7 @@ class LilaHub:
 
 LILA_HUB_README = '''# Lila Hub (`lila-hub`) — Plug-and-Play Connector Board for TicketLabs Standalones
 
-`lila-hub` is the open-source connector board that lets anyone snap together any combination of TicketLabs standalone packages (`lila-asi`, `lila-capability-engine`, `lila-vtalks`, `lila-oia`, or their own `llama.cpp` / OpenAI backend) into **one unified system** in 5 lines of Python.
+`lila-hub` is the open-source connector board that lets anyone snap together any combination of TicketLabs standalone packages (`lila-asi`, `lila-capability-engine`, `lila-vtalks`, `lila-oia`, or their own `llama.cpp` / OpenAI backend) into one runtime.
 
 ## How It Works
 
@@ -755,6 +935,11 @@ hub = LilaHub(custom_llm_fn=lambda messages: my_llama_cpp_chat(messages))
 hub.connect()  # Still wires lila-capability-engine, lila-vtalks, and lila-oia!
 print(hub.chat("Check the system health diagnostics."))
 ```
+
+## License
+
+Developed and maintained by TicketLabs, part of the Harboria Labs technology portfolio.
+Licensed under the GNU Affero General Public License v3.0 (`AGPL-3.0-only`). See [LICENSE](LICENSE) and [NOTICE](NOTICE).
 '''
 
 
@@ -770,12 +955,14 @@ def package_lila_hub() -> Path:
         '[build-system]\nrequires = ["setuptools>=64"]\nbuild-backend = "setuptools.build_meta"\n\n'
         '[project]\nname = "lila-hub"\nversion = "1.0.0"\n'
         'description = "Plug-and-Play Connector Board for TicketLabs Standalone Packages (lila-asi, lila-capability-engine, lila-vtalks, lila-oia)"\n'
-        'readme = "README.md"\nrequires-python = ">=3.10"\nlicense = {text = "Apache-2.0"}\n'
-        'authors = [{name = "TicketLabs"}]\ndependencies = []\n\n'
+        'readme = "README.md"\nrequires-python = ">=3.10"\nlicense = {text = "AGPL-3.0-only"}\n'
+        'authors = [{name = "TicketLabs (Harboria Labs)"}]\ndependencies = []\n\n'
         '[tool.setuptools.packages.find]\nwhere = ["src"]\n',
         encoding="utf-8",
     )
     (out_dir / "README.md").write_text(LILA_HUB_README, encoding="utf-8")
+    write_agpl_license_and_notice(out_dir, "Lila Hub (`lila-hub`)")
+    write_python_gitignore(out_dir)
     print(f"✅ Packaged standalone Lila Hub Connector Board to: {out_dir}")
     return out_dir
 
@@ -791,10 +978,14 @@ def build_target(target: str) -> None:
         package_vtalks()
     elif target == "lila-oia":
         package_oia()
+    elif target == "lila-island":
+        package_lila_island()
     elif target == "lila-hub":
         package_lila_hub()
+    elif target == "lila-security-intel":
+        package_security_intel()
     elif target == "all":
-        for t in ("lila-asi", "lila-capability-engine", "lila-vtalks", "lila-oia", "lila-hub"):
+        for t in ("lila-asi", "lila-capability-engine", "lila-vtalks", "lila-oia", "lila-island", "lila-hub", "lila-security-intel"):
             build_target(t)
     else:
         raise ValueError(f"Unknown target: {target}")
@@ -806,9 +997,9 @@ def main() -> int:
     ap.add_argument("--status", action="store_true", help="Show unified system wiring & standalone package status")
     ap.add_argument(
         "--target",
-        choices=["lila-asi", "lila-capability-engine", "lila-vtalks", "lila-oia", "lila-hub", "all"],
+        choices=["lila-asi", "lila-capability-engine", "lila-vtalks", "lila-oia", "lila-island", "lila-hub", "lila-security-intel", "all"],
         default=None,
-        help="Export one or all standalone packages into dist/ for ticketlabs open-source publishing",
+        help="Export one or all standalone packages into dist/ for publishing",
     )
     args = ap.parse_args()
     if args.target:

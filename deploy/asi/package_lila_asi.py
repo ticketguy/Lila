@@ -31,6 +31,7 @@ ENGINE_DIR = REPO_ROOT / "engine"
 ASI_DIR = ENGINE_DIR / "asi"
 CORE_DIR = REPO_ROOT / "src" / "core"
 DEFAULT_DIST_DIR = REPO_ROOT / "dist" / "lila-asi-linux-x86_64"
+AGPL_LICENSE_PATH = REPO_ROOT / "deploy" / "licenses" / "AGPL-3.0.txt"
 
 
 ASI_CLI_SOURCE = r'''#!/usr/bin/env python3
@@ -295,11 +296,11 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "lila-asi"
 version = "2.4.0"
-description = "Lila ASI v2.4 Standalone C11 + Python Inference Runtime (Sieve lm_head, E05 Sparse Grammar, E06 State Tree)"
+description = "Lila ASI v2.4 Standalone C11 + Python Inference Runtime (Universal 8-Quant, Sieve lm_head, E05 Sparse Grammar, E06 State Tree)"
 readme = "README.md"
 requires-python = ">=3.10"
-license = {text = "Apache-2.0"}
-authors = [{name = "TicketLabs"}]
+license = {text = "AGPL-3.0-only"}
+authors = [{name = "TicketLabs (Harboria Labs)"}]
 dependencies = []
 
 [tool.setuptools]
@@ -575,12 +576,14 @@ STANDALONE_README = '''# Lila ASI v2.4 (`lila-asi`) — Active System Image Infe
 
 `lila-asi` is a standalone, zero-dependency C11 + Python inference runtime and cartridge format (`.asi`) built for fast local CPU inference on both **hybrid Gated DeltaNet + Full-Attention** models (`Qwen3.5`) and **dense Transformer** models (`Llama`, `Qwen2`, `Qwen3`, `Gemma`).
 
+Supports universal 8-format quantization (**`F32`**, **`F16`**, **`BF16`**, **`Q4_0`**, **`Q8_0`**, **`Q4_K`**, **`Q5_K`**, **`Q6_K`**) across both the **Sieve `1bit1024` two-stage `lm_head`** and **E05 v2 Grammar-Aware Sparse Head**.
+
 ## How It Compares to `llama.cpp`
 
 | Component | `llama.cpp` Equivalent | `lila-asi` Component | Key Capabilities |
 |---|---|---|---|
 | **Model File** | `.gguf` | **`.asi` (`ASI v2` Cartridge)** | Page-aligned (`4096B`), zero-copy `mmap`, per-section **CRC-64** integrity verification, embedded tokenizer + chat template. |
-| **Core C Library** | `libllama.so` + `llama.h` | **`lib/liblila_asi.so`** + `include/lila_asi.h` | Pure C11 with AVX2/FMA/F16C kernels, **Sieve `1bit1024` two-stage `lm_head`** (`+35–45%` decode speedup), **E05 v2 Grammar-Aware Sparse Head** (up to 512 tools, optional args, RFC-8259 UTF-8 strings), and **E06 State-Centric Runtime** (16-slot Copy-on-Write State Tree `ASITREE1` + `SIGKILL`-recoverable Session WAL + confidence sampler `lila_asi_sample_ex`). |
+| **Core C Library** | `libllama.so` + `llama.h` | **`lib/liblila_asi.so`** + `include/lila_asi.h` | Pure C11 with AVX2/FMA/F16C kernels across 8 quant formats, universal **Sieve `1bit1024` two-stage `lm_head`**, **E05 v2 Grammar-Aware Sparse Head** (up to 512 tools, optional args, RFC-8259 UTF-8 strings), and **E06 State-Centric Runtime** (16-slot Copy-on-Write State Tree `ASITREE1` + `SIGKILL`-recoverable Session WAL + confidence sampler `lila_asi_sample_ex`). |
 | **CLI Tool** | `llama-cli` / `llama-bench` | **`bin/asi-cli`** & **`bin/lila-asi-cli`** | 1-command GGUF -> `.asi` packing, cartridge inspection, streaming prompt execution, interactive multi-turn chat, and native speed benchmarking. |
 | **Python SDK** | `llama-cpp-python` | **`python/lila_asi`** (`from lila_asi import AsiRuntime`) | Pure Python stdlib `ctypes` wrapper (**zero pip dependencies**) exposing an OpenAI-compatible `.create_chat_completion(messages, stream=True)` API with automatic RAM + disk system-prompt prefix caching (`ASIPFX01`). |
 
@@ -682,12 +685,23 @@ int main(void) {
 ```bash
 cd csrc && make
 ```
+
+## License
+
+Developed and maintained by TicketLabs, part of the Harboria Labs technology portfolio.
+Licensed under the GNU Affero General Public License v3.0 (`AGPL-3.0-only`). See [LICENSE](LICENSE) and [NOTICE](NOTICE).
 '''
 
 
 def build_package(dist_dir: Path = DEFAULT_DIST_DIR) -> Path:
-    # 1. Ensure native C11 CLI and shared libraries are up to date
-    subprocess.run(["make", "-C", str(ENGINE_DIR), "lila-asi-cli", "asi/libasi_v2.so"], check=True)
+    # 1. Ensure native C11 CLI and shared libraries are up to date.
+    # Build asi/liblila_asi_candidate.so explicitly and copy to asi/liblila_asi.so
+    # because the Makefile's liblila_asi.so target copies legacy rollback files if present.
+    subprocess.run(
+        ["make", "-C", str(ENGINE_DIR), "asi/liblila_asi_candidate.so", "asi/libasi_v2.so", "lila-asi-cli"],
+        check=True,
+    )
+    shutil.copy2(ASI_DIR / "liblila_asi_candidate.so", ASI_DIR / "liblila_asi.so")
 
     if dist_dir.exists():
         shutil.rmtree(dist_dir)
@@ -701,13 +715,12 @@ def build_package(dist_dir: Path = DEFAULT_DIST_DIR) -> Path:
     for d in (bin_dir, lib_dir, inc_dir, csrc_dir, py_pkg_dir):
         d.mkdir(parents=True, exist_ok=True)
 
-    # 2. Copy shared libraries
-    for so_name in ("liblila_asi.so", "liblila_asi_promoted_sieve.so", "libasi_v2.so"):
+    # 2. Copy fresh shared libraries (never ship legacy rollback .so artifacts)
+    for so_name in ("liblila_asi.so", "libasi_v2.so"):
         src_so = ASI_DIR / so_name
         if src_so.is_file():
             shutil.copy2(src_so, lib_dir / so_name)
-            if so_name in ("liblila_asi.so", "libasi_v2.so"):
-                shutil.copy2(src_so, py_pkg_dir / so_name)
+            shutil.copy2(src_so, py_pkg_dir / so_name)
 
     # 3. Copy public C11 headers
     public_headers = (
@@ -777,9 +790,23 @@ def build_package(dist_dir: Path = DEFAULT_DIST_DIR) -> Path:
     )
     g2a_path.write_text(g2a_text, encoding="utf-8")
 
-    # 7. Write pyproject.toml and README.md
+    # 7. Write pyproject.toml, README.md, LICENSE, NOTICE, and .gitignore
     (dist_dir / "pyproject.toml").write_text(PYPROJECT_TOML, encoding="utf-8")
     (dist_dir / "README.md").write_text(STANDALONE_README, encoding="utf-8")
+    if AGPL_LICENSE_PATH.is_file():
+        shutil.copy2(AGPL_LICENSE_PATH, dist_dir / "LICENSE")
+    (dist_dir / "NOTICE").write_text(
+        "Lila ASI (`lila-asi`)\n"
+        "Copyright (c) 2026 Harboria Labs / TicketLabs\n\n"
+        "Developed and maintained by TicketLabs, part of the Harboria Labs technology portfolio.\n"
+        "Licensed under the GNU Affero General Public License v3.0 (AGPL-3.0-only).\n"
+        "See LICENSE for the full license text.\n",
+        encoding="utf-8",
+    )
+    (dist_dir / ".gitignore").write_text(
+        "__pycache__/\n*.py[cod]\n*.o\n*.asi\n*.gguf\nbuild/\n*.egg-info/\n",
+        encoding="utf-8",
+    )
 
     return dist_dir
 
