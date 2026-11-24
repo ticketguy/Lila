@@ -103,11 +103,13 @@ int e05_lhc_forward_pool_intercept(const LilaLhcIndex *index,
         uint32_t n_legal = 0u;
         asi_grammar_get_legal_ids(g_e05_hook.grammar, &legal_ids, &n_legal);
 
-        rc = asi_grammar_lm_head_forward_q6k(g_e05_hook.grammar, q6k_weights,
-                                             g_e05_hook.vocab_size, g_e05_hook.hidden_size,
-                                             x_norm, out_logits, fp32_ref,
-                                             dispatch_fn, pool_opaque,
-                                             e05_sieve_bridge_cb, &bctx, &dmode);
+        rc = asi_grammar_lm_head_forward_quant(g_e05_hook.grammar, q6k_weights,
+                                               lila_lhc_quant_type(index),
+                                               lila_lhc_is_repacked(index),
+                                               g_e05_hook.vocab_size, g_e05_hook.hidden_size,
+                                               x_norm, out_logits, fp32_ref,
+                                               dispatch_fn, pool_opaque,
+                                               e05_sieve_bridge_cb, &bctx, &dmode);
         double dt = e05_now_ms() - t0;
         g_e05_hook.lm_head_calls++;
         g_e05_hook.lm_head_ms_sum += dt;

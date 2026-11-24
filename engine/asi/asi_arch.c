@@ -1716,14 +1716,15 @@ static int qwen35_init_session(const AsiV2Cartridge *cart,
     if (s->lmhead_mode != LILA_LHC_MODE_OFF)
     {
         const AsiV2TensorEntry *lm_head = s->output_weight ? s->output_weight : s->token_embd;
-        if (lm_head && lm_head->quant_type == 14 &&
-            !(lm_head->layout_flags & ASI_TENSOR_LAYOUT_AVX2_REPACK) &&
+        if (lm_head && lila_quant_is_supported(lm_head->quant_type) &&
             c->hidden_size == 1024u && c->vocab_size > 0u)
         {
+            int lm_repacked = (lm_head->layout_flags & ASI_TENSOR_LAYOUT_AVX2_REPACK) ? 1 : 0;
             if (s->lmhead_k > c->vocab_size) s->lmhead_k = c->vocab_size;
             asi_pool_begin(s->pool);
-            s->lmhead_idx = lila_lhc_build_q6k_pool(
-                s->lmhead_mode, tensor_data(cart, lm_head), c->vocab_size, c->hidden_size,
+            s->lmhead_idx = lila_lhc_build_quant_pool(
+                s->lmhead_mode, tensor_data(cart, lm_head), lm_head->quant_type, lm_repacked,
+                c->vocab_size, c->hidden_size,
                 (const float *)tensor_data(cart, s->output_norm), lhc_asi_dispatch, s->pool);
             asi_pool_end(s->pool);
             s->lmhead_ws = lila_lhc_workspace_create(
@@ -3536,11 +3537,15 @@ static int qwen35_forward_chunk_ex(AsiArchSession *s,
         }
         else if (s->lmhead_idx && s->lmhead_ws && B <= 4u)
         {
-            asi_norm_quant_pool(s->pool, xb, NULL, xnb, s->fp32_ref ? NULL : qx_h, on_w, B, H,
-                                c->rms_norm_eps, 0, 1, !s->fp32_ref);
+            int need_qx = (!s->fp32_ref &&
+                           (lm_head->quant_type == 12u ||
+                            (lm_head->quant_type == 14u &&
+                             !(lm_head->layout_flags & ASI_TENSOR_LAYOUT_AVX2_REPACK))));
+            asi_norm_quant_pool(s->pool, xb, NULL, xnb, need_qx ? qx_h : NULL, on_w, B, H,
+                                c->rms_norm_eps, 0, 1, need_qx);
             rc = lila_lhc_forward_spec_pool(s->lmhead_idx, s->lmhead_ws, lhc_asi_dispatch, s->pool,
                                             tensor_data(cart, lm_head), xnb,
-                                            s->fp32_ref ? NULL : qx_h, B,
+                                            need_qx ? qx_h : NULL, B,
                                             out_last_logits, out_spec_logits, s->fp32_ref);
         }
         else if (!s->fp32_ref && lm_head->quant_type == 14 &&

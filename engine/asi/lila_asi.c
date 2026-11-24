@@ -18,7 +18,7 @@ static int dense_lhc_hook_cb(void *user_ctx,
 {
     DenseLhcHookCtx *ctx = (DenseLhcHookCtx *)user_ctx;
     if (!ctx || !ctx->cart || !ctx->idx || !ctx->ws || !lm_head) return -1;
-    const uint8_t *w = ctx->cart->base + lm_head->data_offset;
+    const uint8_t *w = ctx->cart->weights_data + lm_head->data_offset;
     return lila_lhc_forward_pool(ctx->idx, ctx->ws, NULL, NULL, w, x_norm, out_logits, ctx->fp32_ref);
 }
 #include <math.h>
@@ -159,10 +159,10 @@ LilaAsiSession *lila_asi_session_create(LilaAsiModel *model,
         {
             const AsiV2TensorEntry *lm_head = asi_dense_get_lm_head_tensor(s->arch_session);
             const float *out_norm = asi_dense_get_output_norm_f32(s->arch_session);
-            if (lm_head && lm_head->quant_type == 14 &&
-                !(lm_head->layout_flags & ASI_TENSOR_LAYOUT_AVX2_REPACK) &&
+            if (lm_head && lila_quant_is_supported(lm_head->quant_type) &&
                 cfg->hidden_size == 1024u && cfg->vocab_size > 0u)
             {
+                int lm_repacked = (lm_head->layout_flags & ASI_TENSOR_LAYOUT_AVX2_REPACK) ? 1 : 0;
                 uint32_t k = preset_k;
                 const char *k_env = getenv("LILA_ASI_LMHEAD_K");
                 if (k_env && k_env[0] != '\0')
@@ -176,8 +176,9 @@ LilaAsiSession *lila_asi_session_create(LilaAsiModel *model,
                 {
                     dctx->cart = &model->cart;
                     dctx->fp32_ref = fp32_ref;
-                    dctx->idx = lila_lhc_build_q6k(mode, model->cart.base + lm_head->data_offset,
-                                                   cfg->vocab_size, cfg->hidden_size, out_norm);
+                    dctx->idx = lila_lhc_build_quant(mode, model->cart.weights_data + lm_head->data_offset,
+                                                     lm_head->quant_type, lm_repacked,
+                                                     cfg->vocab_size, cfg->hidden_size, out_norm);
                     dctx->ws = lila_lhc_workspace_create(cfg->vocab_size, k, 1u, 1u);
                     if (dctx->idx && dctx->ws &&
                         asi_dense_set_lm_head_hook(s->arch_session, dense_lhc_hook_cb, dctx) == 0)

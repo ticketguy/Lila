@@ -54,6 +54,9 @@ struct LilaLhcIndex {
     size_t sketch_bytes_per_row;
     size_t total_sketch_bytes;
     size_t exact_q6k_bytes;
+    uint32_t quant_type;
+    int is_repacked;
+    size_t row_bytes;
     double build_ms;
     size_t extra_rss_bytes;
     uint8_t *sketch_data;    /* 64-byte aligned, n_tiles * tile_bytes */
@@ -174,7 +177,8 @@ static void lhc_build_tile(const LhcBuildCtx *ctx, uint32_t tile) {
         for (uint32_t lr = 0; lr < valid; ++lr) {
             uint32_t r = row_base + lr;
             float w[1024];
-            dequant_q6k_row(w, ctx->q6k_weights + (size_t)r * ctx->q6k_row_bytes, 1024);
+            lila_dequant_row(w, ctx->q6k_weights + (size_t)r * ctx->q6k_row_bytes, 1024,
+                             idx->quant_type, idx->is_repacked);
 
             float w512[512];
             float num = 0.0f, den = 0.0f;
@@ -210,7 +214,8 @@ static void lhc_build_tile(const LhcBuildCtx *ctx, uint32_t tile) {
         for (uint32_t lr = 0; lr < valid; ++lr) {
             uint32_t r = row_base + lr;
             float w[1024];
-            dequant_q6k_row(w, ctx->q6k_weights + (size_t)r * ctx->q6k_row_bytes, 1024);
+            lila_dequant_row(w, ctx->q6k_weights + (size_t)r * ctx->q6k_row_bytes, 1024,
+                             idx->quant_type, idx->is_repacked);
 
             float num = 0.0f;
             for (int i = 0; i < 1024; ++i) num += wt[i] * fabsf(w[i]);
@@ -235,7 +240,8 @@ static void lhc_build_tile(const LhcBuildCtx *ctx, uint32_t tile) {
         for (uint32_t lr = 0; lr < valid; ++lr) {
             uint32_t r = row_base + lr;
             float w[1024];
-            dequant_q6k_row(w, ctx->q6k_weights + (size_t)r * ctx->q6k_row_bytes, 1024);
+            lila_dequant_row(w, ctx->q6k_weights + (size_t)r * ctx->q6k_row_bytes, 1024,
+                             idx->quant_type, idx->is_repacked);
 
             float ss = 0.0f;
             for (int i = 0; i < 1024; ++i) ss += wt[i] * (w[i] * w[i]);
@@ -287,14 +293,19 @@ static void lhc_build_worker(int tid, int n_threads, void *vctx) {
     }
 }
 
-LilaLhcIndex *lila_lhc_build_q6k_pool(LilaLhcMode mode,
-                                      const uint8_t *q6k_weights,
-                                      uint32_t vocab_size,
-                                      uint32_t hidden_size,
-                                      const float *output_norm,
-                                      LilaLhcDispatchFn dispatch_fn,
-                                      void *pool_opaque) {
-    if (!q6k_weights || vocab_size == 0 || hidden_size != 1024u) return NULL;
+LilaLhcIndex *lila_lhc_build_quant_pool(LilaLhcMode mode,
+                                        const uint8_t *weights,
+                                        uint32_t quant_type,
+                                        int is_repacked,
+                                        uint32_t vocab_size,
+                                        uint32_t hidden_size,
+                                        const float *output_norm,
+                                        LilaLhcDispatchFn dispatch_fn,
+                                        void *pool_opaque) {
+    if (!weights || vocab_size == 0 || hidden_size != 1024u) return NULL;
+    if (!lila_quant_is_supported(quant_type)) return NULL;
+    size_t row_bytes = lila_quant_row_bytes(quant_type, (int)hidden_size, is_repacked ? 1 : 0);
+    if (row_bytes == 0u) return NULL;
     if (mode != LILA_LHC_MODE_1BIT_512 &&
         mode != LILA_LHC_MODE_1BIT_1024 &&
         mode != LILA_LHC_MODE_2BIT_1024) {
@@ -310,6 +321,9 @@ LilaLhcIndex *lila_lhc_build_q6k_pool(LilaLhcMode mode,
     idx->mode = mode;
     idx->vocab_size = vocab_size;
     idx->hidden_size = hidden_size;
+    idx->quant_type = quant_type;
+    idx->is_repacked = is_repacked ? 1 : 0;
+    idx->row_bytes = row_bytes;
 
     if (mode == LILA_LHC_MODE_1BIT_512) {
         idx->tile_rows = LHC_TILE_ROWS;
@@ -335,7 +349,7 @@ LilaLhcIndex *lila_lhc_build_q6k_pool(LilaLhcMode mode,
     }
     idx->n_tiles = (vocab_size + idx->tile_rows - 1u) / idx->tile_rows;
     idx->total_sketch_bytes = (size_t)vocab_size * idx->sketch_bytes_per_row;
-    idx->exact_q6k_bytes = (size_t)vocab_size * (hidden_size / QK_K) * Q6_K_BLOCK_SIZE;
+    idx->exact_q6k_bytes = (size_t)vocab_size * row_bytes;
 
     size_t data_bytes = (size_t)idx->n_tiles * idx->tile_bytes;
     size_t scale_bytes = (size_t)idx->n_tiles * idx->tile_rows * sizeof(uint16_t);
@@ -356,9 +370,9 @@ LilaLhcIndex *lila_lhc_build_q6k_pool(LilaLhcMode mode,
 
     LhcBuildCtx ctx;
     ctx.idx = idx;
-    ctx.q6k_weights = q6k_weights;
+    ctx.q6k_weights = weights;
     ctx.wt = wt;
-    ctx.q6k_row_bytes = (size_t)(hidden_size / QK_K) * Q6_K_BLOCK_SIZE;
+    ctx.q6k_row_bytes = row_bytes;
     atomic_init(&ctx.next_tile, 0u);
 
     if (dispatch_fn && idx->n_tiles >= 4u) {
@@ -373,6 +387,29 @@ LilaLhcIndex *lila_lhc_build_q6k_pool(LilaLhcMode mode,
     return idx;
 }
 
+LilaLhcIndex *lila_lhc_build_quant(LilaLhcMode mode,
+                                   const uint8_t *weights,
+                                   uint32_t quant_type,
+                                   int is_repacked,
+                                   uint32_t vocab_size,
+                                   uint32_t hidden_size,
+                                   const float *output_norm) {
+    return lila_lhc_build_quant_pool(mode, weights, quant_type, is_repacked,
+                                     vocab_size, hidden_size, output_norm, NULL, NULL);
+}
+
+LilaLhcIndex *lila_lhc_build_q6k_pool(LilaLhcMode mode,
+                                      const uint8_t *q6k_weights,
+                                      uint32_t vocab_size,
+                                      uint32_t hidden_size,
+                                      const float *output_norm,
+                                      LilaLhcDispatchFn dispatch_fn,
+                                      void *pool_opaque) {
+    return lila_lhc_build_quant_pool(mode, q6k_weights, 14u, 0,
+                                     vocab_size, hidden_size, output_norm,
+                                     dispatch_fn, pool_opaque);
+}
+
 LilaLhcIndex *lila_lhc_build_q6k(LilaLhcMode mode,
                                  const uint8_t *q6k_weights,
                                  uint32_t vocab_size,
@@ -380,6 +417,14 @@ LilaLhcIndex *lila_lhc_build_q6k(LilaLhcMode mode,
                                  const float *output_norm) {
     return lila_lhc_build_q6k_pool(mode, q6k_weights, vocab_size, hidden_size,
                                    output_norm, NULL, NULL);
+}
+
+uint32_t lila_lhc_quant_type(const LilaLhcIndex *index) {
+    return index ? index->quant_type : 14u;
+}
+
+int lila_lhc_is_repacked(const LilaLhcIndex *index) {
+    return index ? index->is_repacked : 0;
 }
 
 void lila_lhc_free(LilaLhcIndex *index) {
@@ -1019,10 +1064,6 @@ static inline void lhc_prefetch_q6k_row(const uint8_t *rp, size_t row_bytes) {
     if (row_bytes > 768u) LILA_PREFETCH(rp + 768u);
 }
 
-static inline float lhc_dot_q6k_fp32_ref(const uint8_t *row_ptr, const float *x_norm, int hidden_size) {
-    return lila_quant_dot_fp32(row_ptr, x_norm, hidden_size, 14u, 0);
-}
-
 typedef struct {
     const uint8_t *q6k_weights;
     const LilaQ8KBlock *qx;
@@ -1033,6 +1074,8 @@ typedef struct {
     int hidden_size;
     int bpr;
     size_t row_bytes;
+    uint32_t quant_type;
+    int is_repacked;
     int fp32_ref;
     _Alignas(64) atomic_uint next_idx;
 } LhcStage2Ctx;
@@ -1055,15 +1098,7 @@ static void lhc_stage2_worker(int tid, int n_threads, void *vctx) {
         uint32_t end = (n_threads <= 1) ? cnt : (start + 64u);
         if (end > cnt) end = cnt;
 
-        if (ctx->fp32_ref) {
-            for (uint32_t k = start; k < end; ++k) {
-                int32_t id = cands[k];
-                if (k + 2u < end) {
-                    lhc_prefetch_q6k_row(w + (size_t)cands[k + 2u] * rb, rb);
-                }
-                out[id] = lhc_dot_q6k_fp32_ref(w + (size_t)id * rb, ctx->x_norm, ctx->hidden_size);
-            }
-        } else {
+        if (!ctx->fp32_ref && ctx->quant_type == 14u && !ctx->is_repacked) {
             uint32_t k = start;
 #if defined(__AVX2__)
             for (; k + 1u < end; k += 2u) {
@@ -1087,6 +1122,40 @@ static void lhc_stage2_worker(int tid, int n_threads, void *vctx) {
                     lhc_prefetch_q6k_row(w + (size_t)cands[k + 2u] * rb, rb);
                 }
                 out[id] = q6k_dot_q8k_simd(w + (size_t)id * rb, ctx->qx, bpr);
+            }
+        } else if (!ctx->fp32_ref && ctx->quant_type == 12u) {
+            uint32_t k = start;
+#if defined(__AVX2__)
+            for (; k + 1u < end; k += 2u) {
+                int32_t id0 = cands[k];
+                int32_t id1 = cands[k + 1u];
+                const uint8_t *rp0 = w + (size_t)id0 * rb;
+                const uint8_t *rp1 = w + (size_t)id1 * rb;
+                if (k + 3u < end) {
+                    lhc_prefetch_q6k_row(w + (size_t)cands[k + 2u] * rb, rb);
+                    lhc_prefetch_q6k_row(w + (size_t)cands[k + 3u] * rb, rb);
+                }
+                float v0 = 0.0f, v1 = 0.0f;
+                q4k_dot2_q8k_avx2(rp0, rp1, ctx->qx, bpr, &v0, &v1);
+                out[id0] = v0;
+                out[id1] = v1;
+            }
+#endif
+            for (; k < end; ++k) {
+                int32_t id = cands[k];
+                if (k + 2u < end) {
+                    lhc_prefetch_q6k_row(w + (size_t)cands[k + 2u] * rb, rb);
+                }
+                out[id] = q4k_dot_q8k_simd(w + (size_t)id * rb, ctx->qx, bpr);
+            }
+        } else {
+            for (uint32_t k = start; k < end; ++k) {
+                int32_t id = cands[k];
+                if (k + 2u < end) {
+                    lhc_prefetch_q6k_row(w + (size_t)cands[k + 2u] * rb, rb);
+                }
+                out[id] = lila_quant_dot_fp32(w + (size_t)id * rb, ctx->x_norm,
+                                              ctx->hidden_size, ctx->quant_type, ctx->is_repacked);
             }
         }
         if (n_threads <= 1) break;
@@ -1141,20 +1210,23 @@ int lila_lhc_forward_pool_raw(const LilaLhcIndex *index,
     lhc_fill_neg_logits(out_logits, V);
 
     int bpr = (int)(H / QK_K);
-    if (!fp32_ref) {
+    int need_q8k = (!fp32_ref && (index->quant_type == 12u || (index->quant_type == 14u && !index->is_repacked)));
+    if (need_q8k) {
         quantize_vec_q8k(&ws->qx_lanes[0], x_norm, (int)H);
     }
 
     LhcStage2Ctx s2ctx;
     s2ctx.q6k_weights = q6k_weights;
-    s2ctx.qx = &ws->qx_lanes[0];
+    s2ctx.qx = need_q8k ? &ws->qx_lanes[0] : NULL;
     s2ctx.x_norm = x_norm;
     s2ctx.cand_ids = ws->cands;
     s2ctx.out_logits = out_logits;
     s2ctx.count = cand_count;
     s2ctx.hidden_size = (int)H;
     s2ctx.bpr = bpr;
-    s2ctx.row_bytes = (size_t)bpr * Q6_K_BLOCK_SIZE;
+    s2ctx.row_bytes = index->row_bytes;
+    s2ctx.quant_type = index->quant_type;
+    s2ctx.is_repacked = index->is_repacked;
     s2ctx.fp32_ref = fp32_ref;
     atomic_init(&s2ctx.next_idx, 0u);
 
@@ -1234,6 +1306,8 @@ typedef struct {
     int hidden_size;
     int bpr;
     size_t row_bytes;
+    uint32_t quant_type;
+    int is_repacked;
     int fp32_ref;
     _Alignas(64) atomic_uint next_idx;
 } LhcStage2SpecCtx;
@@ -1265,26 +1339,34 @@ static void lhc_stage2_spec_worker(int tid, int n_threads, void *vctx) {
                 lhc_prefetch_q6k_row(w + (size_t)rows[k + 2u].id * rb, rb);
             }
 
-            if (ctx->fp32_ref) {
-                for (uint32_t b = 0; b < B; ++b) {
-                    if (mask & (uint8_t)(1u << b)) {
-                        ctx->out_ptrs[b][id] = lhc_dot_q6k_fp32_ref(
-                            rp, ctx->xnb + (size_t)b * ctx->hidden_size, ctx->hidden_size);
-                    }
-                }
-            }
+            if (!ctx->fp32_ref && ctx->quant_type == 14u && !ctx->is_repacked) {
 #if defined(__AVX2__)
-            else if (mask == all_mask && ctx->qx_all && B >= 2u && B <= 4u) {
-                if (B == 4u) lila_q6k_1xK_reg_avx2(rp, ctx->qx_all, 4, 0, 4, bpr, ctx->out_ptrs, id);
-                else if (B == 3u) lila_q6k_1xK_reg_avx2(rp, ctx->qx_all, 3, 0, 3, bpr, ctx->out_ptrs, id);
-                else lila_q6k_1xK_reg_avx2(rp, ctx->qx_all, 2, 0, 2, bpr, ctx->out_ptrs, id);
-            }
+                if (mask == all_mask && ctx->qx_all && B >= 2u && B <= 4u) {
+                    if (B == 4u) lila_q6k_1xK_reg_avx2(rp, ctx->qx_all, 4, 0, 4, bpr, ctx->out_ptrs, id);
+                    else if (B == 3u) lila_q6k_1xK_reg_avx2(rp, ctx->qx_all, 3, 0, 3, bpr, ctx->out_ptrs, id);
+                    else lila_q6k_1xK_reg_avx2(rp, ctx->qx_all, 2, 0, 2, bpr, ctx->out_ptrs, id);
+                    continue;
+                }
 #endif
-            else {
                 for (uint32_t b = 0; b < B; ++b) {
                     if (mask & (uint8_t)(1u << b)) {
                         ctx->out_ptrs[b][id] = q6k_dot_q8k_simd(
                             rp, ctx->qx_lanes + (size_t)b * bpr, bpr);
+                    }
+                }
+            } else if (!ctx->fp32_ref && ctx->quant_type == 12u) {
+                for (uint32_t b = 0; b < B; ++b) {
+                    if (mask & (uint8_t)(1u << b)) {
+                        ctx->out_ptrs[b][id] = q4k_dot_q8k_simd(
+                            rp, ctx->qx_lanes + (size_t)b * bpr, bpr);
+                    }
+                }
+            } else {
+                for (uint32_t b = 0; b < B; ++b) {
+                    if (mask & (uint8_t)(1u << b)) {
+                        ctx->out_ptrs[b][id] = lila_quant_dot_fp32(
+                            rp, ctx->xnb + (size_t)b * ctx->hidden_size,
+                            ctx->hidden_size, ctx->quant_type, ctx->is_repacked);
                     }
                 }
             }
@@ -1357,7 +1439,8 @@ int lila_lhc_forward_spec_pool(const LilaLhcIndex *index,
         lhc_fill_neg_logits(out_ptrs[b], V);
     }
 
-    if (!fp32_ref) {
+    int need_q8k = (!fp32_ref && (index->quant_type == 12u || (index->quant_type == 14u && !index->is_repacked)));
+    if (need_q8k) {
         for (uint32_t b = 0; b < B; ++b) {
             if (qx_all) {
                 for (int blk = 0; blk < bpr; ++blk) {
@@ -1372,8 +1455,8 @@ int lila_lhc_forward_spec_pool(const LilaLhcIndex *index,
     LhcStage2SpecCtx s2ctx;
     memset(&s2ctx, 0, sizeof(s2ctx));
     s2ctx.q6k_weights = q6k_weights;
-    s2ctx.qx_all = qx_all;
-    s2ctx.qx_lanes = ws->qx_lanes;
+    s2ctx.qx_all = need_q8k ? qx_all : NULL;
+    s2ctx.qx_lanes = need_q8k ? ws->qx_lanes : NULL;
     s2ctx.xnb = xnb;
     s2ctx.merged_rows = ws->merged_rows;
     for (uint32_t b = 0; b < 4u; ++b) s2ctx.out_ptrs[b] = out_ptrs[b];
@@ -1381,7 +1464,9 @@ int lila_lhc_forward_spec_pool(const LilaLhcIndex *index,
     s2ctx.B = B;
     s2ctx.hidden_size = (int)H;
     s2ctx.bpr = bpr;
-    s2ctx.row_bytes = (size_t)bpr * Q6_K_BLOCK_SIZE;
+    s2ctx.row_bytes = index->row_bytes;
+    s2ctx.quant_type = index->quant_type;
+    s2ctx.is_repacked = index->is_repacked;
     s2ctx.fp32_ref = fp32_ref;
     atomic_init(&s2ctx.next_idx, 0u);
 
@@ -1515,7 +1600,7 @@ int lila_lhc_evaluate_metrics(const LilaLhcIndex *index,
     out_metrics->kl_divergence = lhc_kl_div(exact_logits, cands, top_k, V, 1.0f);
     out_metrics->kl_divergence_t07 = lhc_kl_div(exact_logits, cands, top_k, V, 0.7f);
 
-    size_t row_q6k_bytes = (size_t)(index->hidden_size / QK_K) * Q6_K_BLOCK_SIZE;
+    size_t row_q6k_bytes = index->row_bytes;
     out_metrics->coarse_bytes_read = index->total_sketch_bytes;
     out_metrics->fine_bytes_read = (size_t)top_k * row_q6k_bytes;
     out_metrics->total_bytes_read = out_metrics->coarse_bytes_read + out_metrics->fine_bytes_read;

@@ -81,9 +81,27 @@ uint32_t lila_lhc_abi_version(void);
 LilaLhcMode lila_lhc_parse_mode(const char *mode_str);
 const char *lila_lhc_mode_name(LilaLhcMode mode);
 
-/* Build coarse screening index from Q6_K rows [vocab_size, hidden_size].
+/* Build coarse screening index from any supported quant rows [vocab_size, hidden_size].
  * Uses dispatch_fn(pool_opaque, ...) if provided to build tiles in parallel.
  * Optional output_norm [hidden_size] weights the L2 row scale fit by activation variance. */
+LilaLhcIndex *lila_lhc_build_quant_pool(LilaLhcMode mode,
+                                        const uint8_t *weights,
+                                        uint32_t quant_type,
+                                        int is_repacked,
+                                        uint32_t vocab_size,
+                                        uint32_t hidden_size,
+                                        const float *output_norm,
+                                        LilaLhcDispatchFn dispatch_fn,
+                                        void *pool_opaque);
+
+LilaLhcIndex *lila_lhc_build_quant(LilaLhcMode mode,
+                                   const uint8_t *weights,
+                                   uint32_t quant_type,
+                                   int is_repacked,
+                                   uint32_t vocab_size,
+                                   uint32_t hidden_size,
+                                   const float *output_norm);
+
 LilaLhcIndex *lila_lhc_build_q6k_pool(LilaLhcMode mode,
                                       const uint8_t *q6k_weights,
                                       uint32_t vocab_size,
@@ -97,6 +115,9 @@ LilaLhcIndex *lila_lhc_build_q6k(LilaLhcMode mode,
                                  uint32_t vocab_size,
                                  uint32_t hidden_size,
                                  const float *output_norm);
+
+uint32_t lila_lhc_quant_type(const LilaLhcIndex *index);
+int lila_lhc_is_repacked(const LilaLhcIndex *index);
 
 void lila_lhc_free(LilaLhcIndex *index);
 int lila_lhc_get_info(const LilaLhcIndex *index, LilaLhcInfo *out_info);

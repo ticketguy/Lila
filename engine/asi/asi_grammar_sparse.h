@@ -183,6 +183,45 @@ int asi_grammar_mask_logits(AsiGrammarEngine *g, float *logits, uint32_t vocab_s
 
 /* ---- Case 2 & Case 3: Grammar-Aware Sparse lm_head ---- */
 
+int asi_grammar_sparse_lm_head_quant(const uint8_t *weights,
+                                     uint32_t quant_type,
+                                     int is_repacked,
+                                     uint32_t vocab_size,
+                                     uint32_t hidden_size,
+                                     const float *x_norm,
+                                     const int32_t *legal_ids,
+                                     uint32_t n_legal,
+                                     float *out_logits,
+                                     int fp32_ref,
+                                     LilaLhcDispatchFn dispatch_fn,
+                                     void *pool_opaque);
+
+int asi_grammar_full_lm_head_quant(const uint8_t *weights,
+                                   uint32_t quant_type,
+                                   int is_repacked,
+                                   uint32_t vocab_size,
+                                   uint32_t hidden_size,
+                                   const float *x_norm,
+                                   float *out_logits,
+                                   int fp32_ref,
+                                   LilaLhcDispatchFn dispatch_fn,
+                                   void *pool_opaque);
+
+int asi_grammar_lm_head_forward_quant(AsiGrammarEngine *g,
+                                      const uint8_t *weights,
+                                      uint32_t quant_type,
+                                      int is_repacked,
+                                      uint32_t vocab_size,
+                                      uint32_t hidden_size,
+                                      const float *x_norm,
+                                      float *out_logits,
+                                      int fp32_ref,
+                                      LilaLhcDispatchFn dispatch_fn,
+                                      void *pool_opaque,
+                                      AsiSieveForwardFn sieve_fn,
+                                      void *sieve_ctx,
+                                      AsiGrammarDispatchMode *out_mode);
+
 /* Case 2 core kernel:
  * Fills out_logits[0..vocab_size-1] with -1e30f, quantizes x_norm once to Q8_K
  * (unless fp32_ref != 0), and evaluates exact Q6_K ONLY on legal_ids[0..n_legal-1]

@@ -39,18 +39,18 @@ def _fp32_to_bf16_u16(val: float) -> int:
 def _encode_matrix(rows: int, cols: int, qtype: int, seed_offset: int = 0) -> bytes:
     """Encode a deterministic non-zero matrix of shape [cols, rows] in the requested ggml quant type."""
     if qtype == 0:  # F32
-        vals = [(((r * 7 + c + seed_offset) % 19) - 9) * 0.02 for r in range(rows) for c in range(cols)]
+        vals = [((((r * 73856093 ^ c * 19349663 ^ seed_offset * 83492791) >> 8) % 19) - 9) * 0.02 for r in range(rows) for c in range(cols)]
         return struct.pack(f"<{len(vals)}f", *vals)
     if qtype == 1:  # F16
         vals = [
-            _fp32_to_fp16_u16((((r * 7 + c + seed_offset) % 19) - 9) * 0.02)
+            _fp32_to_fp16_u16(((((r * 73856093 ^ c * 19349663 ^ seed_offset * 83492791) >> 8) % 19) - 9) * 0.02)
             for r in range(rows)
             for c in range(cols)
         ]
         return struct.pack(f"<{len(vals)}H", *vals)
     if qtype == 30:  # BF16
         vals = [
-            _fp32_to_bf16_u16((((r * 7 + c + seed_offset) % 19) - 9) * 0.02)
+            _fp32_to_bf16_u16(((((r * 73856093 ^ c * 19349663 ^ seed_offset * 83492791) >> 8) % 19) - 9) * 0.02)
             for r in range(rows)
             for c in range(cols)
         ]
@@ -62,7 +62,7 @@ def _encode_matrix(rows: int, cols: int, qtype: int, seed_offset: int = 0) -> by
         for r in range(rows):
             for b in range(n_blocks):
                 out += struct.pack("<H", d)
-                qs = bytes([(((r + b + j + seed_offset) & 0x0F) | (((r * 3 + j + 5) & 0x0F) << 4)) for j in range(16)])
+                qs = bytes([((((r * 73856093 ^ (b * 32 + j) * 19349663 ^ seed_offset) >> 8) & 0x0F) | ((((r * 19349663 ^ (b * 32 + j) * 83492791) >> 8) & 0x0F) << 4)) for j in range(16)])
                 out += qs
         return bytes(out)
     if qtype == 8:  # Q8_0 (34 bytes / 32 elems)
@@ -72,7 +72,7 @@ def _encode_matrix(rows: int, cols: int, qtype: int, seed_offset: int = 0) -> by
         for r in range(rows):
             for b in range(n_blocks):
                 out += struct.pack("<H", d)
-                qs = struct.pack("<32b", *[((r * 5 + b * 3 + j + seed_offset) % 31) - 15 for j in range(32)])
+                qs = struct.pack("<32b", *[(((r * 73856093 ^ (b * 32 + j) * 19349663 ^ seed_offset) >> 8) % 31) - 15 for j in range(32)])
                 out += qs
         return bytes(out)
     if qtype == 12:  # Q4_K (144 bytes / 256 elems)
@@ -83,8 +83,8 @@ def _encode_matrix(rows: int, cols: int, qtype: int, seed_offset: int = 0) -> by
         for r in range(rows):
             for b in range(n_blocks):
                 out += struct.pack("<HH", d, m)
-                out += bytes([((r + s + 1) & 0x3F) for s in range(12)])
-                out += bytes([(((r + b + q + seed_offset) & 0x0F) | (((q + 3) & 0x0F) << 4)) for q in range(128)])
+                out += bytes([(((r * 7 + s * 13 + 1) & 0x3F)) for s in range(12)])
+                out += bytes([((((r * 73856093 ^ (b * 256 + q) * 19349663 ^ seed_offset) >> 8) & 0xFF)) for q in range(128)])
         return bytes(out)
     if qtype == 13:  # Q5_K (176 bytes / 256 elems)
         d = _fp32_to_fp16_u16(0.02)
@@ -94,9 +94,9 @@ def _encode_matrix(rows: int, cols: int, qtype: int, seed_offset: int = 0) -> by
         for r in range(rows):
             for b in range(n_blocks):
                 out += struct.pack("<HH", d, m)
-                out += bytes([((r + s + 2) & 0x3F) for s in range(12)])
-                out += bytes([((r + q + b) & 0xFF) for q in range(32)])
-                out += bytes([((r * 3 + q + seed_offset) & 0xFF) for q in range(128)])
+                out += bytes([(((r * 7 + s * 13 + 2) & 0x3F)) for s in range(12)])
+                out += bytes([(((r * 19349663 ^ (b * 32 + q) * 83492791) >> 8) & 0xFF) for q in range(32)])
+                out += bytes([(((r * 73856093 ^ (b * 256 + q) * 19349663 ^ seed_offset) >> 8) & 0xFF) for q in range(128)])
         return bytes(out)
     if qtype == 14:  # Q6_K (210 bytes / 256 elems)
         d = _fp32_to_fp16_u16(0.015)
@@ -104,9 +104,9 @@ def _encode_matrix(rows: int, cols: int, qtype: int, seed_offset: int = 0) -> by
         out = bytearray()
         for r in range(rows):
             for b in range(n_blocks):
-                out += bytes([((r + q + seed_offset) & 0xFF) for q in range(128)])
-                out += bytes([((b + q) & 0xFF) for q in range(64)])
-                out += struct.pack("<16b", *[((s + r) % 9) - 4 for s in range(16)])
+                out += bytes([(((r * 73856093 ^ (b * 256 + q) * 19349663 ^ seed_offset) >> 8) & 0xFF) for q in range(128)])
+                out += bytes([(((r * 83492791 ^ (b * 64 + q) * 19349663) >> 8) & 0xFF) for q in range(64)])
+                out += struct.pack("<16b", *[((s + r * 3) % 9) - 4 for s in range(16)])
                 out += struct.pack("<H", d)
         return bytes(out)
     raise ValueError(f"Unsupported qtype {qtype}")
@@ -116,11 +116,15 @@ def _ones_f32(n: int, val: float = 1.0) -> bytes:
     return struct.pack(f"<{n}f", *([val] * n))
 
 
-def _build_hybrid_qwen35_cartridge(out_path: Path, qtype: int) -> None:
+def _build_hybrid_qwen35_cartridge(
+    out_path: Path,
+    qtype: int,
+    *,
+    H: int = 256,
+    I: int = 256,
+    V: int = 32,
+) -> None:
     """Build a 4-layer (3 DeltaNet + 1 FullAttn) Qwen3.5 mini cartridge in the target quant type."""
-    H = 256
-    I = 256
-    V = 32
     n_layers = 4
     n_heads = 4
     n_kv_heads = 1
@@ -206,11 +210,15 @@ def _build_hybrid_qwen35_cartridge(out_path: Path, qtype: int) -> None:
     )
 
 
-def _build_dense_llama_cartridge(out_path: Path, qtype: int) -> None:
+def _build_dense_llama_cartridge(
+    out_path: Path,
+    qtype: int,
+    *,
+    H: int = 256,
+    I: int = 256,
+    V: int = 32,
+) -> None:
     """Build a 1-layer dense_llama mini cartridge in the target quant type."""
-    H = 256
-    I = 256
-    V = 32
     n_heads = 4
     n_kv_heads = 2
     head_dim = 64
@@ -362,6 +370,61 @@ class AsiMultiQuantTests(unittest.TestCase):
                     p = Path(tmp) / f"dense_{qname}.asi"
                     _build_dense_llama_cartridge(p, qtype)
                     self._run_cartridge_check(p, V=32)
+
+    def test_sieve_activates_on_all_quant_types_hybrid_and_dense(self) -> None:
+        """Verify Sieve (1bit1024, H=1024) runs cleanly and matches off argmax across all 8 quant types."""
+        prev_mode = os.environ.get("LILA_ASI_LMHEAD_MODE")
+        prev_k = os.environ.get("LILA_ASI_LMHEAD_K")
+        err = ctypes.create_string_buffer(512)
+        V = 128
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                for arch_name, builder in (
+                    ("hybrid_qwen35", _build_hybrid_qwen35_cartridge),
+                    ("dense_llama", _build_dense_llama_cartridge),
+                ):
+                    for qtype, qname in self.QUANT_CASES:
+                        with self.subTest(arch=arch_name, quant=qname):
+                            p = Path(tmp) / f"sieve_{arch_name}_{qname}.asi"
+                            builder(p, qtype, H=1024, I=256, V=V)
+                            model = self.lib.lila_asi_open(str(p).encode("utf-8"), err, len(err))
+                            self.assertTrue(model, err.value.decode())
+                            try:
+                                os.environ["LILA_ASI_LMHEAD_MODE"] = "off"
+                                sess_off = self.lib.lila_asi_session_create(model, 16, 1, err, len(err))
+                                self.assertTrue(sess_off, err.value.decode())
+                                off_logits = (ctypes.c_float * V)()
+                                self.assertEqual(self.lib.lila_asi_eval_token(sess_off, 1, 0, off_logits), 0)
+                                self.lib.lila_asi_session_free(sess_off)
+
+                                os.environ["LILA_ASI_LMHEAD_MODE"] = "1bit1024"
+                                os.environ["LILA_ASI_LMHEAD_K"] = "64"
+                                sess_on = self.lib.lila_asi_session_create(model, 16, 1, err, len(err))
+                                self.assertTrue(sess_on, err.value.decode())
+                                on_logits = (ctypes.c_float * V)()
+                                self.assertEqual(self.lib.lila_asi_eval_token(sess_on, 1, 0, on_logits), 0)
+                                self.lib.lila_asi_session_free(sess_on)
+
+                                off_vals = [off_logits[i] for i in range(V)]
+                                on_vals = [on_logits[i] for i in range(V)]
+                                self.assertTrue(all(math.isfinite(x) for x in on_vals))
+                                # Confirm Sieve masked tail rows (kept <= 64 exact rows; the rest are -1e30f)
+                                n_exact = sum(1 for x in on_vals if x > -1e20)
+                                self.assertEqual(n_exact, 64)
+                                top_off = max(range(V), key=lambda idx: off_vals[idx])
+                                top_on = max(range(V), key=lambda idx: on_vals[idx])
+                                self.assertEqual(top_on, top_off)
+                            finally:
+                                self.lib.lila_asi_close(model)
+        finally:
+            if prev_mode is None:
+                os.environ.pop("LILA_ASI_LMHEAD_MODE", None)
+            else:
+                os.environ["LILA_ASI_LMHEAD_MODE"] = prev_mode
+            if prev_k is None:
+                os.environ.pop("LILA_ASI_LMHEAD_K", None)
+            else:
+                os.environ["LILA_ASI_LMHEAD_K"] = prev_k
 
 
 if __name__ == "__main__":

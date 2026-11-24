@@ -1391,6 +1391,8 @@ typedef struct {
     int hidden_size;
     int bpr;
     size_t row_bytes;
+    uint32_t quant_type;
+    int is_repacked;
     int fp32_ref;
     _Alignas(64) atomic_uint next_idx;
 } SparseQ6kCtx;
@@ -1413,16 +1415,7 @@ static void sparse_q6k_worker(int tid, int n_threads, void *vctx) {
         uint32_t end = (n_threads <= 1) ? cnt : (start + 32u);
         if (end > cnt) end = cnt;
 
-        if (ctx->fp32_ref) {
-            for (uint32_t k = start; k < end; ++k) {
-                int32_t id = ids[k];
-                if (k + 2u < end) {
-                    gs_prefetch_q6k_row(w + (size_t)ids[k + 2u] * rb, rb);
-                }
-                out[id] = lila_quant_dot_fp32(w + (size_t)id * rb, ctx->x_norm,
-                                              ctx->hidden_size, 14u, 0);
-            }
-        } else {
+        if (!ctx->fp32_ref && ctx->quant_type == 14u && !ctx->is_repacked) {
             uint32_t k = start;
 #if defined(__AVX2__)
             for (; k + 1u < end; k += 2u) {
@@ -1447,9 +1440,105 @@ static void sparse_q6k_worker(int tid, int n_threads, void *vctx) {
                 }
                 out[id] = q6k_dot_q8k_simd(w + (size_t)id * rb, ctx->qx, bpr);
             }
+        } else if (!ctx->fp32_ref && ctx->quant_type == 12u) {
+            uint32_t k = start;
+#if defined(__AVX2__)
+            for (; k + 1u < end; k += 2u) {
+                int32_t id0 = ids[k];
+                int32_t id1 = ids[k + 1u];
+                const uint8_t *rp0 = w + (size_t)id0 * rb;
+                const uint8_t *rp1 = w + (size_t)id1 * rb;
+                if (k + 3u < end) {
+                    gs_prefetch_q6k_row(w + (size_t)ids[k + 2u] * rb, rb);
+                    gs_prefetch_q6k_row(w + (size_t)ids[k + 3u] * rb, rb);
+                }
+                float v0 = 0.0f, v1 = 0.0f;
+                q4k_dot2_q8k_avx2(rp0, rp1, ctx->qx, bpr, &v0, &v1);
+                out[id0] = v0;
+                out[id1] = v1;
+            }
+#endif
+            for (; k < end; ++k) {
+                int32_t id = ids[k];
+                if (k + 2u < end) {
+                    gs_prefetch_q6k_row(w + (size_t)ids[k + 2u] * rb, rb);
+                }
+                out[id] = q4k_dot_q8k_simd(w + (size_t)id * rb, ctx->qx, bpr);
+            }
+        } else {
+            for (uint32_t k = start; k < end; ++k) {
+                int32_t id = ids[k];
+                if (k + 2u < end) {
+                    gs_prefetch_q6k_row(w + (size_t)ids[k + 2u] * rb, rb);
+                }
+                out[id] = lila_quant_dot_fp32(w + (size_t)id * rb, ctx->x_norm,
+                                              ctx->hidden_size, ctx->quant_type, ctx->is_repacked);
+            }
         }
         if (n_threads <= 1) break;
     }
+}
+
+int asi_grammar_sparse_lm_head_quant(const uint8_t *weights,
+                                     uint32_t quant_type,
+                                     int is_repacked,
+                                     uint32_t vocab_size,
+                                     uint32_t hidden_size,
+                                     const float *x_norm,
+                                     const int32_t *legal_ids,
+                                     uint32_t n_legal,
+                                     float *out_logits,
+                                     int fp32_ref,
+                                     LilaLhcDispatchFn dispatch_fn,
+                                     void *pool_opaque) {
+    if (!weights || !x_norm || !out_logits || vocab_size == 0u || hidden_size == 0u)
+        return -1;
+    if (!lila_quant_is_supported(quant_type)) return -1;
+    if (n_legal > 0u && !legal_ids) return -1;
+
+    size_t rb = lila_quant_row_bytes(quant_type, (int)hidden_size, is_repacked ? 1 : 0);
+    if (rb == 0u) return -1;
+
+    gs_fill_neg_inf(out_logits, vocab_size);
+    if (n_legal == 0u) return 0;
+
+    int bpr = ((int)hidden_size + QK_K - 1) / QK_K;
+    int need_q8k = (!fp32_ref && (quant_type == 12u || (quant_type == 14u && !is_repacked)));
+
+    LilaQ8KBlock qx_stack[32];
+    LilaQ8KBlock *qx = qx_stack;
+    if (need_q8k) {
+        if (bpr > 32) {
+            qx = (LilaQ8KBlock *)malloc((size_t)bpr * sizeof(LilaQ8KBlock));
+            if (!qx) return -1;
+        }
+        quantize_vec_q8k(qx, x_norm, (int)hidden_size);
+    }
+
+    SparseQ6kCtx ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.q6k_weights = weights;
+    ctx.qx = need_q8k ? qx : NULL;
+    ctx.x_norm = x_norm;
+    ctx.legal_ids = legal_ids;
+    ctx.out_logits = out_logits;
+    ctx.n_legal = n_legal;
+    ctx.hidden_size = (int)hidden_size;
+    ctx.bpr = bpr;
+    ctx.row_bytes = rb;
+    ctx.quant_type = quant_type;
+    ctx.is_repacked = is_repacked ? 1 : 0;
+    ctx.fp32_ref = fp32_ref;
+    atomic_init(&ctx.next_idx, 0u);
+
+    if (dispatch_fn && n_legal >= 64u) {
+        dispatch_fn(pool_opaque, sparse_q6k_worker, &ctx);
+    } else {
+        sparse_q6k_worker(0, 1, &ctx);
+    }
+
+    if (need_q8k && qx != qx_stack) free(qx);
+    return 0;
 }
 
 int asi_grammar_sparse_lm_head_q6k(const uint8_t *q6k_weights,
@@ -1462,48 +1551,9 @@ int asi_grammar_sparse_lm_head_q6k(const uint8_t *q6k_weights,
                                    int fp32_ref,
                                    LilaLhcDispatchFn dispatch_fn,
                                    void *pool_opaque) {
-    if (!q6k_weights || !x_norm || !out_logits || vocab_size == 0u || hidden_size == 0u)
-        return -1;
-    if (n_legal > 0u && !legal_ids) return -1;
-
-    gs_fill_neg_inf(out_logits, vocab_size);
-    if (n_legal == 0u) return 0;
-
-    int bpr = ((int)hidden_size + QK_K - 1) / QK_K;
-    size_t rb = (size_t)bpr * Q6_K_BLOCK_SIZE;
-
-    LilaQ8KBlock qx_stack[32];
-    LilaQ8KBlock *qx = qx_stack;
-    if (!fp32_ref) {
-        if (bpr > 32) {
-            qx = (LilaQ8KBlock *)malloc((size_t)bpr * sizeof(LilaQ8KBlock));
-            if (!qx) return -1;
-        }
-        quantize_vec_q8k(qx, x_norm, (int)hidden_size);
-    }
-
-    SparseQ6kCtx ctx;
-    memset(&ctx, 0, sizeof(ctx));
-    ctx.q6k_weights = q6k_weights;
-    ctx.qx = qx;
-    ctx.x_norm = x_norm;
-    ctx.legal_ids = legal_ids;
-    ctx.out_logits = out_logits;
-    ctx.n_legal = n_legal;
-    ctx.hidden_size = (int)hidden_size;
-    ctx.bpr = bpr;
-    ctx.row_bytes = rb;
-    ctx.fp32_ref = fp32_ref;
-    atomic_init(&ctx.next_idx, 0u);
-
-    if (dispatch_fn && n_legal >= 64u) {
-        dispatch_fn(pool_opaque, sparse_q6k_worker, &ctx);
-    } else {
-        sparse_q6k_worker(0, 1, &ctx);
-    }
-
-    if (!fp32_ref && qx != qx_stack) free(qx);
-    return 0;
+    return asi_grammar_sparse_lm_head_quant(q6k_weights, 14u, 0, vocab_size, hidden_size,
+                                            x_norm, legal_ids, n_legal, out_logits,
+                                            fp32_ref, dispatch_fn, pool_opaque);
 }
 
 typedef struct {
@@ -1515,6 +1565,8 @@ typedef struct {
     int hidden_size;
     int bpr;
     size_t row_bytes;
+    uint32_t quant_type;
+    int is_repacked;
     int fp32_ref;
     _Alignas(64) atomic_uint next_row;
 } FullQ6kCtx;
@@ -1536,12 +1588,7 @@ static void full_q6k_worker(int tid, int n_threads, void *vctx) {
         uint32_t end = (n_threads <= 1) ? V : (start + 256u);
         if (end > V) end = V;
 
-        if (ctx->fp32_ref) {
-            for (uint32_t i = start; i < end; ++i) {
-                out[i] = lila_quant_dot_fp32(w + (size_t)i * rb, ctx->x_norm,
-                                             ctx->hidden_size, 14u, 0);
-            }
-        } else {
+        if (!ctx->fp32_ref && ctx->quant_type == 14u && !ctx->is_repacked) {
             uint32_t i = start;
 #if defined(__AVX2__)
             for (; i + 1u < end; i += 2u) {
@@ -1556,9 +1603,83 @@ static void full_q6k_worker(int tid, int n_threads, void *vctx) {
             for (; i < end; ++i) {
                 out[i] = q6k_dot_q8k_simd(w + (size_t)i * rb, ctx->qx, bpr);
             }
+        } else if (!ctx->fp32_ref && ctx->quant_type == 12u) {
+            uint32_t i = start;
+#if defined(__AVX2__)
+            for (; i + 1u < end; i += 2u) {
+                const uint8_t *rp = w + (size_t)i * rb;
+                if (i + 3u < end) {
+                    gs_prefetch_q6k_row(rp + 2u * rb, rb);
+                    gs_prefetch_q6k_row(rp + 3u * rb, rb);
+                }
+                q4k_dot2_q8k_avx2(rp, rp + rb, ctx->qx, bpr, &out[i], &out[i + 1u]);
+            }
+#endif
+            for (; i < end; ++i) {
+                out[i] = q4k_dot_q8k_simd(w + (size_t)i * rb, ctx->qx, bpr);
+            }
+        } else {
+            for (uint32_t i = start; i < end; ++i) {
+                out[i] = lila_quant_dot_fp32(w + (size_t)i * rb, ctx->x_norm,
+                                             ctx->hidden_size, ctx->quant_type, ctx->is_repacked);
+            }
         }
         if (n_threads <= 1) break;
     }
+}
+
+int asi_grammar_full_lm_head_quant(const uint8_t *weights,
+                                   uint32_t quant_type,
+                                   int is_repacked,
+                                   uint32_t vocab_size,
+                                   uint32_t hidden_size,
+                                   const float *x_norm,
+                                   float *out_logits,
+                                   int fp32_ref,
+                                   LilaLhcDispatchFn dispatch_fn,
+                                   void *pool_opaque) {
+    if (!weights || !x_norm || !out_logits || vocab_size == 0u || hidden_size == 0u)
+        return -1;
+    if (!lila_quant_is_supported(quant_type)) return -1;
+    size_t rb = lila_quant_row_bytes(quant_type, (int)hidden_size, is_repacked ? 1 : 0);
+    if (rb == 0u) return -1;
+
+    int bpr = ((int)hidden_size + QK_K - 1) / QK_K;
+    int need_q8k = (!fp32_ref && (quant_type == 12u || (quant_type == 14u && !is_repacked)));
+
+    LilaQ8KBlock qx_stack[32];
+    LilaQ8KBlock *qx = qx_stack;
+    if (need_q8k) {
+        if (bpr > 32) {
+            qx = (LilaQ8KBlock *)malloc((size_t)bpr * sizeof(LilaQ8KBlock));
+            if (!qx) return -1;
+        }
+        quantize_vec_q8k(qx, x_norm, (int)hidden_size);
+    }
+
+    FullQ6kCtx ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.q6k_weights = weights;
+    ctx.qx = need_q8k ? qx : NULL;
+    ctx.x_norm = x_norm;
+    ctx.out_logits = out_logits;
+    ctx.vocab_size = vocab_size;
+    ctx.hidden_size = (int)hidden_size;
+    ctx.bpr = bpr;
+    ctx.row_bytes = rb;
+    ctx.quant_type = quant_type;
+    ctx.is_repacked = is_repacked ? 1 : 0;
+    ctx.fp32_ref = fp32_ref;
+    atomic_init(&ctx.next_row, 0u);
+
+    if (dispatch_fn && vocab_size >= 512u) {
+        dispatch_fn(pool_opaque, full_q6k_worker, &ctx);
+    } else {
+        full_q6k_worker(0, 1, &ctx);
+    }
+
+    if (need_q8k && qx != qx_stack) free(qx);
+    return 0;
 }
 
 int asi_grammar_full_lm_head_q6k(const uint8_t *q6k_weights,
@@ -1569,42 +1690,96 @@ int asi_grammar_full_lm_head_q6k(const uint8_t *q6k_weights,
                                  int fp32_ref,
                                  LilaLhcDispatchFn dispatch_fn,
                                  void *pool_opaque) {
-    if (!q6k_weights || !x_norm || !out_logits || vocab_size == 0u || hidden_size == 0u)
-        return -1;
-    int bpr = ((int)hidden_size + QK_K - 1) / QK_K;
-    size_t rb = (size_t)bpr * Q6_K_BLOCK_SIZE;
+    return asi_grammar_full_lm_head_quant(q6k_weights, 14u, 0, vocab_size, hidden_size,
+                                          x_norm, out_logits, fp32_ref,
+                                          dispatch_fn, pool_opaque);
+}
 
-    LilaQ8KBlock qx_stack[32];
-    LilaQ8KBlock *qx = qx_stack;
-    if (!fp32_ref) {
-        if (bpr > 32) {
-            qx = (LilaQ8KBlock *)malloc((size_t)bpr * sizeof(LilaQ8KBlock));
-            if (!qx) return -1;
+int asi_grammar_lm_head_forward_quant(AsiGrammarEngine *g,
+                                      const uint8_t *weights,
+                                      uint32_t quant_type,
+                                      int is_repacked,
+                                      uint32_t vocab_size,
+                                      uint32_t hidden_size,
+                                      const float *x_norm,
+                                      float *out_logits,
+                                      int fp32_ref,
+                                      LilaLhcDispatchFn dispatch_fn,
+                                      void *pool_opaque,
+                                      AsiSieveForwardFn sieve_fn,
+                                      void *sieve_ctx,
+                                      AsiGrammarDispatchMode *out_mode) {
+    if (!weights || !x_norm || !out_logits) return -1;
+
+    /* Unconstrained path */
+    if (!g) {
+        if (sieve_fn) {
+            if (out_mode) *out_mode = ASI_DISPATCH_SIEVE_MASK;
+            return sieve_fn(sieve_ctx, weights, x_norm, out_logits, fp32_ref);
         }
-        quantize_vec_q8k(qx, x_norm, (int)hidden_size);
+        if (out_mode) *out_mode = ASI_DISPATCH_FULL_MASK;
+        return asi_grammar_full_lm_head_quant(weights, quant_type, is_repacked,
+                                              vocab_size, hidden_size,
+                                              x_norm, out_logits, fp32_ref,
+                                              dispatch_fn, pool_opaque);
     }
 
-    FullQ6kCtx ctx;
-    memset(&ctx, 0, sizeof(ctx));
-    ctx.q6k_weights = q6k_weights;
-    ctx.qx = qx;
-    ctx.x_norm = x_norm;
-    ctx.out_logits = out_logits;
-    ctx.vocab_size = vocab_size;
-    ctx.hidden_size = (int)hidden_size;
-    ctx.bpr = bpr;
-    ctx.row_bytes = rb;
-    ctx.fp32_ref = fp32_ref;
-    atomic_init(&ctx.next_row, 0u);
+    const int32_t *legal_ids = NULL;
+    uint32_t n_legal = 0u;
+    if (asi_grammar_get_legal_ids(g, &legal_ids, &n_legal) != 0) return -1;
+    if (n_legal == 0u) return -2;
 
-    if (dispatch_fn && vocab_size >= 512u) {
-        dispatch_fn(pool_opaque, full_q6k_worker, &ctx);
+    double t0 = gs_now_ms();
+    int rc = 0;
+
+    if (n_legal <= g->sparse_limit) {
+        /* Case 2: Grammar-Aware Sparse lm_head (skip Sieve Stage-1 completely!) */
+        if (out_mode) *out_mode = ASI_DISPATCH_SPARSE_Q6K;
+        rc = asi_grammar_sparse_lm_head_quant(weights, quant_type, is_repacked,
+                                              vocab_size, hidden_size,
+                                              x_norm, legal_ids, n_legal, out_logits,
+                                              fp32_ref, dispatch_fn, pool_opaque);
+        g->telemetry.sparse_lm_head_calls++;
+        g->telemetry.sparse_rows_eval_sum += n_legal;
+    } else if (sieve_fn) {
+        /* Case 3a: Sieve (1bit1024 K=2048) + grammar mask */
+        if (out_mode) *out_mode = ASI_DISPATCH_SIEVE_MASK;
+        rc = sieve_fn(sieve_ctx, weights, x_norm, out_logits, fp32_ref);
+        if (rc == 0) {
+            rc = asi_grammar_mask_logits(g, out_logits, vocab_size);
+            if (rc == 0) {
+                /* Safety check: if Sieve's top-K had 0 overlap with legal_ids,
+                 * evaluate exact weights on the first min(n_legal, 256) legal tokens */
+                float best = ASI_GRAMMAR_NEG_INF_FILL;
+                for (uint32_t i = 0; i < n_legal; ++i) {
+                    float v = out_logits[legal_ids[i]];
+                    if (v > best) best = v;
+                }
+                if (best <= ASI_GRAMMAR_NEG_INF_FILL * 0.5f) {
+                    uint32_t fb_n = (n_legal < 256u) ? n_legal : 256u;
+                    rc = asi_grammar_sparse_lm_head_quant(weights, quant_type, is_repacked,
+                                                          vocab_size, hidden_size,
+                                                          x_norm, legal_ids, fb_n, out_logits,
+                                                          fp32_ref, dispatch_fn, pool_opaque);
+                }
+            }
+        }
+        g->telemetry.sieve_lm_head_calls++;
     } else {
-        full_q6k_worker(0, 1, &ctx);
+        /* Case 3b: Full exact weights + grammar mask */
+        if (out_mode) *out_mode = ASI_DISPATCH_FULL_MASK;
+        rc = asi_grammar_full_lm_head_quant(weights, quant_type, is_repacked,
+                                            vocab_size, hidden_size,
+                                            x_norm, out_logits, fp32_ref,
+                                            dispatch_fn, pool_opaque);
+        if (rc == 0) {
+            rc = asi_grammar_mask_logits(g, out_logits, vocab_size);
+        }
+        g->telemetry.full_lm_head_calls++;
     }
 
-    if (!fp32_ref && qx != qx_stack) free(qx);
-    return 0;
+    g->telemetry.lm_head_ms_sum += (gs_now_ms() - t0);
+    return rc;
 }
 
 int asi_grammar_lm_head_forward_q6k(AsiGrammarEngine *g,
@@ -1619,73 +1794,11 @@ int asi_grammar_lm_head_forward_q6k(AsiGrammarEngine *g,
                                     AsiSieveForwardFn sieve_fn,
                                     void *sieve_ctx,
                                     AsiGrammarDispatchMode *out_mode) {
-    if (!q6k_weights || !x_norm || !out_logits) return -1;
-
-    /* Unconstrained path */
-    if (!g) {
-        if (sieve_fn) {
-            if (out_mode) *out_mode = ASI_DISPATCH_SIEVE_MASK;
-            return sieve_fn(sieve_ctx, q6k_weights, x_norm, out_logits, fp32_ref);
-        }
-        if (out_mode) *out_mode = ASI_DISPATCH_FULL_MASK;
-        return asi_grammar_full_lm_head_q6k(q6k_weights, vocab_size, hidden_size,
-                                            x_norm, out_logits, fp32_ref,
-                                            dispatch_fn, pool_opaque);
-    }
-
-    const int32_t *legal_ids = NULL;
-    uint32_t n_legal = 0u;
-    if (asi_grammar_get_legal_ids(g, &legal_ids, &n_legal) != 0) return -1;
-    if (n_legal == 0u) return -2;
-
-    double t0 = gs_now_ms();
-    int rc = 0;
-
-    if (n_legal <= g->sparse_limit) {
-        /* Case 2: Grammar-Aware Sparse lm_head (skip Sieve Stage-1 completely!) */
-        if (out_mode) *out_mode = ASI_DISPATCH_SPARSE_Q6K;
-        rc = asi_grammar_sparse_lm_head_q6k(q6k_weights, vocab_size, hidden_size,
-                                            x_norm, legal_ids, n_legal, out_logits,
-                                            fp32_ref, dispatch_fn, pool_opaque);
-        g->telemetry.sparse_lm_head_calls++;
-        g->telemetry.sparse_rows_eval_sum += n_legal;
-    } else if (sieve_fn) {
-        /* Case 3a: Sieve (1bit1024 K=2048) + grammar mask */
-        if (out_mode) *out_mode = ASI_DISPATCH_SIEVE_MASK;
-        rc = sieve_fn(sieve_ctx, q6k_weights, x_norm, out_logits, fp32_ref);
-        if (rc == 0) {
-            rc = asi_grammar_mask_logits(g, out_logits, vocab_size);
-            if (rc == 0) {
-                /* Safety check: if Sieve's top-K had 0 overlap with legal_ids,
-                 * evaluate exact Q6_K on the first min(n_legal, 256) legal tokens */
-                float best = ASI_GRAMMAR_NEG_INF_FILL;
-                for (uint32_t i = 0; i < n_legal; ++i) {
-                    float v = out_logits[legal_ids[i]];
-                    if (v > best) best = v;
-                }
-                if (best <= ASI_GRAMMAR_NEG_INF_FILL * 0.5f) {
-                    uint32_t fb_n = (n_legal < 256u) ? n_legal : 256u;
-                    rc = asi_grammar_sparse_lm_head_q6k(q6k_weights, vocab_size, hidden_size,
-                                                        x_norm, legal_ids, fb_n, out_logits,
-                                                        fp32_ref, dispatch_fn, pool_opaque);
-                }
-            }
-        }
-        g->telemetry.sieve_lm_head_calls++;
-    } else {
-        /* Case 3b: Full exact Q6_K + grammar mask */
-        if (out_mode) *out_mode = ASI_DISPATCH_FULL_MASK;
-        rc = asi_grammar_full_lm_head_q6k(q6k_weights, vocab_size, hidden_size,
-                                          x_norm, out_logits, fp32_ref,
-                                          dispatch_fn, pool_opaque);
-        if (rc == 0) {
-            rc = asi_grammar_mask_logits(g, out_logits, vocab_size);
-        }
-        g->telemetry.full_lm_head_calls++;
-    }
-
-    g->telemetry.lm_head_ms_sum += (gs_now_ms() - t0);
-    return rc;
+    return asi_grammar_lm_head_forward_quant(g, q6k_weights, 14u, 0,
+                                             vocab_size, hidden_size,
+                                             x_norm, out_logits, fp32_ref,
+                                             dispatch_fn, pool_opaque,
+                                             sieve_fn, sieve_ctx, out_mode);
 }
 
 /* ============================================================================
