@@ -183,32 +183,14 @@ static inline const uint8_t *dense_tensor_data(const AsiV2Cartridge *cart, const
     return cart->weights_data + t->data_offset;
 }
 
-static inline float dense_bf16_to_fp32(uint16_t b)
-{
-    uint32_t u = ((uint32_t)b) << 16;
-    float f;
-    memcpy(&f, &u, sizeof(f));
-    return f;
-}
-
 static size_t dense_expected_bytes(uint32_t quant_type, uint32_t layout_flags, uint64_t cols, uint64_t rows)
 {
     if (cols == 0 || rows == 0) return 0;
-    switch (quant_type)
-    {
-        case 0u:  return (size_t)(cols * rows * sizeof(float));   /* F32 */
-        case 1u:  return (size_t)(cols * rows * sizeof(uint16_t));/* F16 */
-        case 30u: return (size_t)(cols * rows * sizeof(uint16_t));/* BF16 */
-        case 8u:  return (size_t)(((cols + 31u) / 32u) * rows * 34u); /* Q8_0 */
-        case 12u: return (size_t)(((cols + 255u) / 256u) * rows * Q4_K_BLOCK_SIZE); /* Q4_K */
-        case 14u: { /* Q6_K */
-            size_t blk = (layout_flags & ASI_TENSOR_LAYOUT_AVX2_REPACK)
-                ? sizeof(LilaQ6KRepackedBlock)
-                : Q6_K_BLOCK_SIZE;
-            return (size_t)(((cols + 255u) / 256u) * rows * blk);
-        }
-        default: return 0;
-    }
+    size_t rb = lila_quant_row_bytes(
+        quant_type,
+        (int)cols,
+        (layout_flags & ASI_TENSOR_LAYOUT_AVX2_REPACK) ? 1 : 0);
+    return rb * (size_t)rows;
 }
 
 static const AsiV2TensorEntry *dense_req_2d(const AsiV2Cartridge *cart,
@@ -297,7 +279,7 @@ static const float *dense_bind_1d_f32(DenseSession *s,
         {
             uint16_t bits;
             memcpy(&bits, raw + i * 2u, 2u);
-            buf[i] = (t->quant_type == 1u) ? fp16_to_fp32(bits) : dense_bf16_to_fp32(bits);
+            buf[i] = (t->quant_type == 1u) ? fp16_to_fp32(bits) : bf16_to_fp32(bits);
         }
         return buf;
     }
@@ -445,87 +427,16 @@ static void dense_apply_rope(float *vec, uint32_t rope_dim, uint32_t pos,
     }
 }
 
-static void dense_dequant_q4k_row(float *out, const uint8_t *row_data, int cols)
-{
-    int n_blocks = (cols + QK_K - 1) / QK_K;
-    for (int b = 0; b < n_blocks; ++b)
-    {
-        if (b * QK_K + QK_K <= cols)
-        {
-            dequant_q4k_block(out + b * QK_K, row_data + (size_t)b * Q4_K_BLOCK_SIZE);
-        }
-        else
-        {
-            float tmp[QK_K];
-            dequant_q4k_block(tmp, row_data + (size_t)b * Q4_K_BLOCK_SIZE);
-            memcpy(out + b * QK_K, tmp, (size_t)(cols - b * QK_K) * sizeof(float));
-        }
-    }
-}
-
-static void dense_dequant_q8_0_row(float *out, const uint8_t *row_data, int cols)
-{
-    int n_blocks = (cols + 31) / 32;
-    for (int b = 0; b < n_blocks; ++b)
-    {
-        const uint8_t *blk = row_data + (size_t)b * 34u;
-        uint16_t d_raw;
-        memcpy(&d_raw, blk, 2u);
-        float d = fp16_to_fp32(d_raw);
-        const int8_t *qs = (const int8_t *)(blk + 2u);
-        int base = b * 32;
-        int n = cols - base;
-        if (n > 32) n = 32;
-        for (int j = 0; j < n; ++j)
-            out[base + j] = d * (float)qs[j];
-    }
-}
-
 static int dense_lookup_embed(const DenseSession *s, int32_t token_id, float *out)
 {
     const AsiV2TensorEntry *emb = s->token_embd;
     const uint8_t *base = dense_tensor_data(s->cart, emb);
     uint32_t H = s->cart->config.hidden_size;
+    int is_repacked = (emb->layout_flags & ASI_TENSOR_LAYOUT_AVX2_REPACK) ? 1 : 0;
     size_t row_bytes = dense_expected_bytes(emb->quant_type, emb->layout_flags, H, 1u);
-    if (row_bytes == 0) return -1;
+    if (row_bytes == 0 || !lila_quant_is_supported(emb->quant_type)) return -1;
     const uint8_t *src = base + (size_t)token_id * row_bytes;
-
-    switch (emb->quant_type)
-    {
-        case 0u:
-            memcpy(out, src, (size_t)H * sizeof(float));
-            break;
-        case 1u:
-            for (uint32_t i = 0; i < H; ++i)
-            {
-                uint16_t bits;
-                memcpy(&bits, src + (size_t)i * 2u, 2u);
-                out[i] = fp16_to_fp32(bits);
-            }
-            break;
-        case 30u:
-            for (uint32_t i = 0; i < H; ++i)
-            {
-                uint16_t bits;
-                memcpy(&bits, src + (size_t)i * 2u, 2u);
-                out[i] = dense_bf16_to_fp32(bits);
-            }
-            break;
-        case 8u:
-            dense_dequant_q8_0_row(out, src, (int)H);
-            break;
-        case 12u:
-            dense_dequant_q4k_row(out, src, (int)H);
-            break;
-        case 14u:
-            if (emb->layout_flags & ASI_TENSOR_LAYOUT_AVX2_REPACK)
-                dequant_q6k_repacked_row(out, src, (int)H);
-            else
-                dequant_q6k_row(out, src, (int)H);
-            break;
-        default:
-            return -1;
-    }
+    lila_dequant_row(out, src, (int)H, emb->quant_type, is_repacked);
 
     if (s->embed_scale != 1.0f)
     {
@@ -544,64 +455,7 @@ static int dense_lookup_embed(const DenseSession *s, int32_t token_id, float *ou
 static float dense_dot_row_fp32(const uint8_t *row_ptr, const float *x, int cols,
                                 uint32_t quant_type, int is_repacked)
 {
-    if (quant_type == 0u)
-    {
-        if (((uintptr_t)row_ptr & 3u) == 0u)
-            return lila_fp32_dot_slice((const float *)row_ptr, x, cols);
-        float tmp[QK_K];
-        float sum = 0.0f;
-        for (int base = 0; base < cols; base += QK_K)
-        {
-            int n = cols - base;
-            if (n > QK_K) n = QK_K;
-            memcpy(tmp, row_ptr + (size_t)base * sizeof(float), (size_t)n * sizeof(float));
-            sum += lila_fp32_dot_slice(tmp, x + base, n);
-        }
-        return sum;
-    }
-    if (quant_type == 12u || quant_type == 14u)
-    {
-        return lila_quant_dot_fp32(row_ptr, x, cols, quant_type, is_repacked);
-    }
-    if (quant_type == 1u || quant_type == 30u)
-    {
-        float tmp[QK_K];
-        float sum = 0.0f;
-        for (int base = 0; base < cols; base += QK_K)
-        {
-            int n = cols - base;
-            if (n > QK_K) n = QK_K;
-            for (int j = 0; j < n; ++j)
-            {
-                uint16_t bits;
-                memcpy(&bits, row_ptr + (size_t)(base + j) * 2u, 2u);
-                tmp[j] = (quant_type == 1u) ? fp16_to_fp32(bits) : dense_bf16_to_fp32(bits);
-            }
-            sum += lila_fp32_dot_slice(tmp, x + base, n);
-        }
-        return sum;
-    }
-    if (quant_type == 8u)
-    {
-        float tmp[32];
-        float sum = 0.0f;
-        int n_blocks = (cols + 31) / 32;
-        for (int b = 0; b < n_blocks; ++b)
-        {
-            const uint8_t *blk = row_ptr + (size_t)b * 34u;
-            uint16_t d_raw;
-            memcpy(&d_raw, blk, 2u);
-            float d = fp16_to_fp32(d_raw);
-            const int8_t *qs = (const int8_t *)(blk + 2u);
-            int base = b * 32;
-            int n = cols - base;
-            if (n > 32) n = 32;
-            for (int j = 0; j < n; ++j) tmp[j] = d * (float)qs[j];
-            sum += lila_fp32_dot_slice(tmp, x + base, n);
-        }
-        return sum;
-    }
-    return 0.0f;
+    return lila_quant_dot_fp32(row_ptr, x, cols, quant_type, is_repacked);
 }
 
 static float dense_q6k_repacked_dot_q8k(const uint8_t *row_ptr, const LilaQ8KBlock *qx, int bpr)

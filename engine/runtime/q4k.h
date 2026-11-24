@@ -35,14 +35,17 @@
 #endif
 
 #define QK_K 256
+#define Q4_0_BLOCK_SIZE 18
+#define Q8_0_BLOCK_SIZE 34
 #define Q4_K_BLOCK_SIZE 144
+#define Q5_K_BLOCK_SIZE 176
 
 /* FP16 -> FP32 conversion */
 static inline float fp16_to_fp32(uint16_t h) {
 #if defined(__F16C__)
     return _cvtsh_ss(h);
 #else
-    uint32_t sign = (h & 0x8000) << 16;
+    uint32_t sign = ((uint32_t)(h & 0x8000u)) << 16;
     uint32_t exp = (h >> 10) & 0x1F;
     uint32_t mant = h & 0x3FF;
     
@@ -2454,26 +2457,310 @@ static inline float lila_fp32_dot_slice(const float *w, const float *x, int n) {
 #endif
 }
 
+static inline float bf16_to_fp32(uint16_t b) {
+    uint32_t u = ((uint32_t)b) << 16;
+    float f;
+    memcpy(&f, &u, sizeof(f));
+    return f;
+}
+
+static inline void dequant_q4_0_block(float *out, const uint8_t *block) {
+    uint16_t d_raw;
+    memcpy(&d_raw, block, 2);
+    float d = fp16_to_fp32(d_raw);
+    const uint8_t *qs = block + 2;
+    for (int j = 0; j < 16; ++j) {
+        int x0 = (int)(qs[j] & 0x0F) - 8;
+        int x1 = (int)(qs[j] >> 4) - 8;
+        out[j]      = d * (float)x0;
+        out[j + 16] = d * (float)x1;
+    }
+}
+
+static inline void dequant_q8_0_block(float *out, const uint8_t *block) {
+    uint16_t d_raw;
+    memcpy(&d_raw, block, 2);
+    float d = fp16_to_fp32(d_raw);
+    const int8_t *qs = (const int8_t *)(block + 2);
+    for (int j = 0; j < 32; ++j) {
+        out[j] = d * (float)qs[j];
+    }
+}
+
+static inline void dequant_q5k_block(float *out, const uint8_t *block) {
+    uint16_t d_raw, dmin_raw;
+    memcpy(&d_raw, block, 2);
+    memcpy(&dmin_raw, block + 2, 2);
+    float d = fp16_to_fp32(d_raw);
+    float min = fp16_to_fp32(dmin_raw);
+
+    const uint8_t *scales_packed = block + 4;   /* 12 bytes */
+    const uint8_t *qh = block + 16;             /* 32 bytes */
+    const uint8_t *ql = block + 48;             /* 128 bytes */
+
+    int is = 0;
+    uint8_t u1 = 1u;
+    uint8_t u2 = 2u;
+    float *y = out;
+    for (int j = 0; j < QK_K; j += 64) {
+        uint8_t sc, m;
+        get_scale_min_k4(is + 0, scales_packed, &sc, &m);
+        float d1 = d * sc;
+        float m1 = min * m;
+        get_scale_min_k4(is + 1, scales_packed, &sc, &m);
+        float d2 = d * sc;
+        float m2 = min * m;
+
+        for (int l = 0; l < 32; ++l) {
+            *y++ = d1 * (float)((ql[l] & 0x0F) + ((qh[l] & u1) ? 16 : 0)) - m1;
+        }
+        for (int l = 0; l < 32; ++l) {
+            *y++ = d2 * (float)((ql[l] >> 4) + ((qh[l] & u2) ? 16 : 0)) - m2;
+        }
+        ql += 32;
+        is += 2;
+        u1 = (uint8_t)(u1 << 2);
+        u2 = (uint8_t)(u2 << 2);
+    }
+}
+
+static inline int lila_quant_is_supported(uint32_t quant_type) {
+    switch (quant_type) {
+        case 0u:  /* F32 */
+        case 1u:  /* F16 */
+        case 2u:  /* Q4_0 */
+        case 8u:  /* Q8_0 */
+        case 12u: /* Q4_K */
+        case 13u: /* Q5_K */
+        case 14u: /* Q6_K */
+        case 30u: /* BF16 */
+            return 1;
+        default:
+            return 0;
+    }
+}
+
 static inline size_t lila_quant_block_bytes(uint32_t quant_type, int is_repacked) {
-    if (quant_type == 12) return Q4_K_BLOCK_SIZE;
-    if (quant_type == 14) return is_repacked ? sizeof(LilaQ6KRepackedBlock) : Q6_K_BLOCK_SIZE;
-    return 0;
+    switch (quant_type) {
+        case 0u:  return 4u;
+        case 1u:
+        case 30u: return 2u;
+        case 2u:  return Q4_0_BLOCK_SIZE;
+        case 8u:  return Q8_0_BLOCK_SIZE;
+        case 12u: return Q4_K_BLOCK_SIZE;
+        case 13u: return Q5_K_BLOCK_SIZE;
+        case 14u: return is_repacked ? sizeof(LilaQ6KRepackedBlock) : Q6_K_BLOCK_SIZE;
+        default:  return 0u;
+    }
+}
+
+static inline size_t lila_quant_row_bytes(uint32_t quant_type, int cols, int is_repacked) {
+    if (cols <= 0) return 0u;
+    switch (quant_type) {
+        case 0u:  return (size_t)cols * 4u;
+        case 1u:
+        case 30u: return (size_t)cols * 2u;
+        case 2u:  return ((size_t)(cols + 31) / 32u) * Q4_0_BLOCK_SIZE;
+        case 8u:  return ((size_t)(cols + 31) / 32u) * Q8_0_BLOCK_SIZE;
+        case 12u: return ((size_t)(cols + 255) / 256u) * Q4_K_BLOCK_SIZE;
+        case 13u: return ((size_t)(cols + 255) / 256u) * Q5_K_BLOCK_SIZE;
+        case 14u: return ((size_t)(cols + 255) / 256u) * (is_repacked ? sizeof(LilaQ6KRepackedBlock) : Q6_K_BLOCK_SIZE);
+        default:  return 0u;
+    }
 }
 
 static inline void lila_dequant_tensor_block(float *tmp, const uint8_t *block,
                                              uint32_t quant_type, int is_repacked) {
-    if (quant_type == 12) {
+    if (quant_type == 12u) {
         dequant_q4k_block(tmp, block);
-    } else if (quant_type == 14) {
+    } else if (quant_type == 13u) {
+        dequant_q5k_block(tmp, block);
+    } else if (quant_type == 14u) {
         if (is_repacked) dequant_q6k_repacked_block(tmp, (const LilaQ6KRepackedBlock *)block);
         else dequant_q6k_block(tmp, block);
+    } else if (quant_type == 2u) {
+        dequant_q4_0_block(tmp, block);
+    } else if (quant_type == 8u) {
+        dequant_q8_0_block(tmp, block);
+    }
+}
+
+static inline void lila_dequant_row(float *out, const uint8_t *row_ptr, int cols,
+                                    uint32_t quant_type, int is_repacked) {
+    if (cols <= 0) return;
+    if (quant_type == 0u) {
+        memcpy(out, row_ptr, (size_t)cols * sizeof(float));
+        return;
+    }
+    if (quant_type == 1u) {
+        int i = 0;
+#if defined(__AVX2__) && defined(__F16C__)
+        for (; i + 7 < cols; i += 8) {
+            __m128i h = _mm_loadu_si128((const __m128i *)(row_ptr + (size_t)i * 2u));
+            _mm256_storeu_ps(out + i, _mm256_cvtph_ps(h));
+        }
+#endif
+        for (; i < cols; ++i) {
+            uint16_t bits;
+            memcpy(&bits, row_ptr + (size_t)i * 2u, 2u);
+            out[i] = fp16_to_fp32(bits);
+        }
+        return;
+    }
+    if (quant_type == 30u) {
+        int i = 0;
+#if defined(__AVX2__)
+        for (; i + 7 < cols; i += 8) {
+            __m128i b = _mm_loadu_si128((const __m128i *)(row_ptr + (size_t)i * 2u));
+            __m256i u = _mm256_slli_epi32(_mm256_cvtepu16_epi32(b), 16);
+            _mm256_storeu_ps(out + i, _mm256_castsi256_ps(u));
+        }
+#endif
+        for (; i < cols; ++i) {
+            uint16_t bits;
+            memcpy(&bits, row_ptr + (size_t)i * 2u, 2u);
+            out[i] = bf16_to_fp32(bits);
+        }
+        return;
+    }
+    if (quant_type == 2u || quant_type == 8u) {
+        size_t blk_bytes = (quant_type == 2u) ? Q4_0_BLOCK_SIZE : Q8_0_BLOCK_SIZE;
+        int n_blocks = (cols + 31) / 32;
+        float tmp[32];
+        for (int b = 0; b < n_blocks; ++b) {
+            int base = b * 32;
+            int n = cols - base;
+            if (n >= 32) {
+                if (quant_type == 2u) dequant_q4_0_block(out + base, row_ptr + (size_t)b * blk_bytes);
+                else dequant_q8_0_block(out + base, row_ptr + (size_t)b * blk_bytes);
+            } else {
+                if (quant_type == 2u) dequant_q4_0_block(tmp, row_ptr + (size_t)b * blk_bytes);
+                else dequant_q8_0_block(tmp, row_ptr + (size_t)b * blk_bytes);
+                memcpy(out + base, tmp, (size_t)n * sizeof(float));
+            }
+        }
+        return;
+    }
+    size_t blk_bytes = lila_quant_block_bytes(quant_type, is_repacked);
+    if (blk_bytes == 0u) return;
+    int n_blocks = (cols + QK_K - 1) / QK_K;
+    float tmp[QK_K];
+    for (int b = 0; b < n_blocks; ++b) {
+        int base = b * QK_K;
+        int n = cols - base;
+        if (n >= QK_K) {
+            lila_dequant_tensor_block(out + base, row_ptr + (size_t)b * blk_bytes, quant_type, is_repacked);
+        } else {
+            lila_dequant_tensor_block(tmp, row_ptr + (size_t)b * blk_bytes, quant_type, is_repacked);
+            memcpy(out + base, tmp, (size_t)n * sizeof(float));
+        }
     }
 }
 
 static inline float lila_quant_dot_fp32(const uint8_t *row_blocks, const float *x, int cols,
                                         uint32_t quant_type, int is_repacked) {
+    if (cols <= 0) return 0.0f;
+    if (quant_type == 0u) {
+        if (((uintptr_t)row_blocks & 3u) == 0u) {
+            return lila_fp32_dot_slice((const float *)row_blocks, x, cols);
+        }
+        float tmp[QK_K];
+        float total = 0.0f;
+        for (int base = 0; base < cols; base += QK_K) {
+            int n = cols - base;
+            if (n > QK_K) n = QK_K;
+            memcpy(tmp, row_blocks + (size_t)base * sizeof(float), (size_t)n * sizeof(float));
+            total += lila_fp32_dot_slice(tmp, x + base, n);
+        }
+        return total;
+    }
+    if (quant_type == 1u) {
+        float total = 0.0f;
+        int j = 0;
+#if defined(__AVX2__) && defined(__F16C__)
+        __m256 acc = _mm256_setzero_ps();
+        for (; j + 7 < cols; j += 8) {
+            __m128i h = _mm_loadu_si128((const __m128i *)(row_blocks + (size_t)j * 2u));
+            __m256 wv = _mm256_cvtph_ps(h);
+            __m256 xv = _mm256_loadu_ps(x + j);
+            acc = _mm256_fmadd_ps(wv, xv, acc);
+        }
+        total = lila_hsum_f32_avx2(acc);
+#endif
+        for (; j < cols; ++j) {
+            uint16_t bits;
+            memcpy(&bits, row_blocks + (size_t)j * 2u, 2u);
+            total += fp16_to_fp32(bits) * x[j];
+        }
+        return total;
+    }
+    if (quant_type == 30u) {
+        float total = 0.0f;
+        int j = 0;
+#if defined(__AVX2__)
+        __m256 acc = _mm256_setzero_ps();
+        for (; j + 7 < cols; j += 8) {
+            __m128i b = _mm_loadu_si128((const __m128i *)(row_blocks + (size_t)j * 2u));
+            __m256 wv = _mm256_castsi256_ps(_mm256_slli_epi32(_mm256_cvtepu16_epi32(b), 16));
+            __m256 xv = _mm256_loadu_ps(x + j);
+            acc = _mm256_fmadd_ps(wv, xv, acc);
+        }
+        total = lila_hsum_f32_avx2(acc);
+#endif
+        for (; j < cols; ++j) {
+            uint16_t bits;
+            memcpy(&bits, row_blocks + (size_t)j * 2u, 2u);
+            total += bf16_to_fp32(bits) * x[j];
+        }
+        return total;
+    }
+    if (quant_type == 8u) {
+        int n_blocks = (cols + 31) / 32;
+        float total = 0.0f;
+        for (int b = 0; b < n_blocks; ++b) {
+            const uint8_t *blk = row_blocks + (size_t)b * Q8_0_BLOCK_SIZE;
+            uint16_t d_raw;
+            memcpy(&d_raw, blk, 2u);
+            float d = fp16_to_fp32(d_raw);
+            const int8_t *qs = (const int8_t *)(blk + 2u);
+            int base = b * 32;
+            int n = cols - base;
+            if (n > 32) n = 32;
+#if defined(__AVX2__)
+            if (n == 32) {
+                __m256 acc = _mm256_setzero_ps();
+                for (int k = 0; k < 32; k += 8) {
+                    __m128i q8 = _mm_loadl_epi64((const __m128i *)(qs + k));
+                    __m256 wf = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(q8));
+                    __m256 xf = _mm256_loadu_ps(x + base + k);
+                    acc = _mm256_fmadd_ps(wf, xf, acc);
+                }
+                total += d * lila_hsum_f32_avx2(acc);
+                continue;
+            }
+#endif
+            float bsum = 0.0f;
+            for (int j = 0; j < n; ++j) bsum += (float)qs[j] * x[base + j];
+            total += d * bsum;
+        }
+        return total;
+    }
+    if (quant_type == 2u) {
+        int n_blocks = (cols + 31) / 32;
+        float tmp[32];
+        float total = 0.0f;
+        for (int b = 0; b < n_blocks; ++b) {
+            dequant_q4_0_block(tmp, row_blocks + (size_t)b * Q4_0_BLOCK_SIZE);
+            int base = b * 32;
+            int n = cols - base;
+            if (n > 32) n = 32;
+            total += lila_fp32_dot_slice(tmp, x + base, n);
+        }
+        return total;
+    }
+
     size_t blk_bytes = lila_quant_block_bytes(quant_type, is_repacked);
-    if (blk_bytes == 0) return 0.0f;
+    if (blk_bytes == 0u) return 0.0f;
     float tmp[QK_K];
     float total = 0.0f;
     int blocks_per_row = (cols + QK_K - 1) / QK_K;
@@ -2492,10 +2779,78 @@ static inline void lila_quant_matmul_batch_fp32_range(
     float *out, int n_tokens, int total_rows, int row_start, int row_end,
     int cols, uint32_t quant_type, int is_repacked)
 {
+    size_t row_bytes = lila_quant_row_bytes(quant_type, cols, is_repacked);
+    if (row_bytes == 0u) return;
+
+    if (quant_type == 0u) {
+        for (int t = 0; t < n_tokens; ++t) {
+            const float *xt = x_all + (size_t)t * (size_t)x_stride;
+            float *ot = out + (size_t)t * (size_t)total_rows;
+            for (int i = row_start; i < row_end; ++i) {
+                ot[i] = lila_quant_dot_fp32(weight_data + (size_t)i * row_bytes, xt, cols, 0u, 0);
+            }
+        }
+        return;
+    }
+
+    if (quant_type == 1u || quant_type == 30u) {
+        float tmp[QK_K];
+        float acc[64];
+        for (int t_chunk = 0; t_chunk < n_tokens; t_chunk += 64) {
+            int nt = n_tokens - t_chunk;
+            if (nt > 64) nt = 64;
+            for (int i = row_start; i < row_end; ++i) {
+                const uint8_t *row_ptr = weight_data + (size_t)i * row_bytes;
+                for (int t = 0; t < nt; ++t) acc[t] = 0.0f;
+                for (int base = 0; base < cols; base += QK_K) {
+                    int n = cols - base;
+                    if (n > QK_K) n = QK_K;
+                    lila_dequant_row(tmp, row_ptr + (size_t)base * 2u, n, quant_type, 0);
+                    for (int t = 0; t < nt; ++t) {
+                        const float *xt = x_all + (size_t)(t_chunk + t) * (size_t)x_stride + base;
+                        acc[t] += lila_fp32_dot_slice(tmp, xt, n);
+                    }
+                }
+                for (int t = 0; t < nt; ++t) {
+                    out[(size_t)(t_chunk + t) * (size_t)total_rows + (size_t)i] = acc[t];
+                }
+            }
+        }
+        return;
+    }
+
+    if (quant_type == 2u || quant_type == 8u) {
+        size_t blk_bytes = (quant_type == 2u) ? Q4_0_BLOCK_SIZE : Q8_0_BLOCK_SIZE;
+        int blocks_per_row = (cols + 31) / 32;
+        float tmp[32];
+        float acc[64];
+        for (int t_chunk = 0; t_chunk < n_tokens; t_chunk += 64) {
+            int nt = n_tokens - t_chunk;
+            if (nt > 64) nt = 64;
+            for (int i = row_start; i < row_end; ++i) {
+                const uint8_t *row_ptr = weight_data + (size_t)i * row_bytes;
+                for (int t = 0; t < nt; ++t) acc[t] = 0.0f;
+                for (int b = 0; b < blocks_per_row; ++b) {
+                    lila_dequant_tensor_block(tmp, row_ptr + (size_t)b * blk_bytes, quant_type, 0);
+                    int base = b * 32;
+                    int n = cols - base;
+                    if (n > 32) n = 32;
+                    for (int t = 0; t < nt; ++t) {
+                        const float *xt = x_all + (size_t)(t_chunk + t) * (size_t)x_stride + base;
+                        acc[t] += lila_fp32_dot_slice(tmp, xt, n);
+                    }
+                }
+                for (int t = 0; t < nt; ++t) {
+                    out[(size_t)(t_chunk + t) * (size_t)total_rows + (size_t)i] = acc[t];
+                }
+            }
+        }
+        return;
+    }
+
     size_t blk_bytes = lila_quant_block_bytes(quant_type, is_repacked);
-    if (blk_bytes == 0) return;
+    if (blk_bytes == 0u) return;
     int blocks_per_row = (cols + QK_K - 1) / QK_K;
-    size_t row_bytes = (size_t)blocks_per_row * blk_bytes;
     float tmp[QK_K];
     float acc[64];
 

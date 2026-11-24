@@ -671,10 +671,8 @@ static void asi_fp32_eval_mat_range(const AsiFp32BatchCtx *ctx, int m, int start
 {
     if (ctx->n_tokens <= 1)
     {
-        size_t blk_bytes = lila_quant_block_bytes(ctx->quant_type[m], ctx->is_repacked[m]);
-        if (blk_bytes == 0) return;
-        int bpr = (ctx->cols + QK_K - 1) / QK_K;
-        size_t rb = (size_t)bpr * blk_bytes;
+        size_t rb = lila_quant_row_bytes(ctx->quant_type[m], ctx->cols, ctx->is_repacked[m]);
+        if (rb == 0) return;
         for (int i = start; i < end; ++i)
         {
             ctx->out[m][i] = lila_quant_dot_fp32(ctx->w[m] + (size_t)i * rb, ctx->in,
@@ -756,7 +754,7 @@ static int matmul_fp32_pool(AsiThreadPool *pool,
     int max_rows = 0;
     for (int m = 0; m < n_mats; ++m)
     {
-        if (ts[m]->quant_type != 12 && ts[m]->quant_type != 14) return -1;
+        if (!lila_quant_is_supported(ts[m]->quant_type)) return -1;
         ctx.w[m] = tensor_data(cart, ts[m]);
         ctx.out[m] = outs[m];
         ctx.rows[m] = (int)ts[m]->shape[1];
@@ -784,6 +782,18 @@ static void matvec_fused_q8k_pool(AsiThreadPool *pool,
                                   int apply_silu_mul,
                                   int fp32_ref)
 {
+    if (!fp32_ref)
+    {
+        for (int m = 0; m < n_mats; ++m)
+        {
+            if ((tensors[m]->quant_type != 12 && tensors[m]->quant_type != 14) ||
+                (tensors[m]->layout_flags & ASI_TENSOR_LAYOUT_AVX2_REPACK))
+            {
+                fp32_ref = 1;
+                break;
+            }
+        }
+    }
     if (fp32_ref)
     {
         matmul_fp32_pool(pool, cart, tensors, outs, n_mats, in, 1, cols, apply_silu_mul);
@@ -851,6 +861,10 @@ static int matvec_tensor_pool(AsiThreadPool *pool,
         else
             q6k_matvec(out, w, in, rows, cols);
         return 0;
+    }
+    if (lila_quant_is_supported(t->quant_type))
+    {
+        return matmul_fp32_pool(pool, cart, &t, &out, 1, in, 1, cols, 0);
     }
     return -1;
 }
@@ -1018,6 +1032,10 @@ static int matmul_batch_tensor(AsiThreadPool *pool,
             q6k_matmul_batch(out, w, in, n_tokens, rows, cols);
         return 0;
     }
+    if (lila_quant_is_supported(t->quant_type))
+    {
+        return matmul_fp32_pool(pool, cart, &t, &out, 1, in, n_tokens, cols, 0);
+    }
     return -1;
 }
 
@@ -1169,7 +1187,10 @@ static int matmul_batch_fused_q8k_pool(AsiThreadPool *pool,
     if (n_tokens <= 1 || !qx_all)
     {
         for (int m = 0; m < n_mats; ++m)
-            matmul_batch_tensor(pool, cart, ts[m], outs[m], in, n_tokens, 0);
+        {
+            if (matmul_batch_tensor(pool, cart, ts[m], outs[m], in, n_tokens, 0) != 0)
+                return -1;
+        }
         if (apply_silu_mul && n_mats >= 2)
             fast_silu_mul_vec(outs[0], outs[1], (uint32_t)((size_t)n_tokens * (size_t)ts[0]->shape[1]));
         return 0;
@@ -1179,11 +1200,7 @@ static int matmul_batch_fused_q8k_pool(AsiThreadPool *pool,
         if ((ts[m]->quant_type != 12 && ts[m]->quant_type != 14) ||
             (ts[m]->layout_flags & ASI_TENSOR_LAYOUT_AVX2_REPACK))
         {
-            for (int k = 0; k < n_mats; ++k)
-                matmul_batch_tensor_qx(pool, cart, ts[k], outs[k], qx_all, in, n_tokens, bpr, 0);
-            if (apply_silu_mul && n_mats >= 2)
-                fast_silu_mul_vec(outs[0], outs[1], (uint32_t)((size_t)n_tokens * (size_t)ts[0]->shape[1]));
-            return 0;
+            return matmul_fp32_pool(pool, cart, ts, outs, n_mats, in, n_tokens, (int)ts[0]->shape[0], apply_silu_mul);
         }
     }
     AsiFusedMatmulBatchCtx ctx;
@@ -1559,7 +1576,9 @@ static int qwen35_init_session(const AsiV2Cartridge *cart,
     s->scratch.qg = (float *)calloc((size_t)c->n_heads * 2 * c->head_dim, sizeof(float));
     s->scratch.k = (float *)calloc((size_t)c->n_kv_heads * c->head_dim, sizeof(float));
     s->scratch.v = (float *)calloc((size_t)c->n_kv_heads * c->head_dim, sizeof(float));
-    s->scratch.attn_out = (float *)calloc((size_t)c->n_heads * c->head_dim, sizeof(float));
+    size_t attn_out_elems = (size_t)c->n_heads * c->head_dim;
+    if (c->ssm_inner_size > attn_out_elems) attn_out_elems = c->ssm_inner_size;
+    s->scratch.attn_out = (float *)calloc(attn_out_elems, sizeof(float));
     s->scratch.proj_out = (float *)calloc(c->hidden_size, sizeof(float));
     s->scratch.ffn_gate = (float *)calloc(c->intermediate_size, sizeof(float));
     s->scratch.ffn_up = (float *)calloc(c->intermediate_size, sizeof(float));
@@ -3007,17 +3026,15 @@ static int qwen35_forward_token(AsiArchSession *s, int32_t token_id, uint32_t po
     double t_start = do_prof ? asi_now_ms() : 0.0;
     asi_pool_begin(s->pool);
     const uint8_t *embd_base = tensor_data(cart, s->token_embd);
-    size_t blocks_per_row = (size_t)c->hidden_size / QK_K;
-    if (s->token_embd->layout_flags & ASI_TENSOR_LAYOUT_AVX2_REPACK)
+    int is_embd_repacked = (s->token_embd->layout_flags & ASI_TENSOR_LAYOUT_AVX2_REPACK) ? 1 : 0;
+    size_t embd_rb = lila_quant_row_bytes(s->token_embd->quant_type, (int)c->hidden_size, is_embd_repacked);
+    if (embd_rb == 0)
     {
-        size_t row_bytes = blocks_per_row * sizeof(LilaQ6KRepackedBlock);
-        dequant_q6k_repacked_row(sc->x, embd_base + (size_t)token_id * row_bytes, (int)c->hidden_size);
+        asi_pool_end(s->pool);
+        return -1;
     }
-    else
-    {
-        size_t row_bytes = blocks_per_row * Q6_K_BLOCK_SIZE;
-        dequant_q6k_row(sc->x, embd_base + (size_t)token_id * row_bytes, (int)c->hidden_size);
-    }
+    lila_dequant_row(sc->x, embd_base + (size_t)token_id * embd_rb, (int)c->hidden_size,
+                     s->token_embd->quant_type, is_embd_repacked);
 
     for (uint32_t l = 0; l < c->n_layers; ++l)
     {
@@ -3165,6 +3182,7 @@ typedef struct {
     uint32_t B;
     uint32_t H;
     size_t row_bytes;
+    uint32_t quant_type;
     int is_repacked;
 } AsiEmbdBatchCtx;
 
@@ -3177,10 +3195,7 @@ static void asi_embd_batch_worker(int tid, int n_threads, void *vctx)
     {
         float *dst = ctx->xb + (size_t)t * ctx->H;
         const uint8_t *src = ctx->embd_base + (size_t)ctx->token_ids[t] * ctx->row_bytes;
-        if (ctx->is_repacked)
-            dequant_q6k_repacked_row(dst, src, (int)ctx->H);
-        else
-            dequant_q6k_row(dst, src, (int)ctx->H);
+        lila_dequant_row(dst, src, (int)ctx->H, ctx->quant_type, ctx->is_repacked);
     }
 }
 
@@ -3343,8 +3358,9 @@ static int qwen35_forward_chunk_ex(AsiArchSession *s,
 
     const uint8_t *embd_base = tensor_data(cart, s->token_embd);
     int is_embd_repacked = (s->token_embd->layout_flags & ASI_TENSOR_LAYOUT_AVX2_REPACK) ? 1 : 0;
-    size_t embd_rb = ((size_t)H / QK_K) * (is_embd_repacked ? sizeof(LilaQ6KRepackedBlock) : Q6_K_BLOCK_SIZE);
-    AsiEmbdBatchCtx ectx = {embd_base, token_ids, xb, B, H, embd_rb, is_embd_repacked};
+    size_t embd_rb = lila_quant_row_bytes(s->token_embd->quant_type, (int)H, is_embd_repacked);
+    if (embd_rb == 0) return -1;
+    AsiEmbdBatchCtx ectx = {embd_base, token_ids, xb, B, H, embd_rb, s->token_embd->quant_type, is_embd_repacked};
     if (s->pool && B >= 16)
         asi_pool_run(s->pool, asi_embd_batch_worker, &ectx);
     else
