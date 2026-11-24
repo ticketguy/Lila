@@ -243,7 +243,7 @@ public sealed class HarnessInspectorForm : Form
     {
         _refreshCts?.Cancel();
         _refreshCts?.Dispose();
-        _refreshCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        _refreshCts = new CancellationTokenSource(TimeSpan.FromSeconds(25));
         var ct = _refreshCts.Token;
 
         _refreshButton.Enabled = false;

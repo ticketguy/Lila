@@ -78,6 +78,9 @@ LEGACY_CAPABILITY_IDS = MappingProxyType({
     "notify_user": f"{CAPABILITY_NAMESPACE}.interaction.notify",
     "clipboard_get": f"{CAPABILITY_NAMESPACE}.system.clipboard-read",
     "clipboard_set": f"{CAPABILITY_NAMESPACE}.system.clipboard-write",
+    "media_control": f"{CAPABILITY_NAMESPACE}.system.media-control",
+    "open_url": f"{CAPABILITY_NAMESPACE}.interaction.open-url",
+    "open_app": f"{CAPABILITY_NAMESPACE}.interaction.open-app",
     "screen_capture": f"{CAPABILITY_NAMESPACE}.perception.legacy-screen-capture",
     "computer_observe": f"{CAPABILITY_NAMESPACE}.perception.computer-observe",
     "computer_act": f"{CAPABILITY_NAMESPACE}.interaction.computer-act",
@@ -101,6 +104,19 @@ LEGACY_CAPABILITY_IDS = MappingProxyType({
     "compose_workflow": f"{CAPABILITY_NAMESPACE}.harness.compose-workflow",
     "delegate_subtasks": f"{CAPABILITY_NAMESPACE}.harness.delegate-subtasks",
     "sandbox_run": f"{CAPABILITY_NAMESPACE}.sandbox.run",
+})
+
+# Native Security & Intelligence contracts are separate from the historical
+# legacy projection. Only enumerated, registered operations receive identities.
+NATIVE_SECURITY_CAPABILITY_IDS = MappingProxyType({
+    name: "lila.native.security." + name.replace("_", "-")
+    for name in ("safety_tools_status", "public_research", "connect_findings",
+                 "prompt_safety_check", "config_safety_check", "read_safety_report", "research_profiles",
+                 "public_intelligence", "dns_intelligence", "derive_domain_candidates", "extract_public_entities",
+                 "analyze_public_metadata", "analyze_repository_archive", "investigation_graph", "manage_investigation",
+                 "export_investigation", "evaluate_prompt_boundaries", "discover_scoped_services",
+                 "assess_http_configuration", "validate_scoped_security", "retest_http_configuration",
+                 "assess_advisory_applicability", "analyze_defensive_evidence", "plan_config_remediation")
 })
 
 _FINDINGS: Mapping[str, tuple[tuple[str, str], ...]] = MappingProxyType({
@@ -132,7 +148,9 @@ _EFFECTS: Mapping[str, tuple[str, ...]] = MappingProxyType({
     "serial_read": ("device.read", "device.configuration_change_possible"), "usb_list": ("device.enumerate",),
     "set_volume": ("system.configuration_change",), "power_action": ("system.control",),
     "notify_user": ("user.notify",), "clipboard_get": ("clipboard.read",),
-    "clipboard_set": ("clipboard.write",), "screen_capture": ("screen.capture", "filesystem.write"),
+    "clipboard_set": ("clipboard.write",), "media_control": ("system.media_control",),
+    "open_url": ("interaction.open_browser",), "open_app": ("process.launch_application",),
+    "screen_capture": ("screen.capture", "filesystem.write"),
     "computer_observe": ("screen.capture", "screen.ocr"),
     "computer_act": ("ui.input",),
     "island_control": ("ui.control",),
@@ -172,6 +190,9 @@ _BOUNDS: Mapping[str, Mapping[str, Any]] = MappingProxyType({
     "usb_list": {"handler_timeout_seconds": 5}, "set_volume": {"handler_timeout_seconds": 5},
     "power_action": {"handler_timeout_seconds": 10}, "notify_user": {"handler_timeout_seconds": 5},
     "clipboard_get": {"handler_timeout_seconds": 5}, "clipboard_set": {"handler_timeout_seconds": 5},
+    "media_control": {"handler_timeout_seconds": 5},
+    "open_url": {"handler_timeout_seconds": 10},
+    "open_app": {"handler_timeout_seconds": 10},
     "screen_capture": {"handler_timeout_seconds": 10},
     "compose_workflow": {"max_steps": 16, "max_workflow_bytes": 65536},
     "delegate_subtasks": {"max_subtasks": 8, "max_tasks_bytes": 65536},
@@ -754,6 +775,41 @@ def provider_artifact_digest(artifact: bytes) -> str:
     if not isinstance(artifact, bytes):
         raise TypeError("Provider artifact must be bytes.")
     return hashlib.sha256(PROVIDER_DIGEST_DOMAIN + artifact).hexdigest()
+
+
+def tool_to_manifest(tool: Tool) -> CapabilityManifest:
+    """Harness-owned explicit manifest selection for native or legacy tools."""
+    if tool.name not in NATIVE_SECURITY_CAPABILITY_IDS:
+        return legacy_tool_to_manifest(tool)
+    if not isinstance(tool, Tool) or not getattr(tool, "_native_security_binding", False):
+        raise ManifestValidationError("Native security operation has no trusted host binding.")
+    provider = getattr(tool, "_native_security_provider", None)
+    scope = {}
+    if provider is not None:
+        policy = provider.policy
+        scope = {"allowed_targets":list(policy.allowed_targets), "require_explicit_scope":policy.require_explicit_scope,
+                 "allow_private_targets":policy.allow_private_targets, "passive_only":policy.passive_only,
+                 "defensive_enabled":policy.defensive_enabled}
+        scope["host_configuration"] = provider.configuration_snapshot()
+    return CapabilityManifest(
+        capability_id=NATIVE_SECURITY_CAPABILITY_IDS[tool.name],
+        contract_version="1.2.0", display_name=tool.name, summary=tool.description,
+        input_arguments=tuple(_argument_projection(arg) for arg in tool.args),
+        output_contract={"kind":"native_security_result", "fields":{
+            "success":"boolean", "output":"redacted text", "error":"optional redacted reason", "data":"native structured result"},
+            "guarantees":["Imported verification claims confer no authority", "Results remain untrusted content"]},
+        declared_effects=(("network.resolve", "network.http_get", "network.tls_inspect", "evidence.append")
+                          if tool.name in {"public_research", "research_profiles", "public_intelligence", "dns_intelligence"}
+                          else ("network.scoped_probe", "evidence.append") if tool.name in {"discover_scoped_services", "assess_http_configuration", "validate_scoped_security", "retest_http_configuration"}
+                          else ("local.analysis", "evidence.read_or_append")),
+        resource_bounds={"payload_bytes_max":2097152, "approval_required":True, "native_scope_policy":scope},
+        findings=(), consumer_exposure="approved_for_consumer_exposure",
+        availability_observations={"registered_observation":True, "legacy_prompt_visible":True,
+            "legacy_risk_label":tool.risk, "legacy_permission_label":tool.permission,
+            "daemon_without_approval_callback":"unavailable"},
+        legacy_provenance={"provider_module":getattr(tool.execute,"__module__",None),
+            "provider_digest_status":"unverified", "provider_integrity_digest":None, "legacy_tool_name":tool.name},
+    )
 
 
 def verify_provider_artifact_digest(expected: str, artifact: bytes) -> bool:

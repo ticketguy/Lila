@@ -616,9 +616,9 @@ class ApprovalContinuationService:
         ):
             return False
         try:
-            from .capabilities import legacy_tool_to_manifest
+            from .capabilities import tool_to_manifest
 
-            current = legacy_tool_to_manifest(continuation.tool)
+            current = tool_to_manifest(continuation.tool)
         except Exception:
             return False
         return (

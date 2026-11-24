@@ -252,6 +252,18 @@ class HarnessExecutor:
         for call in parse_tool_calls(lila_output):
             name = call["name"]
             raw_args = call["args"]
+            if (
+                name == "web_fetch"
+                and isinstance(raw_args, dict)
+                and "url" not in raw_args
+                and isinstance(raw_args.get("query"), str)
+            ):
+                q_val = raw_args["query"].strip()
+                if q_val.startswith(("http://", "https://")):
+                    raw_args = {**raw_args, "url": q_val}
+                    raw_args.pop("query", None)
+                elif get_registry().get("web_search") is not None:
+                    name = "web_search"
             tool = get_registry().get(name)
             started = time.perf_counter()
             permission_decision = "denied"
@@ -697,7 +709,7 @@ class HarnessExecutor:
 
     def _classify_callable_tools(self):
         """Return (automatic, approval, unavailable) lists of tools for this runtime."""
-        from .capabilities import legacy_tool_to_manifest
+        from .capabilities import tool_to_manifest
 
         continuation_service = getattr(self, "_approval_continuation_service", None)
         automatic = []
@@ -707,7 +719,7 @@ class HarnessExecutor:
             if tool.permission == "disabled":
                 continue
             try:
-                manifest = legacy_tool_to_manifest(tool)
+                manifest = tool_to_manifest(tool)
             except (TypeError, ValueError):
                 manifest = None
             if manifest and manifest.consumer_exposure == "prohibited_from_consumer_exposure":
@@ -801,9 +813,17 @@ class HarnessExecutor:
 
         found_tools: List[Tool] = []
         notes: List[str] = []
+        meta_descriptions = {
+            "discover_capabilities": "discover_capabilities(query: string, kind: string?, limit: int?) — Search tools, skills, and capabilities [always available via <tool_call>]",
+            "activate_capability": "activate_capability(capability_id: string, reason: string?, task_id: string?, ttl_turns: int?) — Activate a capability bundle [always available via <tool_call>]",
+            "deactivate_capability": "deactivate_capability(capability_id: string, outcome_summary: string?) — Unload an active capability bundle [always available via <tool_call>]",
+            "request_capability_creation": "request_capability_creation(kind: string, title: string, problem: string, proposed_inputs: string?) — Propose a missing skill or tool [always available via <tool_call>]",
+        }
         for name in selected:
             if name in callable_map:
                 found_tools.append(callable_map[name])
+            elif name in meta_descriptions:
+                notes.append(f"  - {meta_descriptions[name]}")
             elif name in unavailable_set:
                 notes.append(
                     f"Tool '{name}' is currently unavailable (owner approval service not active); loading its schema is denied and does not grant execution authority."

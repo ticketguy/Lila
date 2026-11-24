@@ -11,6 +11,7 @@ This module executes them.
 
 import base64
 import os
+import shlex
 import shutil
 import socket
 import subprocess
@@ -20,6 +21,7 @@ import json
 import re
 from pathlib import Path
 from typing import Any, Optional
+from urllib.parse import urlparse
 from .tools import Tool, ToolArg, ToolResult, register_tool
 from .isolation import BoundedProcessBroker, ProcessExecutionSpec, ResourceClass, ResourceLeaseManager
 from .computer_use import ComputerUseAdapter, NativeInputBackend, NativeScreenCaptureBackend
@@ -74,6 +76,20 @@ def _is_wsl_windows_host() -> bool:
 def _use_windows_bridge() -> bool:
     """Return True on native Windows or inside WSL backed by a Windows host."""
     return platform.system() == "Windows" or _is_wsl_windows_host()
+
+
+def _should_use_windows(target_os: str = "auto") -> bool:
+    """Resolve whether to target Windows or Linux for cross-OS desktop tools."""
+    choice = str(target_os or "auto").strip().lower()
+    if choice == "windows":
+        if not _use_windows_bridge():
+            raise RuntimeError("Windows host bridge is unavailable in this environment.")
+        return True
+    if choice == "linux":
+        return False
+    if choice == "auto":
+        return _use_windows_bridge()
+    raise ValueError(f"Unsupported target_os: {target_os!r}. Use 'auto', 'windows', or 'linux'.")
 
 
 def _ps_exe() -> str:
@@ -413,16 +429,20 @@ _CORE_AUDIO_PS_PREFIX = (
 )
 
 
-def _set_volume(level: int = 50, **kw) -> ToolResult:
+def _set_volume(level: int = 50, target_os: str = "auto", **kw) -> ToolResult:
     """Set system audio volume (0-100)."""
+    try:
+        use_win = _should_use_windows(target_os)
+    except (ValueError, RuntimeError) as exc:
+        return ToolResult(success=False, output="", error=str(exc))
     clamped = max(0, min(100, int(level)))
-    if _use_windows_bridge():
+    if use_win:
         scalar = f"{clamped / 100.0:.4f}"
         mute_lit = "$true" if clamped == 0 else "$false"
         ps_cmd = _CORE_AUDIO_PS_PREFIX + f"[LilaAudioControl]::SetMasterVolume({scalar}f, {mute_lit})"
         argv = [_ps_exe(), "-NoProfile", "-NonInteractive", "-Command", ps_cmd]
         res = _run_isolated_argv(argv, timeout_seconds=15.0)
-    elif platform.system() == "Linux":
+    elif str(target_os or "auto").strip().lower() == "linux" or platform.system() == "Linux":
         argv = ["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{clamped}%"]
         res = _run_isolated_argv(argv, timeout_seconds=5.0)
     else:
@@ -431,9 +451,13 @@ def _set_volume(level: int = 50, **kw) -> ToolResult:
     return ToolResult(success=True, output=f"Volume set to {clamped}%") if res.success else res
 
 
-def _power_action(action: str = "status", **kw) -> ToolResult:
+def _power_action(action: str = "status", target_os: str = "auto", **kw) -> ToolResult:
     """System power: sleep, restart, shutdown, lock, status."""
-    if _use_windows_bridge():
+    try:
+        use_win = _should_use_windows(target_os)
+    except (ValueError, RuntimeError) as exc:
+        return ToolResult(success=False, output="", error=str(exc))
+    if use_win:
         rundll = _windows_exe("rundll32")
         shutdown_exe = _windows_exe("shutdown")
         sysinfo = _windows_exe("systeminfo")
@@ -459,9 +483,13 @@ def _power_action(action: str = "status", **kw) -> ToolResult:
     return _run_isolated_argv(argv, timeout_seconds=10.0)
 
 
-def _notify_user(title: str = "Lila", message: str = "", **kw) -> ToolResult:
+def _notify_user(title: str = "Lila", message: str = "", target_os: str = "auto", **kw) -> ToolResult:
     """Show a desktop notification."""
-    if _use_windows_bridge():
+    try:
+        use_win = _should_use_windows(target_os)
+    except (ValueError, RuntimeError) as exc:
+        return ToolResult(success=False, output="", error=str(exc))
+    if use_win:
         t_b64 = base64.b64encode(str(title or "Lila").encode("utf-8")).decode("ascii")
         m_b64 = base64.b64encode(str(message or "").encode("utf-8")).decode("ascii")
         ps_cmd = (
@@ -478,7 +506,7 @@ def _notify_user(title: str = "Lila", message: str = "", **kw) -> ToolResult:
         )
         argv = [_ps_exe(), "-NoProfile", "-NonInteractive", "-Command", ps_cmd]
         res = _run_isolated_argv(argv, timeout_seconds=10.0)
-    elif platform.system() == "Linux":
+    elif str(target_os or "auto").strip().lower() == "linux" or platform.system() == "Linux":
         argv = ["notify-send", title, message]
         res = _run_isolated_argv(argv, timeout_seconds=5.0)
     else:
@@ -487,29 +515,285 @@ def _notify_user(title: str = "Lila", message: str = "", **kw) -> ToolResult:
     return ToolResult(success=True, output=f"Notification sent: {title}") if res.success else res
 
 
-def _clipboard_get(**kw) -> ToolResult:
+def _clipboard_get(target_os: str = "auto", **kw) -> ToolResult:
     """Get clipboard contents."""
-    if _use_windows_bridge():
+    try:
+        use_win = _should_use_windows(target_os)
+    except (ValueError, RuntimeError) as exc:
+        return ToolResult(success=False, output="", error=str(exc))
+    if use_win:
         argv = [_ps_exe(), "-NoProfile", "-NonInteractive", "-Command", "Get-Clipboard -Raw"]
-    elif platform.system() == "Linux":
+    elif str(target_os or "auto").strip().lower() == "linux" or platform.system() == "Linux":
         argv = ["xclip", "-selection", "clipboard", "-o"]
     else:
         argv = ["pbpaste"]
     return _run_isolated_argv(argv, timeout_seconds=8.0)
 
 
-def _clipboard_set(content: str = "", **kw) -> ToolResult:
+def _clipboard_set(content: str = "", target_os: str = "auto", **kw) -> ToolResult:
     """Set clipboard contents."""
-    if _use_windows_bridge():
+    try:
+        use_win = _should_use_windows(target_os)
+    except (ValueError, RuntimeError) as exc:
+        return ToolResult(success=False, output="", error=str(exc))
+    if use_win:
         c_b64 = base64.b64encode(str(content or "").encode("utf-8")).decode("ascii")
         ps_cmd = f"[System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('{c_b64}')) | Set-Clipboard"
         argv = [_ps_exe(), "-NoProfile", "-NonInteractive", "-Command", ps_cmd]
         res = _run_isolated_argv(argv, timeout_seconds=8.0)
-    elif platform.system() == "Linux":
+    elif str(target_os or "auto").strip().lower() == "linux" or platform.system() == "Linux":
         res = _run_argv_with_stdin(["xclip", "-selection", "clipboard"], stdin_text=str(content or ""))
     else:
         res = _run_argv_with_stdin(["pbcopy"], stdin_text=str(content or ""))
     return ToolResult(success=True, output="Clipboard set") if res.success else res
+
+
+_MEDIA_VK_CODES = {
+    "play_pause": 0xB3,
+    "next": 0xB0,
+    "previous": 0xB1,
+    "stop": 0xB2,
+    "mute": 0xAD,
+    "volume_up": 0xAF,
+    "volume_down": 0xAE,
+}
+
+_LINUX_PLAYERCTL_ACTIONS = {
+    "play_pause": "play-pause",
+    "next": "next",
+    "previous": "previous",
+    "stop": "stop",
+}
+
+_LINUX_PACTL_ACTIONS = {
+    "mute": ["pactl", "set-sink-mute", "@DEFAULT_SINK@", "toggle"],
+    "volume_up": ["pactl", "set-sink-volume", "@DEFAULT_SINK@", "+5%"],
+    "volume_down": ["pactl", "set-sink-volume", "@DEFAULT_SINK@", "-5%"],
+}
+
+
+def _media_control(action: str = "play_pause", target_os: str = "auto", **kw) -> ToolResult:
+    """Control media playback and quick volume/mute keys across Windows and Linux."""
+    action_key = str(action or "play_pause").strip().lower()
+    if action_key not in _MEDIA_VK_CODES:
+        return ToolResult(
+            success=False,
+            output="",
+            error=f"Unsupported media action: {action!r}. Use: {list(_MEDIA_VK_CODES.keys())}",
+        )
+    try:
+        use_win = _should_use_windows(target_os)
+    except (ValueError, RuntimeError) as exc:
+        return ToolResult(success=False, output="", error=str(exc))
+
+    if use_win:
+        vk = _MEDIA_VK_CODES[action_key]
+        ps_cmd = (
+            "Add-Type -TypeDefinition '"
+            "using System; using System.Runtime.InteropServices; "
+            "public static class LilaMediaControl { "
+            "[DllImport(\"user32.dll\")] public static extern void keybd_event("
+            "byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo); "
+            "}'; "
+            f"[LilaMediaControl]::keybd_event(0x{vk:02X}, 0, 0, [UIntPtr]::Zero); "
+            f"[LilaMediaControl]::keybd_event(0x{vk:02X}, 0, 2, [UIntPtr]::Zero)"
+        )
+        argv = [_ps_exe(), "-NoProfile", "-NonInteractive", "-Command", ps_cmd]
+        res = _run_isolated_argv(argv, timeout_seconds=10.0)
+        os_label = "windows"
+    else:
+        if action_key in _LINUX_PLAYERCTL_ACTIONS:
+            argv = ["playerctl", _LINUX_PLAYERCTL_ACTIONS[action_key]]
+        else:
+            argv = list(_LINUX_PACTL_ACTIONS[action_key])
+        res = _run_isolated_argv(argv, timeout_seconds=5.0)
+        os_label = "linux"
+
+    return ToolResult(success=True, output=f"Media action executed ({os_label}): {action_key}") if res.success else res
+
+
+_SAFE_EXEC_RE = re.compile(r"^[A-Za-z0-9._:/\\ -]{1,120}$")
+_SHELL_META_RE = re.compile(r"[;|&$`<>()\n\r]")
+
+_WIN_BROWSER_EXES = {
+    "default": None,
+    "chrome": "chrome",
+    "edge": "msedge",
+    "firefox": "firefox",
+}
+
+_LINUX_BROWSER_CANDIDATES = {
+    "default": ("xdg-open",),
+    "chrome": ("google-chrome", "chromium", "chromium-browser"),
+    "edge": ("microsoft-edge",),
+    "firefox": ("firefox",),
+}
+
+_WIN_APP_ALIASES = {
+    "chrome": "chrome",
+    "edge": "msedge",
+    "firefox": "firefox",
+    "browser": "msedge",
+    "spotify": "spotify",
+    "vlc": "vlc",
+    "vscode": "code",
+    "code": "code",
+    "notepad": "notepad",
+    "calculator": "calc",
+    "calc": "calc",
+    "explorer": "explorer",
+    "files": "explorer",
+    "terminal": "wt",
+    "wt": "wt",
+    "discord": "discord",
+    "settings": "ms-settings:",
+    "taskmgr": "taskmgr",
+}
+
+_LINUX_APP_ALIASES = {
+    "chrome": ("google-chrome", "chromium", "chromium-browser"),
+    "google-chrome": ("google-chrome",),
+    "chromium": ("chromium", "chromium-browser"),
+    "firefox": ("firefox",),
+    "browser": ("xdg-open",),
+    "spotify": ("spotify",),
+    "vlc": ("vlc",),
+    "vscode": ("code",),
+    "code": ("code",),
+    "terminal": ("x-terminal-emulator", "gnome-terminal", "konsole", "xterm"),
+    "x-terminal-emulator": ("x-terminal-emulator",),
+    "gnome-terminal": ("gnome-terminal",),
+    "files": ("nautilus", "xdg-open"),
+    "nautilus": ("nautilus",),
+    "xdg-open": ("xdg-open",),
+    "calculator": ("gnome-calculator", "kcalc", "xcalc"),
+    "gnome-calculator": ("gnome-calculator",),
+}
+
+
+def _spawn_detached_linux(argv: list[str], label: str) -> ToolResult:
+    """Spawn a Linux GUI process detached without shell interpolation."""
+    try:
+        subprocess.Popen(
+            argv,
+            shell=False,
+            start_new_session=True,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        return ToolResult(success=True, output=label)
+    except Exception as exc:
+        return ToolResult(success=False, output="", error=str(exc))
+
+
+def _resolve_linux_binary(candidates: tuple[str, ...]) -> Optional[str]:
+    """Return the first resolvable Linux executable from candidates."""
+    for cand in candidates:
+        found = shutil.which(cand)
+        if found:
+            return found
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            return cand
+    return None
+
+
+def _open_url(url: str = "", browser: str = "default", target_os: str = "auto", **kw) -> ToolResult:
+    """Open an http/https URL in a real Windows or Linux browser."""
+    raw_url = str(url or "").strip()
+    if not raw_url or any(ch.isspace() or ord(ch) < 32 for ch in raw_url):
+        return ToolResult(success=False, output="", error="Invalid URL: empty or contains whitespace/control characters.")
+    parsed = urlparse(raw_url)
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+        return ToolResult(success=False, output="", error="Invalid URL: only http:// and https:// URLs with a host are allowed.")
+
+    browser_key = str(browser or "default").strip().lower()
+    if browser_key not in _WIN_BROWSER_EXES:
+        return ToolResult(
+            success=False,
+            output="",
+            error=f"Unsupported browser: {browser!r}. Use: {list(_WIN_BROWSER_EXES.keys())}",
+        )
+
+    try:
+        use_win = _should_use_windows(target_os)
+    except (ValueError, RuntimeError) as exc:
+        return ToolResult(success=False, output="", error=str(exc))
+
+    if use_win:
+        u_b64 = base64.b64encode(raw_url.encode("utf-8")).decode("ascii")
+        win_browser = _WIN_BROWSER_EXES[browser_key]
+        decode_u = f"$u=[System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('{u_b64}')); "
+        if win_browser:
+            ps_cmd = decode_u + f"Start-Process {win_browser} $u"
+        else:
+            ps_cmd = decode_u + "Start-Process $u"
+        argv = [_ps_exe(), "-NoProfile", "-NonInteractive", "-Command", ps_cmd]
+        res = _run_isolated_argv(argv, timeout_seconds=10.0)
+        return ToolResult(success=True, output=f"Opened URL on windows ({browser_key}): {raw_url}") if res.success else res
+
+    exe = _resolve_linux_binary(_LINUX_BROWSER_CANDIDATES[browser_key])
+    if not exe:
+        return ToolResult(success=False, output="", error=f"Browser launcher not found on Linux for {browser_key!r}.")
+    return _spawn_detached_linux([exe, raw_url], f"Opened URL on linux ({browser_key}): {raw_url}")
+
+
+def _open_app(app: str = "", args: str = "", target_os: str = "auto", **kw) -> ToolResult:
+    """Launch an application across Windows and Linux safely without shell=True."""
+    raw_app = str(app or "").strip()
+    if not raw_app:
+        return ToolResult(success=False, output="", error="Application name is required.")
+    if _SHELL_META_RE.search(raw_app):
+        return ToolResult(success=False, output="", error="Rejected unsafe shell characters in app name.")
+
+    raw_args = str(args or "").strip()
+    if raw_args and _SHELL_META_RE.search(raw_args):
+        return ToolResult(success=False, output="", error="Rejected unsafe shell characters in app arguments.")
+    try:
+        arg_list = shlex.split(raw_args) if raw_args else []
+    except ValueError as exc:
+        return ToolResult(success=False, output="", error=f"Invalid app arguments: {exc}")
+
+    try:
+        use_win = _should_use_windows(target_os)
+    except (ValueError, RuntimeError) as exc:
+        return ToolResult(success=False, output="", error=str(exc))
+
+    app_key = raw_app.lower()
+    if use_win:
+        if app_key in _WIN_APP_ALIASES:
+            win_exe = _WIN_APP_ALIASES[app_key]
+        else:
+            if not _SAFE_EXEC_RE.fullmatch(raw_app):
+                return ToolResult(success=False, output="", error="Invalid executable name format.")
+            win_exe = raw_app
+        e_b64 = base64.b64encode(win_exe.encode("utf-8")).decode("ascii")
+        ps_parts = [f"$exe=[System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('{e_b64}'))"]
+        if arg_list:
+            arg_exprs = [
+                "[System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('"
+                + base64.b64encode(a.encode("utf-8")).decode("ascii")
+                + "'))"
+                for a in arg_list
+            ]
+            ps_parts.append("$a=@(" + ", ".join(arg_exprs) + ")")
+            ps_parts.append("Start-Process -FilePath $exe -ArgumentList $a")
+        else:
+            ps_parts.append("Start-Process -FilePath $exe")
+        ps_cmd = "; ".join(ps_parts)
+        argv = [_ps_exe(), "-NoProfile", "-NonInteractive", "-Command", ps_cmd]
+        res = _run_isolated_argv(argv, timeout_seconds=10.0)
+        return ToolResult(success=True, output=f"Launched app on windows: {win_exe}") if res.success else res
+
+    if app_key in _LINUX_APP_ALIASES:
+        resolved = _resolve_linux_binary(_LINUX_APP_ALIASES[app_key])
+    else:
+        if not _SAFE_EXEC_RE.fullmatch(raw_app):
+            return ToolResult(success=False, output="", error="Invalid executable name format.")
+        resolved = _resolve_linux_binary((raw_app,))
+    if not resolved:
+        return ToolResult(success=False, output="", error=f"Application not found on Linux: {raw_app}")
+    return _spawn_detached_linux([resolved, *arg_list], f"Launched app on linux: {resolved}")
 
 
 _DEFAULT_VISUAL_BROKER: Optional[VisualPerceptionBroker] = None
@@ -830,19 +1114,39 @@ def register_extended_tools(registry=None):
     register(Tool("usb_list", "List USB devices", [], _usb_list, "hardware"))
     
     # System Control
+    _target_os_arg = ToolArg(
+        "target_os", "string", "Target OS (auto, windows, or linux)",
+        required=False, default="auto", choices=["auto", "windows", "linux"],
+    )
     register(Tool("set_volume", "Set audio volume",
-        [ToolArg("level", "int", "Volume 0-100", minimum=0, maximum=100)],
+        [ToolArg("level", "int", "Volume 0-100", minimum=0, maximum=100), _target_os_arg],
         _set_volume, "system"))
     register(Tool("power_action", "System power control",
         [ToolArg("action", "string", "sleep/restart/shutdown/lock/status",
-                 choices=["sleep", "restart", "shutdown", "lock", "status"])],
+                 choices=["sleep", "restart", "shutdown", "lock", "status"]), _target_os_arg],
         _power_action, "system"))
     register(Tool("notify_user", "Show desktop notification",
-        [ToolArg("title", "string", "Title"), ToolArg("message", "string", "Message")],
+        [ToolArg("title", "string", "Title"), ToolArg("message", "string", "Message"), _target_os_arg],
         _notify_user, "system"))
-    register(Tool("clipboard_get", "Get clipboard", [], _clipboard_get, "system"))
+    register(Tool("clipboard_get", "Get clipboard", [_target_os_arg], _clipboard_get, "system"))
     register(Tool("clipboard_set", "Set clipboard",
-        [ToolArg("content", "string", "Content")], _clipboard_set, "system"))
+        [ToolArg("content", "string", "Content"), _target_os_arg], _clipboard_set, "system"))
+    register(Tool("media_control", "Control music and media playback (play/pause, next, previous, stop, mute, volume up/down)",
+        [ToolArg("action", "string", "Media action",
+                 choices=["play_pause", "next", "previous", "stop", "mute", "volume_up", "volume_down"]),
+         _target_os_arg],
+        _media_control, "system"))
+    register(Tool("open_url", "Open a web URL in the desktop browser on Windows or Linux",
+        [ToolArg("url", "string", "http:// or https:// URL to open"),
+         ToolArg("browser", "string", "Browser to use", required=False, default="default",
+                 choices=["default", "chrome", "edge", "firefox"]),
+         _target_os_arg],
+        _open_url, "system"))
+    register(Tool("open_app", "Launch a desktop application on Windows or Linux",
+        [ToolArg("app", "string", "Application alias or executable name (e.g. spotify, chrome, vscode, notepad)"),
+         ToolArg("args", "string", "Optional command arguments", required=False, default=""),
+         _target_os_arg],
+        _open_app, "system"))
     register(Tool("screen_capture", "Capture screen via explicit owner gesture, VisualPerceptionBroker, and OIA approval",
         [ToolArg("output_path", "string", "Optional label/save path", required=False, default="/tmp/lila_screen.png"),
          ToolArg("owner_gesture_id", "string", "Signed owner gesture token", required=False, default=""),

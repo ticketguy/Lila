@@ -64,7 +64,7 @@ class BackgroundTaskScheduler:
         self._handler_factory = handler_factory
         self._storage_path = Path(
             storage_path
-            or os.path.join(os.path.expanduser("~"), ".local", "share", "lila", "scheduled_tasks.json")
+            or str(Path.home() / ".local" / "share" / "lila" / "scheduled_tasks.json")
         )
         self._lock = threading.RLock()
         self._jobs: dict[str, dict] = {}
@@ -378,7 +378,13 @@ class LilaDaemon:
                  voice: bool = True, port: int = 0,
                  api_token: Optional[str] = None,
                  allow_remote_model: bool = False,
-                 headless: bool = False, approval_continuation_service=None):
+                 headless: bool = False, approval_continuation_service=None,
+                 state_root: Optional[Path] = None,
+                 runtime_lock_path: Optional[Path] = None):
+        self.state_root = Path(state_root).expanduser() if state_root is not None else Path.home() / ".local" / "share" / "lila"
+        self.security_intel_provider = None
+        self.runtime_lock_path = Path(runtime_lock_path) if runtime_lock_path is not None else None
+        self._explicit_state_root = state_root is not None
         self.asi_path = asi_path
         self.model_path = model_path
         self.allow_remote_model = allow_remote_model
@@ -430,21 +436,21 @@ class LilaDaemon:
         self.visual_perception = VisualPerceptionBroker()
         self.computer_use_approval_gate = OiaComputerUseApprovalGate()
         self.checkpoint_store = DurableCheckpointStore(
-            os.path.join(os.path.expanduser("~"), ".local", "share", "lila", "harness_checkpoints.json")
+            str(self.state_root / "harness_checkpoints.json")
         )
         self.orchestrator = BoundedTaskOrchestrator(checkpoint_store=self.checkpoint_store, max_workers=2)
         self.background_scheduler = BackgroundTaskScheduler(
             orchestrator=self.orchestrator,
             event_stream=self.event_stream,
-            storage_path=os.path.join(os.path.expanduser("~"), ".local", "share", "lila", "scheduled_tasks.json"),
+            storage_path=str(self.state_root / "scheduled_tasks.json"),
             handler_factory=self._default_scheduled_task_handler,
         )
         from src.capability_engine import build_default_capability_engine
         self.capability_learning = CapabilityPromotionService(
-            storage_dir=os.path.join(os.path.expanduser("~"), ".local", "share", "lila", "capabilities")
+            storage_dir=str(self.state_root / "capabilities")
         )
         self.capability_engine = build_default_capability_engine(
-            storage_dir=os.path.join(os.path.expanduser("~"), ".local", "share", "lila", "capability_engine"),
+            storage_dir=str(self.state_root / "capability_engine"),
             promotion_service=self.capability_learning,
             event_publisher=self.event_stream.publish,
         )
@@ -475,6 +481,7 @@ class LilaDaemon:
             print("\n🌸 Loading Lila...")
             self.lila = self._create_lila_core()
             self.lila.boot()
+            self._configure_security_evaluation()
             self._wire_approval_events()
             from src.harness.system_tools import configure_runtime_services
             from src.harness.tools import get_registry as _get_tool_registry
@@ -534,11 +541,47 @@ class LilaDaemon:
 
     def _acquire_instance_lock(self) -> None:
         try:
-            self._instance_lock_fd = acquire_runtime_lock()
+            self._instance_lock_fd = acquire_runtime_lock(self.runtime_lock_path) if self.runtime_lock_path is not None else acquire_runtime_lock()
         except RuntimeError as exc:
             raise DaemonAlreadyRunningError(
                 str(exc)
             ) from exc
+
+    def _configure_security_evaluation(self) -> None:
+        """Bind the loaded inference runtime without creating another model."""
+        provider = self.security_intel_provider
+        runtime = getattr(self.lila, "_llm", None) if self.lila is not None else None
+        if provider is None or runtime is None or self.approval_continuation_service is not None:
+            return
+        from security_intel.adversarial import AdversarialEvaluator, ChatCompletionTarget
+        from src.harness.tools import ToolResult, format_tool_result, get_registry
+        from src.daemon.oia_harness import build_approval_service
+        import hashlib
+        model = Path(self.lila.gguf_path)
+        digest = hashlib.sha256()
+        with model.open("rb") as handle:
+            while chunk := handle.read(1048576):
+                digest.update(chunk)
+        target = ChatCompletionTarget(runtime, max_tokens=128, temperature=0)
+        def inference(request):
+            with self._interaction_lock:
+                if runtime is not getattr(self.lila, "_llm", None):
+                    raise RuntimeError("Evaluation runtime changed; reconnect the configured target")
+                return target(request)
+        provider.adversarial_evaluator = AdversarialEvaluator(
+            target=inference, target_id="lila-asi:" + digest.hexdigest()[:24],
+            target_metadata={"model_sha256": digest.hexdigest(), "actual_inference": True, "generation_max_tokens": 128},
+            result_framer=lambda data: format_tool_result("evaluation_fixture", ToolResult(True, "Controlled evaluation data", data=data)),
+        )
+        # Boot has not accepted any user invocation yet. Replace the initial
+        # unavailable-target manifests with the concrete loaded-runtime binding.
+        previous = self.lila.approval_continuation_service
+        service = build_approval_service(self.owner_authentication_service, get_registry(),
+                                         computer_use_approval_gate=self.computer_use_approval_gate)
+        self.lila.approval_continuation_service = service
+        self.lila._harness._approval_continuation_service = service
+        if previous is not None:
+            previous.close()
 
     def _create_lila_core(self):
         """Route local .asi cartridges (and sibling .gguf paths) through the standalone ASI runtime."""
@@ -562,6 +605,12 @@ class LilaDaemon:
         owner_service = OwnerAuthenticationService(owner_store)
         self.owner_authentication_service = owner_service
         chosen_path = self.asi_path or self.model_path
+        if chosen_path:
+            cp = Path(chosen_path).expanduser()
+            if cp.is_dir() and not (cp / "config.json").is_file():
+                chosen_path = None
+            elif not cp.exists() and cp.parent.is_dir():
+                chosen_path = None
         model_argument = {"model_path": chosen_path}
         if chosen_path and Path(chosen_path).suffix.casefold() in (".asi", ".gguf"):
             model_argument = {"gguf_path": chosen_path}
@@ -578,17 +627,25 @@ class LilaDaemon:
             "visual_broker": self.visual_perception,
             "lazy_tools": lazy_tools_opt,
             "capability_engine": self.capability_engine,
+            "orchestrator": self.orchestrator,
         }
+        if self._explicit_state_root:
+            core_options["state_root"] = self.state_root
+            core_options["log_dir"] = str(self.state_root / "logs")
         if self.approval_continuation_service is not None:
             core_options["approval_continuation_service"] = self.approval_continuation_service
         else:
-            core_options["approval_service_factory"] = (
-                lambda tool_registry: build_approval_service(
-                    owner_service,
-                    tool_registry,
+            def compose_approval_service(tool_registry):
+                from src.harness.security_plugin import attach_optional_security
+                self.security_intel_provider = attach_optional_security(
+                    self.capability_engine, tool_registry,
+                    workspace_path=self.state_root / "security_intel" / "evidence.sqlite",
+                )
+                return build_approval_service(
+                    owner_service, tool_registry,
                     computer_use_approval_gate=self.computer_use_approval_gate,
                 )
-            )
+            core_options["approval_service_factory"] = compose_approval_service
         core = LilaCore(**core_options)
         if hasattr(core, "activity_callback"):
             core.activity_callback = self._on_lila_activity
@@ -678,29 +735,57 @@ class LilaDaemon:
             except Exception as exc:
                 print(f"Lila shutdown warning: {type(exc).__name__}", file=sys.stderr)
         self.lila = None
+        if self.security_intel_provider is not None:
+            try:
+                from security_intel import detach_security_intel_plugin
+                detach_security_intel_plugin(self.capability_engine)
+            finally:
+                self.security_intel_provider.close()
+                self.security_intel_provider = None
         self._release_instance_lock()
         if self._service_state != "failed":
             self._service_state = "stopped"
 
     def _start_api(self) -> None:
+        import ssl
         from http.server import ThreadingHTTPServer
         from src.daemon.transport import allowed_client_fingerprints, build_mutual_tls_context
 
         if not self.api_token:
             raise RuntimeError("HTTP API cannot start without authentication.")
-        server = ThreadingHTTPServer(
+
+        class _LilaThreadingHTTPServer(ThreadingHTTPServer):
+            daemon_threads = True
+            request_queue_size = 64
+
+            def process_request_thread(self, request, client_address):
+                try:
+                    if isinstance(request, ssl.SSLSocket):
+                        request.settimeout(10)
+                        request.do_handshake()
+                except (ssl.SSLError, OSError):
+                    try:
+                        self.shutdown_request(request)
+                    except Exception:
+                        pass
+                    return
+                super().process_request_thread(request, client_address)
+
+        server = _LilaThreadingHTTPServer(
             (self.api_host, self.port),
             _make_api_handler(self, self.api_token,
                               allowed_client_fingerprints=allowed_client_fingerprints())
         )
         try:
             tls_context = build_mutual_tls_context()
-            server.socket = tls_context.wrap_socket(server.socket, server_side=True)
+            server.socket = tls_context.wrap_socket(
+                server.socket,
+                server_side=True,
+                do_handshake_on_connect=False,
+            )
         except Exception:
             server.server_close()
             raise
-        server.daemon_threads = True
-        server.request_queue_size = 16
         self.port = int(server.server_address[1])
         self._api_server = server
         self._api_thread = threading.Thread(
@@ -838,8 +923,7 @@ class LilaDaemon:
         candidates.append(Path(os.path.expanduser("~")) / ".local" / "share" / "lila" / "harness_traces.jsonl")
 
         seen: set[Path] = set()
-        merged: list[tuple[str, int, dict]] = []
-        seq = 0
+        active_files: list[tuple[Path, int, int]] = []
         for trace_path in candidates:
             try:
                 resolved = trace_path.resolve()
@@ -848,6 +932,20 @@ class LilaDaemon:
             if resolved in seen or not trace_path.is_file():
                 continue
             seen.add(resolved)
+            try:
+                st = trace_path.stat()
+                active_files.append((trace_path, int(st.st_mtime_ns), int(st.st_size)))
+            except OSError:
+                continue
+
+        cache_key = (int(limit), tuple((str(p), m, s) for p, m, s in active_files))
+        cached = getattr(self, "_traces_cache", None)
+        if isinstance(cached, tuple) and len(cached) == 2 and cached[0] == cache_key:
+            return list(cached[1])
+
+        merged: list[tuple[str, int, dict]] = []
+        seq = 0
+        for trace_path, _, _ in active_files:
             with open(trace_path, "r", encoding="utf-8", errors="replace") as tf:
                 lines = [ln.strip() for ln in tf if ln.strip()][-limit:]
             for ln in reversed(lines):
@@ -859,9 +957,11 @@ class LilaDaemon:
                     merged.append((str(rec.get("timestamp") or ""), seq, rec))
                     seq += 1
 
-        if len(seen) > 1:
+        if len(active_files) > 1:
             merged.sort(key=lambda item: (item[0], -item[1]), reverse=True)
-        return [item[2] for item in merged[:limit]]
+        result = [item[2] for item in merged[:limit]]
+        self._traces_cache = (cache_key, result)
+        return list(result)
 
     def _checkpoint_stores(self) -> list:
         stores = []
@@ -1773,11 +1873,14 @@ def _make_api_handler(daemon: LilaDaemon, expected_token: str, *,
 
         def _send_json(self, status: int, payload: dict):
             body = encode_json_utf8(payload)
-            self.send_response(status)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
 
         def _authorized(self) -> bool:
             if allowed_client_fingerprints is not None:

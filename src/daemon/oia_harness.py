@@ -18,6 +18,7 @@ import secrets
 import shutil
 import threading
 import time
+from urllib.parse import urlparse
 
 from src.harness.approval_authentication import (
     ApprovalDecisionResponse,
@@ -31,7 +32,7 @@ from src.harness.approval_continuation import (
 from src.harness.capabilities import (
     LEGACY_CAPABILITY_IDS,
     CapabilityRegistry,
-    legacy_tool_to_manifest,
+    tool_to_manifest,
 )
 from src.harness.file_targets import (
     FileReadExecutionTargetAdapter,
@@ -457,9 +458,16 @@ def build_approval_service(
 
     capabilities = CapabilityRegistry()
     target_resolvers = TargetBindingResolverRegistry()
+    from src.harness.security_targets import register_security_target, SecurityExecutionTargetAdapter
+    from src.harness.capabilities import NATIVE_SECURITY_CAPABILITY_IDS
+    security_adapters = {}
     for tool in tool_registry.all():
-        manifest = legacy_tool_to_manifest(tool)
+        manifest = tool_to_manifest(tool)
         capabilities.register(manifest)
+        if register_security_target(manifest, tool, target_resolvers):
+            if tool.name in {"config_safety_check", "read_safety_report", "connect_findings", "analyze_public_metadata", "analyze_repository_archive", "investigation_graph", "export_investigation"}:
+                security_adapters[NATIVE_SECURITY_CAPABILITY_IDS[tool.name]] = SecurityExecutionTargetAdapter(getattr(tool, "_native_security_provider", None))
+            continue
 
         # Only these legacy capabilities currently have reviewed target and
         # display semantics. Every other approval fails closed until its own
@@ -1266,6 +1274,93 @@ def build_approval_service(
                 target_kind="harness.workflow",
                 resolver=resolve_compose_workflow,
             )
+        elif tool.name == "open_url":
+            def resolve_open_url(_manifest, validated, execution):
+                raw_url = execution.get("url", validated.get("url"))
+                if not isinstance(raw_url, str):
+                    return None
+                raw_url = raw_url.strip()
+                if not raw_url or any(ch.isspace() or ord(ch) < 32 for ch in raw_url):
+                    return None
+                parsed = urlparse(raw_url)
+                if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+                    return None
+                browser = str(execution.get("browser", validated.get("browser", "default")) or "default").strip().lower()
+                if browser not in {"default", "chrome", "edge", "firefox"}:
+                    return None
+                target_os = str(execution.get("target_os", validated.get("target_os", "auto")) or "auto").strip().lower()
+                if target_os not in {"auto", "windows", "linux"}:
+                    return None
+                url_sha = hashlib.sha256(raw_url.encode("utf-8")).hexdigest()
+                loc = f"url:{parsed.scheme.lower()}://{parsed.netloc}{parsed.path}"[:220]
+                return {
+                    "target_type": "interaction.browser_url",
+                    "canonical_location": loc,
+                    "url_sha256": url_sha,
+                    "resolver_version": "1",
+                    "display": {
+                        "reviewed": True,
+                        "action": "Open URL in browser",
+                        "target": loc,
+                        "values": {
+                            "browser": browser,
+                            "target_os": target_os,
+                            "host": parsed.netloc,
+                            "url_sha256": url_sha,
+                        },
+                    },
+                }
+
+            target_resolvers.register(
+                manifest,
+                resolver_id="lila.target.open_url.v1",
+                target_required=True,
+                target_kind="interaction.browser_url",
+                resolver=resolve_open_url,
+            )
+        elif tool.name == "open_app":
+            def resolve_open_app(_manifest, validated, execution):
+                raw_app = execution.get("app", validated.get("app"))
+                if not isinstance(raw_app, str):
+                    return None
+                raw_app = raw_app.strip()
+                if not raw_app or re.search(r"[;&|`$><\r\n]", raw_app):
+                    return None
+                raw_args = execution.get("args", validated.get("args", ""))
+                if raw_args is None:
+                    raw_args = ""
+                if not isinstance(raw_args, str):
+                    return None
+                raw_args = raw_args.strip()
+                if raw_args and re.search(r"[;&|`$><\r\n]", raw_args):
+                    return None
+                target_os = str(execution.get("target_os", validated.get("target_os", "auto")) or "auto").strip().lower()
+                if target_os not in {"auto", "windows", "linux"}:
+                    return None
+                loc = f"app:{target_os}:{raw_app.lower()}"[:180]
+                return {
+                    "target_type": "process.launch_application",
+                    "canonical_location": loc,
+                    "resolver_version": "1",
+                    "display": {
+                        "reviewed": True,
+                        "action": "Launch desktop application",
+                        "target": loc,
+                        "values": {
+                            "app": _safe_display_str(raw_app, 120),
+                            "args_preview": _safe_display_str(raw_args, 120),
+                            "target_os": target_os,
+                        },
+                    },
+                }
+
+            target_resolvers.register(
+                manifest,
+                resolver_id="lila.target.open_app.v1",
+                target_required=True,
+                target_kind="process.launch_application",
+                resolver=resolve_open_app,
+            )
         # Note: `power_action` intentionally stays without a reviewed resolver so
         # `test_daemon_target_presentation.py` keeps verifying fail-closed behavior.
 
@@ -1280,6 +1375,7 @@ def build_approval_service(
         challenge_lifetime_seconds=60.0,
         execution_target_adapters={
             LEGACY_CAPABILITY_IDS["file_read"]: FileReadExecutionTargetAdapter(),
+            **security_adapters,
         },
     )
     service._computer_use_approval_gate = computer_use_approval_gate

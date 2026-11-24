@@ -9,10 +9,10 @@ from pathlib import Path
 from src.core.private_storage import secure_private_directory
 
 
-def acquire_runtime_lock() -> int:
+def acquire_runtime_lock(lock_path: Path | None = None) -> int:
     """Acquire the workspace model-runtime lock or reject a second instance."""
     workspace = Path(__file__).resolve().parents[3]
-    lock_path = workspace / "logs" / "lila-runtime.lock"
+    lock_path = Path(lock_path) if lock_path is not None else workspace / "logs" / "lila-runtime.lock"
     secure_private_directory(lock_path.parent)
     flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
     descriptor = os.open(lock_path, flags, 0o600)

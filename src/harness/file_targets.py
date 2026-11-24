@@ -126,6 +126,27 @@ class VerifiedFileHandle:
             self._closed = True
             os.close(self._fd)
 
+    def read_bytes(self, *, max_bytes: int = 2097152) -> tuple[bytes, bool]:
+        """Bound allocations before reading while retaining the approved lease."""
+        if self._closed or not 1 <= max_bytes <= 16777216:
+            raise FileTargetError("target.file_read_limit_invalid")
+        try:
+            _verify_stat(os.fstat(self._fd), self._identity)
+            chunks, offset = [], 0
+            while offset <= max_bytes:
+                chunk = os.pread(self._fd, min(65536, max_bytes + 1 - offset), offset)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                offset += len(chunk)
+            _verify_stat(os.fstat(self._fd), self._identity)
+            data = b"".join(chunks)
+            return data[:max_bytes], len(data) > max_bytes
+        except FileTargetError:
+            raise
+        except OSError:
+            raise FileTargetError("target.file_read_failed") from None
+
     def __enter__(self):
         if self._closed:
             raise FileTargetError("target.file_handle_closed")

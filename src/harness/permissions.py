@@ -259,6 +259,7 @@ POLICIES = {
     "environment_info": ("low", "auto"),
     "island_control": ("low", "auto"),
     "screen_present": ("low", "auto"),
+    "media_control": ("low", "auto"),
     "task_create": ("low", "auto"),
     "task_update": ("low", "auto"),
     "task_cancel": ("low", "auto"),
@@ -281,6 +282,8 @@ POLICIES = {
     "notify_user": ("moderate", "approval"),
     "set_volume": ("moderate", "approval"),
     "clipboard_set": ("moderate", "approval"),
+    "open_url": ("moderate", "approval"),
+    "open_app": ("moderate", "approval"),
     "request_owner_approval": ("moderate", "approval"),
     "compose_workflow": ("moderate", "approval"),
 
@@ -391,9 +394,9 @@ class PermissionManager:
             try:
                 # Descriptive M1A identity is attached when a known legacy
                 # definition has a reviewed mapping. It does not affect policy.
-                from .capabilities import legacy_tool_to_manifest
+                from .capabilities import tool_to_manifest
 
-                manifest = legacy_tool_to_manifest(tool)
+                manifest = tool_to_manifest(tool)
                 capability_id = manifest.capability_id
                 contract_version = manifest.contract_version
                 manifest_digest = manifest.manifest_digest

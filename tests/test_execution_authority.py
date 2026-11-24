@@ -407,7 +407,11 @@ class ExecutionAuthorityTests(unittest.TestCase):
         with urlopen(request, timeout=3) as response:
             payload = json.loads(response.read())
         self.assertEqual(payload["response"], "central result")
-        core.think.assert_called_once_with("hello")
+        core.think.assert_called_once()
+        call_args, call_kwargs = core.think.call_args
+        self.assertEqual(call_args, ("hello",))
+        if "cancel_event" in call_kwargs:
+            self.assertIsInstance(call_kwargs["cancel_event"], threading.Event)
 
 
 if __name__ == "__main__":

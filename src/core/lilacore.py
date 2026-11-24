@@ -269,6 +269,7 @@ class LilaCore:
         log_dir: Optional[str] = None,
         lazy_tools: Optional[bool] = None,
         capability_engine: Optional[Any] = None,
+        state_root: Optional[Path] = None,
     ):
         self.model_path = model_path
         self.gguf_path = gguf_path or os.environ.get("LILA_ASI_PATH") or os.environ.get("LILA_GGUF_PATH") or None
@@ -279,6 +280,20 @@ class LilaCore:
         ):
             self.gguf_path = self.model_path
             self.model_path = None
+        if self.model_path and Path(str(self.model_path)).expanduser().is_dir():
+            dir_p = Path(str(self.model_path)).expanduser()
+            if not (dir_p / "config.json").is_file():
+                discovered_asi, discovered_mmproj = self._discover_models_dir_assets(dir_p)
+                if discovered_asi is not None:
+                    self.gguf_path = str(discovered_asi)
+                    self.model_path = None
+                if discovered_mmproj is not None and not mmproj_path and not os.environ.get("LILA_MMPROJ_PATH"):
+                    mmproj_path = str(discovered_mmproj)
+        if self.gguf_path and Path(str(self.gguf_path)).expanduser().is_dir():
+            discovered_asi, discovered_mmproj = self._discover_models_dir_assets(Path(str(self.gguf_path)).expanduser())
+            self.gguf_path = str(discovered_asi) if discovered_asi is not None else None
+            if discovered_mmproj is not None and not mmproj_path and not os.environ.get("LILA_MMPROJ_PATH"):
+                mmproj_path = str(discovered_mmproj)
         self.mmproj_path = mmproj_path or os.environ.get("LILA_MMPROJ_PATH") or None
         self.allow_remote_model = allow_remote_model
         # The Workstation registry is an optional, machine-specific extension.
@@ -339,7 +354,8 @@ class LilaCore:
 
         # Lila owns her state inside her workspace, not in ~/.lila.
         self.workspace_root = Path(__file__).resolve().parents[3]
-        self.memory_dir = self.workspace_root / "memory"
+        self.state_root = Path(state_root).expanduser() if state_root is not None else None
+        self.memory_dir = self.state_root / "memory" if self.state_root is not None else self.workspace_root / "memory"
         if log_dir:
             self.log_dir = Path(log_dir)
         elif os.environ.get("LILA_LOG_DIR"):
@@ -355,6 +371,7 @@ class LilaCore:
         self.memory_md_path = Path(
             memory_md_path
             or os.environ.get("LILA_MEMORY_MD_PATH")
+            or (self.state_root / "memory" / "lila_memory.md" if self.state_root is not None else None)
             or (self.workspace_root / "data" / "lila_memory.md")
         )
         self.memory_dir.mkdir(parents=True, exist_ok=True)
@@ -446,12 +463,40 @@ class LilaCore:
         elif self.api_mode:
             self._boot_api()
         else:
+            models_dir = self.workspace_root / "models"
+            discovered_asi, discovered_mmproj = self._discover_models_dir_assets(models_dir)
+            if discovered_mmproj is not None and not self.mmproj_path:
+                self.mmproj_path = str(discovered_mmproj)
+            dynamic_asi = (
+                sorted(
+                    (
+                        p
+                        for p in models_dir.glob("*.asi")
+                        if p.is_file() and not p.name.lower().startswith("mmproj")
+                    ),
+                    key=lambda p: p.stat().st_mtime,
+                    reverse=True,
+                )
+                if models_dir.is_dir()
+                else []
+            )
+            dynamic_gguf = (
+                sorted(
+                    (
+                        p
+                        for p in models_dir.glob("*.gguf")
+                        if p.is_file() and not p.name.lower().startswith("mmproj")
+                    ),
+                    key=lambda p: p.stat().st_mtime,
+                    reverse=True,
+                )
+                if models_dir.is_dir()
+                else []
+            )
             candidates = [
-                self.workspace_root / "models" / "Qwen3.5-0.8B-heretic-Q4_K_M-imatrix.asi",
-                self.workspace_root / "models" / "qwen35_0.8b.asi",
+                *dynamic_asi,
                 Path.home() / ".lila" / "model.asi",
-                self.workspace_root / "models" / "Qwen3.5-0.8B-heretic-Q4_K_M-imatrix.gguf",
-                self.workspace_root / "models" / "qwen3-0.6b-q4_k_m.gguf",
+                *dynamic_gguf,
                 Path.home() / ".lila" / "model.gguf",
             ]
             default_hf = Path.home() / ".lila" / "model"
@@ -553,21 +598,22 @@ class LilaCore:
                 shadow_issuer = None
 
         cap_adapter = None
-        if self.capability_engine is not None:
+        cap_engine = getattr(self, "capability_engine", None)
+        if cap_engine is not None:
             from src.capability_engine import CoreCapabilityAdapter, HarnessCapabilityAdapter
             from src.harness.tools import get_registry
 
-            self.capability_engine.catalog.sync_from_tool_registry(get_registry())
+            cap_engine.catalog.sync_from_tool_registry(get_registry())
             allow_legacy = os.environ.get("LILA_ALLOW_LEGACY_INACTIVE_TOOLS", "").strip().lower() in {
                 "1", "true", "yes", "on"
             }
             self._harness_capability_adapter = HarnessCapabilityAdapter(
-                self.capability_engine,
+                cap_engine,
                 strict_enforcement=True,
                 allow_legacy_inactive_tools=allow_legacy,
             )
             self._core_capability_adapter = CoreCapabilityAdapter(
-                self.capability_engine,
+                cap_engine,
                 tool_registry=get_registry(),
             )
             cap_adapter = self._harness_capability_adapter
@@ -583,7 +629,7 @@ class LilaCore:
                 self, "approval_continuation_service", None
             ),
             capability_adapter=cap_adapter,
-            capability_session_id=self.session_id,
+            capability_session_id=getattr(self, "session_id", "default"),
         )
 
         print(
@@ -611,24 +657,146 @@ class LilaCore:
         # registry, its Tool objects, and their handlers go out of scope.
         return build_legacy_capability_registry(temporary_registry)
 
+    @staticmethod
+    def _discover_models_dir_assets(models_dir: Path) -> Tuple[Optional[Path], Optional[Path]]:
+        """Auto-detect the newest model (.asi preferred over .gguf) and vision mmproj in models_dir."""
+        if not models_dir.is_dir():
+            return None, None
+        asi_files = sorted(
+            (
+                p
+                for p in models_dir.glob("*.asi")
+                if p.is_file() and not p.name.lower().startswith("mmproj")
+            ),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        gguf_files = sorted(
+            (
+                p
+                for p in models_dir.glob("*.gguf")
+                if p.is_file() and not p.name.lower().startswith("mmproj")
+            ),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        mmproj_files = sorted(
+            (
+                p
+                for p in models_dir.glob("*mmproj*.gguf")
+                if p.is_file()
+            ),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        chosen_model = asi_files[0] if asi_files else (gguf_files[0] if gguf_files else None)
+        chosen_mmproj = mmproj_files[0] if mmproj_files else None
+        return chosen_model, chosen_mmproj
+
+    @staticmethod
+    def _ensure_asi_deltanet_tensors_unfused(asi_path: str) -> None:
+        """Auto-split fused llama.cpp Qwen3.5 DeltaNet tensors (attn_qkv_gate, ssm_beta_alpha) if present."""
+        import struct
+
+        p = Path(asi_path)
+        if not p.is_file() or p.stat().st_size < 1024:
+            return
+        try:
+            with p.open("rb") as f:
+                hdr = f.read(64)
+                if len(hdr) < 64:
+                    return
+                magic, ver, arch_id, flags, n_secs, _, _, tbl_off, _ = struct.unpack("<6I2Q24s", hdr)
+                if magic != 0x41534921 or ver != 2 or arch_id != 2:
+                    return
+                f.seek(tbl_off)
+                sec_headers = [struct.unpack("<IIQQQ", f.read(32)) for _ in range(n_secs)]
+                has_fused = False
+                for st, _, off, sz, _ in sec_headers:
+                    if st == 2 and sz >= 96:
+                        f.seek(off)
+                        nt, _, _ = struct.unpack("<IIQ", f.read(16))
+                        for _ in range(min(nt, 32)):
+                            nm = f.read(40).split(b"\x00", 1)[0].decode("utf-8", errors="ignore")
+                            f.seek(40, 1)
+                            if nm.endswith((".attn_qkv_gate.weight", ".ssm_beta_alpha.weight")):
+                                has_fused = True
+                                break
+                if not has_fused:
+                    return
+
+            from engine.asi.asi_v2 import SEC_METADATA, SEC_WEIGHTS, pack_weights_section, write_asi_v2
+
+            raw_file = p.read_bytes()
+            secs = [
+                (st, fl, raw_file[off : off + sz])
+                for st, fl, off, sz, _ in sec_headers
+            ]
+            new_secs = []
+            for st, fl, body in secs:
+                if st == SEC_WEIGHTS:
+                    nt, _, doff = struct.unpack("<IIQ", body[:16])
+                    tensors = []
+                    for i in range(nt):
+                        eoff = 16 + i * 80
+                        nm = body[eoff : eoff + 40].split(b"\x00", 1)[0].decode("utf-8")
+                        qt, lf, d0, d1, boff, bsz = struct.unpack("<IIQQQQ", body[eoff + 40 : eoff + 80])
+                        raw_t = body[doff + boff : doff + boff + bsz]
+                        if nm.endswith(".attn_qkv_gate.weight") and d0 == 1024 and d1 == 8192:
+                            prefix = nm[: -len(".attn_qkv_gate.weight")]
+                            rb = len(raw_t) // 8192
+                            tensors.append((f"{prefix}.attn_qkv.weight", qt, lf, (1024, 6144), raw_t[: 6144 * rb]))
+                            tensors.append((f"{prefix}.attn_gate.weight", qt, lf, (1024, 2048), raw_t[6144 * rb :]))
+                        elif nm.endswith(".ssm_beta_alpha.weight") and d0 == 1024 and d1 == 32:
+                            prefix = nm[: -len(".ssm_beta_alpha.weight")]
+                            rb = len(raw_t) // 32
+                            tensors.append((f"{prefix}.ssm_beta.weight", qt, lf, (1024, 16), raw_t[: 16 * rb]))
+                            tensors.append((f"{prefix}.ssm_alpha.weight", qt, lf, (1024, 16), raw_t[16 * rb :]))
+                        else:
+                            tensors.append((nm, qt, lf, (d0, d1), raw_t))
+                    new_secs.append((st, fl, pack_weights_section(tensors)))
+                elif st == SEC_METADATA:
+                    md = json.loads(body.decode("utf-8"))
+                    md["n_tensors"] = 320
+                    new_secs.append((st, fl, json.dumps(md, separators=(",", ":")).encode("utf-8")))
+                else:
+                    new_secs.append((st, fl, body))
+            tmp_p = p.with_suffix(".asi.tmp")
+            write_asi_v2(tmp_p, arch_id=arch_id, flags=flags, sections=new_secs)
+            tmp_p.replace(p)
+        except Exception:
+            pass
+
     def _resolve_asi_cartridge_path(self) -> str:
-        """Resolve an .asi v2 cartridge path from self.gguf_path or LILA_ASI_PATH."""
+        """Resolve an .asi v2 cartridge path from self.gguf_path, LILA_ASI_PATH, or models/ directory."""
         env_asi = os.environ.get("LILA_ASI_PATH", "").strip()
         if env_asi:
+            env_p = Path(env_asi).expanduser()
+            if env_p.is_dir():
+                disc_model, _ = self._discover_models_dir_assets(env_p)
+                if disc_model is not None:
+                    return str(disc_model)
             return env_asi
         raw = str(self.gguf_path or "").strip()
         if not raw:
+            disc_model, _ = self._discover_models_dir_assets(self.workspace_root / "models")
+            if disc_model is not None and disc_model.suffix.casefold() == ".asi":
+                return str(disc_model)
             raise RuntimeError("No local .asi cartridge path is configured.")
         p = Path(raw).expanduser()
+        if p.is_dir():
+            disc_model, _ = self._discover_models_dir_assets(p)
+            if disc_model is not None:
+                p = disc_model
         if p.suffix.casefold() == ".asi":
             return str(p)
         if p.suffix.casefold() == ".gguf":
             sibling_asi = p.with_suffix(".asi")
             if sibling_asi.is_file():
                 return str(sibling_asi)
-            alt_asi = p.parent / "qwen35_0.8b.asi"
-            if alt_asi.is_file():
-                return str(alt_asi)
+            disc_model, _ = self._discover_models_dir_assets(p.parent)
+            if disc_model is not None and disc_model.suffix.casefold() == ".asi":
+                return str(disc_model)
         return str(p)
 
     def _boot_gguf(self):
@@ -641,6 +809,11 @@ class LilaCore:
                 f"Live Lila runs natively on the standalone ASI C11 runtime (.asi cartridge required, got {asi_path!r}). "
                 "Convert a GGUF file first with: python3 -m engine.asi.gguf_to_asi_v2 <model.gguf> <model.asi>"
             )
+        self._ensure_asi_deltanet_tensors_unfused(asi_path)
+        if not self.mmproj_path:
+            _, disc_mmproj = self._discover_models_dir_assets(Path(asi_path).resolve().parent)
+            if disc_mmproj is not None:
+                self.mmproj_path = str(disc_mmproj)
 
         size_bytes = os.path.getsize(asi_path) if os.path.isfile(asi_path) else 0
         estimated_mb = max(256, int(size_bytes // (1024 * 1024)) + 128)
@@ -1754,6 +1927,19 @@ class LilaCore:
     def _format_lazy_schema_injection(self, requested_tools: List[str]) -> str:
         """Fetch only the 1-3 requested tool schemas for the working turn context."""
         selected = [str(t).strip() for t in requested_tools if str(t).strip()][:3]
+        cap_eng = getattr(self, "capability_engine", None)
+        if cap_eng is not None:
+            for tname in selected:
+                try:
+                    for b_id in cap_eng.catalog.bundles_for_tool(tname):
+                        cap_eng.activation.activate(
+                            self.session_id,
+                            b_id,
+                            reason=f"lazy_schema_load:{tname}",
+                            actor="lila",
+                        )
+                except Exception:
+                    pass
         if self._harness and hasattr(self._harness, "get_tool_schemas"):
             return self._harness.get_tool_schemas(selected, max_tools=3)
         from src.harness.tools import get_registry
