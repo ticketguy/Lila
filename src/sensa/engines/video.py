@@ -236,7 +236,7 @@ class VideoEngine(SensaEngine):
         self,
         media_path: Path | str,
         *,
-        threshold: float = 0.35,
+        threshold: float = 0.15,
         max_scenes: int = 100,
     ) -> list[SceneCut]:
         """Detect scene cuts using FFmpeg scdet filter."""

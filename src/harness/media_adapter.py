@@ -147,7 +147,7 @@ class SensaCapabilityProvider:
     def _tool_detect_scenes(
         self,
         media_path: str,
-        threshold: float = 0.35,
+        threshold: float = 0.15,
         max_scenes: int = 100,
     ) -> ToolResult:
         try:
@@ -239,7 +239,7 @@ class SensaCapabilityProvider:
                 description="Detect visual scene cut timestamps in a video via Sensa.",
                 args=[
                     ToolArg("media_path", "path", "Source video path"),
-                    ToolArg("threshold", "float", "Scene change threshold in (0, 1]", required=False, default=0.35),
+                    ToolArg("threshold", "float", "Scene change threshold in (0, 1]", required=False, default=0.15),
                     ToolArg("max_scenes", "int", "Maximum cuts to return", required=False, default=100),
                 ],
                 execute=self._tool_detect_scenes,

@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import importlib.util
 import json
 from pathlib import Path
 import re
 from typing import Any, Optional, Protocol
+import wave
+
+import numpy as np
 
 from ..capabilities import EngineCapability, SensaEngine
 from ..config import SensaConfig
@@ -92,21 +96,29 @@ class AudioEngine(SensaEngine):
 
     def describe(self) -> EngineCapability:
         missing = self.probe_binaries((self._config.ffmpeg_bin, self._config.ffprobe_bin))
+        try:
+            has_rnnoise = importlib.util.find_spec("pyrnnoise") is not None
+        except Exception:
+            has_rnnoise = False
         return EngineCapability(
             engine_id=self.engine_id,
             version=self.version,
-            summary="Audio metadata, 16kHz PCM extraction, silence detection, afftdn denoise, loudnorm, and vTalks ASR delegation.",
+            summary=(
+                "Audio metadata, 16kHz PCM extraction, silence detection, neural speech enhancement "
+                "(RNNoise), afftdn denoise, loudnorm, and vTalks ASR delegation."
+            ),
             operations=(
                 "inspect_audio",
                 "extract_audio",
                 "detect_silence",
                 "denoise",
+                "enhance_speech",
                 "normalize",
                 "transcribe",
             ),
             required_binaries=(self._config.ffmpeg_bin, self._config.ffprobe_bin),
-            optional_packages=("vtalks", "scipy", "soundfile"),
-            estimated_ram_mb=96,
+            optional_packages=("pyrnnoise", "vtalks", "scipy", "soundfile"),
+            estimated_ram_mb=112 if has_rnnoise else 96,
             gpu_optional=True,
             available=len(missing) == 0,
             missing_dependencies=missing,
@@ -269,6 +281,87 @@ class AudioEngine(SensaEngine):
         )
         return out
 
+    def enhance_speech(
+        self,
+        audio_path: Path | str,
+        output_path: Path | str,
+        *,
+        backend: Optional[str] = None,
+    ) -> Path:
+        """Apply optional neural speech enhancement (RNNoise) with clean CPU afftdn fallback."""
+        self._budget.ensure_loaded(self)
+        path = _validate_existing_file(audio_path)
+        out = Path(output_path)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        chosen = (backend or self._config.speech_enhance_backend or "auto").strip().lower()
+
+        if chosen in {"auto", "rnnoise"}:
+            try:
+                from pyrnnoise.rnnoise import FRAME_SIZE, SAMPLE_RATE, create, destroy, process_frame
+            except ImportError as exc:
+                if chosen == "rnnoise":
+                    raise MissingDependencyError(
+                        "pyrnnoise",
+                        hint="Install 'pyrnnoise' or use backend='afftdn'.",
+                    ) from exc
+                return self.denoise(path, out)
+
+            orig_meta = self.inspect_audio(path)
+            target_sr = orig_meta.sample_rate if orig_meta.sample_rate > 0 else 16_000
+            target_ch = orig_meta.channels if orig_meta.channels > 0 else 1
+
+            with self._budget.temp_workspace("sensa_rnn_") as tmp:
+                wav_48k = self.extract_audio(path, tmp / "in_48k.wav", sample_rate=SAMPLE_RATE, channels=1)
+                with wave.open(str(wav_48k), "rb") as wf:
+                    raw_frames = wf.readframes(wf.getnframes())
+                pcm = np.frombuffer(raw_frames, dtype=np.int16)
+                orig_len = int(pcm.size)
+                if orig_len == 0:
+                    return self.denoise(path, out)
+
+                pad = (-orig_len) % FRAME_SIZE
+                if pad:
+                    pcm = np.concatenate([pcm, np.zeros(pad, dtype=np.int16)])
+
+                st = [create()]
+                out_chunks: list[np.ndarray] = []
+                try:
+                    for offset in range(0, pcm.size, FRAME_SIZE):
+                        frame = pcm[offset : offset + FRAME_SIZE].reshape(1, FRAME_SIZE)
+                        clean_frame, _ = process_frame(st, frame)
+                        out_chunks.append(clean_frame[0])
+                finally:
+                    destroy(st[0])
+
+                cleaned = np.concatenate(out_chunks)[:orig_len].astype(np.int16)
+                clean_48k = tmp / "out_48k.wav"
+                with wave.open(str(clean_48k), "wb") as wf_out:
+                    wf_out.setnchannels(1)
+                    wf_out.setsampwidth(2)
+                    wf_out.setframerate(SAMPLE_RATE)
+                    wf_out.writeframes(cleaned.tobytes())
+
+                run_media_command(
+                    [
+                        self._config.ffmpeg_bin,
+                        "-y",
+                        "-v",
+                        "error",
+                        *self._budget.ffmpeg_thread_args(),
+                        "-i",
+                        str(clean_48k),
+                        "-ar",
+                        str(target_sr),
+                        "-ac",
+                        str(target_ch),
+                        str(out),
+                    ],
+                    timeout=self._config.command_timeout_sec,
+                )
+            return out
+
+        return self.denoise(path, out)
+
     def normalize(
         self,
         audio_path: Path | str,
@@ -278,11 +371,20 @@ class AudioEngine(SensaEngine):
         target_tp: float = -1.5,
         target_lra: float = 11.0,
     ) -> Path:
-        """Normalize perceived loudness via FFmpeg EBU R128 loudnorm."""
+        """Normalize perceived loudness via FFmpeg EBU R128 loudnorm while preserving sample rate."""
         self._budget.ensure_loaded(self)
         path = _validate_existing_file(audio_path)
         out = Path(output_path)
         out.parent.mkdir(parents=True, exist_ok=True)
+        rate_args: list[str] = []
+        try:
+            meta = self.inspect_audio(path)
+            if meta.sample_rate > 0:
+                rate_args.extend(["-ar", str(meta.sample_rate)])
+            if meta.channels > 0:
+                rate_args.extend(["-ac", str(meta.channels)])
+        except Exception:
+            pass
         run_media_command(
             [
                 self._config.ffmpeg_bin,
@@ -294,6 +396,7 @@ class AudioEngine(SensaEngine):
                 str(path),
                 "-af",
                 f"loudnorm=I={float(target_i):.1f}:TP={float(target_tp):.1f}:LRA={float(target_lra):.1f}",
+                *rate_args,
                 str(out),
             ],
             timeout=self._config.command_timeout_sec,
@@ -302,7 +405,10 @@ class AudioEngine(SensaEngine):
 
     def _resolve_lazy_vtalks_transcriber(self) -> SpeechTranscriber:
         try:
-            from vtalks import ParakeetTranscriber, VoiceConfig
+            try:
+                from vtalks import ParakeetTranscriber, VoiceConfig
+            except ImportError:
+                from src.vtalks import ParakeetTranscriber, VoiceConfig
         except ImportError as exc:
             raise MissingDependencyError(
                 "transcriber",
@@ -318,7 +424,12 @@ class AudioEngine(SensaEngine):
                     "Inject a custom Transcriber or configure LILA_VOICE_HOME."
                 ),
             )
-        return ParakeetTranscriber(vcfg)
+        return ParakeetTranscriber(
+            executable=vcfg.asr_executable,
+            model=vcfg.asr_model,
+            timeout_seconds=vcfg.transcription_timeout_seconds,
+            threads=vcfg.transcription_threads,
+        )
 
     def transcribe(
         self,

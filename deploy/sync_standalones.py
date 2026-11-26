@@ -105,6 +105,14 @@ TARGETS: dict[str, StandaloneTarget] = {
         git_email="ticketlabs@users.noreply.github.com",
         visibility="public",
     ),
+    "lila-sensa": StandaloneTarget(
+        name="lila-sensa",
+        dist_folder="lila-sensa",
+        remote_url="git@github-ticketabs:ticketabs/lila-sensa.git",
+        git_name="TicketLabs",
+        git_email="ticketlabs@users.noreply.github.com",
+        visibility="public",
+    ),
     "lila-security-intel": StandaloneTarget(
         name="lila-security-intel",
         dist_folder="lila-security-intel",
@@ -120,6 +128,7 @@ PUBLIC_DEFAULT_TARGETS = (
     "lila-hub",
     "lila-oia",
     "lila-capability-engine",
+    "lila-sensa",
     "lila-island",
 )
 PRIVATE_TARGETS = ("lila-security-intel",)
@@ -264,6 +273,28 @@ def _verify_target(target: StandaloneTarget, dist_dir: Path) -> None:
         sln_check = (dist_dir / "windows" / "Lila.Desktop" / "Lila.Desktop.csproj").is_file()
         if not sln_check:
             raise AssertionError("lila-island missing windows/Lila.Desktop/Lila.Desktop.csproj")
+    elif target.name == "lila-sensa":
+        with tempfile.TemporaryDirectory(prefix="sensa-verify-") as vtmp:
+            vdir = Path(vtmp) / "lila-sensa"
+            shutil.copytree(dist_dir, vdir, ignore=shutil.ignore_patterns(".git"))
+            subprocess.run(["make", "-C", str(vdir / "src" / "sensa" / "native"), "all"], check=True)
+            env["PYTHONPATH"] = str(vdir / "src")
+            subprocess.run(
+                [
+                    py,
+                    "-I",
+                    "-c",
+                    f"import sys, pathlib; sys.path.insert(0, {str(vdir / 'src')!r}); "
+                    "from sensa import Sensa, SensaConfig; "
+                    "from sensa.native import is_native_available; "
+                    "assert is_native_available(); "
+                    f"s = Sensa(SensaConfig(work_dir=pathlib.Path({str(Path(vtmp) / 'w')!r}))); "
+                    "caps = s.capabilities(); assert len(caps) == 6; s.close()",
+                ],
+                cwd=vdir,
+                env=env,
+                check=True,
+            )
 
 
 def _ensure_git_repo(target: StandaloneTarget, dist_dir: Path) -> None:
@@ -361,7 +392,7 @@ def main() -> int:
         "--target",
         nargs="+",
         default=["all"],
-        help="Targets or presets: public, private, all, lila-asi, lila-hub, lila-oia, lila-capability-engine, lila-island, lila-vtalks, lila-security-intel",
+        help="Targets or presets: public, private, all, lila-asi, lila-hub, lila-oia, lila-capability-engine, lila-sensa, lila-island, lila-vtalks, lila-security-intel",
     )
     parser.add_argument("--push", action="store_true", help="Push updated commits to origin main")
     parser.add_argument("--dry-run", action="store_true", help="Export, audit, and show diffs without committing or pushing")

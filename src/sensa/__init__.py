@@ -36,31 +36,46 @@ from .errors import (
     SensaConfigError,
     SensaError,
 )
+from .observations import (
+    AudioObservation,
+    DetectionObservation,
+    EvidenceProvenance,
+    MediaEvent,
+    ObservationReport,
+    SceneObservation,
+    TrackObservation,
+)
 from .pipeline import MediaPipeline, PipelineResult, PipelineStepResult
 from .resources import ResourceBudgetManager
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "__version__",
     "AudioEngine",
     "AudioMetadata",
+    "AudioObservation",
     "BoundingBox",
     "Detection",
+    "DetectionObservation",
     "EngineCapability",
     "EnhancementEngine",
+    "EvidenceProvenance",
     "ImageMetadata",
     "MediaCommandError",
+    "MediaEvent",
     "MediaIntelligence",
     "MediaPipeline",
     "MediaValidationError",
     "MissingDependencyError",
+    "ObservationReport",
     "PipelineResult",
     "PipelineStepResult",
     "PreparedImage",
     "ResourceBudgetError",
     "ResourceBudgetManager",
     "SceneCut",
+    "SceneObservation",
     "Sensa",
     "SensaConfig",
     "SensaConfigError",
@@ -71,6 +86,7 @@ __all__ = [
     "SubtitleCue",
     "SubtitleEngine",
     "Track",
+    "TrackObservation",
     "TrackPoint",
     "TrackingEngine",
     "TrackingResult",

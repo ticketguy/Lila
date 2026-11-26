@@ -242,12 +242,27 @@ class SensaTests(unittest.TestCase):
         self.assertIsNotNone(prep.rgb_bytes)
         self.assertEqual(len(prep.rgb_bytes), w * h * 3)
 
-        frames = _make_moving_box_frames(self.root / "move_frames", count=2)
+        frames = _make_moving_box_frames(self.root / "move_frames", count=5)
         boxes = self.sensa.vision.detect_motion_regions(frames[0], frames[1])
         self.assertGreaterEqual(len(boxes), 1)
+        # Disjoint frames (0 -> 2 -> 4): 3-frame intersection eliminates trailing ghost boxes cleanly
+        clean_boxes = self.sensa.vision.detect_motion_regions(frames[0], frames[2], frame_c=frames[4])
+        self.assertEqual(len(clean_boxes), 1)
 
-        colors = self.sensa.vision.extract_dominant_colors(frames[0], k=3)
-        self.assertGreaterEqual(len(colors), 1)
+        # Multi-color card should return distinct perceptual colors rather than near-duplicate background shades
+        card_path = self.root / "palette_card.png"
+        card = Image.new("RGB", (200, 120), (12, 34, 92))
+        draw = ImageDraw.Draw(card)
+        draw.rectangle((15, 20, 75, 100), fill=(230, 65, 85))
+        draw.rectangle((85, 20, 145, 100), fill=(55, 195, 115))
+        draw.ellipse((150, 30, 190, 90), fill=(245, 190, 45))
+        card.save(card_path)
+        colors = self.sensa.vision.extract_dominant_colors(card_path, k=4)
+        self.assertEqual(len(colors), 4)
+        for i in range(len(colors)):
+            for j in range(i + 1, len(colors)):
+                dist_sq = sum((colors[i][c] - colors[j][c]) ** 2 for c in range(3))
+                self.assertGreaterEqual(dist_sq, 42 * 42)
 
         dets = self.sensa.vision.detect(frames[0], max_regions=5)
         self.assertGreaterEqual(len(dets), 1)
@@ -279,6 +294,20 @@ class SensaTests(unittest.TestCase):
         self.assertGreaterEqual(res.sampled_frames, 4)
         self.assertGreaterEqual(len(res.tracks), 1)
 
+        # Tracks must split cleanly across a hard scene cut
+        cut_frames = _make_moving_box_frames(self.root / "cut_frames", count=3)
+        shot2_dir = self.root / "cut_shot2"
+        shot2_dir.mkdir(exist_ok=True)
+        for j in range(3):
+            s2_img = Image.new("RGB", (160, 120), (240, 210, 60))
+            ImageDraw.Draw(s2_img).rectangle((20 + j * 12, 42, 46 + j * 12, 68), fill=(20, 30, 180))
+            p2 = shot2_dir / f"s2_{j:02d}.png"
+            s2_img.save(p2)
+            cut_frames.append(p2)
+        split_tracks = self.sensa.tracking.track_frames(cut_frames, fps=5.0, iou_threshold=0.1)
+        for tr in split_tracks:
+            self.assertFalse(tr.start_frame < 3 <= tr.end_frame, f"Track crossed cut: {tr}")
+
     def test_06_audio_engine_and_vtalks_boundary(self) -> None:
         vid = _make_scene_cut_video(self.root / "av.mp4")
         ameta = self.sensa.audio.inspect_audio(vid)
@@ -298,6 +327,11 @@ class SensaTests(unittest.TestCase):
         self.assertTrue(denoised.is_file())
         normed = self.sensa.audio.normalize(sil_wav, self.root / "normed.wav")
         self.assertTrue(normed.is_file())
+        self.assertEqual(self.sensa.audio.inspect_audio(normed).sample_rate, 16000)
+
+        # Lazy vTalks resolver succeeds when Parakeet assets exist locally
+        resolved_tr = self.sensa.audio._resolve_lazy_vtalks_transcriber()
+        self.assertEqual(type(resolved_tr).__name__, "ParakeetTranscriber")
 
         fake = _FakeTranscriber("Sensa delegates speech to vTalks.")
         tr = self.sensa.audio.transcribe(vid, transcriber=fake)

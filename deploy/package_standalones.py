@@ -121,6 +121,13 @@ MODULES: Dict[str, Dict[str, str]] = {
         "standalone_dist": "dist/lila-oia",
         "description": "Argon2id + AES-256-GCM local owner identity store and challenge-bound HMAC proof verifier.",
     },
+    "lila-sensa": {
+        "title": "Lila Sensa (Standalone Audiovisual Intelligence + Native C11 Accelerator)",
+        "source_path": "src/sensa/",
+        "connected_via": "LilaHub / Harness MediaAdapter -> SensaCapabilityProvider & Sensa.observe()",
+        "standalone_dist": "dist/lila-sensa",
+        "description": "CPU-first, LOWRAM standalone video, vision, Kalman+Re-ID tracking, RNNoise/afftdn audio, subtitle, enhancement, and structured perception package.",
+    },
     "lila-island": {
         "title": "Lila Island & Screen Overlay (Windows .NET 10 Desktop UI)",
         "source_path": "windows/Lila.Desktop.Core/ + windows/Lila.Desktop/",
@@ -293,6 +300,57 @@ def package_vtalks() -> Path:
     write_agpl_license_and_notice(out_dir, "Lila vTalks (`lila-vtalks`)")
     write_python_gitignore(out_dir)
     print(f"✅ Packaged standalone vTalks to: {out_dir}")
+    return out_dir
+
+
+def package_sensa() -> Path:
+    out_dir = DIST_ROOT / "lila-sensa"
+    if out_dir.exists():
+        shutil.rmtree(out_dir)
+    pkg_dir = out_dir / "src" / "sensa"
+    pkg_dir.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(
+        REPO_ROOT / "src" / "sensa",
+        pkg_dir,
+        ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.o", "*.so"),
+    )
+    tests_dir = out_dir / "tests"
+    tests_dir.mkdir(parents=True, exist_ok=True)
+    for test_name in ("test_sensa_phase2.py",):
+        src_test = REPO_ROOT / "tests" / test_name
+        if src_test.is_file():
+            # Rewrite absolute standalone package import path `from src.sensa` -> `from sensa`
+            content = src_test.read_text(encoding="utf-8").replace("from src.sensa", "from sensa")
+            content = content.replace("src.sensa.", "sensa.")
+            content = content.replace('Path(__file__).resolve().parents[1] / "src" / "sensa"', 'Path(__file__).resolve().parents[1] / "src" / "sensa"')
+            (tests_dir / test_name).write_text(content, encoding="utf-8")
+    (out_dir / "pyproject.toml").write_text(
+        '[build-system]\nrequires = ["setuptools>=64"]\nbuild-backend = "setuptools.build_meta"\n\n'
+        '[project]\nname = "lila-sensa"\nversion = "0.2.0"\n'
+        'description = "Standalone CPU-first Audiovisual Intelligence & C11 Perception Accelerator"\n'
+        'readme = "README.md"\nrequires-python = ">=3.10"\nlicense = {text = "AGPL-3.0-only"}\n'
+        'authors = [{name = "TicketLabs (Harboria Labs)"}]\n'
+        'dependencies = ["numpy", "Pillow"]\n\n'
+        '[project.optional-dependencies]\n'
+        'detection = ["onnxruntime"]\n'
+        'speech = ["pyrnnoise"]\n'
+        'all = ["onnxruntime", "pyrnnoise"]\n\n'
+        '[tool.setuptools.packages.find]\nwhere = ["src"]\n\n'
+        '[tool.setuptools.package-data]\n"sensa.native" = ["*.c", "*.h", "Makefile", "*.so"]\n',
+        encoding="utf-8",
+    )
+    readme_src = REPO_ROOT / "docs" / "SENSA.md"
+    if readme_src.is_file():
+        shutil.copy2(readme_src, out_dir / "README.md")
+    else:
+        (out_dir / "README.md").write_text("# Lila Sensa (`lila-sensa`)\n", encoding="utf-8")
+    write_agpl_license_and_notice(out_dir, "Lila Sensa (`lila-sensa`)")
+    write_python_gitignore(out_dir)
+    (out_dir / ".gitignore").write_text(
+        (out_dir / ".gitignore").read_text(encoding="utf-8") + "*.so\n*.o\n",
+        encoding="utf-8",
+    )
+    print(f"✅ Packaged standalone Sensa to: {out_dir}")
     return out_dir
 
 
@@ -961,6 +1019,8 @@ def build_target(target: str) -> None:
         package_vtalks()
     elif target == "lila-oia":
         package_oia()
+    elif target == "lila-sensa":
+        package_sensa()
     elif target == "lila-island":
         package_lila_island()
     elif target == "lila-hub":
@@ -968,7 +1028,7 @@ def build_target(target: str) -> None:
     elif target == "lila-security-intel":
         package_security_intel()
     elif target == "all":
-        for t in ("lila-asi", "lila-capability-engine", "lila-vtalks", "lila-oia", "lila-island", "lila-hub", "lila-security-intel"):
+        for t in ("lila-asi", "lila-capability-engine", "lila-vtalks", "lila-oia", "lila-sensa", "lila-island", "lila-hub", "lila-security-intel"):
             build_target(t)
     else:
         raise ValueError(f"Unknown target: {target}")
@@ -980,7 +1040,7 @@ def main() -> int:
     ap.add_argument("--status", action="store_true", help="Show unified system wiring & standalone package status")
     ap.add_argument(
         "--target",
-        choices=["lila-asi", "lila-capability-engine", "lila-vtalks", "lila-oia", "lila-island", "lila-hub", "lila-security-intel", "all"],
+        choices=["lila-asi", "lila-capability-engine", "lila-vtalks", "lila-oia", "lila-sensa", "lila-island", "lila-hub", "lila-security-intel", "all"],
         default=None,
         help="Export one or all standalone packages into dist/ for publishing",
     )
