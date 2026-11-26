@@ -454,6 +454,9 @@ class LilaDaemon:
             promotion_service=self.capability_learning,
             event_publisher=self.event_stream.publish,
         )
+        from src.lila_hub import LilaHub
+        self.hub = LilaHub(load_asi=False)
+        self.hub.connect(capability_engine=self.capability_engine)
         _, recovered_tasks = self.checkpoint_store.recover_on_restart()
         self.recovered_uncertain_tasks = [
             node.to_dict() for node in recovered_tasks.values()
@@ -505,6 +508,13 @@ class LilaDaemon:
             if self.voice_enabled:
                 from src.core.voice import LilaVoice
                 self._voice = LilaVoice()
+                sensa_provider = self.hub.get_provider("sensa") if getattr(self, "hub", None) is not None else None
+                voice_transcriber = getattr(self._voice, "_transcriber", None)
+                if sensa_provider is not None and voice_transcriber is not None:
+                    sensa_provider.sensa._transcriber = voice_transcriber
+                    audio_engine = sensa_provider.sensa._engines.get("audio")
+                    if audio_engine is not None:
+                        audio_engine._transcriber = voice_transcriber
                 warm_up = getattr(self._voice._transcriber, "warm_up", None)
                 if callable(warm_up):
                     threading.Thread(
@@ -568,6 +578,7 @@ class LilaDaemon:
                 if runtime is not getattr(self.lila, "_llm", None):
                     raise RuntimeError("Evaluation runtime changed; reconnect the configured target")
                 return target(request)
+        inference.configuration_snapshot = target.configuration_snapshot
         provider.adversarial_evaluator = AdversarialEvaluator(
             target=inference, target_id="lila-asi:" + digest.hexdigest()[:24],
             target_metadata={"model_sha256": digest.hexdigest(), "actual_inference": True, "generation_max_tokens": 128},
@@ -580,14 +591,25 @@ class LilaDaemon:
                                          computer_use_approval_gate=self.computer_use_approval_gate)
         self.lila.approval_continuation_service = service
         self.lila._harness._approval_continuation_service = service
+        if service is not None:
+            service.register_audit_observer(self.lila._harness._record_continuation_audit)
         if previous is not None:
             previous.close()
 
     def _create_lila_core(self):
         """Route local .asi cartridges (and sibling .gguf paths) through the standalone ASI runtime."""
         from src.oia.cli import default_profile_path
-        from src.oia.service import OwnerAuthenticationService, OwnerProfileStore
         from src.daemon.oia_harness import build_approval_service
+
+        oia_pair = (
+            self.hub.components.owner_auth_service
+            if getattr(self, "hub", None) is not None
+            else None
+        )
+        if oia_pair is not None:
+            OwnerAuthenticationService, OwnerProfileStore = oia_pair
+        else:
+            from src.oia.service import OwnerAuthenticationService, OwnerProfileStore
 
         owner_store = OwnerProfileStore(default_profile_path())
         if not owner_store.enrolled and not self.headless and sys.stdin.isatty():
@@ -636,11 +658,12 @@ class LilaDaemon:
             core_options["approval_continuation_service"] = self.approval_continuation_service
         else:
             def compose_approval_service(tool_registry):
-                from src.harness.security_plugin import attach_optional_security
-                self.security_intel_provider = attach_optional_security(
-                    self.capability_engine, tool_registry,
-                    workspace_path=self.state_root / "security_intel" / "evidence.sqlite",
+                attached = self.hub.attach_capability_providers(
+                    self.capability_engine,
+                    tool_registry=tool_registry,
+                    state_root=self.state_root,
                 )
+                self.security_intel_provider = attached.get("security_intel")
                 return build_approval_service(
                     owner_service, tool_registry,
                     computer_use_approval_gate=self.computer_use_approval_gate,
@@ -735,13 +758,12 @@ class LilaDaemon:
             except Exception as exc:
                 print(f"Lila shutdown warning: {type(exc).__name__}", file=sys.stderr)
         self.lila = None
-        if self.security_intel_provider is not None:
+        if getattr(self, "hub", None) is not None:
             try:
-                from security_intel import detach_security_intel_plugin
-                detach_security_intel_plugin(self.capability_engine)
+                self.hub.detach_all_providers(self.capability_engine)
             finally:
-                self.security_intel_provider.close()
-                self.security_intel_provider = None
+                self.hub.close()
+        self.security_intel_provider = None
         self._release_instance_lock()
         if self._service_state != "failed":
             self._service_state = "stopped"
@@ -1123,6 +1145,7 @@ class LilaDaemon:
             "error": self._service_error,
             "capability_learning": cap_status,
             "capability_engine": cap_engine_status,
+            "hub": self.hub.status() if getattr(self, "hub", None) is not None else None,
         }
 
     def _active_capability_session_id(self, requested_session_id: Optional[str] = None) -> str:

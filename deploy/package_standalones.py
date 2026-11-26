@@ -130,10 +130,10 @@ MODULES: Dict[str, Dict[str, str]] = {
     },
     "lila-hub": {
         "title": "Lila Hub Connector Board (Snap-Together Spine for TicketLabs Standalones)",
-        "source_path": "deploy/package_standalones.py (generates lila_hub/connector.py)",
-        "connected_via": "LilaHub.connect() -> auto-discovers lila_asi, capability_engine, vtalks, oia",
+        "source_path": "src/lila_hub/",
+        "connected_via": "LilaHub.connect() + attach_capability_providers() -> auto-discovers lila_asi, capability_engine, vtalks, oia, sensa, drop-in plugins/ manifests & entry points",
         "standalone_dist": "dist/lila-hub",
-        "description": "Zero-dependency open-source connector board so TicketLabs users can snap any combination of standalone packages into one unified runtime.",
+        "description": "Zero-dependency open-source connector board so TicketLabs users and LilaDaemon snap any combination of standalone packages into one unified runtime.",
     },
     "lila-security-intel": {
         "title": "Native Security & Intelligence",
@@ -879,19 +879,21 @@ class LilaHub:
 
 LILA_HUB_README = '''# Lila Hub (`lila-hub`) — Plug-and-Play Connector Board for TicketLabs Standalones
 
-`lila-hub` is the open-source connector board that lets anyone snap together any combination of TicketLabs standalone packages (`lila-asi`, `lila-capability-engine`, `lila-vtalks`, `lila-oia`, or their own `llama.cpp` / OpenAI backend) into one runtime.
+`lila-hub` is the open-source connector board that lets anyone snap together any combination of TicketLabs standalone packages (`lila-asi`, `lila-capability-engine`, `lila-vtalks`, `lila-oia`, `lila-sensa`, or their own `llama.cpp` / OpenAI backend) plus drop-in `plugins/` and entry-point extensions into one runtime.
 
 ## How It Works
 
-Each TicketLabs package works 100% standalone. When you install two or more of them in the same Python environment and run `LilaHub.connect()`, `lila-hub` automatically discovers which modules are installed and wires their bridges together:
+Each TicketLabs package works 100% standalone. When you place them together or run `LilaHub.connect()` + `hub.attach_capability_providers(...)`, `lila-hub` automatically discovers which modules and plugins exist and wires their bridges together:
 
 1. **`lila-capability-engine` + `lila-asi` (or `custom_llm_fn`):**
    - Automatically matches user queries to active `CapabilityBundle`s and injects the compact capability index + active tool schemas into the system prompt.
    - Feeds active tools directly into `AsiRuntime(..., active_tools=...)` so **E05 v2 Grammar-Aware Sparse `lm_head`** hardware-locks valid `<tool_call>` JSON.
-2. **`lila-vtalks`:**
-   - Exposes `ParakeetTranscriber` on `hub.components.voice_transcriber` when installed.
-3. **`lila-oia`:**
-   - Exposes `OwnerAuthenticationService` and `OwnerProfileStore` on `hub.components.owner_auth_service` when installed.
+2. **`lila-vtalks` & `lila-oia` & `lila-sensa`:**
+   - Exposes `ParakeetTranscriber`, `OwnerAuthenticationService`/`OwnerProfileStore`, and `Sensa` media workflows automatically when present.
+3. **Zero-`pip` Drop-In `plugins/` Scanning:**
+   - Drop any plugin folder under `plugins/<name>/` with a `lila_plugin.json` manifest (`{"provider_id": "...", "factory": "module:callable"}`) and `LilaHub` loads it automatically with no `pip install` needed.
+4. **Python Entry Points (`lila.capability_providers`):**
+   - Pip-installed packages advertising `lila.capability_providers` entry points are also auto-attached cleanly with per-plugin error isolation.
 
 ## Quickstart (3 Lines to Connect Everything Installed)
 
@@ -925,16 +927,17 @@ Licensed under the GNU Affero General Public License v3.0 (`AGPL-3.0-only`). See
 
 def package_lila_hub() -> Path:
     out_dir = DIST_ROOT / "lila-hub"
-    if out_dir.exists():
-        shutil.rmtree(out_dir)
+    src_pkg = REPO_ROOT / "src" / "lila_hub"
     pkg_dir = out_dir / "src" / "lila_hub"
+    if (out_dir / "src").exists():
+        shutil.rmtree(out_dir / "src")
     pkg_dir.mkdir(parents=True, exist_ok=True)
-    (pkg_dir / "__init__.py").write_text(LILA_HUB_INIT_PY, encoding="utf-8")
-    (pkg_dir / "connector.py").write_text(LILA_HUB_CONNECTOR_PY, encoding="utf-8")
+    shutil.copy2(src_pkg / "__init__.py", pkg_dir / "__init__.py")
+    shutil.copy2(src_pkg / "connector.py", pkg_dir / "connector.py")
     (out_dir / "pyproject.toml").write_text(
         '[build-system]\nrequires = ["setuptools>=64"]\nbuild-backend = "setuptools.build_meta"\n\n'
         '[project]\nname = "lila-hub"\nversion = "1.0.0"\n'
-        'description = "Plug-and-Play Connector Board for TicketLabs Standalone Packages (lila-asi, lila-capability-engine, lila-vtalks, lila-oia)"\n'
+        'description = "Plug-and-Play Connector Board for TicketLabs Standalone Packages (lila-asi, lila-capability-engine, lila-vtalks, lila-oia, lila-sensa)"\n'
         'readme = "README.md"\nrequires-python = ">=3.10"\nlicense = {text = "AGPL-3.0-only"}\n'
         'authors = [{name = "TicketLabs (Harboria Labs)"}]\ndependencies = []\n\n'
         '[tool.setuptools.packages.find]\nwhere = ["src"]\n',
