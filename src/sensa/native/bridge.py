@@ -110,6 +110,40 @@ def _load_library() -> Optional[ctypes.CDLL]:
             ctypes.c_int,
         ]
         lib.sensa_yolox_decode_nms.restype = ctypes.c_int
+
+        lib.sensa_spectral_denoise_c11.argtypes = [
+            ctypes.POINTER(ctypes.c_int16),
+            ctypes.POINTER(ctypes.c_int16),
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.POINTER(ctypes.c_double),
+        ]
+        lib.sensa_spectral_denoise_c11.restype = ctypes.c_int
+
+        lib.sensa_rnnoise_enhance_c11.argtypes = [
+            ctypes.c_char_p,
+            ctypes.POINTER(ctypes.c_int16),
+            ctypes.POINTER(ctypes.c_int16),
+            ctypes.c_int,
+            ctypes.c_float,
+            ctypes.POINTER(ctypes.c_float),
+        ]
+        lib.sensa_rnnoise_enhance_c11.restype = ctypes.c_int
+
+        lib.sensa_bg_subtract_boxes.argtypes = [
+            ctypes.POINTER(ctypes.c_uint8),
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_double,
+            ctypes.c_double,
+            ctypes.POINTER(ctypes.c_int32),
+            ctypes.c_int,
+        ]
+        lib.sensa_bg_subtract_boxes.restype = ctypes.c_int
         _LIB = lib
     except OSError:
         _LIB = None
@@ -313,3 +347,85 @@ def native_yolox_decode_nms(
         )
         for i in range(n)
     ]
+
+
+def native_spectral_denoise(
+    pcm_int16: np.ndarray,
+    *,
+    sample_rate: int = 16_000,
+) -> Optional[tuple[np.ndarray, float]]:
+    lib = _load_library()
+    if lib is None or pcm_int16.ndim != 1 or pcm_int16.size == 0:
+        return None
+    src = np.ascontiguousarray(pcm_int16, dtype=np.int16)
+    dst = np.empty_like(src)
+    snr_db = ctypes.c_double(0.0)
+    rc = lib.sensa_spectral_denoise_c11(
+        src.ctypes.data_as(ctypes.POINTER(ctypes.c_int16)),
+        dst.ctypes.data_as(ctypes.POINTER(ctypes.c_int16)),
+        int(src.size),
+        int(sample_rate),
+        ctypes.byref(snr_db),
+    )
+    if rc != 0:
+        return None
+    return dst, float(snr_db.value)
+
+
+def native_rnnoise_enhance(
+    librnnoise_path: str | Path,
+    pcm_48k_int16: np.ndarray,
+    *,
+    wet_mix: float = 1.0,
+) -> Optional[tuple[np.ndarray, float]]:
+    lib = _load_library()
+    if lib is None or pcm_48k_int16.ndim != 1 or pcm_48k_int16.size == 0:
+        return None
+    src = np.ascontiguousarray(pcm_48k_int16, dtype=np.int16)
+    dst = np.empty_like(src)
+    mean_vad = ctypes.c_float(0.0)
+    rc = lib.sensa_rnnoise_enhance_c11(
+        str(librnnoise_path).encode("utf-8"),
+        src.ctypes.data_as(ctypes.POINTER(ctypes.c_int16)),
+        dst.ctypes.data_as(ctypes.POINTER(ctypes.c_int16)),
+        int(src.size),
+        float(wet_mix),
+        ctypes.byref(mean_vad),
+    )
+    if rc != 0:
+        return None
+    return dst, float(mean_vad.value)
+
+
+def native_bg_subtract_boxes(
+    frames_grid_u8: np.ndarray,
+    target_idx: int,
+    *,
+    diff_threshold: int = 25,
+    min_cells: int = 2,
+    scale_x: float = 1.0,
+    scale_y: float = 1.0,
+    max_boxes: int = 128,
+) -> Optional[list[tuple[int, int, int, int]]]:
+    lib = _load_library()
+    if lib is None or frames_grid_u8.ndim != 4 or frames_grid_u8.shape[3] != 3:
+        return None
+    n_frames, gh, gw, _ = (int(x) for x in frames_grid_u8.shape)
+    arr = np.ascontiguousarray(frames_grid_u8, dtype=np.uint8)
+    out = np.empty((max_boxes, 4), dtype=np.int32)
+    n = lib.sensa_bg_subtract_boxes(
+        arr.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)),
+        n_frames,
+        gh,
+        gw,
+        int(target_idx),
+        int(diff_threshold),
+        int(min_cells),
+        float(scale_x),
+        float(scale_y),
+        out.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)),
+        int(max_boxes),
+    )
+    if n < 0:
+        return None
+    return [(int(out[i, 0]), int(out[i, 1]), int(out[i, 2]), int(out[i, 3])) for i in range(n)]

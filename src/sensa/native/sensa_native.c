@@ -1,5 +1,6 @@
 #include "sensa_native.h"
 
+#include <dlfcn.h>
 #include <float.h>
 #include <math.h>
 #include <stdlib.h>
@@ -658,4 +659,411 @@ int sensa_yolox_decode_nms(
     free(suppressed);
     free(cands);
     return kept;
+}
+
+#ifndef SENSA_PI
+#define SENSA_PI 3.14159265358979323846
+#endif
+
+static void fft_radix2_512(double *re, double *im, int inverse) {
+    const int N = 512;
+    /* Bit-reversal permutation */
+    int j = 0;
+    for (int i = 1; i < N; ++i) {
+        int bit = N >> 1;
+        while (j & bit) {
+            j ^= bit;
+            bit >>= 1;
+        }
+        j ^= bit;
+        if (i < j) {
+            double tr = re[i]; re[i] = re[j]; re[j] = tr;
+            double ti = im[i]; im[i] = im[j]; im[j] = ti;
+        }
+    }
+    double sign = inverse ? 1.0 : -1.0;
+    for (int len = 2; len <= N; len <<= 1) {
+        int half = len >> 1;
+        double ang = sign * (2.0 * SENSA_PI / (double)len);
+        double wlen_r = cos(ang);
+        double wlen_i = sin(ang);
+        for (int i = 0; i < N; i += len) {
+            double wr = 1.0;
+            double wi = 0.0;
+            for (int k = 0; k < half; ++k) {
+                int u_idx = i + k;
+                int v_idx = i + k + half;
+                double ur = re[u_idx];
+                double ui = im[u_idx];
+                double vr = re[v_idx] * wr - im[v_idx] * wi;
+                double vi = re[v_idx] * wi + im[v_idx] * wr;
+                re[u_idx] = ur + vr;
+                im[u_idx] = ui + vi;
+                re[v_idx] = ur - vr;
+                im[v_idx] = ui - vi;
+                double next_wr = wr * wlen_r - wi * wlen_i;
+                wi = wr * wlen_i + wi * wlen_r;
+                wr = next_wr;
+            }
+        }
+    }
+    if (inverse) {
+        double inv_n = 1.0 / (double)N;
+        for (int i = 0; i < N; ++i) {
+            re[i] *= inv_n;
+            im[i] *= inv_n;
+        }
+    }
+}
+
+typedef struct {
+    int idx;
+    double energy;
+} FrameEnergy;
+
+static int cmp_frame_energy(const void *a, const void *b) {
+    const FrameEnergy *fa = (const FrameEnergy *)a;
+    const FrameEnergy *fb = (const FrameEnergy *)b;
+    if (fa->energy < fb->energy) return -1;
+    if (fa->energy > fb->energy) return 1;
+    return 0;
+}
+
+int sensa_spectral_denoise_c11(
+    const int16_t *in_pcm,
+    int16_t *out_pcm,
+    int num_samples,
+    int sample_rate,
+    double *out_est_snr_db
+) {
+    (void)sample_rate;
+    if (!in_pcm || !out_pcm || num_samples <= 0) {
+        return -1;
+    }
+    const int N = 512;
+    const int HOP = 256;
+    const int NBINS = N / 2 + 1;
+
+    if (num_samples < N) {
+        memcpy(out_pcm, in_pcm, (size_t)num_samples * sizeof(int16_t));
+        if (out_est_snr_db) *out_est_snr_db = 20.0;
+        return 0;
+    }
+
+    int n_frames = (num_samples - N) / HOP + 1;
+    double win[512];
+    for (int k = 0; k < N; ++k) {
+        win[k] = sqrt(0.5 * (1.0 - cos(2.0 * SENSA_PI * (double)k / (double)N)));
+    }
+
+    FrameEnergy *fe = (FrameEnergy *)malloc((size_t)n_frames * sizeof(FrameEnergy));
+    double *psd_accum = (double *)calloc((size_t)NBINS, sizeof(double));
+    double *noise_psd = (double *)calloc((size_t)NBINS, sizeof(double));
+    double *prev_speech_psd = (double *)calloc((size_t)NBINS, sizeof(double));
+    double *gain = (double *)malloc((size_t)NBINS * sizeof(double));
+    double *smooth_gain = (double *)malloc((size_t)NBINS * sizeof(double));
+    double *ola = (double *)calloc((size_t)num_samples, sizeof(double));
+    double *w_norm = (double *)calloc((size_t)num_samples, sizeof(double));
+    if (!fe || !psd_accum || !noise_psd || !prev_speech_psd || !gain || !smooth_gain || !ola || !w_norm) {
+        free(fe); free(psd_accum); free(noise_psd); free(prev_speech_psd);
+        free(gain); free(smooth_gain); free(ola); free(w_norm);
+        return -1;
+    }
+
+    double re[512];
+    double im[512];
+
+    /* Pass 1: estimate frame energies and quiet-percentile noise PSD */
+    for (int f = 0; f < n_frames; ++f) {
+        int off = f * HOP;
+        double e = 0.0;
+        for (int k = 0; k < N; ++k) {
+            double v = (double)in_pcm[off + k] / 32768.0;
+            e += v * v;
+        }
+        fe[f].idx = f;
+        fe[f].energy = e / (double)N;
+    }
+
+    FrameEnergy *fe_sorted = (FrameEnergy *)malloc((size_t)n_frames * sizeof(FrameEnergy));
+    if (!fe_sorted) {
+        free(fe); free(psd_accum); free(noise_psd); free(prev_speech_psd);
+        free(gain); free(smooth_gain); free(ola); free(w_norm);
+        return -1;
+    }
+    memcpy(fe_sorted, fe, (size_t)n_frames * sizeof(FrameEnergy));
+    qsort(fe_sorted, (size_t)n_frames, sizeof(FrameEnergy), cmp_frame_energy);
+
+    /* Ignore dead-digital zero silence frames if active noise exists */
+    int first_nz = 0;
+    while (first_nz < n_frames - 1 && fe_sorted[first_nz].energy < 1e-9) {
+        ++first_nz;
+    }
+    int avail_nz = n_frames - first_nz;
+    int noise_k = avail_nz / 6;
+    if (noise_k < 4) noise_k = (avail_nz < 4) ? avail_nz : 4;
+
+    double noise_e_sum = 0.0;
+    double sig_e_sum = 0.0;
+    for (int i = 0; i < noise_k; ++i) {
+        int off = fe_sorted[first_nz + i].idx * HOP;
+        noise_e_sum += fe_sorted[first_nz + i].energy;
+        for (int k = 0; k < N; ++k) {
+            re[k] = ((double)in_pcm[off + k] / 32768.0) * win[k];
+            im[k] = 0.0;
+        }
+        fft_radix2_512(re, im, 0);
+        for (int b = 0; b < NBINS; ++b) {
+            noise_psd[b] += re[b] * re[b] + im[b] * im[b];
+        }
+    }
+    for (int f = 0; f < n_frames; ++f) {
+        sig_e_sum += fe[f].energy;
+    }
+    for (int b = 0; b < NBINS; ++b) {
+        noise_psd[b] = fmax(noise_psd[b] / (double)noise_k, 1e-8);
+    }
+
+    double avg_noise_e = noise_e_sum / (double)noise_k;
+    double avg_sig_e = sig_e_sum / (double)n_frames;
+    double est_snr_db = 10.0 * log10(fmax((avg_sig_e - avg_noise_e) / (avg_noise_e + 1e-12), 0.1));
+    if (out_est_snr_db) {
+        *out_est_snr_db = est_snr_db;
+    }
+
+    /* Adaptive wet blend & floor based on estimated clip SNR */
+    double min_gain = (est_snr_db > 16.0) ? 0.35 : 0.14;
+    double wet_mix = (est_snr_db > 20.0) ? 0.30 : (est_snr_db > 12.0 ? 0.72 : 0.88);
+    const double alpha = 0.96;
+
+    /* Pass 2: Decision-Directed Wiener/MMSE filtering + COLA reconstruction */
+    for (int f = 0; f < n_frames; ++f) {
+        int off = f * HOP;
+        for (int k = 0; k < N; ++k) {
+            re[k] = ((double)in_pcm[off + k] / 32768.0) * win[k];
+            im[k] = 0.0;
+        }
+        fft_radix2_512(re, im, 0);
+
+        for (int b = 0; b < NBINS; ++b) {
+            double p = re[b] * re[b] + im[b] * im[b];
+            double np = noise_psd[b];
+            /* Slowly adapt noise floor only when bin power is close to current floor */
+            if (p < np * 1.35) {
+                np = 0.94 * np + 0.06 * p;
+                noise_psd[b] = fmax(np, 1e-8);
+            }
+            double post_snr = p / (np + 1e-10);
+            double inst_prior = fmax(post_snr - 1.0, 0.0);
+            double prior_snr = alpha * (prev_speech_psd[b] / (np + 1e-10)) + (1.0 - alpha) * inst_prior;
+            double g = prior_snr / (1.0 + prior_snr);
+            if (g < min_gain) g = min_gain;
+            gain[b] = g;
+        }
+
+        /* Light 3-bin frequency smoothing eliminates musical-noise isolated peaks */
+        for (int b = 0; b < NBINS; ++b) {
+            double gl = (b > 0) ? gain[b - 1] : gain[b];
+            double gr = (b + 1 < NBINS) ? gain[b + 1] : gain[b];
+            double sg = 0.15 * gl + 0.70 * gain[b] + 0.15 * gr;
+            smooth_gain[b] = (1.0 - wet_mix) + wet_mix * sg;
+
+            double p_cur = re[b] * re[b] + im[b] * im[b];
+            prev_speech_psd[b] = smooth_gain[b] * smooth_gain[b] * p_cur;
+
+            re[b] *= smooth_gain[b];
+            im[b] *= smooth_gain[b];
+            if (b > 0 && b < N / 2) {
+                re[N - b] = re[b];
+                im[N - b] = -im[b];
+            }
+        }
+
+        fft_radix2_512(re, im, 1);
+        for (int k = 0; k < N; ++k) {
+            ola[off + k] += re[k] * win[k];
+            w_norm[off + k] += win[k] * win[k];
+        }
+    }
+
+    for (int i = 0; i < num_samples; ++i) {
+        double v;
+        if (w_norm[i] > 1e-6) {
+            v = (ola[i] / w_norm[i]) * 32768.0;
+        } else {
+            v = (double)in_pcm[i];
+        }
+        if (v > 32767.0) v = 32767.0;
+        if (v < -32768.0) v = -32768.0;
+        out_pcm[i] = (int16_t)llround(v);
+    }
+
+    free(fe_sorted);
+    free(fe);
+    free(psd_accum);
+    free(noise_psd);
+    free(prev_speech_psd);
+    free(gain);
+    free(smooth_gain);
+    free(ola);
+    free(w_norm);
+    return 0;
+}
+
+typedef void *(*fn_rnnoise_create)(void *);
+typedef void (*fn_rnnoise_destroy)(void *);
+typedef int (*fn_rnnoise_frame_size)(void);
+typedef float (*fn_rnnoise_process)(void *, float *, const float *);
+
+int sensa_rnnoise_enhance_c11(
+    const char *librnnoise_path,
+    const int16_t *in_pcm,
+    int16_t *out_pcm,
+    int num_samples,
+    float wet_mix,
+    float *out_mean_vad
+) {
+    if (!librnnoise_path || !in_pcm || !out_pcm || num_samples <= 0) {
+        return -1;
+    }
+    if (wet_mix < 0.0f) wet_mix = 0.0f;
+    if (wet_mix > 1.0f) wet_mix = 1.0f;
+
+    void *handle = dlopen(librnnoise_path, RTLD_LAZY | RTLD_LOCAL);
+    if (!handle) {
+        return -1;
+    }
+
+    fn_rnnoise_create f_create = NULL;
+    fn_rnnoise_destroy f_destroy = NULL;
+    fn_rnnoise_frame_size f_fsize = NULL;
+    fn_rnnoise_process f_proc = NULL;
+
+    void *s1 = dlsym(handle, "rnnoise_create");
+    void *s2 = dlsym(handle, "rnnoise_destroy");
+    void *s3 = dlsym(handle, "rnnoise_get_frame_size");
+    void *s4 = dlsym(handle, "rnnoise_process_frame");
+    if (!s1 || !s2 || !s3 || !s4) {
+        dlclose(handle);
+        return -1;
+    }
+    memcpy(&f_create, &s1, sizeof(f_create));
+    memcpy(&f_destroy, &s2, sizeof(f_destroy));
+    memcpy(&f_fsize, &s3, sizeof(f_fsize));
+    memcpy(&f_proc, &s4, sizeof(f_proc));
+
+    int frame_size = f_fsize();
+    if (frame_size <= 0 || frame_size > 2048) {
+        dlclose(handle);
+        return -1;
+    }
+
+    void *st = f_create(NULL);
+    if (!st) {
+        dlclose(handle);
+        return -1;
+    }
+
+    float buf[2048];
+    double vad_sum = 0.0;
+    int vad_cnt = 0;
+    float dry_mix = 1.0f - wet_mix;
+
+    for (int off = 0; off < num_samples; off += frame_size) {
+        int chunk = num_samples - off;
+        if (chunk > frame_size) chunk = frame_size;
+
+        for (int k = 0; k < chunk; ++k) {
+            buf[k] = (float)in_pcm[off + k];
+        }
+        for (int k = chunk; k < frame_size; ++k) {
+            buf[k] = 0.0f;
+        }
+        float vad = f_proc(st, buf, buf);
+        vad_sum += (double)vad;
+        ++vad_cnt;
+
+        for (int k = 0; k < chunk; ++k) {
+            float blended = dry_mix * (float)in_pcm[off + k] + wet_mix * buf[k];
+            if (blended > 32767.0f) blended = 32767.0f;
+            if (blended < -32768.0f) blended = -32768.0f;
+            out_pcm[off + k] = (int16_t)llroundf(blended);
+        }
+    }
+
+    if (out_mean_vad) {
+        *out_mean_vad = (vad_cnt > 0) ? (float)(vad_sum / (double)vad_cnt) : 0.0f;
+    }
+    f_destroy(st);
+    dlclose(handle);
+    return 0;
+}
+
+int sensa_bg_subtract_boxes(
+    const uint8_t *frames_rgb,
+    int num_frames,
+    int grid_h,
+    int grid_w,
+    int target_idx,
+    int diff_threshold,
+    int min_cells,
+    double scale_x,
+    double scale_y,
+    int32_t *out_boxes,
+    int max_boxes
+) {
+    if (!frames_rgb || !out_boxes || num_frames < 2 || grid_h <= 0 || grid_w <= 0 ||
+        target_idx < 0 || target_idx >= num_frames || max_boxes <= 0) {
+        return -1;
+    }
+
+    const int MAX_SAMPLES = 15;
+    int sample_indices[15];
+    int m = 0;
+    if (num_frames <= MAX_SAMPLES) {
+        for (int i = 0; i < num_frames; ++i) sample_indices[m++] = i;
+    } else {
+        for (int i = 0; i < MAX_SAMPLES; ++i) {
+            sample_indices[m++] = (i * (num_frames - 1)) / (MAX_SAMPLES - 1);
+        }
+    }
+
+    size_t plane_bytes = (size_t)grid_h * (size_t)grid_w * 3;
+    size_t gsize = (size_t)grid_h * (size_t)grid_w;
+    uint8_t *mask = (uint8_t *)malloc(gsize);
+    if (!mask) {
+        return -1;
+    }
+
+    const uint8_t *target = frames_rgb + (size_t)target_idx * plane_bytes;
+    int mid_m = m / 2;
+    uint8_t ch_vals[15];
+
+    for (size_t p = 0; p < gsize; ++p) {
+        size_t base = p * 3;
+        int max_diff = 0;
+        for (int c = 0; c < 3; ++c) {
+            for (int k = 0; k < m; ++k) {
+                uint8_t v = frames_rgb[(size_t)sample_indices[k] * plane_bytes + base + (size_t)c];
+                /* Insertion sort */
+                int pos = k;
+                while (pos > 0 && ch_vals[pos - 1] > v) {
+                    ch_vals[pos] = ch_vals[pos - 1];
+                    --pos;
+                }
+                ch_vals[pos] = v;
+            }
+            int med = (int)ch_vals[mid_m];
+            int tv = (int)target[base + (size_t)c];
+            int d = abs(tv - med);
+            if (d > max_diff) max_diff = d;
+        }
+        mask[p] = (max_diff >= diff_threshold) ? 1 : 0;
+    }
+
+    int n = sensa_connected_boxes(
+        mask, grid_h, grid_w, min_cells, scale_x, scale_y, out_boxes, max_boxes
+    );
+    free(mask);
+    return n;
 }

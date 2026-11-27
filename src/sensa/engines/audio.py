@@ -15,6 +15,7 @@ import numpy as np
 from ..capabilities import EngineCapability, SensaEngine
 from ..config import SensaConfig
 from ..errors import MediaValidationError, MissingDependencyError
+from ..native import is_native_available, native_rnnoise_enhance, native_spectral_denoise
 from ..resources import ResourceBudgetManager, run_media_command
 
 
@@ -287,22 +288,66 @@ class AudioEngine(SensaEngine):
         output_path: Path | str,
         *,
         backend: Optional[str] = None,
+        wet_mix: Optional[float] = None,
     ) -> Path:
-        """Apply optional neural speech enhancement (RNNoise) with clean CPU afftdn fallback."""
+        """Apply optional speech enhancement ('c11_spectral', 'rnnoise_c11', 'rnnoise_py', 'rnnoise', 'afftdn')."""
         self._budget.ensure_loaded(self)
         path = _validate_existing_file(audio_path)
         out = Path(output_path)
         out.parent.mkdir(parents=True, exist_ok=True)
         chosen = (backend or self._config.speech_enhance_backend or "auto").strip().lower()
 
-        if chosen in {"auto", "rnnoise"}:
+        if chosen == "auto":
+            chosen = "c11_spectral" if is_native_available() else "afftdn"
+
+        if chosen == "c11_spectral":
+            if not is_native_available():
+                return self.denoise(path, out)
+            orig_meta = self.inspect_audio(path)
+            target_sr = orig_meta.sample_rate if orig_meta.sample_rate > 0 else 16_000
+            target_ch = orig_meta.channels if orig_meta.channels > 0 else 1
+            with self._budget.temp_workspace("sensa_spec_") as tmp:
+                wav_mono = self.extract_audio(path, tmp / "in_mono.wav", sample_rate=target_sr, channels=1)
+                with wave.open(str(wav_mono), "rb") as wf:
+                    raw_frames = wf.readframes(wf.getnframes())
+                pcm = np.frombuffer(raw_frames, dtype=np.int16)
+                res = native_spectral_denoise(pcm, sample_rate=target_sr)
+                if res is None:
+                    return self.denoise(path, out)
+                cleaned, _snr_db = res
+                clean_mono = tmp / "out_mono.wav"
+                with wave.open(str(clean_mono), "wb") as wf_out:
+                    wf_out.setnchannels(1)
+                    wf_out.setsampwidth(2)
+                    wf_out.setframerate(target_sr)
+                    wf_out.writeframes(cleaned.tobytes())
+                run_media_command(
+                    [
+                        self._config.ffmpeg_bin,
+                        "-y",
+                        "-v",
+                        "error",
+                        *self._budget.ffmpeg_thread_args(),
+                        "-i",
+                        str(clean_mono),
+                        "-ar",
+                        str(target_sr),
+                        "-ac",
+                        str(target_ch),
+                        str(out),
+                    ],
+                    timeout=self._config.command_timeout_sec,
+                )
+            return out
+
+        if chosen in {"rnnoise", "rnnoise_c11", "rnnoise_py"}:
             try:
-                from pyrnnoise.rnnoise import FRAME_SIZE, SAMPLE_RATE, create, destroy, process_frame
+                import pyrnnoise.rnnoise as rn_mod
             except ImportError as exc:
-                if chosen == "rnnoise":
+                if chosen in {"rnnoise", "rnnoise_c11", "rnnoise_py"}:
                     raise MissingDependencyError(
                         "pyrnnoise",
-                        hint="Install 'pyrnnoise' or use backend='afftdn'.",
+                        hint="Install 'pyrnnoise' or use backend='c11_spectral' / 'afftdn'.",
                     ) from exc
                 return self.denoise(path, out)
 
@@ -311,7 +356,7 @@ class AudioEngine(SensaEngine):
             target_ch = orig_meta.channels if orig_meta.channels > 0 else 1
 
             with self._budget.temp_workspace("sensa_rnn_") as tmp:
-                wav_48k = self.extract_audio(path, tmp / "in_48k.wav", sample_rate=SAMPLE_RATE, channels=1)
+                wav_48k = self.extract_audio(path, tmp / "in_48k.wav", sample_rate=rn_mod.SAMPLE_RATE, channels=1)
                 with wave.open(str(wav_48k), "rb") as wf:
                     raw_frames = wf.readframes(wf.getnframes())
                 pcm = np.frombuffer(raw_frames, dtype=np.int16)
@@ -319,26 +364,35 @@ class AudioEngine(SensaEngine):
                 if orig_len == 0:
                     return self.denoise(path, out)
 
-                pad = (-orig_len) % FRAME_SIZE
-                if pad:
-                    pcm = np.concatenate([pcm, np.zeros(pad, dtype=np.int16)])
+                cleaned: Optional[np.ndarray] = None
+                lib_path = getattr(rn_mod, "LIBRNNOISE", "")
+                if chosen in {"rnnoise", "rnnoise_c11"} and lib_path and is_native_available():
+                    mix = float(wet_mix if wet_mix is not None else 1.0)
+                    c_res = native_rnnoise_enhance(lib_path, pcm, wet_mix=mix)
+                    if c_res is not None:
+                        cleaned = c_res[0][:orig_len]
 
-                st = [create()]
-                out_chunks: list[np.ndarray] = []
-                try:
-                    for offset in range(0, pcm.size, FRAME_SIZE):
-                        frame = pcm[offset : offset + FRAME_SIZE].reshape(1, FRAME_SIZE)
-                        clean_frame, _ = process_frame(st, frame)
-                        out_chunks.append(clean_frame[0])
-                finally:
-                    destroy(st[0])
+                if cleaned is None:
+                    if chosen == "rnnoise_c11":
+                        return self.denoise(path, out)
+                    pad = (-orig_len) % rn_mod.FRAME_SIZE
+                    pcm_padded = np.concatenate([pcm, np.zeros(pad, dtype=np.int16)]) if pad else pcm
+                    st = [rn_mod.create()]
+                    out_chunks: list[np.ndarray] = []
+                    try:
+                        for offset in range(0, pcm_padded.size, rn_mod.FRAME_SIZE):
+                            frame = pcm_padded[offset : offset + rn_mod.FRAME_SIZE].reshape(1, rn_mod.FRAME_SIZE)
+                            clean_frame, _ = rn_mod.process_frame(st, frame)
+                            out_chunks.append(clean_frame[0])
+                    finally:
+                        rn_mod.destroy(st[0])
+                    cleaned = np.concatenate(out_chunks)[:orig_len].astype(np.int16)
 
-                cleaned = np.concatenate(out_chunks)[:orig_len].astype(np.int16)
                 clean_48k = tmp / "out_48k.wav"
                 with wave.open(str(clean_48k), "wb") as wf_out:
                     wf_out.setnchannels(1)
                     wf_out.setsampwidth(2)
-                    wf_out.setframerate(SAMPLE_RATE)
+                    wf_out.setframerate(rn_mod.SAMPLE_RATE)
                     wf_out.writeframes(cleaned.tobytes())
 
                 run_media_command(

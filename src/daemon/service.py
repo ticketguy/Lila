@@ -1726,12 +1726,15 @@ def _augment_prompt_with_media_context(
     image_paths: list[str] | None = None,
     video_paths: list[str] | None = None,
 ) -> str:
-    """Extract local OCR/transcript context for image & video attachments when ASI has no vision pixels."""
+    """Extract local Sensa perception, OCR, and transcript context for image & video attachments."""
     lila = getattr(daemon, "lila", None)
     vision_enabled = bool(lila is not None and getattr(lila, "_vision_enabled", False))
+    hub = getattr(daemon, "hub", None)
+    sensa_provider = hub.get_provider("sensa") if hub is not None else None
+    sensa_inst = getattr(sensa_provider, "sensa", None)
     prompt = text
 
-    # 1. Video attachments: ffprobe metadata + Parakeet speech transcript + keyframe OCR (no llama.cpp)
+    # 1. Video attachments: ffprobe metadata + Parakeet speech transcript + keyframe OCR + Sensa perception
     if video_paths:
         from src.harness.media_ingest import extract_video_context, format_video_context_block
 
@@ -1743,6 +1746,7 @@ def _augment_prompt_with_media_context(
             info = extract_video_context(
                 vpath,
                 transcriber=transcriber,
+                sensa=sensa_inst,
                 vision_enabled=vision_enabled,
             )
             video_blocks.append(format_video_context_block(info))
@@ -1784,6 +1788,8 @@ def _augment_prompt_with_media_context(
     if not raw_items:
         return prompt
 
+    from src.harness.media_ingest import extract_image_context, format_image_context_block
+
     ocr_blocks: list[str] = []
     for idx, img_bytes in enumerate(raw_items, 1):
         try:
@@ -1792,6 +1798,11 @@ def _augment_prompt_with_media_context(
             extracted = ""
         if extracted and extracted.strip():
             ocr_blocks.append(f"[Attached image #{idx} OCR text]\n{extracted.strip()[:4000]}")
+        if sensa_inst is not None:
+            s_info = extract_image_context(img_bytes, sensa=sensa_inst, filename=f"image_{idx}")
+            s_block = format_image_context_block(s_info, index=idx)
+            if s_block:
+                ocr_blocks.append(s_block)
 
     if ocr_blocks:
         return f"{prompt}\n\n" + "\n\n".join(ocr_blocks)

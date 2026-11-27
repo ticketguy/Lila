@@ -5,8 +5,12 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass
 import importlib.util
+import json
 import math
+import os
 from pathlib import Path
+import subprocess
+import sys
 from typing import Any, Callable, Optional, Sequence
 
 import numpy as np
@@ -16,6 +20,7 @@ from ..capabilities import EngineCapability, SensaEngine
 from ..config import SensaConfig
 from ..errors import MediaValidationError, MissingDependencyError
 from ..native import (
+    native_bg_subtract_boxes,
     native_connected_boxes,
     native_motion_boxes_3frame,
     native_yolox_decode_nms,
@@ -360,6 +365,113 @@ class OnnxYoloxDetector:
         return detections
 
 
+class OnnxWorkerDetector:
+    """Bounded subprocess ONNX YOLOX runner so host RAM reclaims cleanly on unload()."""
+
+    backend_id = "onnx_yolox"
+
+    def __init__(
+        self,
+        model_path: Path,
+        *,
+        max_threads: int = 2,
+        timeout_sec: float = 45.0,
+    ) -> None:
+        self._model_path = Path(model_path)
+        self._max_threads = max(1, int(max_threads))
+        self._timeout_sec = max(5.0, float(timeout_sec))
+        self._proc: Optional[subprocess.Popen[str]] = None
+
+    def load(self) -> None:
+        if self._proc is not None and self._proc.poll() is None:
+            return
+        worker_mod = f"{__package__}._onnx_worker"
+        pkg_depth = len((__package__ or "sensa.engines").split("."))
+        pkg_root = str(Path(__file__).resolve().parents[pkg_depth])
+        env = os.environ.copy()
+        prev_pp = env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = f"{pkg_root}{os.pathsep}{prev_pp}" if prev_pp else pkg_root
+        self._proc = subprocess.Popen(
+            [sys.executable, "-m", worker_mod, str(self._model_path), str(self._max_threads)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=env,
+        )
+        assert self._proc.stdout is not None
+        ready_line = self._proc.stdout.readline().strip()
+        if not ready_line:
+            err = ""
+            if self._proc.stderr is not None:
+                err = self._proc.stderr.read().strip()
+            self.unload()
+            raise RuntimeError(f"ONNX worker failed to initialize: {err}")
+
+    def unload(self) -> None:
+        proc = self._proc
+        self._proc = None
+        if proc is None:
+            return
+        try:
+            if proc.poll() is None and proc.stdin is not None:
+                proc.stdin.write(json.dumps({"cmd": "shutdown"}) + "\n")
+                proc.stdin.flush()
+                proc.wait(timeout=2.0)
+        except Exception:
+            try:
+                proc.terminate()
+                proc.wait(timeout=1.5)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+        finally:
+            for stream in (proc.stdin, proc.stdout, proc.stderr):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except Exception:
+                        pass
+
+    def detect_path(
+        self,
+        image_path: Path,
+        *,
+        conf_threshold: float = 0.25,
+        nms_iou: float = 0.45,
+        max_regions: int = 25,
+    ) -> list[Detection]:
+        if self._proc is None or self._proc.poll() is not None:
+            self.load()
+        assert self._proc is not None and self._proc.stdin is not None and self._proc.stdout is not None
+        req = {
+            "cmd": "detect",
+            "image_path": str(image_path),
+            "conf_threshold": float(conf_threshold),
+            "nms_iou": float(nms_iou),
+            "max_regions": int(max_regions),
+        }
+        self._proc.stdin.write(json.dumps(req) + "\n")
+        self._proc.stdin.flush()
+        raw = self._proc.stdout.readline().strip()
+        if not raw:
+            raise RuntimeError("ONNX worker terminated unexpectedly during detection.")
+        resp = json.loads(raw)
+        if not resp.get("ok"):
+            raise RuntimeError(f"ONNX worker error: {resp.get('error')}")
+        return [
+            Detection(
+                label=str(item["label"]),
+                confidence=float(item["confidence"]),
+                bbox=BoundingBox(*(int(v) for v in item["bbox"])),
+                backend=str(item.get("backend") or self.backend_id),
+            )
+            for item in resp.get("detections", [])
+        ]
+
+
 class VisionEngine(SensaEngine):
     """Modular visual engine separating RegionProposals, ObjectDetection, and MotionAnalysis."""
 
@@ -414,10 +526,17 @@ class VisionEngine(SensaEngine):
             except Exception:
                 ort_ok = False
             if model_path is not None and ort_ok:
-                self._onnx_detector = OnnxYoloxDetector(
-                    model_path,
-                    max_threads=self._config.max_threads,
-                )
+                if self._config.detection_isolation == "subprocess":
+                    self._onnx_detector = OnnxWorkerDetector(
+                        model_path,
+                        max_threads=self._config.max_threads,
+                        timeout_sec=self._config.command_timeout_sec,
+                    )
+                else:
+                    self._onnx_detector = OnnxYoloxDetector(
+                        model_path,
+                        max_threads=self._config.max_threads,
+                    )
 
     def unload(self) -> None:
         if self._onnx_detector is not None:
@@ -724,6 +843,61 @@ class VisionEngine(SensaEngine):
             scale_y=scale_y,
         )
 
+    def detect_motion_regions_batch(
+        self,
+        frame_paths: Sequence[Path | str],
+        *,
+        diff_threshold: int = 25,
+        min_area_ratio: float = 0.004,
+    ) -> list[list[BoundingBox]]:
+        """Compute temporal-median background subtraction across a static-camera clip."""
+        self._budget.ensure_loaded(self)
+        paths = [Path(p) for p in frame_paths]
+        if not paths:
+            return []
+        _, first_img = _load_rgb_image(paths[0])
+        w, h = first_img.size
+        grid_w = min(160, w)
+        grid_h = max(1, min(120, int(round(h * (grid_w / float(w))))))
+        min_cells = max(2, int(round(float(min_area_ratio) * grid_w * grid_h)))
+        scale_x = float(w) / float(grid_w)
+        scale_y = float(h) / float(grid_h)
+
+        grids = np.empty((len(paths), grid_h, grid_w, 3), dtype=np.uint8)
+        for idx, fp in enumerate(paths):
+            _, im = _load_rgb_image(fp)
+            if im.size != (w, h):
+                im = im.resize((w, h), Image.Resampling.BILINEAR)
+            grids[idx] = np.asarray(im.resize((grid_w, grid_h), Image.Resampling.BILINEAR), dtype=np.uint8)
+
+        out: list[list[BoundingBox]] = []
+        bg_med_i16: Optional[np.ndarray] = None
+        for idx in range(len(paths)):
+            n_res = native_bg_subtract_boxes(
+                grids,
+                idx,
+                diff_threshold=int(diff_threshold),
+                min_cells=min_cells,
+                scale_x=scale_x,
+                scale_y=scale_y,
+            )
+            if n_res is not None:
+                out.append([BoundingBox(x1, y1, x2, y2) for x1, y1, x2, y2 in n_res])
+                continue
+            if bg_med_i16 is None:
+                sample_idx = np.linspace(0, len(paths) - 1, num=min(15, len(paths)), dtype=int)
+                bg_med_i16 = np.median(grids[sample_idx], axis=0).astype(np.int16)
+            mask = np.abs(grids[idx].astype(np.int16) - bg_med_i16).max(axis=2) >= int(diff_threshold)
+            out.append(
+                _connected_boxes_from_mask(
+                    mask,
+                    min_pixels=min_cells,
+                    scale_x=scale_x,
+                    scale_y=scale_y,
+                )
+            )
+        return out
+
     def extract_dominant_colors(
         self,
         image_path: Path | str,
@@ -826,13 +1000,27 @@ class VisionEngine(SensaEngine):
                     "yolox_s.onnx",
                     hint="Place yolox_s.onnx in config.models_dir or set config.detection_model_path.",
                 )
-            self._onnx_detector = OnnxYoloxDetector(model_path, max_threads=self._config.max_threads)
+            if self._config.detection_isolation == "subprocess":
+                self._onnx_detector = OnnxWorkerDetector(
+                    model_path,
+                    max_threads=self._config.max_threads,
+                    timeout_sec=self._config.command_timeout_sec,
+                )
+            else:
+                self._onnx_detector = OnnxYoloxDetector(model_path, max_threads=self._config.max_threads)
 
         conf = float(
             confidence_threshold
             if confidence_threshold is not None
             else self._config.detection_confidence_threshold
         )
+        if isinstance(self._onnx_detector, OnnxWorkerDetector):
+            return self._onnx_detector.detect_path(
+                path,
+                conf_threshold=conf,
+                nms_iou=float(self._config.detection_nms_iou),
+                max_regions=int(max_regions),
+            )
         return self._onnx_detector.detect_rgb(
             rgb,
             conf_threshold=conf,

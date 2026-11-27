@@ -1,6 +1,6 @@
 CC ?= gcc
 CFLAGS ?= -O3 -Wall -Wextra -std=c11 -fPIC -D_POSIX_C_SOURCE=200809L
-LDFLAGS ?= -shared -lm
+LDFLAGS ?= -shared -lm -ldl
 
 TARGET := libsensa_native.so
 

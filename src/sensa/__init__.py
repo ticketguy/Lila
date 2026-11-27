@@ -48,7 +48,7 @@ from .observations import (
 from .pipeline import MediaPipeline, PipelineResult, PipelineStepResult
 from .resources import ResourceBudgetManager
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 __all__ = [
     "__version__",

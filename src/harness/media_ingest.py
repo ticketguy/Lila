@@ -94,11 +94,12 @@ def extract_video_context(
     raw_path: str,
     *,
     transcriber: Optional[Any] = None,
+    sensa: Optional[Any] = None,
     max_frames: int = 4,
     max_audio_seconds: int = 120,
     vision_enabled: bool = False,
 ) -> dict[str, Any]:
-    """Extract metadata, speech transcript (Parakeet), and keyframe OCR from a local video."""
+    """Extract metadata, speech transcript (Parakeet), keyframe OCR, and Sensa visual perception from a local video."""
     resolved_str = translate_user_path(str(raw_path or "").strip())
     video_path = Path(resolved_str).expanduser()
     result: dict[str, Any] = {
@@ -114,6 +115,10 @@ def extract_video_context(
         "has_video": False,
         "transcript": "",
         "frame_ocr": [],
+        "visual_objects": {},
+        "track_count": 0,
+        "scene_cuts": 0,
+        "sensa_backend": None,
         "vision_enabled": bool(vision_enabled),
         "error": None,
     }
@@ -228,12 +233,101 @@ def extract_video_context(
                     continue
             result["frame_ocr"] = frame_ocr
 
+    if sensa is not None and hasattr(sensa, "observe"):
+        try:
+            obs = sensa.observe(
+                video_path,
+                fps=2.0,
+                max_frames=min(12, max(4, int(max_frames) * 2)),
+                detect_scenes=True,
+                transcribe=False,
+            )
+            cls_counts: dict[str, int] = {}
+            for det in getattr(obs, "detections", ()):
+                lbl = str(getattr(det, "label", "") or "")
+                if lbl and lbl != "moving_region":
+                    cls_counts[lbl] = cls_counts.get(lbl, 0) + 1
+            result["visual_objects"] = cls_counts
+            result["track_count"] = len(getattr(obs, "tracks", ()))
+            result["scene_cuts"] = max(0, len(getattr(obs, "scenes", ())) - 1)
+            backends = getattr(obs, "backends_used", {}) or {}
+            result["sensa_backend"] = backends.get("tracking") or backends.get("vision")
+        except Exception:
+            pass
+
     result["ok"] = True
     return result
 
 
+def extract_image_context(
+    image_bytes: bytes,
+    *,
+    sensa: Optional[Any] = None,
+    filename: str = "image",
+) -> dict[str, Any]:
+    """Extract dimensions, dominant colors, and Sensa object detections from raw image bytes."""
+    out: dict[str, Any] = {
+        "ok": False,
+        "filename": str(filename or "image"),
+        "width": 0,
+        "height": 0,
+        "dominant_colors": [],
+        "detections": [],
+        "backend": None,
+    }
+    if sensa is None or not image_bytes:
+        return out
+    try:
+        with tempfile.TemporaryDirectory(prefix="lila-img-") as tmp_dir:
+            tmp_path = Path(tmp_dir) / "input.bin"
+            tmp_path.write_bytes(image_bytes)
+            imeta = sensa.vision.inspect_image(tmp_path)
+            cols = sensa.vision.extract_dominant_colors(tmp_path, k=4)
+            dets = sensa.vision.detect(tmp_path, max_regions=15)
+            out["ok"] = True
+            out["width"] = imeta.width
+            out["height"] = imeta.height
+            out["dominant_colors"] = [list(c) for c in cols]
+            out["backend"] = dets[0].backend if dets else ("onnx_yolox" if sensa.vision.has_object_detector() else "saliency_cpu")
+            out["detections"] = [
+                {
+                    "label": d.label,
+                    "confidence": d.confidence,
+                    "bbox": [d.bbox.x1, d.bbox.y1, d.bbox.x2, d.bbox.y2],
+                    "backend": d.backend,
+                }
+                for d in dets
+            ]
+    except Exception:
+        pass
+    return out
+
+
+def format_image_context_block(info: dict[str, Any], index: int = 1) -> str:
+    """Format Sensa image detections and colors for LLM prompt augmentation."""
+    if not info.get("ok"):
+        return ""
+    dims = f"{info.get('width', 0)}x{info.get('height', 0)}"
+    dets = list(info.get("detections") or [])
+    cls_counts: dict[str, int] = {}
+    top_items: list[str] = []
+    for d in dets:
+        lbl = str(d.get("label") or "object")
+        cls_counts[lbl] = cls_counts.get(lbl, 0) + 1
+        if len(top_items) < 6:
+            top_items.append(f"{lbl} ({float(d.get('confidence', 0.0)):.2f}) at {d.get('bbox')}")
+    summary = ", ".join(f"{k} x{v}" for k, v in cls_counts.items()) if cls_counts else "none"
+    lines = [
+        f"[Attached image #{index} Sensa perception ({dims}, backend={info.get('backend')})]",
+        f"Detected objects summary: {summary}",
+    ]
+    if top_items:
+        lines.append("Top detections: " + "; ".join(top_items))
+    return "\n".join(lines)
+
+
 def format_video_context_block(info: dict[str, Any]) -> str:
-    """Render extracted video metadata, transcript, and keyframe OCR as prompt context."""
+    """Render extracted video metadata, transcript, Sensa visual perception, and keyframe OCR."""
     name = str(info.get("filename") or info.get("path") or "video")
     if not info.get("ok"):
         err = str(info.get("error") or "unknown error")
@@ -253,12 +347,21 @@ def format_video_context_block(info: dict[str, Any]) -> str:
     elif info.get("has_audio"):
         parts.append("[Video spoken audio transcript]\n(no recognizable speech extracted)")
 
+    vis_objs = dict(info.get("visual_objects") or {})
+    if info.get("sensa_backend") or vis_objs or info.get("track_count") or info.get("scene_cuts"):
+        obj_txt = ", ".join(f"{k} x{v}" for k, v in sorted(vis_objs.items(), key=lambda kv: kv[1], reverse=True)[:8]) or "motion/salient regions only"
+        parts.append(
+            f"[Video Sensa visual & tracking summary (backend={info.get('sensa_backend')})]\n"
+            f"tracks={int(info.get('track_count') or 0)}, scene_cuts={int(info.get('scene_cuts') or 0)}, "
+            f"object_observations: {obj_txt}"
+        )
+
     frame_ocr = list(info.get("frame_ocr") or [])
     if frame_ocr:
         ocr_lines = [f"[{ts}] {txt}" for ts, txt in frame_ocr]
         parts.append("[Video keyframe on-screen OCR text]\n" + "\n\n".join(ocr_lines))
 
-    if not info.get("vision_enabled"):
+    if not info.get("vision_enabled") and not vis_objs:
         parts.append(
             "[Video inspection note: Your active ASI runtime does not currently load a C pixel vision encoder. "
             "Use the video metadata, spoken audio transcript, and keyframe OCR text above; tell the user honestly "

@@ -286,8 +286,13 @@ def _verify_target(target: StandaloneTarget, dist_dir: Path) -> None:
                     "-c",
                     f"import sys, pathlib; sys.path.insert(0, {str(vdir / 'src')!r}); "
                     "from sensa import Sensa, SensaConfig; "
-                    "from sensa.native import is_native_available; "
+                    "from sensa.native import is_native_available, native_bg_subtract_boxes, native_spectral_denoise; "
+                    "import numpy as np; "
                     "assert is_native_available(); "
+                    "pcm = np.zeros(1024, dtype=np.int16); "
+                    "assert native_spectral_denoise(pcm, sample_rate=16000) is not None; "
+                    "grids = np.zeros((4, 16, 16, 3), dtype=np.uint8); "
+                    "assert native_bg_subtract_boxes(grids, 1) == []; "
                     f"s = Sensa(SensaConfig(work_dir=pathlib.Path({str(Path(vtmp) / 'w')!r}))); "
                     "caps = s.capabilities(); assert len(caps) == 6; s.close()",
                 ],

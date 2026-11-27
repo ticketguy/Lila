@@ -103,6 +103,53 @@ int sensa_yolox_decode_nms(
     int max_det
 );
 
+/**
+ * Pure C11 STFT (N=512, hop=256, sqrt-Hann COLA) MMSE-Wiener denoiser with 2-pass
+ * adaptive noise floor and SNR-adaptive wet/dry gating directly at sample_rate.
+ * Returns 0 on success, -1 on invalid args / allocation failure.
+ */
+int sensa_spectral_denoise_c11(
+    const int16_t *in_pcm,
+    int16_t *out_pcm,
+    int num_samples,
+    int sample_rate,
+    double *out_est_snr_db
+);
+
+/**
+ * Tight C11 loop calling librnnoise.so (48 kHz mono int16_t) via dlopen/dlsym
+ * with configurable wet_mix [0..1] blending and mean VAD confidence output.
+ * Returns 0 on success, -1 if librnnoise fails to load or invalid args.
+ */
+int sensa_rnnoise_enhance_c11(
+    const char *librnnoise_path,
+    const int16_t *in_pcm,
+    int16_t *out_pcm,
+    int num_samples,
+    float wet_mix,
+    float *out_mean_vad
+);
+
+/**
+ * Temporal median background subtraction on packed [num_frames, grid_h, grid_w, 3]
+ * uint8 RGB grids for target_idx, followed by 4-connected component box extraction.
+ * Eliminates uniform-interior aperture blindness on stationary cameras.
+ * Returns number of boxes written (>= 0), or -1 on error.
+ */
+int sensa_bg_subtract_boxes(
+    const uint8_t *frames_rgb,
+    int num_frames,
+    int grid_h,
+    int grid_w,
+    int target_idx,
+    int diff_threshold,
+    int min_cells,
+    double scale_x,
+    double scale_y,
+    int32_t *out_boxes,
+    int max_boxes
+);
+
 #ifdef __cplusplus
 }
 #endif

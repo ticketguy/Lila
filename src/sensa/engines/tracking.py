@@ -298,6 +298,31 @@ class TrackingEngine(SensaEngine):
             missing_dependencies=missing,
         )
 
+    def _has_camera_motion(self, paths: Sequence[Path], *, diff_threshold: int = 25) -> bool:
+        if len(paths) < 2:
+            return False
+        mid = len(paths) // 2
+        sample_pairs = [(0, 1)]
+        if mid + 1 < len(paths) and mid != 0:
+            sample_pairs.append((mid, mid + 1))
+        for ia, ib in sample_pairs:
+            with Image.open(paths[ia]) as ima, Image.open(paths[ib]) as imb:
+                ra = ima.convert("RGB")
+                rb = imb.convert("RGB")
+                if rb.size != ra.size:
+                    rb = rb.resize(ra.size, Image.Resampling.BILINEAR)
+                w, h = ra.size
+                gw = min(160, w)
+                gh = max(1, min(120, int(round(h * (gw / float(w))))))
+                ga = np.asarray(ra.resize((gw, gh), Image.Resampling.BILINEAR), dtype=np.uint8)
+                gb = np.asarray(rb.resize((gw, gh), Image.Resampling.BILINEAR), dtype=np.uint8)
+            dx_g, dy_g = self._vision._validated_camera_grid_shift(
+                paths[ia], paths[ib], ga, gb, w, h, diff_threshold
+            )
+            if dx_g != 0 or dy_g != 0:
+                return True
+        return False
+
     def track_frames(
         self,
         frame_paths: Sequence[Path | str],
@@ -310,6 +335,7 @@ class TrackingEngine(SensaEngine):
         compensate_camera: bool = True,
         reid_min_similarity: float = 0.78,
         mode: str = "auto",
+        motion_backend: str = "auto",
         detections_per_frame: Optional[Sequence[Sequence[BoundingBox]]] = None,
     ) -> list[Track]:
         """Track objects across ordered frame images with Kalman prediction, Hungarian matching, and Re-ID."""
@@ -365,39 +391,68 @@ class TrackingEngine(SensaEngine):
                     per_frame_steps.clear()
 
             if chosen_mode == "motion":
+                chosen_mb = str(motion_backend or "auto").strip().lower()
+                if chosen_mb not in {"auto", "bg_median", "3frame"}:
+                    raise MediaValidationError(f"Unsupported motion_backend: {motion_backend!r}")
+                use_bg_median = False
+                if chosen_mb == "bg_median":
+                    use_bg_median = len(paths) >= 4
+                elif chosen_mb == "auto" and len(paths) >= 4 and not any(cut_before):
+                    use_bg_median = not self._has_camera_motion(paths, diff_threshold=diff_threshold)
+
+                batch_boxes: Optional[list[list[BoundingBox]]] = None
+                if use_bg_median:
+                    batch_boxes = self._vision.detect_motion_regions_batch(
+                        paths, diff_threshold=diff_threshold
+                    )
+                    self._last_motion_backend = "kalman_reid_bg_median"
+                else:
+                    self._last_motion_backend = "kalman_reid_motion"
+
                 for idx, fp in enumerate(paths):
                     if idx < len(rgb_cache) and rgb_cache[idx] is not None:
                         rgb_arr = rgb_cache[idx]
                     else:
                         with Image.open(fp) as im:
                             rgb_arr = np.asarray(im.convert("RGB"), dtype=np.uint8)
-                    has_prev = idx > 0 and not cut_before[idx]
-                    has_next = idx + 1 < len(paths) and not cut_before[idx + 1]
-                    if has_prev and has_next:
-                        boxes = self._vision.detect_motion_regions(
-                            paths[idx - 1],
-                            paths[idx],
-                            frame_c=paths[idx + 1],
-                            diff_threshold=diff_threshold,
-                            compensate_camera=compensate_camera,
-                        )
-                    elif has_prev:
-                        boxes = self._vision.detect_motion_regions(
-                            paths[idx - 1],
-                            paths[idx],
-                            diff_threshold=diff_threshold,
-                            compensate_camera=compensate_camera,
-                        )
-                    elif has_next and idx == 0:
-                        boxes = self._vision.detect_motion_regions(
-                            paths[idx],
-                            paths[idx + 1],
-                            diff_threshold=diff_threshold,
-                            compensate_camera=compensate_camera,
-                        )
+                    if batch_boxes is not None:
+                        boxes = batch_boxes[idx]
                     else:
-                        boxes = []
-                    dets = [Detection("moving_region", 1.0, b, backend="motion_cpu") for b in boxes]
+                        has_prev = idx > 0 and not cut_before[idx]
+                        has_next = idx + 1 < len(paths) and not cut_before[idx + 1]
+                        if has_prev and has_next:
+                            boxes = self._vision.detect_motion_regions(
+                                paths[idx - 1],
+                                paths[idx],
+                                frame_c=paths[idx + 1],
+                                diff_threshold=diff_threshold,
+                                compensate_camera=compensate_camera,
+                            )
+                        elif has_prev:
+                            boxes = self._vision.detect_motion_regions(
+                                paths[idx - 1],
+                                paths[idx],
+                                diff_threshold=diff_threshold,
+                                compensate_camera=compensate_camera,
+                            )
+                        elif has_next and idx == 0:
+                            boxes = self._vision.detect_motion_regions(
+                                paths[idx],
+                                paths[idx + 1],
+                                diff_threshold=diff_threshold,
+                                compensate_camera=compensate_camera,
+                            )
+                        else:
+                            boxes = []
+                    dets = [
+                        Detection(
+                            "moving_region",
+                            1.0,
+                            b,
+                            backend="bg_median_cpu" if batch_boxes is not None else "motion_cpu",
+                        )
+                        for b in boxes
+                    ]
                     per_frame_steps.append((idx, dets, rgb_arr, cut_before[idx]))
 
         active: list[_TrackState] = []
@@ -555,6 +610,7 @@ class TrackingEngine(SensaEngine):
         max_missed: int = 18,
         compensate_camera: bool = True,
         mode: str = "auto",
+        motion_backend: str = "auto",
     ) -> TrackingResult:
         """Sample bounded frames from a video and track detected or moving objects cleanly."""
         self._budget.ensure_loaded(self)
@@ -575,12 +631,13 @@ class TrackingEngine(SensaEngine):
                     max_missed=max_missed,
                     compensate_camera=compensate_camera,
                     mode=mode,
+                    motion_backend=motion_backend,
                 )
                 if len(frames) >= 2
                 else []
             )
             used_detection = chosen_mode == "detection" and any(t.label != "moving_region" for t in tracks)
-            backend = "kalman_reid_onnx" if used_detection else "kalman_reid_motion"
+            backend = "kalman_reid_onnx" if used_detection else getattr(self, "_last_motion_backend", "kalman_reid_motion")
             return TrackingResult(
                 source_path=str(path),
                 sampled_frames=len(frames),

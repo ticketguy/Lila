@@ -326,7 +326,7 @@ def package_sensa() -> Path:
             (tests_dir / test_name).write_text(content, encoding="utf-8")
     (out_dir / "pyproject.toml").write_text(
         '[build-system]\nrequires = ["setuptools>=64"]\nbuild-backend = "setuptools.build_meta"\n\n'
-        '[project]\nname = "lila-sensa"\nversion = "0.2.0"\n'
+        '[project]\nname = "lila-sensa"\nversion = "0.3.0"\n'
         'description = "Standalone CPU-first Audiovisual Intelligence & C11 Perception Accelerator"\n'
         'readme = "README.md"\nrequires-python = ">=3.10"\nlicense = {text = "AGPL-3.0-only"}\n'
         'authors = [{name = "TicketLabs (Harboria Labs)"}]\n'

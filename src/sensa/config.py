@@ -45,7 +45,8 @@ class SensaConfig:
     detection_model_path: Optional[Path] = None
     detection_confidence_threshold: float = 0.25
     detection_nms_iou: float = 0.45
-    speech_enhance_backend: str = "auto"  # "auto" | "rnnoise" | "afftdn"
+    detection_isolation: str = "inprocess"  # "inprocess" | "subprocess"
+    speech_enhance_backend: str = "auto"  # "auto" | "c11_spectral" | "rnnoise_c11" | "rnnoise_py" | "rnnoise" | "afftdn"
 
     def __post_init__(self) -> None:
         if not str(self.ffmpeg_bin or "").strip():
@@ -82,5 +83,14 @@ class SensaConfig:
             raise SensaConfigError("detection_confidence_threshold must be in (0, 1).")
         if not (0.0 < float(self.detection_nms_iou) <= 1.0):
             raise SensaConfigError("detection_nms_iou must be in (0, 1].")
-        if self.speech_enhance_backend not in {"auto", "rnnoise", "afftdn"}:
+        if self.detection_isolation not in {"inprocess", "subprocess"}:
+            raise SensaConfigError(f"Unsupported detection_isolation: {self.detection_isolation!r}")
+        if self.speech_enhance_backend not in {
+            "auto",
+            "c11_spectral",
+            "rnnoise_c11",
+            "rnnoise_py",
+            "rnnoise",
+            "afftdn",
+        }:
             raise SensaConfigError(f"Unsupported speech_enhance_backend: {self.speech_enhance_backend!r}")

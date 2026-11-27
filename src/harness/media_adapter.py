@@ -15,12 +15,14 @@ from src.sensa.errors import SensaError
 
 from .tools import Tool, ToolArg, ToolRegistry, ToolResult
 
-_SENSA_WORKFLOW_INSTRUCTIONS = """Use Sensa tools to inspect media before transforming it:
-1. Run `sensa_inspect_media` first to verify streams, dimensions, duration, and audio availability.
-2. Use `sensa_extract_frames` with bounded `fps` and `max_frames` for visual sampling or VLM 32px preparation.
-3. Use `sensa_detect_scenes` to find cut timestamps before trimming clips.
-4. Use `sensa_prepare_audio` to extract 16 kHz mono WAV, detect silence, denoise, or normalize audio.
-5. Use `sensa_subtitles` to generate or burn in SRT/ASS captions."""
+_SENSA_WORKFLOW_INSTRUCTIONS = """Use Sensa tools to perceive and process media:
+1. Run `sensa_observe` for unified structured perception (objects, tracks, scene cuts, audio events, provenance).
+2. Use `sensa_detect_objects` for image object localization (`onnx_yolox` + CPU saliency fallback) or `sensa_track_objects` for video multi-object tracking.
+3. Run `sensa_inspect_media` to verify streams, dimensions, duration, and audio availability.
+4. Use `sensa_extract_frames` with bounded `fps` and `max_frames` for visual sampling or VLM 32px preparation.
+5. Use `sensa_detect_scenes` to find cut timestamps before trimming clips.
+6. Use `sensa_prepare_audio` to extract 16 kHz mono WAV, enhance speech, denoise, or normalize audio.
+7. Use `sensa_subtitles` to generate or burn in SRT/ASS captions."""
 
 
 def _compute_digest(text: str) -> str:
@@ -31,7 +33,7 @@ class SensaCapabilityProvider:
     """CapabilityProvider exposing standalone Sensa workflows to Harness without coupling."""
 
     provider_id = "sensa"
-    version = "0.1.0"
+    version = "0.2.0"
 
     def __init__(
         self,
@@ -60,6 +62,9 @@ class SensaCapabilityProvider:
                 content_digest=_compute_digest(_SENSA_WORKFLOW_INSTRUCTIONS),
                 tags=("media", "video", "audio", "subtitles", "vision", "sensa"),
                 recommended_tools=(
+                    "sensa_observe",
+                    "sensa_detect_objects",
+                    "sensa_track_objects",
                     "sensa_inspect_media",
                     "sensa_extract_frames",
                     "sensa_detect_scenes",
@@ -77,17 +82,23 @@ class SensaCapabilityProvider:
                 capability_id="media_intelligence",
                 version=self.version,
                 title="Sensa Media Intelligence",
-                summary="CPU-first audiovisual inspection, frame sampling, scene detection, audio preparation, and subtitles.",
+                summary="CPU-first audiovisual observation, object detection, Kalman+Re-ID tracking, scene detection, audio enhancement, and subtitles.",
                 skill_ids=("sensa_media_workflows",),
                 tool_names=(
+                    "sensa_observe",
+                    "sensa_detect_objects",
+                    "sensa_track_objects",
                     "sensa_inspect_media",
                     "sensa_extract_frames",
                     "sensa_detect_scenes",
                     "sensa_prepare_audio",
                     "sensa_subtitles",
                 ),
-                tags=("media", "video", "audio", "subtitles", "sensa"),
+                tags=("media", "video", "audio", "subtitles", "vision", "tracking", "sensa"),
                 trigger_phrases=(
+                    "observe media",
+                    "detect objects",
+                    "track objects",
                     "inspect video",
                     "extract frames",
                     "detect scenes",
@@ -173,11 +184,95 @@ class SensaCapabilityProvider:
                 out = self._sensa.audio.extract_audio(media_path, output_path)
             elif op == "denoise":
                 out = self._sensa.audio.denoise(media_path, output_path)
+            elif op == "enhance_speech":
+                out = self._sensa.audio.enhance_speech(media_path, output_path)
             elif op == "normalize":
                 out = self._sensa.audio.normalize(media_path, output_path)
             else:
                 return ToolResult(False, "", error=f"Unsupported audio operation '{operation}'.")
             return ToolResult(True, f"Audio written to {out}", data={"output_path": str(out), "operation": op})
+        except SensaError as exc:
+            return ToolResult(False, "", error=str(exc))
+
+    def _tool_observe(
+        self,
+        media_path: str,
+        fps: float = 2.0,
+        max_frames: int = 16,
+        transcribe: bool = False,
+    ) -> ToolResult:
+        try:
+            report = self._sensa.observe(
+                media_path,
+                fps=float(fps),
+                max_frames=int(max_frames),
+                transcribe=bool(transcribe),
+            )
+            return ToolResult(True, report.to_json(indent=2), data=report.to_dict())
+        except SensaError as exc:
+            return ToolResult(False, "", error=str(exc))
+
+    def _tool_detect_objects(
+        self,
+        image_path: str,
+        max_regions: int = 25,
+        backend: str = "auto",
+    ) -> ToolResult:
+        try:
+            dets = self._sensa.vision.detect(
+                image_path,
+                max_regions=int(max_regions),
+                backend=str(backend or "auto"),
+            )
+            payload = {
+                "path": str(image_path),
+                "count": len(dets),
+                "detections": [
+                    {
+                        "label": d.label,
+                        "confidence": d.confidence,
+                        "bbox": [d.bbox.x1, d.bbox.y1, d.bbox.x2, d.bbox.y2],
+                        "backend": d.backend,
+                    }
+                    for d in dets
+                ],
+            }
+            return ToolResult(True, json.dumps(payload, indent=2), data=payload)
+        except SensaError as exc:
+            return ToolResult(False, "", error=str(exc))
+
+    def _tool_track_objects(
+        self,
+        video_path: str,
+        fps: float = 2.0,
+        max_frames: int = 30,
+        mode: str = "auto",
+    ) -> ToolResult:
+        try:
+            res = self._sensa.tracking.track(
+                video_path,
+                fps=float(fps),
+                max_frames=int(max_frames),
+                mode=str(mode or "auto"),
+            )
+            payload = {
+                "path": str(video_path),
+                "backend": res.backend,
+                "sampled_frames": res.sampled_frames,
+                "track_count": len(res.tracks),
+                "tracks": [
+                    {
+                        "track_id": tr.track_id,
+                        "label": tr.label,
+                        "start_frame": tr.start_frame,
+                        "end_frame": tr.end_frame,
+                        "point_count": len(tr.points),
+                        "reid_recoveries": tr.reid_recoveries,
+                    }
+                    for tr in res.tracks
+                ],
+            }
+            return ToolResult(True, json.dumps(payload, indent=2), data=payload)
         except SensaError as exc:
             return ToolResult(False, "", error=str(exc))
 
@@ -209,8 +304,43 @@ class SensaCapabilityProvider:
             return ToolResult(False, "", error=str(exc))
 
     def register_tools(self, tool_registry: ToolRegistry) -> None:
-        """Idempotently register the 5 Sensa media tools on a Harness ToolRegistry."""
+        """Idempotently register all Sensa media tools on a Harness ToolRegistry."""
         tools = (
+            Tool(
+                name="sensa_observe",
+                description="Run structured provenance-backed perception (detections, tracks, scenes, audio events) on an image or video.",
+                args=[
+                    ToolArg("media_path", "path", "Path to image or video file"),
+                    ToolArg("fps", "float", "Video sampling FPS", required=False, default=2.0),
+                    ToolArg("max_frames", "int", "Maximum video frames to sample", required=False, default=16),
+                    ToolArg("transcribe", "bool", "Also transcribe video speech via vTalks if available", required=False, default=False),
+                ],
+                execute=self._tool_observe,
+                category="media",
+            ),
+            Tool(
+                name="sensa_detect_objects",
+                description="Detect labeled objects (ONNX YOLOX) or salient regions in an image via Sensa VisionEngine.",
+                args=[
+                    ToolArg("image_path", "path", "Path to image file"),
+                    ToolArg("max_regions", "int", "Maximum detections to return", required=False, default=25),
+                    ToolArg("backend", "string", "Backend: auto, onnx_yolox, or saliency_cpu", required=False, default="auto"),
+                ],
+                execute=self._tool_detect_objects,
+                category="media",
+            ),
+            Tool(
+                name="sensa_track_objects",
+                description="Track objects across video frames with Kalman prediction, Hungarian association, camera compensation, and Re-ID.",
+                args=[
+                    ToolArg("video_path", "path", "Path to video file"),
+                    ToolArg("fps", "float", "Sampling frames per second", required=False, default=2.0),
+                    ToolArg("max_frames", "int", "Maximum frames to track", required=False, default=30),
+                    ToolArg("mode", "string", "Tracking mode: auto, detection, or motion", required=False, default="auto"),
+                ],
+                execute=self._tool_track_objects,
+                category="media",
+            ),
             Tool(
                 name="sensa_inspect_media",
                 description="Inspect video, audio, or image metadata and statistics via Sensa.",
