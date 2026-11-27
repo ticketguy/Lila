@@ -253,7 +253,7 @@ class Phase6PortableAndSigningTests(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_04_portable_bundle_and_self_test_pass(self) -> None:
-        bundle_dir = ENGINE_DIR / "dist" / "lila-asi-v2.4-portable"
+        bundle_dir = ENGINE_DIR / "dist" / "lila-asi-v2.6-portable"
         rc = toolchain.main(["bundle", "--out-dir", str(bundle_dir)])
         self.assertEqual(rc, 0)
         self.assertTrue((bundle_dir / "MANIFEST.sha256").is_file())

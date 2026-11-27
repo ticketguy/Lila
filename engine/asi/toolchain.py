@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Portable Lila ASI v2.4 Toolchain CLI.
+Portable Lila ASI v2.6 Toolchain CLI.
 
 Subcommands:
   keygen   --out-dir <dir> [--name lila]
@@ -9,7 +9,7 @@ Subcommands:
   verify   <model.asi> [--pubkey <hex_or_file>] [--no-c]
   info     <model.asi>
   bench    <model.asi> [-t threads] [-n tokens] [--mode fast|balanced|exact]
-  bundle   [--out-dir <dist/lila-asi-v2.4-portable>]
+  bundle   [--out-dir <dist/lila-asi-v2.6-portable>]
 """
 
 from __future__ import annotations
@@ -121,7 +121,7 @@ def _cmd_bench(args: argparse.Namespace) -> int:
 
 
 _BUNDLE_SELF_TEST = '''#!/usr/bin/env python3
-"""Self-contained verification script shipped inside the portable ASI v2.4 bundle."""
+"""Self-contained verification script shipped inside the portable ASI v2.6 bundle."""
 from __future__ import annotations
 import hashlib
 import json
@@ -281,6 +281,9 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
         "gguf_reader.py",
         "toolchain.py",
         "asi_vision_sdk.py",
+        "asi_pairing_registry.py",
+        "asi_pairing_seal.py",
+        "asi_pairing_trainer.py",
         "asi_sieve_seal.py",
         "asi_requant.py",
         "cli.py",
@@ -342,12 +345,12 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
         pass
 
     readme = (
-        "# Lila ASI v2.4 Portable Distribution\n\n"
+        "# Lila ASI v2.6 Portable Distribution\n\n"
         "Contents:\n"
         "- `bin/`     : Standalone C11 CLIs (`lila-asi-cli-portable`, `lila-asi-cli.exe`, `lila-asi-cli-portable.exe`)\n"
         "- `lib/`     : Portable shared libraries (`liblila_asi_portable_{scalar,avx2}.so`, `lila_asi_{scalar,avx2}.dll`, `libasi_v2.{so,dll}`)\n"
-        "- `python/`  : Python cartridge writer, GGUF converter, Ed25519 signing toolchain (`toolchain.py`)\n"
-        "- `include/` : C11 ABI headers (`asi_v2.h`, `lila_asi.h`, etc.)\n\n"
+        "- `python/`  : Python cartridge writer, GGUF converter, Vision SDK, Ed25519 signing toolchain (`toolchain.py`)\n"
+        "- `include/` : C11 ABI headers (`asi_v2.h`, `lila_asi.h`, `asi_vision.h`, `asi_graph.h`, etc.)\n\n"
         "Quick Verify:\n"
         "  python3 self_test.py\n"
         "  python3 python/toolchain.py verify <signed_model.asi>\n"
@@ -386,7 +389,7 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="Lila ASI v2.4 Portable Packaging & Signing Toolchain")
+    p = argparse.ArgumentParser(description="Lila ASI v2.6 Portable Packaging & Signing Toolchain")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     pk = sub.add_parser("keygen", help="Generate Ed25519 signing keypair")
@@ -426,8 +429,8 @@ def build_parser() -> argparse.ArgumentParser:
     pb.add_argument("--mode", default="fast", choices=["fast", "balanced", "exact"])
     pb.set_defaults(func=_cmd_bench)
 
-    pd = sub.add_parser("bundle", help="Build portable standalone ASI v2.4 distribution")
-    pd.add_argument("--out-dir", default=str(ENGINE_DIR / "dist" / "lila-asi-v2.4-portable"))
+    pd = sub.add_parser("bundle", help="Build portable standalone ASI v2.6 distribution")
+    pd.add_argument("--out-dir", default=str(ENGINE_DIR / "dist" / "lila-asi-v2.6-portable"))
     pd.set_defaults(func=_cmd_bundle)
 
     return p
