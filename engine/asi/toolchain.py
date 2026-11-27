@@ -250,6 +250,9 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
         ASI_DIR / "liblila_asi.so",
         ASI_DIR / "liblila_asi_portable_scalar.so",
         ASI_DIR / "liblila_asi_portable_avx2.so",
+        ASI_DIR / "libasi_v2_arm64.so",
+        ASI_DIR / "liblila_asi_arm64_neon.so",
+        ASI_DIR / "liblila_asi_arm64_dotprod.so",
         ASI_DIR / "libasi_v2.dll",
         ASI_DIR / "lila_asi_scalar.dll",
         ASI_DIR / "lila_asi_avx2.dll",
@@ -267,6 +270,7 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
     cli_candidates = [
         ENGINE_DIR / "lila-asi-cli",
         ENGINE_DIR / "lila-asi-cli-portable",
+        ENGINE_DIR / "lila-asi-cli-arm64",
         ENGINE_DIR / "lila-asi-cli.exe",
         ENGINE_DIR / "lila-asi-cli-portable.exe",
     ]
@@ -303,9 +307,21 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
         "asi_kernels.h",
         "asi_graph.h",
         "asi_pairing.h",
+        "asi_mcu.h",
     ):
         if _copy_if_exists(ASI_DIR / hname, out_dir / "include" / hname):
             copied.append(f"include/{hname}")
+
+    mcu_candidates = [
+        (ASI_DIR / "asi_mcu.h", "mcu/asi_mcu.h"),
+        (ASI_DIR / "asi_mcu.c", "mcu/asi_mcu.c"),
+        (ASI_DIR / "asi_mcu_riscv32.o", "mcu/asi_mcu_riscv32.o"),
+        (ASI_DIR / "asi_mcu_cortexm4f.o", "mcu/asi_mcu_cortexm4f.o"),
+        (ENGINE_DIR / "tests" / "test_asi_mcu.c", "mcu/test_asi_mcu.c"),
+    ]
+    for src, rel in mcu_candidates:
+        if _copy_if_exists(src, out_dir / rel):
+            copied.append(rel)
 
     # Generate a pre-signed lightweight verification sample cartridge for zero-dep bundle self-tests
     try:
@@ -345,12 +361,13 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
         pass
 
     readme = (
-        "# Lila ASI v2.6 Portable Distribution\n\n"
+        "# Lila ASI v2.6 Portable Cross-Device Distribution\n\n"
         "Contents:\n"
-        "- `bin/`     : Standalone C11 CLIs (`lila-asi-cli-portable`, `lila-asi-cli.exe`, `lila-asi-cli-portable.exe`)\n"
-        "- `lib/`     : Portable shared libraries (`liblila_asi_portable_{scalar,avx2}.so`, `lila_asi_{scalar,avx2}.dll`, `libasi_v2.{so,dll}`)\n"
+        "- `bin/`     : Standalone C11 CLIs for Linux x86_64 (`lila-asi-cli`, `lila-asi-cli-portable`), ARM64 (`lila-asi-cli-arm64`), and Windows (`lila-asi-cli.exe`, `lila-asi-cli-portable.exe`)\n"
+        "- `lib/`     : Shared libraries for Linux x86_64 (`liblila_asi*.so`), ARM64 NEON/DotProd (`lib*_arm64*.so`), and Windows (`lila_asi*.dll`, `libasi_v2.dll`)\n"
+        "- `mcu/`     : Bare-metal freestanding C11 static-arena profile (`asi_mcu.h`, `asi_mcu.c`, `test_asi_mcu.c`, and prebuilt RISC-V32 / Cortex-M4F `.o` objects)\n"
         "- `python/`  : Python cartridge writer, GGUF converter, Vision SDK, Ed25519 signing toolchain (`toolchain.py`)\n"
-        "- `include/` : C11 ABI headers (`asi_v2.h`, `lila_asi.h`, `asi_vision.h`, `asi_graph.h`, etc.)\n\n"
+        "- `include/` : C11 ABI headers (`asi_v2.h`, `lila_asi.h`, `asi_vision.h`, `asi_graph.h`, `asi_mcu.h`, etc.)\n\n"
         "Quick Verify:\n"
         "  python3 self_test.py\n"
         "  python3 python/toolchain.py verify <signed_model.asi>\n"
