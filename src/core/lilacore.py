@@ -330,6 +330,7 @@ class LilaCore:
         self._tokenizer = None
         self._llm = None
         self._vision_enabled = False
+        self._vision_asiv_path: Optional[str] = None
         self._booted = False
         self._conversation_history = []
         self._history_trim_start: int = 0
@@ -841,8 +842,60 @@ class LilaCore:
             self._release_model_lease()
             raise
         self.gguf_path = asi_path
-        self._vision_enabled = False
+        attached_asiv = self._attach_compatible_vision_sidecar(self._llm, asi_path)
+        if attached_asiv is not None:
+            print(f"   Vision sidecar attached: {attached_asiv.name}")
+        sibling_asiv = Path(asi_path).with_suffix(".asiv")
+        if sibling_asiv.is_file():
+            try:
+                self._llm.attach_vision(sibling_asiv)
+                self._vision_enabled = True
+            except Exception:
+                self._vision_enabled = False
         print(f"   Done ({codename} standalone runtime)")
+
+    def _attach_compatible_vision_sidecar(self, llm: Any, asi_path: str) -> Optional[Path]:
+        """Find and attach the first compatible `.asiv` sidecar for an open `AsiRuntime`."""
+        self._vision_enabled = False
+        self._vision_asiv_path = None
+        if llm is None or not callable(getattr(llm, "attach_vision", None)):
+            return None
+
+        asi_p = Path(asi_path).expanduser()
+        candidates: List[Path] = []
+        seen: set[str] = set()
+
+        def _add_candidate(path: Optional[Path]) -> None:
+            if path is None or not path.is_file():
+                return
+            key = str(path.resolve())
+            if key not in seen:
+                seen.add(key)
+                candidates.append(path)
+
+        env_asiv = (os.environ.get("LILA_VISION_ASIV_PATH") or "").strip()
+        if env_asiv:
+            _add_candidate(Path(env_asiv).expanduser())
+
+        _add_candidate(asi_p.with_suffix(".asiv"))
+
+        if asi_p.parent.is_dir():
+            dir_asivs = sorted(
+                (p for p in asi_p.parent.glob("*.asiv") if p.is_file()),
+                key=lambda p: (0 if p.name.lower().startswith("mmproj") else 1, p.name.lower()),
+            )
+            for p in dir_asivs:
+                _add_candidate(p)
+
+        for cand in candidates:
+            try:
+                llm.attach_vision(cand)
+                self._vision_enabled = True
+                self._vision_asiv_path = str(cand)
+                return cand
+            except Exception:
+                continue
+        return None
 
     def reload_asi_cartridge(self, asi_path: Optional[str] = None) -> Dict[str, Any]:
         """Atomically swap the live AsiRuntime cartridge without tearing down active state on failure."""
@@ -870,7 +923,7 @@ class LilaCore:
         old_llm = getattr(self, "_llm", None)
         self._llm = new_llm
         self.gguf_path = target
-        self._vision_enabled = False
+        self._attach_compatible_vision_sidecar(new_llm, target)
         if old_llm is not None and old_llm is not new_llm and callable(getattr(old_llm, "close", None)):
             try:
                 old_llm.close()
@@ -880,6 +933,8 @@ class LilaCore:
             "reloaded": True,
             "path": target,
             "codename": active_asi_codename(),
+            "vision_enabled": self._vision_enabled,
+            "vision_asiv_path": self._vision_asiv_path,
         }
 
     def _boot_transformers(self):
@@ -2660,6 +2715,7 @@ class LilaCore:
             "memory_file": str(path) if path is not None else None,
             "memory_entries": memory_entries,
             "vision_enabled": bool(getattr(self, "_vision_enabled", False)),
+            "vision_asiv_path": getattr(self, "_vision_asiv_path", None),
             "harness_available": getattr(self, "_harness", None) is not None,
             "harness_error": getattr(self, "_harness_error", None),
             "engine": "gguf" if getattr(self, "_llm", None) else (

@@ -94,11 +94,11 @@ def write_dotnet_gitignore(out_dir: Path) -> None:
 
 MODULES: Dict[str, Dict[str, str]] = {
     "lila-asi": {
-        "title": "Lila ASI v2.4 Inference Engine & SDK",
+        "title": "Lila ASI v2.6 Inference Engine & SDK",
         "source_path": "engine/asi/ + src/core/asi_backend.py",
-        "connected_via": "LilaCore -> AsiRuntime (ctypes to liblila_asi.so, E05 v2 ToolRegistry bridge, E06 State Tree)",
+        "connected_via": "LilaCore -> AsiRuntime (ctypes to liblila_asi.so, E05 v2 ToolRegistry bridge, E06 State Tree, Universal .asiv Vision)",
         "standalone_dist": "dist/lila-asi-linux-x86_64",
-        "description": "Standalone C11 + Python .asi cartridge runtime (Sieve 1bit1024 lm_head, E05 v2 Sparse Grammar, E06 CoW State Tree & WAL, asi-cli).",
+        "description": "Standalone C11 + Python .asi/.asiv cartridge runtime (Sieve 1bit1024 lm_head, E05 v2 Sparse Grammar, E06 CoW State Tree & WAL, Universal Vision V1-V9, Ed25519, asi-cli).",
     },
     "lila-capability-engine": {
         "title": "Lila Capability Engine (Skills, Bundles, Lazy Schemas & Runtime Synthesis)",
@@ -1012,7 +1012,7 @@ def build_target(target: str) -> None:
     if target == "lila-asi":
         from asi.package_lila_asi import build_package
         build_package()
-        print("✅ Packaged standalone Lila ASI v2.4 SDK to:", DIST_ROOT / "lila-asi-linux-x86_64")
+        print("✅ Packaged standalone Lila ASI v2.6 SDK to:", DIST_ROOT / "lila-asi-linux-x86_64")
     elif target == "lila-capability-engine":
         package_capability_engine()
     elif target == "lila-vtalks":

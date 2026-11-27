@@ -1,59 +1,39 @@
-# ═══════════════════════════════════════════════════════════════════════════════
-# Lila Engine — Windows Build (MinGW-w64)
+# ===============================================================================
+# Lila ASI v2.4 Engine — Native Windows Build (MinGW-w64)
 #
 # Prerequisites:
-#   Install MinGW-w64: https://www.mingw-w64.org/
-#   Or via MSYS2: pacman -S mingw-w64-x86_64-gcc
-#   Or via chocolatey: choco install mingw
+#   MSYS2 / MinGW-w64: pacman -S mingw-w64-x86_64-gcc
+#   Or cross-compile from Linux/WSL using: python3 build_windows.py
 #
 # Build:
 #   mingw32-make -f Makefile.win
-#
-# Or if 'make' is available:
-#   make -f Makefile.win
-#
-# Output:
-#   lila-asi.exe — run with: lila-asi.exe lila.asi
-# ═══════════════════════════════════════════════════════════════════════════════
+# ===============================================================================
 
 CC := gcc
-CFLAGS := -O2 -Wall -Wextra -std=c11 -D_WIN32 -DWIN32_LEAN_AND_MEAN
+CFLAGS := -O3 -Wall -Wextra -std=c11 -D_WIN32 -DWIN32_LEAN_AND_MEAN -I runtime -I asi
 LDFLAGS := -lm
 
-# No assembly kernels on Windows — LilaVM bytecode handles all compute
-# This makes the binary fully portable without NASM
-
-# Runtime sources (core inference)
-RT_SRC := runtime/model.c runtime/inference.c runtime/attention.c \
-           runtime/transformer.c runtime/tokenizer.c runtime/detect.c \
-           runtime/dispatch.c
-RT_OBJ := $(RT_SRC:.c=.o)
-
-# ASI sources (the .asi format loader + VM)
-ASI_SRC := asi/asi_runtime.c asi/lilavm.c asi/asi_cli.c
-ASI_OBJ := $(ASI_SRC:.c=.o)
-
-# ═══════════════════════════════════════════════════════════════════════════════
+ASI_V2_LIB_SRC := asi/asi_ed25519.c asi/asi_v2.c asi/asi_arch.c asi/asi_dense.c \
+                  asi/lila_lm_head_candidate.c asi/lila_asi.c \
+                  asi/asi_grammar_sparse.c asi/e05_bridge.c asi/asi_state_centric.c
 
 .PHONY: all clean
 
-all: lila-asi.exe
+all: asi/libasi_v2.dll asi/lila_asi.dll lila-asi-cli.exe
 	@echo.
 	@echo ======================================
-	@echo   Built: lila-asi.exe
-	@echo   Run:   lila-asi.exe lila.asi
+	@echo   Built ASI v2.4 Windows DLLs & CLI
+	@echo   Run: lila-asi-cli.exe model.asi --info
 	@echo ======================================
 
-lila-asi.exe: $(RT_OBJ) $(ASI_OBJ)
-	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
+asi/libasi_v2.dll: asi/asi_v2.c asi/asi_ed25519.c
+	$(CC) $(CFLAGS) -march=x86-64 -shared -DLILA_ASI_BUILD_DLL -static-libgcc -o $@ asi/asi_v2.c asi/asi_ed25519.c
 
-runtime/%.o: runtime/%.c
-	$(CC) $(CFLAGS) -c -o $@ $< -I runtime/ -I asi/
+asi/lila_asi.dll: $(ASI_V2_LIB_SRC)
+	$(CC) $(CFLAGS) -march=x86-64-v3 -shared -DLILA_ASI_BUILD_DLL -static-libgcc -o $@ $(ASI_V2_LIB_SRC) $(LDFLAGS)
 
-asi/%.o: asi/%.c
-	$(CC) $(CFLAGS) -c -o $@ $< -I runtime/ -I asi/
+lila-asi-cli.exe: asi/asi_v2_cli.c $(ASI_V2_LIB_SRC)
+	$(CC) $(CFLAGS) -march=x86-64-v3 -static-libgcc -o $@ asi/asi_v2_cli.c $(ASI_V2_LIB_SRC) $(LDFLAGS)
 
 clean:
-	del /Q lila-asi.exe 2>nul
-	del /Q runtime\*.o 2>nul
-	del /Q asi\*.o 2>nul
+	del /Q lila-asi-cli.exe asi\*.dll 2>nul

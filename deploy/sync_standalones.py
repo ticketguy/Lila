@@ -41,7 +41,7 @@ from package_standalones import build_target  # noqa: E402
 LEAK_PATTERN = re.compile(
     r"security_intel|lila-security-intel|federated technology portfolio|"
     r"Organizational Charter|Outerflow|Flagship authority|"
-    r"BEGIN (?:RSA )?PRIVATE KEY",
+    r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----",
     re.IGNORECASE,
 )
 
@@ -254,13 +254,27 @@ def _verify_target(target: StandaloneTarget, dist_dir: Path) -> None:
         )
     elif target.name == "lila-asi":
         subprocess.run([str(dist_dir / "bin" / "asi-cli"), "--help"], check=True)
-        env["PYTHONPATH"] = str(dist_dir / "python")
-        subprocess.run(
-            [py, "-c", "import lila_asi; print('lila_asi OK:', lila_asi.__file__)"],
-            cwd=dist_dir,
-            env=env,
-            check=True,
-        )
+        with tempfile.TemporaryDirectory(prefix="asi-verify-") as vtmp:
+            vdir = Path(vtmp) / "lila-asi"
+            shutil.copytree(dist_dir, vdir, ignore=shutil.ignore_patterns(".git"))
+            subprocess.run(["make", "-C", str(vdir / "csrc"), "clean", "all"], check=True)
+            env["PYTHONPATH"] = str(vdir / "python")
+            verify_code = (
+                "import ctypes, pathlib, lila_asi\n"
+                "from lila_asi import convert_gguf_to_asi_v2, convert_mmproj_to_asiv, is_vision_gguf, AsiVisionSession\n"
+                "assert AsiVisionSession is not None\n"
+                f"so = pathlib.Path({str(vdir / 'lib' / 'liblila_asi.so')!r})\n"
+                "lib = ctypes.CDLL(str(so))\n"
+                "for sym in ('lila_asi_vision_open', 'lila_asi_vision_encode_rgb', 'lila_asi_eval_embd', 'asi_graph_execute_vision'):\n"
+                "    assert hasattr(lib, sym), f'Missing ABI symbol: {sym}'\n"
+                "print('lila_asi + Vision OK:', lila_asi.__file__)\n"
+            )
+            subprocess.run(
+                [py, "-c", verify_code],
+                cwd=vdir,
+                env=env,
+                check=True,
+            )
     elif target.name == "lila-security-intel":
         env["PYTHONPATH"] = str(dist_dir / "src")
         subprocess.run(

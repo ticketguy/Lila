@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 """
-Package the standalone Lila ASI Runtime SDK (`lila-asi`) into a self-contained
+Package the standalone Lila ASI Runtime SDK (`lila-asi` v2.6.0) into a self-contained
 distribution folder (`dist/lila-asi-linux-x86_64/`) that can be used directly
 or pushed as an independent open-source repository to `ticketlabs`.
 
 Included in the standalone bundle:
   - bin/asi-cli             : 1-command CLI (`pack`, `info`, `run`, `chat`, `bench`)
   - bin/lila-asi-cli        : Native C11 CLI binary (zero Python required)
-  - lib/liblila_asi.so      : Promoted C11 ASI v2.4 engine (Sieve + E05 v2 + E06)
-  - lib/libasi_v2.so        : Q6_K AVX2 repacker helper library
-  - include/*.h             : Public C11 headers (`asi_v2.h`, `lila_asi.h`, `asi_grammar_sparse.h`, `asi_state_centric.h`)
-  - csrc/                   : Full C11 engine source + standalone Makefile (so open-source users can build from source)
-  - python/lila_asi/        : Zero-dependency Python package (`from lila_asi import AsiRuntime, convert_gguf_to_asi_v2`)
-  - pyproject.toml          : Standard PEP 621 file so `pip install .` works out of the box
-  - README.md               : Quickstart guide (CLI, Python, and C11 examples)
+  - lib/liblila_asi.so      : Promoted C11 ASI v2.6 engine (Sieve + E05 v2 + E06 + Vision V1-V9 + E07)
+  - lib/libasi_v2.so        : Q6_K AVX2 repacker + Ed25519 signing helper library
+  - include/*.h             : Public C11 headers (`asi_v2.h`, `lila_asi.h`, `asi_vision.h`, `asi_graph.h`, ...)
+  - csrc/                   : Full C11 engine source + standalone Makefile & CMakeLists.txt
+  - python/lila_asi/        : Python SDK (`AsiRuntime`, `AsiVisionSession`, `convert_gguf_to_asi_v2`)
+  - pyproject.toml          : Standard PEP 621 file so `pip install .` / `pip install .[vision]` works
+  - README.md               : Quickstart guide (CLI, Python, Multimodal `.asiv`, and C11 examples)
 """
 
 from __future__ import annotations
@@ -36,12 +36,12 @@ AGPL_LICENSE_PATH = REPO_ROOT / "deploy" / "licenses" / "AGPL-3.0.txt"
 
 ASI_CLI_SOURCE = r'''#!/usr/bin/env python3
 """
-asi-cli — Unified Command-Line Interface for Lila ASI v2.4 Cartridges (.asi)
+asi-cli — Unified Command-Line Interface for Lila ASI v2.6 Cartridges (.asi / .asiv)
 
 Subcommands:
-  asi-cli pack  <input.gguf> -o <output.asi> [--mmproj <mmproj.gguf>]
-  asi-cli info  <model.asi>
-  asi-cli run   <model.asi> -p "Prompt" [-n 256] [-t 2] [--temp 0.6] [--mode fast|balanced|exact]
+  asi-cli pack  <input.gguf> [-o <output.asi|.asiv>] [--mmproj <mmproj.gguf>]
+  asi-cli info  <model.asi|mmproj.asiv>
+  asi-cli run   <model.asi> -p "Prompt" [--asiv mmproj.asiv --image img.png] [-n 256] [-t 2]
   asi-cli chat  <model.asi> [-t 2] [--ctx 8192] [--mode fast|balanced|exact]
   asi-cli bench <model.asi> [-n 64] [-t 2] [--mode fast|balanced|exact]
 """
@@ -77,20 +77,51 @@ def _load_sdk():
         return AsiRuntime, apply_asi_mode_preset, convert_gguf_to_asi_v2
 
 
+def _load_vision_session_cls():
+    try:
+        from lila_asi import AsiVisionSession
+        if AsiVisionSession is not None:
+            return AsiVisionSession
+    except ImportError:
+        pass
+    from asi_vision_sdk import AsiVisionSession
+    return AsiVisionSession
+
+
 def cmd_pack(args: argparse.Namespace) -> int:
     _, _, convert_gguf_to_asi_v2 = _load_sdk()
     gguf_path = Path(args.gguf).expanduser().resolve()
-    out_path = Path(args.output).expanduser().resolve()
+    out_path = Path(args.output).expanduser().resolve() if args.output else None
     mmproj = Path(args.mmproj).expanduser().resolve() if args.mmproj else None
     t0 = time.perf_counter()
     out = convert_gguf_to_asi_v2(gguf_path, out_path, mmproj_path=mmproj)
     dt = time.perf_counter() - t0
     sz_mib = out.stat().st_size / (1024.0 * 1024.0)
     print(f"[asi-cli] Packed {gguf_path.name} -> {out} ({sz_mib:.2f} MiB in {dt:.2f}s)")
+    if mmproj is not None and out.suffix.lower() != ".asiv":
+        asiv_out = out.with_suffix(".asiv")
+        if asiv_out.is_file():
+            print(f"[asi-cli] Packed vision sidecar -> {asiv_out} ({asiv_out.stat().st_size / (1024.0 * 1024.0):.2f} MiB)")
     return 0
 
 
 def cmd_info(args: argparse.Namespace) -> int:
+    model_path = Path(args.model).expanduser().resolve()
+    if model_path.suffix.lower() == ".asiv":
+        AsiVisionSession = _load_vision_session_cls()
+        vs = AsiVisionSession(model_path)
+        try:
+            vh = vs.header
+            print(f"ASIV Sidecar   : {model_path}")
+            print(f"Adapter ID     : {int(vh.adapter_id)}")
+            print(f"Layers         : {int(vh.n_layers)} (hidden={int(vh.hidden_size)}, intermediate={int(vh.intermediate_size)})")
+            print(f"Projection Dim : {int(vh.projection_dim)} (expected_llm_arch={int(vh.expected_llm_arch_id)})")
+            print(f"Patch / Merge  : patch={int(vh.patch_size)}, merge={int(vh.spatial_merge_size)}")
+            print(f"Universal Graph: {bool(vs.has_graph())}")
+            print(f"Pairing Bridge : {bool(vs.has_pairing())}")
+        finally:
+            vs.close()
+        return 0
     native_cli = HERE / "lila-asi-cli"
     if not native_cli.is_file():
         native_cli = HERE.parents[1] / "engine" / "lila-asi-cli"
@@ -116,10 +147,25 @@ def cmd_run(args: argparse.Namespace) -> int:
     apply_asi_mode_preset(args.mode)
     rt = AsiRuntime(str(args.model), n_ctx=args.ctx, n_threads=args.threads)
     try:
+        asiv_path = getattr(args, "asiv", None)
+        if asiv_path:
+            rt.attach_vision(Path(asiv_path).expanduser().resolve())
+        elif getattr(args, "image", None):
+            stem_asiv = Path(args.model).expanduser().resolve().with_suffix(".asiv")
+            if stem_asiv.is_file():
+                rt.attach_vision(stem_asiv)
         messages = []
         if args.system:
             messages.append({"role": "system", "content": args.system})
-        messages.append({"role": "user", "content": args.prompt})
+        if getattr(args, "image", None):
+            content = [
+                {"type": "image_url", "image_url": {"url": str(Path(p).expanduser().resolve())}}
+                for p in args.image
+            ]
+            content.append({"type": "text", "text": args.prompt})
+            messages.append({"role": "user", "content": content})
+        else:
+            messages.append({"role": "user", "content": args.prompt})
         t0 = time.perf_counter()
         n_chunks = 0
         for ev in rt.create_chat_completion(
@@ -198,23 +244,25 @@ def cmd_bench(args: argparse.Namespace) -> int:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(prog="asi-cli", description="Lila ASI v2.4 Standalone CLI")
+    ap = argparse.ArgumentParser(prog="asi-cli", description="Lila ASI v2.6 Standalone CLI")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    p_pack = sub.add_parser("pack", help="Convert a .gguf model into an .asi v2 cartridge")
+    p_pack = sub.add_parser("pack", help="Convert any .gguf model or vision mmproj into an .asi / .asiv cartridge")
     p_pack.add_argument("gguf", help="Input .gguf path")
-    p_pack.add_argument("-o", "--output", required=True, help="Output .asi path")
+    p_pack.add_argument("-o", "--output", default=None, help="Output .asi or .asiv path (auto-detected if omitted)")
     p_pack.add_argument("--mmproj", default=None, help="Optional vision projector .gguf")
     p_pack.set_defaults(func=cmd_pack)
 
-    p_info = sub.add_parser("info", help="Inspect an .asi cartridge header, sections, and architecture")
-    p_info.add_argument("model", help="Path to .asi cartridge")
+    p_info = sub.add_parser("info", help="Inspect an .asi or .asiv cartridge header, sections, and architecture")
+    p_info.add_argument("model", help="Path to .asi or .asiv cartridge")
     p_info.set_defaults(func=cmd_info)
 
-    p_run = sub.add_parser("run", help="Run single-turn streaming generation on an .asi cartridge")
+    p_run = sub.add_parser("run", help="Run single-turn streaming generation (optional multimodal --asiv + --image)")
     p_run.add_argument("model", help="Path to .asi cartridge")
     p_run.add_argument("-p", "--prompt", required=True, help="User prompt")
     p_run.add_argument("-s", "--system", default="You are a helpful assistant.", help="System prompt")
+    p_run.add_argument("--asiv", default=None, help="Optional .asiv vision sidecar path")
+    p_run.add_argument("--image", action="append", default=None, help="Optional image file path (repeatable)")
     p_run.add_argument("-n", "--max-tokens", type=int, default=256, help="Max tokens to generate")
     p_run.add_argument("-t", "--threads", type=int, default=2, help="CPU threads")
     p_run.add_argument("--ctx", type=int, default=4096, help="Context window tokens")
@@ -249,15 +297,16 @@ if __name__ == "__main__":
 
 
 LILA_ASI_INIT_PY = '''"""
-lila_asi — Standalone Zero-Dependency Python SDK for Lila ASI v2.4 Cartridges (.asi)
+lila_asi — Standalone Python SDK for Lila ASI v2.6 Cartridges (.asi + .asiv Universal Vision)
 
 Usage:
     from lila_asi import AsiRuntime, convert_gguf_to_asi_v2
 
-    # 1. Pack a GGUF model into a page-aligned, CRC-64 verified .asi cartridge:
-    # convert_gguf_to_asi_v2(Path("model.gguf"), Path("model.asi"))
+    # 1. Pack any GGUF (text LLM -> .asi, vision mmproj -> .asiv automatically):
+    # convert_gguf_to_asi_v2("model.gguf", "model.asi")
+    # convert_gguf_to_asi_v2("mmproj.gguf")
 
-    # 2. Run inference with Sieve lm_head + E05 Grammar + E06 State Tree:
+    # 2. Run inference (with optional .asiv vision attachment):
     llm = AsiRuntime("model.asi", n_ctx=8192, n_threads=2)
     resp = llm.create_chat_completion([{"role": "user", "content": "Hello!"}])
     print(resp["choices"][0]["message"]["content"])
@@ -274,17 +323,40 @@ from .asi_backend import (
     get_asi_mode_preset,
 )
 from .gguf_to_asi_v2 import convert_gguf_to_asi_v2
+from .gguf_to_asiv import convert_mmproj_to_asiv, is_vision_gguf
+
+try:
+    from .asi_vision_sdk import (
+        AdaptiveVisionController,
+        CoordTransformChain,
+        EncodedImage,
+        AsiVisionSession,
+        VisualEvidenceLedger,
+    )
+except ImportError:  # numpy/Pillow optional for pure text deployments
+    AdaptiveVisionController = None  # type: ignore[assignment]
+    CoordTransformChain = None  # type: ignore[assignment]
+    EncodedImage = None  # type: ignore[assignment]
+    AsiVisionSession = None  # type: ignore[assignment]
+    VisualEvidenceLedger = None  # type: ignore[assignment]
 
 __all__ = [
     "ASI_ENGINE_VERSION",
     "ASI_MODE_PRESETS",
+    "AdaptiveVisionController",
     "AsiBpeTokenizer",
     "AsiRuntime",
+    "AsiVisionSession",
+    "CoordTransformChain",
+    "EncodedImage",
+    "VisualEvidenceLedger",
     "active_asi_label",
     "apply_asi_mode_preset",
     "convert_gguf_to_asi_v2",
+    "convert_mmproj_to_asiv",
     "describe_asi_modes",
     "get_asi_mode_preset",
+    "is_vision_gguf",
 ]
 '''
 
@@ -295,13 +367,16 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lila-asi"
-version = "2.4.0"
-description = "Lila ASI v2.4 Standalone C11 + Python Inference Runtime (Universal 8-Quant, Sieve lm_head, E05 Sparse Grammar, E06 State Tree)"
+version = "2.6.0"
+description = "Lila ASI v2.6 Standalone C11 + Python Inference Runtime (Universal 8-Quant, Sieve lm_head, E05 Sparse Grammar, E06 State Tree, Universal .asiv Vision, Ed25519)"
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "AGPL-3.0-only"}
 authors = [{name = "TicketLabs (Harboria Labs)"}]
 dependencies = []
+
+[project.optional-dependencies]
+vision = ["numpy>=1.24", "Pillow>=10.0"]
 
 [tool.setuptools]
 package-dir = {"" = "python"}
@@ -315,13 +390,14 @@ lila_asi = ["*.so"]
 
 
 CSRC_CMAKE = '''cmake_minimum_required(VERSION 3.18)
-project(lila_asi VERSION 2.4.0 LANGUAGES C)
+project(lila_asi VERSION 2.6.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 set(LILA_ASI_SOURCES
+    asi_ed25519.c
     asi_v2.c
     asi_arch.c
     asi_dense.c
@@ -330,6 +406,10 @@ set(LILA_ASI_SOURCES
     asi_grammar_sparse.c
     e05_bridge.c
     asi_state_centric.c
+    asi_kernels.c
+    asi_graph.c
+    asi_pairing.c
+    asi_vision.c
     lila_asi_mobile_jni.c
 )
 
@@ -530,7 +610,7 @@ Java_com_ticketlabs_lilaasi_LilaAsiEngine_nativeClose(JNIEnv *env, jclass clazz,
 '''
 
 
-CSRC_MAKEFILE = '''# Standalone Makefile for Lila ASI v2.4 C11 Engine (TicketLabs Open-Source Bundle)
+CSRC_MAKEFILE = '''# Standalone Makefile for Lila ASI v2.6 C11 Engine (TicketLabs Open-Source Bundle)
 UNAME_M := $(shell uname -m)
 UNAME_S := $(shell uname -s)
 CC := gcc
@@ -547,7 +627,7 @@ else ifneq ($(filter $(UNAME_M),aarch64 arm64),)
     CFLAGS += -march=native
 endif
 
-LIB_SRC := asi_v2.c asi_arch.c asi_dense.c lila_lm_head_candidate.c lila_asi.c asi_grammar_sparse.c e05_bridge.c asi_state_centric.c
+LIB_SRC := asi_ed25519.c asi_v2.c asi_arch.c asi_dense.c lila_lm_head_candidate.c lila_asi.c asi_grammar_sparse.c e05_bridge.c asi_state_centric.c asi_kernels.c asi_graph.c asi_pairing.c asi_vision.c
 
 .PHONY: all clean
 
@@ -558,9 +638,9 @@ all: ../lib/liblila_asi.so ../lib/libasi_v2.so ../bin/lila-asi-cli
 	$(CC) $(CFLAGS) -fPIC -shared -I . -o $@ $(LIB_SRC) $(LDFLAGS)
 	cp -f $@ ../python/lila_asi/liblila_asi.so
 
-../lib/libasi_v2.so: asi_v2.c
+../lib/libasi_v2.so: asi_v2.c asi_ed25519.c
 	mkdir -p ../lib ../python/lila_asi
-	$(CC) $(CFLAGS) -fPIC -shared -I . -o $@ asi_v2.c
+	$(CC) $(CFLAGS) -fPIC -shared -I . -o $@ asi_v2.c asi_ed25519.c
 	cp -f $@ ../python/lila_asi/libasi_v2.so
 
 ../bin/lila-asi-cli: asi_v2_cli.c $(LIB_SRC)
@@ -572,9 +652,9 @@ clean:
 '''
 
 
-STANDALONE_README = '''# Lila ASI v2.4 (`lila-asi`) — Active System Image Inference Engine
+STANDALONE_README = '''# Lila ASI v2.6 (`lila-asi`) — Active System Image + Universal `.asiv` Vision Runtime
 
-`lila-asi` is a standalone, zero-dependency C11 + Python inference runtime and cartridge format (`.asi`) built for fast local CPU inference on both **hybrid Gated DeltaNet + Full-Attention** models (`Qwen3.5`) and **dense Transformer** models (`Llama`, `Qwen2`, `Qwen3`, `Gemma`).
+`lila-asi` is a standalone C11 + Python inference runtime and cartridge format (`.asi` for LLMs, `.asiv` for vision encoders/projectors) built for fast local CPU inference on **hybrid Gated DeltaNet + Full-Attention** models (`Qwen3.5`, `Qwen3.5-VL`), **dense Transformers** (`Llama`, `Qwen2`, `Qwen3`, `Gemma`), and **Universal ViT / Multimodal Encoders** via declarative `ASIG0001` computation graphs.
 
 Supports universal 8-format quantization (**`F32`**, **`F16`**, **`BF16`**, **`Q4_0`**, **`Q8_0`**, **`Q4_K`**, **`Q5_K`**, **`Q6_K`**) across both the **Sieve `1bit1024` two-stage `lm_head`** and **E05 v2 Grammar-Aware Sparse Head**.
 
@@ -591,14 +671,20 @@ Supports universal 8-format quantization (**`F32`**, **`F16`**, **`BF16`**, **`Q
 
 ## 1. Command-Line Quickstart (`asi-cli` & `lila-asi-cli`)
 
-### A. Convert a `.gguf` model into an `.asi` cartridge
+### A. Convert any `.gguf` (LLM or Vision `mmproj`) into `.asi` / `.asiv`
 ```bash
+# Auto-detects LLM GGUF (-> model.asi) or vision mmproj GGUF (-> mmproj.asiv)
 ./bin/asi-cli pack /path/to/model.gguf -o model.asi
+./bin/asi-cli pack /path/to/mmproj.gguf -o mmproj.asiv
+
+# Or pack paired text + vision together in one shot:
+./bin/asi-cli pack /path/to/model.gguf -o model.asi --mmproj /path/to/mmproj.gguf
 ```
 
-### B. Inspect cartridge architecture, memory footprint, and CRC-64 sections
+### B. Inspect cartridge or `.asiv` vision sidecar headers, sections, and CRC-64
 ```bash
 ./bin/asi-cli info model.asi
+./bin/asi-cli info mmproj.asiv
 ```
 
 ### C. Run streaming generation or interactive chat
@@ -729,12 +815,23 @@ def build_package(dist_dir: Path = DEFAULT_DIST_DIR) -> Path:
         "asi_grammar_sparse.h",
         "asi_state_centric.h",
         "lila_lm_head_candidate.h",
+        "asi_vision.h",
+        "asi_kernels.h",
+        "asi_graph.h",
+        "asi_pairing.h",
+        "asi_ed25519.h",
+        "asi_platform.h",
+        "asi_cpu.h",
     )
     for h in public_headers:
         shutil.copy2(ASI_DIR / h, inc_dir / h)
 
     # 4. Copy full C11 engine source into csrc/ so standalone open-source users can compile from source
     c_files = (
+        "asi_platform.h",
+        "asi_cpu.h",
+        "asi_ed25519.h",
+        "asi_ed25519.c",
         "asi_v2.h",
         "asi_v2.c",
         "asi_arch.h",
@@ -752,11 +849,21 @@ def build_package(dist_dir: Path = DEFAULT_DIST_DIR) -> Path:
         "asi_state_centric.h",
         "asi_state_centric.c",
         "asi_sc_internal.h",
+        "asi_kernels.h",
+        "asi_kernels.c",
+        "asi_graph.h",
+        "asi_graph.c",
+        "asi_pairing.h",
+        "asi_pairing.c",
+        "asi_vision.h",
+        "asi_vision.c",
         "asi_v2_cli.c",
     )
     for cf in c_files:
         shutil.copy2(ASI_DIR / cf, csrc_dir / cf)
-    shutil.copy2(ENGINE_DIR / "runtime" / "q4k.h", csrc_dir / "q4k.h")
+    q4k_text = (ENGINE_DIR / "runtime" / "q4k.h").read_text(encoding="utf-8")
+    q4k_text = q4k_text.replace('#include "../asi/asi_cpu.h"', '#include "asi_cpu.h"')
+    (csrc_dir / "q4k.h").write_text(q4k_text, encoding="utf-8")
     (csrc_dir / "Makefile").write_text(CSRC_MAKEFILE, encoding="utf-8")
     (csrc_dir / "CMakeLists.txt").write_text(CSRC_CMAKE, encoding="utf-8")
     (csrc_dir / "lila_asi_mobile_jni.c").write_text(CSRC_MOBILE_JNI, encoding="utf-8")
@@ -778,17 +885,30 @@ def build_package(dist_dir: Path = DEFAULT_DIST_DIR) -> Path:
     (py_pkg_dir / "__init__.py").write_text(LILA_ASI_INIT_PY, encoding="utf-8")
     shutil.copy2(CORE_DIR / "asi_backend.py", py_pkg_dir / "asi_backend.py")
     shutil.copy2(CORE_DIR / "private_storage.py", py_pkg_dir / "private_storage.py")
-    for py_helper in ("asi_v2.py", "gguf_reader.py", "gguf_to_asi_v2.py"):
+    py_helpers = (
+        "asi_v2.py",
+        "gguf_reader.py",
+        "gguf_to_asi_v2.py",
+        "gguf_to_asiv.py",
+        "asi_vision_sdk.py",
+        "asi_pairing_registry.py",
+        "asi_pairing_seal.py",
+        "asi_pairing_trainer.py",
+        "asi_sieve_seal.py",
+        "asi_requant.py",
+    )
+    for py_helper in py_helpers:
         shutil.copy2(ASI_DIR / py_helper, py_pkg_dir / py_helper)
 
-    # Fix relative imports inside python/lila_asi/gguf_to_asi_v2.py so it works both as a module and script
-    g2a_path = py_pkg_dir / "gguf_to_asi_v2.py"
-    g2a_text = g2a_path.read_text(encoding="utf-8")
-    g2a_text = g2a_text.replace(
-        "ASI_DIR = Path(__file__).resolve().parent\nsys.path.insert(0, str(ASI_DIR))",
-        "ASI_DIR = Path(__file__).resolve().parent\nif str(ASI_DIR) not in sys.path:\n    sys.path.insert(0, str(ASI_DIR))",
-    )
-    g2a_path.write_text(g2a_text, encoding="utf-8")
+    # Normalize sibling imports inside copied standalone python modules
+    for mod_name in py_helpers:
+        mod_path = py_pkg_dir / mod_name
+        txt = mod_path.read_text(encoding="utf-8")
+        txt = txt.replace(
+            "ASI_DIR = Path(__file__).resolve().parent\nsys.path.insert(0, str(ASI_DIR))",
+            "ASI_DIR = Path(__file__).resolve().parent\nif str(ASI_DIR) not in sys.path:\n    sys.path.insert(0, str(ASI_DIR))",
+        )
+        mod_path.write_text(txt, encoding="utf-8")
 
     # 7. Write pyproject.toml, README.md, LICENSE, NOTICE, and .gitignore
     (dist_dir / "pyproject.toml").write_text(PYPROJECT_TOML, encoding="utf-8")
@@ -804,7 +924,7 @@ def build_package(dist_dir: Path = DEFAULT_DIST_DIR) -> Path:
         encoding="utf-8",
     )
     (dist_dir / ".gitignore").write_text(
-        "__pycache__/\n*.py[cod]\n*.o\n*.asi\n*.gguf\nbuild/\n*.egg-info/\n",
+        "__pycache__/\n*.py[cod]\n*.o\n*.asi\n*.asiv\n*.gguf\nbuild/\n*.egg-info/\n",
         encoding="utf-8",
     )
 
@@ -814,7 +934,7 @@ def build_package(dist_dir: Path = DEFAULT_DIST_DIR) -> Path:
 def main() -> int:
     out_dir = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else DEFAULT_DIST_DIR
     built = build_package(out_dir)
-    print(f"\n✅ Packaged standalone Lila ASI v2.4 SDK to: {built}")
+    print(f"\n✅ Packaged standalone Lila ASI v2.6 SDK to: {built}")
     return 0
 
 

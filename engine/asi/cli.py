@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """
-lila-asi — Standalone Python CLI & OpenAI-Compatible Server for ASI v2.4 Cartridges.
+lila-asi — Standalone Python CLI & OpenAI-Compatible Server for ASI v2.6 Cartridges.
 
-Makes the ASI v2.4 C11 inference runtime (`liblila_asi.so` + `.asi` cartridges,
+Makes the ASI v2.6 C11 inference runtime (`liblila_asi.so` + `.asi` cartridges,
 with Sieve 2-Stage Full-Vocab Screening, Exp E05 Model-Triggered Grammar-Sparse
-LM-Head, and Exp E06 State-Centric Forkable State Tree / WAL / Confidence API)
-usable by anyone just like `llama.cpp` (`llama-cli` / `llama-server`).
+LM-Head, Anchor State Tree / WAL / Confidence API, V1-V9 Native Vision, and
+Torrent speed optimizations) usable by anyone just like `llama.cpp` (`llama-cli` / `llama-server`).
 
 Subcommands:
-  lila-asi convert <input.gguf> <output.asi> [--mmproj <mmproj.gguf>]
+  lila-asi convert <input.gguf> <output.asi> [--mmproj <mmproj.gguf>] [--max-ctx N]
   lila-asi info    <model.asi>
   lila-asi bench   <model.asi> [--mode fast|balanced|exact] [--threads N] [--max-tokens N]
   lila-asi run     <model.asi> -p "Prompt" [--mode fast|balanced|exact] [--threads N] [--max-tokens N]
@@ -64,17 +64,30 @@ def _apply_mode(mode: Optional[str]) -> str:
 
 def cmd_convert(args: argparse.Namespace) -> int:
     in_path = Path(args.input).expanduser().resolve()
-    out_path = Path(args.output).expanduser().resolve()
+    out_path = Path(args.output).expanduser().resolve() if args.output else None
     mmproj = Path(args.mmproj).expanduser().resolve() if args.mmproj else None
     if not in_path.is_file():
         print(f"Error: GGUF file not found: {in_path}", file=sys.stderr)
         return 1
+    if mmproj is not None and not mmproj.is_file():
+        print(f"Error: mmproj GGUF file not found: {mmproj}", file=sys.stderr)
+        return 1
     t0 = time.perf_counter()
-    print(f"Converting GGUF -> ASI v2 cartridge:\n  Input : {in_path}\n  Output: {out_path}")
-    convert_gguf_to_asi_v2(in_path, out_path, mmproj_path=mmproj)
+    print(f"Converting GGUF -> ASI v2 cartridge:\n  Input : {in_path}\n  Output: {out_path or '(auto .asi/.asiv)'}")
+    written = convert_gguf_to_asi_v2(
+        in_path,
+        out_path,
+        mmproj_path=mmproj,
+        max_ctx=int(getattr(args, "max_ctx", 0) or 0),
+    )
     dt = time.perf_counter() - t0
-    sz_mb = out_path.stat().st_size / (1024 * 1024)
-    print(f"Done in {dt:.2f} s ({sz_mb:.2f} MiB): {out_path}")
+    sz_mb = written.stat().st_size / (1024 * 1024)
+    kind = "ASIV vision sidecar" if written.suffix.lower() == ".asiv" else "ASI cartridge"
+    print(f"Done ({kind}) in {dt:.2f} s ({sz_mb:.2f} MiB): {written}")
+    if mmproj is not None and written.suffix.lower() != ".asiv":
+        asiv_path = written.with_suffix(".asiv")
+        if asiv_path.is_file():
+            print(f"Vision Sidecar : {asiv_path} ({asiv_path.stat().st_size / (1024 * 1024):.2f} MiB)")
     return 0
 
 
@@ -84,9 +97,27 @@ def cmd_info(args: argparse.Namespace) -> int:
     if not model_path.is_file():
         print(f"Error: ASI cartridge not found: {model_path}", file=sys.stderr)
         return 1
+    if model_path.suffix.lower() == ".asiv":
+        from engine.asi.asi_vision_sdk import AsiVisionSession
+
+        vs = AsiVisionSession(model_path)
+        try:
+            vh = vs.header
+            print("=== ASI v2.6 Vision Sidecar Info (.asiv) ===")
+            print(f"Sidecar        : {model_path} ({model_path.stat().st_size / (1024 * 1024):.2f} MiB)")
+            print(f"Adapter ID     : {int(vh.adapter_id)}")
+            print(f"Layers         : {int(vh.n_layers)}")
+            print(f"Hidden Size    : {int(vh.hidden_size)} (Intermediate: {int(vh.intermediate_size)})")
+            print(f"Projection Dim : {int(vh.projection_dim)} (Expected LLM arch={int(vh.expected_llm_arch_id)})")
+            print(f"Patch / Merge  : patch={int(vh.patch_size)}, merge={int(vh.spatial_merge_size)}")
+            print(f"Universal Graph: {bool(vs.has_graph())}")
+            print(f"Pairing Bridge : {bool(vs.has_pairing())}")
+        finally:
+            vs.close()
+        return 0
     rt = AsiRuntime(str(model_path), n_ctx=256, n_threads=1)
     cfg = rt._cfg
-    print("=== ASI v2.4 Cartridge & Runtime Info ===")
+    print("=== ASI v2.6 Cartridge & Runtime Info ===")
     print(f"Cartridge      : {model_path} ({model_path.stat().st_size / (1024 * 1024):.2f} MiB)")
     print(f"Runtime Engine : {active_asi_codename()}")
     print(f"Preset Mode    : {mode} — {ASI_MODE_PRESETS[mode]['title']}")
@@ -131,7 +162,7 @@ def cmd_bench(args: argparse.Namespace) -> int:
     gen_ids = rt.tokenizer.encode(text)
     n_gen = max(1, len(gen_ids))
 
-    print("=== ASI v2.4 Python Runtime Benchmark ===")
+    print("=== ASI v2.6 Python Runtime Benchmark ===")
     print(f"Cartridge      : {model_path.name}")
     print(f"Runtime Engine : {active_asi_codename()}")
     print(f"Preset Mode    : {mode} (threads={args.threads}, ctx={args.ctx})")
@@ -399,14 +430,15 @@ def cmd_serve(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="lila-asi",
-        description="Standalone CLI & OpenAI-compatible server for ASI v2.4 cartridges (liblila_asi.so).",
+        description="Standalone CLI & OpenAI-compatible server for ASI v2.6 cartridges (liblila_asi.so).",
     )
     sub = p.add_subparsers(dest="subcommand", required=True)
 
-    p_conv = sub.add_parser("convert", help="Convert a .gguf model into a page-aligned .asi v2 cartridge")
+    p_conv = sub.add_parser("convert", help="Convert any .gguf model or vision mmproj into a page-aligned .asi / .asiv cartridge")
     p_conv.add_argument("input", help="Input .gguf path")
-    p_conv.add_argument("output", help="Output .asi path")
-    p_conv.add_argument("--mmproj", default=None, help="Optional vision projector .gguf path")
+    p_conv.add_argument("output", nargs="?", default=None, help="Output .asi or .asiv path (auto-detected if omitted)")
+    p_conv.add_argument("--mmproj", default=None, help="Optional vision projector .gguf path (emits companion .asiv)")
+    p_conv.add_argument("--max-ctx", type=int, default=0, help="Override metadata max context length")
     p_conv.set_defaults(func=cmd_convert)
 
     p_info = sub.add_parser("info", help="Inspect an .asi v2 cartridge and active ASI runtime configuration")
