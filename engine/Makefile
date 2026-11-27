@@ -33,7 +33,7 @@ ASI_OBJ := $(ASI_SRC:.c=.o)
 ASI_V2_LIB_SRC := asi/asi_ed25519.c asi/asi_v2.c asi/asi_arch.c asi/asi_dense.c asi/lila_lm_head_candidate.c asi/lila_asi.c asi/asi_grammar_sparse.c asi/e05_bridge.c asi/asi_state_centric.c asi/asi_kernels.c asi/asi_graph.c asi/asi_pairing.c asi/asi_vision.c
 ASI_V2_LIB_OBJ := $(ASI_V2_LIB_SRC:.c=.o)
 
-.PHONY: all clean test test-v2 lila-asi lila-asi-cli liblila-asi portable windows bench-roofline claim-check native-bench bench-strict
+.PHONY: all clean test test-v2 lila-asi lila-asi-cli liblila-asi portable windows arm64 mcu bench-roofline claim-check native-bench bench-strict
 
 BENCH_PYTHON ?= python3
 NATIVE_BENCH_ARGS ?= --fetch
@@ -81,6 +81,9 @@ lila-asi-cli-portable: asi/asi_v2_cli.c $(ASI_V2_LIB_SRC) asi/*.h runtime/q4k.h
 
 windows:
 	$(BENCH_PYTHON) build_windows.py
+
+arm64 mcu:
+	$(BENCH_PYTHON) build_arm64.py
 
 asi/%.o: asi/%.c asi/*.h runtime/q4k.h
 	$(CC) $(CFLAGS) -D_GNU_SOURCE -c -o $@ $< -I runtime/ -I asi/

@@ -47,6 +47,10 @@
 static inline float fp16_to_fp32(uint16_t h) {
 #if defined(__F16C__)
     return _cvtsh_ss(h);
+#elif defined(__aarch64__) && (defined(__ARM_FP16_FORMAT_IEEE) || defined(__ARM_FEATURE_FP16_VECTOR_ARITHMETIC))
+    __fp16 hf;
+    memcpy(&hf, &h, 2);
+    return (float)hf;
 #else
     uint32_t sign = ((uint32_t)(h & 0x8000u)) << 16;
     uint32_t exp = (h >> 10) & 0x1F;
@@ -80,6 +84,11 @@ static inline float fp16_to_fp32(uint16_t h) {
 static inline uint16_t fp32_to_fp16(float f) {
 #if defined(__F16C__)
     return _cvtss_sh(f, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
+#elif defined(__aarch64__) && (defined(__ARM_FP16_FORMAT_IEEE) || defined(__ARM_FEATURE_FP16_VECTOR_ARITHMETIC))
+    __fp16 hf = (__fp16)f;
+    uint16_t h;
+    memcpy(&h, &hf, 2);
+    return h;
 #else
     uint32_t x;
     memcpy(&x, &f, 4);
@@ -2453,6 +2462,30 @@ static inline float lila_fp32_dot_slice(const float *w, const float *x, int n) {
     float s = lila_hsum_f32_avx2(_mm256_add_ps(acc0, acc1));
     for (; j < n; j++) s += w[j] * x[j];
     return s;
+#elif defined(__ARM_NEON) || defined(__aarch64__)
+    float32x4_t acc0 = vdupq_n_f32(0.0f);
+    float32x4_t acc1 = vdupq_n_f32(0.0f);
+    float32x4_t acc2 = vdupq_n_f32(0.0f);
+    float32x4_t acc3 = vdupq_n_f32(0.0f);
+    int j = 0;
+    for (; j + 15 < n; j += 16) {
+        acc0 = vfmaq_f32(acc0, vld1q_f32(w + j + 0), vld1q_f32(x + j + 0));
+        acc1 = vfmaq_f32(acc1, vld1q_f32(w + j + 4), vld1q_f32(x + j + 4));
+        acc2 = vfmaq_f32(acc2, vld1q_f32(w + j + 8), vld1q_f32(x + j + 8));
+        acc3 = vfmaq_f32(acc3, vld1q_f32(w + j + 12), vld1q_f32(x + j + 12));
+    }
+    acc0 = vaddq_f32(vaddq_f32(acc0, acc1), vaddq_f32(acc2, acc3));
+    for (; j + 3 < n; j += 4) {
+        acc0 = vfmaq_f32(acc0, vld1q_f32(w + j), vld1q_f32(x + j));
+    }
+#if defined(__aarch64__)
+    float s = vaddvq_f32(acc0);
+#else
+    float32x2_t p2 = vadd_f32(vget_low_f32(acc0), vget_high_f32(acc0));
+    float s = vget_lane_f32(vpadd_f32(p2, p2), 0);
+#endif
+    for (; j < n; j++) s += w[j] * x[j];
+    return s;
 #else
     float s = 0.0f;
     for (int j = 0; j < n; j++) s += w[j] * x[j];
@@ -3648,6 +3681,15 @@ static inline float lila_quant_dot_fp32(const uint8_t *row_blocks, const float *
             }
             total = lila_hsum_f32_avx2(acc);
         }
+#elif defined(__aarch64__) && defined(__ARM_FEATURE_FP16_VECTOR_ARITHMETIC)
+        float32x4_t acc = vdupq_n_f32(0.0f);
+        for (; j + 3 < cols; j += 4) {
+            uint16x4_t h4 = vld1_u16((const uint16_t *)(row_blocks + (size_t)j * 2u));
+            float32x4_t wv = vcvt_f32_f16(vreinterpret_f16_u16(h4));
+            float32x4_t xv = vld1q_f32(x + j);
+            acc = vfmaq_f32(acc, wv, xv);
+        }
+        total = vaddvq_f32(acc);
 #endif
         for (; j < cols; ++j) {
             uint16_t bits;
@@ -3670,6 +3712,20 @@ static inline float lila_quant_dot_fp32(const uint8_t *row_blocks, const float *
             }
             total = lila_hsum_f32_avx2(acc);
         }
+#elif defined(__ARM_NEON) || defined(__aarch64__)
+        float32x4_t acc = vdupq_n_f32(0.0f);
+        for (; j + 3 < cols; j += 4) {
+            uint16x4_t b4 = vld1_u16((const uint16_t *)(row_blocks + (size_t)j * 2u));
+            float32x4_t wv = vreinterpretq_f32_u32(vshlq_n_u32(vmovl_u16(b4), 16));
+            float32x4_t xv = vld1q_f32(x + j);
+            acc = vfmaq_f32(acc, wv, xv);
+        }
+#  if defined(__aarch64__)
+        total = vaddvq_f32(acc);
+#  else
+        float32x2_t s2 = vadd_f32(vget_low_f32(acc), vget_high_f32(acc));
+        total = vget_lane_f32(vpadd_f32(s2, s2), 0);
+#  endif
 #endif
         for (; j < cols; ++j) {
             uint16_t bits;
@@ -3700,6 +3756,28 @@ static inline float lila_quant_dot_fp32(const uint8_t *row_blocks, const float *
                     acc = _mm256_fmadd_ps(wf, xf, acc);
                 }
                 total += d * lila_hsum_f32_avx2(acc);
+                continue;
+            }
+#elif defined(__ARM_NEON) || defined(__aarch64__)
+            if (n == 32) {
+                float32x4_t acc0 = vdupq_n_f32(0.0f);
+                float32x4_t acc1 = vdupq_n_f32(0.0f);
+                for (int k = 0; k < 32; k += 16) {
+                    int8x16_t q = vld1q_s8(qs + k);
+                    int16x8_t qlo = vmovl_s8(vget_low_s8(q));
+                    int16x8_t qhi = vmovl_s8(vget_high_s8(q));
+                    acc0 = vfmaq_f32(acc0, vcvtq_f32_s32(vmovl_s16(vget_low_s16(qlo))), vld1q_f32(x + base + k + 0));
+                    acc1 = vfmaq_f32(acc1, vcvtq_f32_s32(vmovl_s16(vget_high_s16(qlo))), vld1q_f32(x + base + k + 4));
+                    acc0 = vfmaq_f32(acc0, vcvtq_f32_s32(vmovl_s16(vget_low_s16(qhi))), vld1q_f32(x + base + k + 8));
+                    acc1 = vfmaq_f32(acc1, vcvtq_f32_s32(vmovl_s16(vget_high_s16(qhi))), vld1q_f32(x + base + k + 12));
+                }
+                float32x4_t sum4 = vaddq_f32(acc0, acc1);
+#if defined(__aarch64__)
+                total += d * vaddvq_f32(sum4);
+#else
+                float32x2_t p2 = vadd_f32(vget_low_f32(sum4), vget_high_f32(sum4));
+                total += d * vget_lane_f32(vpadd_f32(p2, p2), 0);
+#endif
                 continue;
             }
 #endif

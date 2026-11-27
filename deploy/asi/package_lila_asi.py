@@ -410,6 +410,7 @@ set(LILA_ASI_SOURCES
     asi_graph.c
     asi_pairing.c
     asi_vision.c
+    asi_mcu.c
     lila_asi_mobile_jni.c
 )
 
@@ -430,8 +431,8 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
     endif()
 elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64|ARM64")
     if(NOT MSVC)
-        target_compile_options(lila_asi PRIVATE -O3)
-        target_compile_options(lila_asi_static PRIVATE -O3)
+        target_compile_options(lila_asi PRIVATE -O3 -march=armv8.2-a+dotprod+fp16)
+        target_compile_options(lila_asi_static PRIVATE -O3 -march=armv8.2-a+dotprod+fp16)
     endif()
 endif()
 
@@ -624,10 +625,10 @@ endif
 ifeq ($(UNAME_M),x86_64)
     CFLAGS += -march=native -mavx2 -mfma -mf16c
 else ifneq ($(filter $(UNAME_M),aarch64 arm64),)
-    CFLAGS += -march=native
+    CFLAGS += -march=armv8.2-a+dotprod+fp16
 endif
 
-LIB_SRC := asi_ed25519.c asi_v2.c asi_arch.c asi_dense.c lila_lm_head_candidate.c lila_asi.c asi_grammar_sparse.c e05_bridge.c asi_state_centric.c asi_kernels.c asi_graph.c asi_pairing.c asi_vision.c
+LIB_SRC := asi_ed25519.c asi_v2.c asi_arch.c asi_dense.c lila_lm_head_candidate.c lila_asi.c asi_grammar_sparse.c e05_bridge.c asi_state_centric.c asi_kernels.c asi_graph.c asi_pairing.c asi_vision.c asi_mcu.c
 
 .PHONY: all clean
 
@@ -822,6 +823,7 @@ def build_package(dist_dir: Path = DEFAULT_DIST_DIR) -> Path:
         "asi_ed25519.h",
         "asi_platform.h",
         "asi_cpu.h",
+        "asi_mcu.h",
     )
     for h in public_headers:
         shutil.copy2(ASI_DIR / h, inc_dir / h)
@@ -857,6 +859,8 @@ def build_package(dist_dir: Path = DEFAULT_DIST_DIR) -> Path:
         "asi_pairing.c",
         "asi_vision.h",
         "asi_vision.c",
+        "asi_mcu.h",
+        "asi_mcu.c",
         "asi_v2_cli.c",
     )
     for cf in c_files:

@@ -28,6 +28,7 @@ archive/
 /engine/lila-engine
 /engine/lila-asi
 /engine/lila-asi-cli
+/engine/lila-asi-cli-arm64
 /engine/lila-asi-cli.exe
 /engine/lila-asi-cli-portable
 /engine/lila-asi-cli-portable.exe
