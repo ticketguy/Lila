@@ -39,7 +39,8 @@ public sealed class SystemCommandRunner : ICommandRunner
 
         try
         {
-            if (!process.Start())
+            var started = await Task.Run(() => process.Start(), cancellationToken).ConfigureAwait(false);
+            if (!started)
                 throw new InvalidOperationException("Unable to launch the requested system command.");
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)

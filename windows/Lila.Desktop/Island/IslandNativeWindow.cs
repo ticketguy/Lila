@@ -243,12 +243,13 @@ internal sealed class IslandBackdropForm : Form
         if (_dragging == dragging || IsDisposed || !IsHandleCreated)
             return;
         _dragging = dragging;
-        // Switch from Acrylic (4) to lightweight BlurBehind (3) while dragging to avoid Win10 19045 drag stutter.
+        // Keep lightweight BlurBehind (3) on Win10 19045 across both dragging and resting
+        // states so DWM never stalls on AccentAcrylicBlurBehind (4) after drag release.
         var os = Environment.OSVersion.Version;
         if (os.Major >= 10 && os.Build < 22000)
         {
             IslandNativeWindow.ApplyWin10Accent(Handle,
-                dragging ? AccentBlurBehind : AccentAcrylicBlurBehind,
+                AccentBlurBehind,
                 dragging ? 0xBB141820u : 0x99121620u);
         }
     }

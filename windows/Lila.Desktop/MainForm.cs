@@ -30,7 +30,7 @@ public sealed class MainForm : Form
     private RawKeyboardListener? _keyboard;
     private WslLifecycleSupervisor _lifecycle;
     private readonly NotifyIcon _tray;
-    private readonly System.Windows.Forms.Timer _statusTimer = new() { Interval = 5_000 };
+    private readonly System.Windows.Forms.Timer _statusTimer = new() { Interval = 10_000 };
     private readonly System.Windows.Forms.Timer _fullscreenTimer = new() { Interval = 1_000 };
     private readonly System.Windows.Forms.Timer _transitionTimer = new() { Interval = 15 };
     private readonly System.Windows.Forms.Timer _retuckTimer = new() { Interval = 100 };
@@ -347,6 +347,17 @@ public sealed class MainForm : Form
     private VoiceSessionStatus? _remoteVoiceStatus;
     private string? _voiceStatusError;
     private IslandVisualState _lastReportedVoiceVisual = IslandVisualState.Disconnected;
+    private IslandVisualState? _lastSurfaceVisual;
+    private string? _lastConnectionText;
+    private Color? _lastConnectionDotColor;
+    private string? _lastAvatarTooltip;
+    private string? _lastVoiceTooltip;
+    private IslandVisualState? _lastOverlayState;
+    private string? _lastOverlayTitle;
+    private string? _lastOverlaySub;
+    private bool? _lastOverlayActive;
+    private string? _lastOverlayScreenDevice;
+    private long _lastStreamCaptionTicks;
     private float _washPhase;
     private long _micDownTimestamp;
     private bool _micHoldActive;
@@ -1927,8 +1938,22 @@ public sealed class MainForm : Form
             return;
         try
         {
-            await _lifecycle.EnsureRunningAsync();
-            var result = await _wsl.CheckAsync();
+            AvailabilityResult result;
+            if (_lifecycle.KeepAliveRunning)
+            {
+                result = await _wsl.CheckFastAsync();
+                if (result.State is not (LilaAvailability.Ready or LilaAvailability.Starting or LilaAvailability.AuthenticationFailure))
+                {
+                    await _lifecycle.EnsureRunningAsync();
+                    result = await _wsl.CheckAsync();
+                }
+            }
+            else
+            {
+                await _lifecycle.EnsureRunningAsync();
+                result = await _wsl.CheckAsync();
+            }
+
             if (!_serviceManuallyStopped &&
                 result.State is not (LilaAvailability.Ready or LilaAvailability.AuthenticationFailure))
             {
@@ -1937,7 +1962,7 @@ public sealed class MainForm : Form
                 _voiceToggleButton.Enabled = false;
                 result = await _wsl.StartLilaAsync();
             }
-            ApplyAvailability(result);
+            ApplyAvailability(result, refreshIndicator: result.State != LilaAvailability.Ready);
             if (result.State == LilaAvailability.Ready)
                 await RefreshVoiceStatusAsync();
             else
@@ -1971,7 +1996,7 @@ public sealed class MainForm : Form
         }
     }
 
-    private void ApplyAvailability(AvailabilityResult result)
+    private void ApplyAvailability(AvailabilityResult result, bool refreshIndicator = true)
     {
         var wasReady = _isReady;
         var ready = result.State == LilaAvailability.Ready;
@@ -1982,7 +2007,7 @@ public sealed class MainForm : Form
         _voiceToggleButton.Enabled = ready && _voice.Snapshot.State is
             (VoiceInteractionState.Idle or VoiceInteractionState.Response or
              VoiceInteractionState.Starting or VoiceInteractionState.Recording);
-        _connection.Text = result.State switch
+        var nextConnText = result.State switch
         {
             LilaAvailability.WslUnavailable => "WSL unavailable",
             LilaAvailability.ServiceInactive => "Lila service inactive",
@@ -1991,18 +2016,30 @@ public sealed class MainForm : Form
             LilaAvailability.Starting => "Starting…",
             _ => "Connected"
         };
-        _connectionDotColor = ready
+        if (ready && _keyboard is null)
+            nextConnText = "Connected · keyboard unavailable";
+        if (!string.Equals(_connection.Text, nextConnText, StringComparison.Ordinal))
+            _connection.Text = nextConnText;
+        _lastConnectionText = _connection.Text;
+
+        var nextDotColor = ready
             ? Color.FromArgb(94, 224, 160)
             : result.State == LilaAvailability.Starting
                 ? Color.FromArgb(255, 184, 107)
                 : Color.FromArgb(255, 93, 93);
-        _connectionDot.Invalidate();
-        if (ready && _keyboard is null)
-            _connection.Text = "Connected · keyboard unavailable";
+        if (_lastConnectionDotColor != nextDotColor)
+        {
+            _connectionDotColor = nextDotColor;
+            _lastConnectionDotColor = nextDotColor;
+            _connectionDot.Invalidate();
+        }
         _startButton.Enabled = !ready;
         _stopButton.Enabled = ready || result.State == LilaAvailability.Starting;
-        _tray.Text = ready ? "Lila — connected" : "Lila — disconnected";
-        RefreshVoiceIndicator(_voice.Snapshot);
+        var nextTrayText = ready ? "Lila — connected" : "Lila — disconnected";
+        if (!string.Equals(_tray.Text, nextTrayText, StringComparison.Ordinal))
+            _tray.Text = nextTrayText;
+        if (refreshIndicator)
+            RefreshVoiceIndicator(_voice.Snapshot);
         if (ready != wasReady)
             NotifyUser(ready ? "Lila connected" : "Lila disconnected",
                 ready ? "Lila is ready." : "Lila is unavailable.",
@@ -3117,8 +3154,6 @@ public sealed class MainForm : Form
                         if (!_streamFlushTimer.Enabled)
                             _streamFlushTimer.Start();
                     }
-                    if (!string.IsNullOrEmpty(partialText))
-                        _screenOverlay.PushCaption("Lila", partialText, isFinal: false);
                 }
                 if (InvokeRequired)
                     BeginInvoke((Action)QueuePartial);
@@ -3432,6 +3467,12 @@ public sealed class MainForm : Form
         var text = _pendingStreamText;
         _pendingStreamText = null;
         UpdateConversationBubbleText(row, text);
+        var now = Environment.TickCount64;
+        if (now - _lastStreamCaptionTicks >= 120)
+        {
+            _lastStreamCaptionTicks = now;
+            _screenOverlay.PushCaption("Lila", text, isFinal: false);
+        }
         _streamFlushTimer.Stop();
     }
 
@@ -3763,14 +3804,19 @@ public sealed class MainForm : Form
         // Update header status text & dot color when ready so header reflects authoritative state
         if (_isReady)
         {
-            _connection.Text = visual == IslandVisualState.Listening && !string.IsNullOrWhiteSpace(_liveTranscriptText)
+            var nextConnText = visual == IslandVisualState.Listening && !string.IsNullOrWhiteSpace(_liveTranscriptText)
                 ? _liveTranscriptText
                 : (visual == IslandVisualState.Thinking && !string.IsNullOrWhiteSpace(_thinkingHint))
                     ? _thinkingHint
                     : (_keyboard is null && visual == IslandVisualState.Idle)
                         ? "Connected · keyboard unavailable"
                         : text;
-            _connectionDotColor = visual switch
+            if (!string.Equals(_lastConnectionText, nextConnText, StringComparison.Ordinal))
+            {
+                _connection.Text = nextConnText;
+                _lastConnectionText = nextConnText;
+            }
+            var nextDotColor = visual switch
             {
                 IslandVisualState.Listening => Color.FromArgb(124, 156, 255),
                 IslandVisualState.Speaking or IslandVisualState.Thinking => Color.FromArgb(176, 108, 255),
@@ -3778,7 +3824,12 @@ public sealed class MainForm : Form
                 IslandVisualState.Muted or IslandVisualState.Error => Color.FromArgb(255, 93, 93),
                 _ => Color.FromArgb(94, 224, 160)
             };
-            _connectionDot.Invalidate();
+            if (_lastConnectionDotColor != nextDotColor)
+            {
+                _connectionDotColor = nextDotColor;
+                _lastConnectionDotColor = nextDotColor;
+                _connectionDot.Invalidate();
+            }
         }
 
         _lastReportedVoiceVisual = visual;
@@ -3788,8 +3839,12 @@ public sealed class MainForm : Form
         _avatar.AccessibleDescription = string.IsNullOrWhiteSpace(detail)
             ? "Lila status: " + text
             : $"Lila status: {text}. {detail}";
-        _toolTip.SetToolTip(_avatar, string.IsNullOrWhiteSpace(detail)
-            ? text : $"{text}: {detail}");
+        var nextAvatarTip = string.IsNullOrWhiteSpace(detail) ? text : $"{text}: {detail}";
+        if (!string.Equals(_lastAvatarTooltip, nextAvatarTip, StringComparison.Ordinal))
+        {
+            _lastAvatarTooltip = nextAvatarTip;
+            _toolTip.SetToolTip(_avatar, nextAvatarTip);
+        }
 
         if (_expanded)
         {
@@ -3807,7 +3862,11 @@ public sealed class MainForm : Form
             _washBreathTimer.Start();
         else
             _washBreathTimer.Stop();
-        _surface.Invalidate();
+        if (_lastSurfaceVisual != visual)
+        {
+            _lastSurfaceVisual = visual;
+            _surface.Invalidate();
+        }
 
         _muteButton.IsMuted = _shortcuts.IsMuted;
         _muteButton.AccessibleName = _shortcuts.IsMuted
@@ -3823,10 +3882,14 @@ public sealed class MainForm : Form
         _voiceToggleButton.IsMuted = _shortcuts.IsMuted;
         _voiceToggleButton.ActivityState = visual;
         var capturing = state.State is VoiceInteractionState.Recording or VoiceInteractionState.Starting;
-        _voiceToggleButton.AccessibleName = capturing
+        var nextVoiceTip = capturing
             ? "Stop and submit voice capture" : "Hold to talk, or click to keep voice on";
-        _toolTip.SetToolTip(_voiceToggleButton, capturing
-            ? "Stop and submit voice capture" : "Hold to talk, or click to keep voice on");
+        _voiceToggleButton.AccessibleName = nextVoiceTip;
+        if (!string.Equals(_lastVoiceTooltip, nextVoiceTip, StringComparison.Ordinal))
+        {
+            _lastVoiceTooltip = nextVoiceTip;
+            _toolTip.SetToolTip(_voiceToggleButton, nextVoiceTip);
+        }
         _cancelButton.Enabled = capturing;
         _cancelButton.Visible = capturing;
         _edgeTab.IsMuted = _shortcuts.IsMuted;
@@ -3836,8 +3899,24 @@ public sealed class MainForm : Form
         var activeVoice = capturing || visual is IslandVisualState.Listening or
             IslandVisualState.Thinking or IslandVisualState.Speaking or
             IslandVisualState.Attention or IslandVisualState.Interrupted;
-        _screenOverlay.SetTargetScreen(Screen.FromRectangle(Bounds));
-        _screenOverlay.UpdateVoiceState(visual, text, detail ?? string.Empty, activeVoice);
+        var targetScreen = Screen.FromRectangle(Bounds);
+        if (!string.Equals(_lastOverlayScreenDevice, targetScreen.DeviceName, StringComparison.Ordinal))
+        {
+            _lastOverlayScreenDevice = targetScreen.DeviceName;
+            _screenOverlay.SetTargetScreen(targetScreen);
+        }
+        var nextSub = detail ?? string.Empty;
+        if (_lastOverlayState != visual ||
+            !string.Equals(_lastOverlayTitle, text, StringComparison.Ordinal) ||
+            !string.Equals(_lastOverlaySub, nextSub, StringComparison.Ordinal) ||
+            _lastOverlayActive != activeVoice)
+        {
+            _lastOverlayState = visual;
+            _lastOverlayTitle = text;
+            _lastOverlaySub = nextSub;
+            _lastOverlayActive = activeVoice;
+            _screenOverlay.UpdateVoiceState(visual, text, nextSub, activeVoice);
+        }
     }
 
     private void NotifyUser(string title, string message, ToolTipIcon icon)

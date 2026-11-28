@@ -328,6 +328,29 @@ public sealed class ApiAndWslTests
     }
 
     [Fact]
+    public async Task CheckFastAsyncSkipsWslSubprocessesWhenLocalHealthIsReady()
+    {
+        var runner = new QueueCommandRunner();
+        var api = NewApi(JsonResponse("{\"status\":\"running\",\"ready\":true,\"voice_enabled\":true}"));
+        var result = await new WslClient(runner, api).CheckFastAsync();
+        Assert.Equal(LilaAvailability.Ready, result.State);
+        Assert.Empty(runner.Calls);
+    }
+
+    [Fact]
+    public async Task CheckFastAsyncFallsBackToWslChecksWhenHealthEndpointIsUnreachable()
+    {
+        var runner = new QueueCommandRunner(new CommandResult(0, "", ""));
+        var api = NewApi(new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable)
+        {
+            Content = new StringContent("{\"detail\":\"unavailable\"}")
+        });
+        var result = await new WslClient(runner, api).CheckFastAsync();
+        Assert.Equal(LilaAvailability.WslUnavailable, result.State);
+        Assert.Single(runner.Calls);
+    }
+
+    [Fact]
     public async Task WslStoppedIsDistinguishedFromInactiveLilaService()
     {
         var noDistro = new QueueCommandRunner(new CommandResult(0, "", ""));

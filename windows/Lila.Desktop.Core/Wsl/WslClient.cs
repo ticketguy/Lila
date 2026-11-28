@@ -23,6 +23,27 @@ public sealed class WslClient(ICommandRunner commands, LilaApiClient api,
 
     public string Distribution { get; } = distribution;
 
+    public async Task<AvailabilityResult> CheckFastAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var health = await api.GetHealthAsync(cancellationToken).ConfigureAwait(false);
+            if (!health.Ready)
+                return new AvailabilityResult(LilaAvailability.Starting,
+                    "Lila is loading or not ready.", health);
+            return new AvailabilityResult(LilaAvailability.Ready, "Lila is ready.", health);
+        }
+        catch (LilaApiException ex) when (ex.Kind == LilaApiFailureKind.Authentication)
+        {
+            return new AvailabilityResult(LilaAvailability.AuthenticationFailure,
+                "Lila rejected the saved credential.");
+        }
+        catch (LilaApiException)
+        {
+            return await CheckAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
     public async Task<AvailabilityResult> CheckAsync(CancellationToken cancellationToken = default)
     {
         CommandResult running;

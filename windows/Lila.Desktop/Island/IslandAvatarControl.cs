@@ -122,162 +122,97 @@ public sealed class IslandAvatarControl : Control
         graphics.Clear(surfaceBg);
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
         graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
-        var scale = Math.Min(ClientSize.Width, ClientSize.Height) / 48f;
+        var size = Math.Min(ClientSize.Width, ClientSize.Height);
+        var scale = size / 48f;
         if (scale <= 0)
             return;
 
         var origin = new PointF((ClientSize.Width - 48 * scale) / 2f,
             (ClientSize.Height - 48 * scale) / 2f);
+        var center = new PointF(origin.X + 24f * scale, origin.Y + 24f * scale);
+        var coreR = 13.0f * scale;
         var accent = AccentColor();
+        var t = _phase * MathF.Tau;
+        var amp = StateAmplitude();
+        var lvl = 0.55f + 0.45f * MathF.Sin(t * 2f) * MathF.Sin(t + 1f);
 
-        // Outer state glow matching HTML .av::after
-        if (_state is IslandVisualState.Listening or IslandVisualState.Speaking or IslandVisualState.Attention)
+        // 1. Soft outer ambient glow
+        using (var haloPath = new GraphicsPath())
         {
-            var pulse = 0.45f + 0.40f * (0.5f + 0.5f * MathF.Sin(_phase * MathF.Tau));
-            using var outerGlow = new Pen(Color.FromArgb((int)(pulse * 95), accent), 4.2f * scale);
-            graphics.DrawEllipse(outerGlow, origin.X + 1.5f * scale, origin.Y + 1.5f * scale,
-                45f * scale, 45f * scale);
-        }
-
-        var saved = graphics.Save();
-        graphics.TranslateTransform(origin.X, origin.Y);
-        graphics.ScaleTransform(scale, scale);
-
-        // Inset avatar circle (3..45 in 48x48 coordinate space so outer rings & mute badge never clip)
-        using (var clip = new GraphicsPath())
-        {
-            clip.AddEllipse(3, 3, 42, 42);
-            graphics.SetClip(clip);
-        }
-        using (var clipCircle = new GraphicsPath())
-        {
-            clipCircle.AddEllipse(3, 3, 42, 42);
-            using var background = new PathGradientBrush(clipCircle)
+            var haloR = 23.2f * scale;
+            haloPath.AddEllipse(center.X - haloR, center.Y - haloR, haloR * 2f, haloR * 2f);
+            using var haloBrush = new PathGradientBrush(haloPath)
             {
-                CenterPoint = new PointF(18, 15),
-                CenterColor = Color.FromArgb(43, 58, 102),
-                SurroundColors = Enumerable.Repeat(
-                    Color.FromArgb(23, 27, 44), clipCircle.PointCount).ToArray()
+                CenterPoint = center,
+                CenterColor = Color.FromArgb((int)(95 + 65 * amp), accent),
+                SurroundColors = [Color.FromArgb(0, accent)]
             };
-            graphics.FillEllipse(background, 3, 3, 42, 42);
+            graphics.FillEllipse(haloBrush, center.X - haloR, center.Y - haloR, haloR * 2f, haloR * 2f);
         }
 
-        // Portrait artwork matching HTML SVG avatar
-        using (var hairBase = new GraphicsPath())
+        // 2. Clipped obsidian inner sphere + 4 orbiting luminous plasma blobs
+        var saved = graphics.Save();
+        using (var sphereClip = new GraphicsPath())
         {
-            hairBase.AddBezier(24, 6, 14, 6, 9, 14, 9, 24);
-            hairBase.AddBezier(9, 24, 8.5f, 33, 8.5f, 40, 11.5f, 45);
-            hairBase.AddLine(11.5f, 45, 36.5f, 45);
-            hairBase.AddBezier(36.5f, 45, 39.5f, 40, 39.5f, 33, 39, 24);
-            hairBase.AddBezier(39, 24, 39, 14, 34, 6, 24, 6);
-            using var hairBrush = new LinearGradientBrush(
-                new RectangleF(8, 6, 32, 40), Color.FromArgb(111, 134, 232),
-                Color.FromArgb(122, 79, 214), 45f);
-            graphics.FillPath(hairBrush, hairBase);
+            sphereClip.AddEllipse(center.X - coreR, center.Y - coreR, coreR * 2f, coreR * 2f);
+            graphics.SetClip(sphereClip);
         }
+        using (var coreFill = new SolidBrush(Color.FromArgb(240, 6, 8, 18)))
+            graphics.FillEllipse(coreFill, center.X - coreR, center.Y - coreR, coreR * 2f, coreR * 2f);
 
-        using (var body = new SolidBrush(Color.FromArgb(35, 42, 68)))
-        using (var shoulders = new GraphicsPath())
+        for (var i = 0; i < 4; i++)
         {
-            shoulders.AddBezier(12, 48, 12, 41, 17, 38, 24, 38);
-            shoulders.AddBezier(24, 38, 31, 38, 36, 41, 36, 48);
-            shoulders.CloseFigure();
-            graphics.FillPath(body, shoulders);
+            var angle = t * (0.8f + i * 0.25f) + i * 1.7f;
+            var blobR = coreR * (0.62f + 0.14f * MathF.Sin(t * 1.4f + i));
+            var orbitK = 0.40f * (1f + amp * lvl * 0.55f);
+            var bx = center.X + MathF.Cos(angle) * coreR * orbitK;
+            var by = center.Y + MathF.Sin(angle * 1.2f) * coreR * orbitK;
+            var blobColor = (i % 2 == 1)
+                ? Color.FromArgb(205, accent)
+                : Color.FromArgb(165, 255, 255, 255);
+            using var bp = new GraphicsPath();
+            bp.AddEllipse(bx - blobR, by - blobR, blobR * 2f, blobR * 2f);
+            using var bb = new PathGradientBrush(bp)
+            {
+                CenterPoint = new PointF(bx, by),
+                CenterColor = blobColor,
+                SurroundColors = [Color.FromArgb(0, accent)]
+            };
+            graphics.FillEllipse(bb, bx - blobR, by - blobR, blobR * 2f, blobR * 2f);
         }
-        using (var neck = new SolidBrush(Color.FromArgb(227, 184, 166)))
-        {
-            var neckShape = new[] { new PointF(20.8f, 32.5f), new PointF(27.2f, 32.5f),
-                new PointF(27.2f, 39.5f), new PointF(24, 41.5f), new PointF(20.8f, 39.5f) };
-            graphics.FillPolygon(neck, neckShape);
-        }
-        using (var face = new SolidBrush(Color.FromArgb(244, 215, 200)))
-            graphics.FillEllipse(face, 14.6f, 12.8f, 18.8f, 22.4f);
-
-        using (var hair = new GraphicsPath())
-        {
-            hair.AddBezier(14, 24, 13.5f, 13, 20, 8.8f, 26.5f, 9.8f);
-            hair.AddBezier(26.5f, 9.8f, 32, 10.8f, 35, 15.8f, 34, 24);
-            hair.AddBezier(34, 24, 32.2f, 19, 28.5f, 16.2f, 23.5f, 16.6f);
-            hair.AddBezier(23.5f, 16.6f, 19.5f, 16.9f, 16, 20.2f, 14, 24);
-            hair.CloseFigure();
-            using var hairBrush = new LinearGradientBrush(
-                new RectangleF(13, 9, 22, 16), Color.FromArgb(157, 180, 255),
-                Color.FromArgb(176, 108, 255), 35f);
-            graphics.FillPath(hairBrush, hair);
-        }
-        using (var sideHair = new GraphicsPath())
-        using (var hairBrush = new LinearGradientBrush(
-                   new RectangleF(8, 20, 32, 26), Color.FromArgb(157, 180, 255),
-                   Color.FromArgb(176, 108, 255), 20f))
-        {
-            sideHair.AddBezier(9f, 24, 8.5f, 33, 8.5f, 40, 11.5f, 45);
-            sideHair.AddLine(11.5f, 45, 16, 45);
-            sideHair.AddBezier(16, 45, 14, 39, 13.5f, 32, 14.5f, 25);
-            sideHair.CloseFigure();
-            graphics.FillPath(hairBrush, sideHair);
-
-            sideHair.Reset();
-            sideHair.AddBezier(39f, 24, 39.5f, 33, 39.5f, 40, 36.5f, 45);
-            sideHair.AddLine(36.5f, 45, 32, 45);
-            sideHair.AddBezier(32, 45, 34, 39, 34.5f, 32, 33.5f, 25);
-            sideHair.CloseFigure();
-            graphics.FillPath(hairBrush, sideHair);
-        }
-        using (var features = new Pen(Color.FromArgb(106, 65, 86), 1.1f)
-               { StartCap = LineCap.Round, EndCap = LineCap.Round })
-        using (var mouth = new SolidBrush(Color.FromArgb(212, 106, 134)))
-        using (var mouthOutline = new Pen(Color.FromArgb(212, 106, 134), 0.6f))
-        {
-            graphics.DrawArc(features, 19.2f, 24, 3.8f, 2, 20, 140);
-            graphics.DrawArc(features, 25, 24, 3.8f, 2, 20, 140);
-            using var smile = new GraphicsPath();
-            smile.AddBezier(21.6f, 30.2f, 23.2f, 32.0f, 24.8f, 32.0f, 26.4f, 30.2f);
-            smile.AddBezier(26.4f, 30.2f, 24.8f, 31.0f, 23.2f, 31.0f, 21.6f, 30.2f);
-            smile.CloseFigure();
-            graphics.FillPath(mouth, smile);
-            graphics.DrawPath(mouthOutline, smile);
-        }
-
         graphics.Restore(saved);
 
-        var circle = new RectangleF(origin.X + 3f * scale, origin.Y + 3f * scale,
-            42f * scale, 42f * scale);
+        // 3. Undulating organic wave ring around the core
+        const int waveSteps = 64;
+        var wavePts = new PointF[waveSteps];
+        for (var i = 0; i < waveSteps; i++)
+        {
+            var a = (i / (float)waveSteps) * MathF.Tau;
+            var w = MathF.Sin(a * 5f + t * 3f) * MathF.Sin(a * 3f - t * 2.2f)
+                  + 0.4f * MathF.Sin(a * 9f + t * 5f);
+            var dist = coreR * 1.24f + w * coreR * 0.22f * amp * (0.45f + lvl);
+            wavePts[i] = new PointF(center.X + MathF.Cos(a) * dist, center.Y + MathF.Sin(a) * dist);
+        }
+        using (var wavePen = new Pen(Color.FromArgb(238, accent), Math.Max(1.6f, 1.8f * scale)))
+            graphics.DrawClosedCurve(wavePen, wavePts, 0.35f, FillMode.Alternate);
+
+        // 4. Thin outer orbital track + Thinking 14-dot comet trail
+        var orbitR = coreR * 1.50f;
+        using (var trackPen = new Pen(Color.FromArgb(75, accent), Math.Max(1f, 1.0f * scale)))
+            graphics.DrawEllipse(trackPen, center.X - orbitR, center.Y - orbitR, orbitR * 2f, orbitR * 2f);
 
         if (_state == IslandVisualState.Thinking)
         {
-            // Conic-style multi-segment spinning ring (#7C9CFF -> #B06CFF -> #5EE0A0)
-            using var baseRing = new Pen(Color.FromArgb(46, 255, 255, 255), 1.4f * scale);
-            graphics.DrawEllipse(baseRing, circle);
-
-            var ringRect = RectangleF.Inflate(circle, 1.5f * scale, 1.5f * scale);
-            var baseAngle = _phase * 360f;
-            ReadOnlySpan<(Color Color, float Sweep)> segments =
-            [
-                (Color.FromArgb(235, 124, 156, 255), 95f),
-                (Color.FromArgb(235, 176, 108, 255), 95f),
-                (Color.FromArgb(215, 94, 224, 160), 75f)
-            ];
-            var cursor = baseAngle;
-            foreach (var (segColor, sweep) in segments)
+            for (var i = 0; i < 14; i++)
             {
-                using var segPen = new Pen(segColor, 2.2f * scale)
-                {
-                    StartCap = LineCap.Round,
-                    EndCap = LineCap.Round
-                };
-                graphics.DrawArc(segPen, ringRect, cursor, sweep);
-                cursor += sweep - 8f;
+                var dotAngle = t * 2.4f - i * 0.22f;
+                var dotAlpha = Math.Clamp((int)((1f - i * 0.068f) * 255), 10, 255);
+                var dotR = Math.Max(0.9f * scale, (1.85f - i * 0.09f) * scale);
+                var dx = center.X + MathF.Cos(dotAngle) * orbitR;
+                var dy = center.Y + MathF.Sin(dotAngle) * orbitR;
+                using var dotBrush = new SolidBrush(Color.FromArgb(dotAlpha, accent));
+                graphics.FillEllipse(dotBrush, dx - dotR, dy - dotR, dotR * 2f, dotR * 2f);
             }
-        }
-        else if (_state is IslandVisualState.Listening or IslandVisualState.Speaking or IslandVisualState.Attention)
-        {
-            using var activeRing = new Pen(accent, 2.0f * scale);
-            graphics.DrawEllipse(activeRing, RectangleF.Inflate(circle, 1.0f * scale, 1.0f * scale));
-        }
-        else
-        {
-            using var idleRing = new Pen(Color.FromArgb(48, 255, 255, 255), 1.4f * scale);
-            graphics.DrawEllipse(idleRing, circle);
         }
 
         // Mute badge (.mbadge: 14x14 #FF5D5D circle at bottom-right with white minus bar & .flash scale(1.8))
@@ -287,8 +222,8 @@ public sealed class IslandAvatarControl : Control
             if (_flashingMute)
             {
                 var elapsedMs = (float)System.Diagnostics.Stopwatch.GetElapsedTime(_flashStartedTimestamp).TotalMilliseconds;
-                var t = Math.Clamp(elapsedMs / 360f, 0f, 1f);
-                flashFactor = 1f + 0.8f * MathF.Sin(t * MathF.PI);
+                var flashT = Math.Clamp(elapsedMs / 360f, 0f, 1f);
+                flashFactor = 1f + 0.8f * MathF.Sin(flashT * MathF.PI);
             }
             var baseBadgeSize = 15.5f * scale;
             var badgeSize = baseBadgeSize * flashFactor;
@@ -319,17 +254,24 @@ public sealed class IslandAvatarControl : Control
         }
     }
 
+    private float StateAmplitude() => _state switch
+    {
+        IslandVisualState.Listening => 0.60f,
+        IslandVisualState.Thinking => 0.28f,
+        IslandVisualState.Speaking => 0.75f,
+        IslandVisualState.Attention or IslandVisualState.Interrupted => 0.55f,
+        _ => 0.14f
+    };
+
     private Color AccentColor() => _state switch
     {
-        IslandVisualState.Listening => Color.FromArgb(124, 156, 255),
-        IslandVisualState.Speaking => Color.FromArgb(176, 108, 255),
-        IslandVisualState.Attention => Color.FromArgb(255, 184, 107),
+        IslandVisualState.Listening => Color.FromArgb(70, 225, 255),
+        IslandVisualState.Speaking => Color.FromArgb(255, 105, 200),
+        IslandVisualState.Attention or IslandVisualState.Interrupted => Color.FromArgb(255, 184, 107),
         IslandVisualState.Thinking => Color.FromArgb(176, 108, 255),
-        IslandVisualState.Interrupted => Color.FromArgb(255, 184, 107),
-        IslandVisualState.Muted => Color.FromArgb(255, 93, 93),
-        IslandVisualState.Error => Color.FromArgb(255, 138, 128),
+        IslandVisualState.Muted or IslandVisualState.Error => Color.FromArgb(255, 100, 100),
         IslandVisualState.Disconnected => Color.FromArgb(125, 132, 145),
-        _ => Color.FromArgb(94, 224, 160)
+        _ => Color.FromArgb(124, 156, 255)
     };
 
     protected override void Dispose(bool disposing)

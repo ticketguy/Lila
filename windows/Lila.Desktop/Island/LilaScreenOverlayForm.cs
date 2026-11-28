@@ -27,11 +27,12 @@ public sealed class LilaScreenOverlayForm : Form
     private const int UlwAlpha = 0x02;
 
     private static readonly Color Indigo = Color.FromArgb(124, 156, 255);
+    private static readonly Color Cyan = Color.FromArgb(70, 225, 255);
     private static readonly Color Violet = Color.FromArgb(176, 108, 255);
-    private static readonly Color SpeakingPink = Color.FromArgb(192, 132, 252);
+    private static readonly Color SpeakingPink = Color.FromArgb(255, 105, 200);
     private static readonly Color Amber = Color.FromArgb(255, 184, 107);
     private static readonly Color Mint = Color.FromArgb(94, 224, 160);
-    private static readonly Color Coral = Color.FromArgb(255, 93, 93);
+    private static readonly Color Coral = Color.FromArgb(255, 100, 100);
     private static readonly Color VideoPink = Color.FromArgb(255, 143, 177);
 
     private readonly LilaScreenStore _store;
@@ -80,7 +81,10 @@ public sealed class LilaScreenOverlayForm : Form
 
     public void SetTargetScreen(Screen? screen)
     {
-        _targetScreen = screen ?? Screen.PrimaryScreen;
+        var next = screen ?? Screen.PrimaryScreen;
+        if (Equals(_targetScreen?.DeviceName, next?.DeviceName) && _targetScreen is not null)
+            return;
+        _targetScreen = next;
         if (Visible)
             RenderFrame();
     }
@@ -96,6 +100,13 @@ public sealed class LilaScreenOverlayForm : Form
 
     public void UpdateVoiceState(IslandVisualState state, string statusTitle, string statusSub, bool voiceActive)
     {
+        if (_visualState == state &&
+            string.Equals(_statusTitle, statusTitle, StringComparison.Ordinal) &&
+            string.Equals(_statusSub, statusSub, StringComparison.Ordinal) &&
+            _voiceActive == voiceActive)
+        {
+            return;
+        }
         _visualState = state;
         _statusTitle = statusTitle;
         _statusSub = statusSub;
@@ -333,62 +344,69 @@ public sealed class LilaScreenOverlayForm : Form
         var radius = rect.Height / 2f;
 
         // Soft glow halo
-        using (var glowBrush = new SolidBrush(Color.FromArgb(42, accent)))
+        using (var glowBrush = new SolidBrush(Color.FromArgb(46, accent)))
         using (var glowPath = RoundedRect(RectangleF.Inflate(rect, Scale(6), Scale(4)), radius + Scale(4)))
         {
             g.FillPath(glowBrush, glowPath);
         }
 
         using var path = RoundedRect(rect, radius);
-        using (var fill = new SolidBrush(Color.FromArgb(218, 20, 24, 32)))
-            g.FillPath(fill, path);
-
-        // Top glass specular sheen
-        var sheenRect = new Rectangle(rect.X, rect.Y, rect.Width, rect.Height / 2);
-        using (var sheen = new LinearGradientBrush(sheenRect,
-                   Color.FromArgb(28, 255, 255, 255),
-                   Color.FromArgb(0, 255, 255, 255),
-                   LinearGradientMode.Vertical))
+        using (var fill = new LinearGradientBrush(rect,
+                   Color.FromArgb(228, Math.Min(255, accent.R / 5 + 8), Math.Min(255, accent.G / 5 + 10), Math.Min(255, accent.B / 5 + 22)),
+                   Color.FromArgb(226, 8, 10, 22), 15f))
         {
-            g.SetClip(path);
-            g.FillRectangle(sheen, sheenRect);
-            g.ResetClip();
+            g.FillPath(fill, path);
         }
 
-        using (var border = new LinearGradientBrush(rect, accent, Color.FromArgb(65, 255, 255, 255), 35f))
-        using (var pen = new Pen(border, Math.Max(1.3f, Scale(1))))
+        using (var border = new LinearGradientBrush(rect, accent, Color.FromArgb(85, 255, 255, 255), 25f))
+        using (var pen = new Pen(border, 1.5f * Math.Max(1, Scale(1))))
         {
             g.DrawPath(pen, path);
         }
 
-        // Avatar badge
-        var avaSize = Scale(isIdleChip ? 30 : 36);
-        var avaRect = new Rectangle(rect.X + Scale(8), rect.Y + (rect.Height - avaSize) / 2, avaSize, avaSize);
-        using (var avaFill = new LinearGradientBrush(avaRect, Indigo, Violet, 45f))
-            g.FillEllipse(avaFill, avaRect);
-        using (var avaRing = new Pen(accent, Math.Max(1.5f, Scale(2))))
-            g.DrawEllipse(avaRing, avaRect);
+        // Mini Living Plasma Orb on left
+        var avaSize = Scale(isIdleChip ? 30 : 38);
+        var avaRect = new Rectangle(rect.X + Scale(7), rect.Y + (rect.Height - avaSize) / 2, avaSize, avaSize);
+        var orbCenter = new PointF(avaRect.X + avaSize / 2f, avaRect.Y + avaSize / 2f);
+        var coreR = avaSize * 0.34f;
+        using (var coreBrush = new SolidBrush(Color.FromArgb(245, 6, 8, 18)))
+            g.FillEllipse(coreBrush, orbCenter.X - coreR, orbCenter.Y - coreR, coreR * 2f, coreR * 2f);
+        using (var plasmaPath = new GraphicsPath())
+        {
+            var pr = coreR * 0.85f;
+            var px = orbCenter.X + MathF.Cos(_animPhase * MathF.Tau) * coreR * 0.28f;
+            var py = orbCenter.Y + MathF.Sin(_animPhase * MathF.Tau) * coreR * 0.28f;
+            plasmaPath.AddEllipse(px - pr, py - pr, pr * 2f, pr * 2f);
+            using var plasmaBrush = new PathGradientBrush(plasmaPath)
+            {
+                CenterPoint = new PointF(px, py),
+                CenterColor = Color.FromArgb(220, accent),
+                SurroundColors = [Color.FromArgb(0, accent)]
+            };
+            g.FillEllipse(plasmaBrush, px - pr, py - pr, pr * 2f, pr * 2f);
+        }
+        using (var orbRing = new Pen(Color.FromArgb(235, accent), 1.5f * Math.Max(1, Scale(1))))
+            g.DrawEllipse(orbRing, orbCenter.X - coreR * 1.24f, orbCenter.Y - coreR * 1.24f, coreR * 2.48f, coreR * 2.48f);
 
-        // Equalizer bars when active
-        var barsW = isIdleChip ? 0 : Scale(46);
+        // 16-bar reactive waveform when active
+        var barsW = isIdleChip ? 0 : Scale(76);
         if (!isIdleChip)
         {
-            var barCount = 7;
-            var barW = Scale(3);
-            var barGap = Scale(3);
-            var startX = rect.Right - Scale(16) - (barCount * barW + (barCount - 1) * barGap);
-            var maxBarH = Scale(20);
+            var barCount = 16;
+            var barW = Scale(2);
+            var barGap = Scale(2);
+            var startX = rect.Right - Scale(14) - (barCount * barW + (barCount - 1) * barGap);
+            var maxBarH = Scale(22);
             var active = _visualState is IslandVisualState.Listening or IslandVisualState.Speaking;
+            using var barBrush = new SolidBrush(accent);
             for (var i = 0; i < barCount; i++)
             {
                 var level = active
-                    ? 0.28f + 0.72f * (0.5f + 0.5f * MathF.Sin((_animPhase * MathF.Tau) + i * 0.85f))
-                    : 0.22f;
-                var bh = Math.Max(Scale(4), (int)(maxBarH * level));
+                    ? 0.20f + 0.80f * MathF.Abs(MathF.Sin(i * 0.7f + _animPhase * MathF.Tau))
+                    : 0.16f;
+                var bh = Math.Max(Scale(3), (int)(maxBarH * level));
                 var bx = startX + i * (barW + barGap);
                 var by = rect.Y + (rect.Height - bh) / 2;
-                using var barBrush = new LinearGradientBrush(
-                    new Rectangle(bx, by, barW, bh), Indigo, Violet, LinearGradientMode.Vertical);
                 g.FillRectangle(barBrush, bx, by, barW, bh);
             }
         }
@@ -397,8 +415,8 @@ public sealed class LilaScreenOverlayForm : Form
         var textX = avaRect.Right + Scale(10);
         var textW = Math.Max(Scale(60), rect.Right - Scale(14) - barsW - textX);
         var title = isIdleChip
-            ? "Lila"
-            : string.IsNullOrWhiteSpace(_statusTitle) ? "Lila" : _statusTitle;
+            ? "LILA"
+            : (string.IsNullOrWhiteSpace(_statusTitle) ? "LILA" : _statusTitle.ToUpperInvariant());
         var count = _store.VisibleOverlayCards.Count;
         var sub = isIdleChip
             ? $"{count} {(count == 1 ? "result" : "results")} · click to open"
@@ -408,22 +426,22 @@ public sealed class LilaScreenOverlayForm : Form
         using var subFont = new Font("Segoe UI", 8f);
         var titleRect = new Rectangle(textX, rect.Y + Scale(isIdleChip ? 6 : 8), textW, Scale(20));
         var subRect = new Rectangle(textX, rect.Y + Scale(isIdleChip ? 24 : 28), textW, Scale(18));
-        TextRenderer.DrawText(g, title, titleFont, titleRect, Color.FromArgb(245, 247, 250),
+        TextRenderer.DrawText(g, title, titleFont, titleRect, Color.FromArgb(238, 242, 255),
             TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         if (!string.IsNullOrWhiteSpace(sub))
         {
-            TextRenderer.DrawText(g, sub, subFont, subRect, Color.FromArgb(182, 190, 206),
+            TextRenderer.DrawText(g, sub, subFont, subRect, Color.FromArgb(196, 206, 232),
                 TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         }
     }
 
     private void DrawCaptions(Graphics g, Rectangle rect)
     {
+        var accent = StateAccentColor();
         var lineH = Scale(26);
         var y = rect.Bottom - lineH;
-        using var font = new Font("Segoe UI Semibold", 11.5f, FontStyle.Bold);
-        using var partialFont = new Font("Segoe UI", 11.5f, FontStyle.Italic);
-        using var tagFont = new Font("Segoe UI Semibold", 7.75f, FontStyle.Bold);
+        using var font = new Font("Segoe UI Semibold", 11.0f, FontStyle.Bold);
+        using var partialFont = new Font("Segoe UI", 11.0f, FontStyle.Italic);
 
         for (var idx = _captions.Count - 1; idx >= 0 && y >= rect.Top; idx--)
         {
@@ -431,11 +449,11 @@ public sealed class LilaScreenOverlayForm : Form
             var age = _captions.Count - 1 - idx;
             var alpha = age switch
             {
-                0 => 255,
-                1 => 185,
-                2 => 122,
-                3 => 72,
-                _ => 36
+                0 => 245,
+                1 => 180,
+                2 => 118,
+                3 => 68,
+                _ => 34
             };
 
             var lineRect = new Rectangle(rect.X, y, rect.Width, lineH);
@@ -444,14 +462,18 @@ public sealed class LilaScreenOverlayForm : Form
             var textFont = (isMe && !line.IsFinal) ? partialFont : font;
             var full = label + line.Text;
 
-            // Subtle dark shadow for contrast over light windows
-            var shadowRect = new Rectangle(lineRect.X, lineRect.Y + Scale(2), lineRect.Width, lineRect.Height);
-            TextRenderer.DrawText(g, full, textFont, shadowRect, Color.FromArgb((int)(alpha * 0.78), 0, 0, 0),
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            if (age == 0)
+            {
+                using var bgPath = RoundedRect(lineRect, Scale(4));
+                using var bgBrush = new SolidBrush(Color.FromArgb(205, 8, 10, 22));
+                using var bgPen = new Pen(Color.FromArgb(105, accent), Math.Max(1f, Scale(1)));
+                g.FillPath(bgBrush, bgPath);
+                g.DrawPath(bgPen, bgPath);
+            }
 
             var textColor = isMe
-                ? Color.FromArgb(line.IsFinal ? alpha : (int)(alpha * 0.72), 205, 214, 255)
-                : Color.FromArgb(alpha, 255, 255, 255);
+                ? Color.FromArgb(line.IsFinal ? alpha : (int)(alpha * 0.78), 195, 225, 255)
+                : Color.FromArgb(alpha, 238, 242, 255);
             TextRenderer.DrawText(g, full, textFont, lineRect, textColor,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
 
@@ -473,23 +495,15 @@ public sealed class LilaScreenOverlayForm : Form
                 _ => ("RESULT", Indigo)
             };
 
-        using var path = RoundedRect(rect, Scale(16));
-        using (var fill = new SolidBrush(Color.FromArgb(222, 20, 24, 32)))
+        using var path = ChamferedRect(rect, Scale(12));
+        using (var fill = new SolidBrush(Color.FromArgb(228, 8, 10, 22)))
             g.FillPath(fill, path);
 
-        var sheenRect = new Rectangle(rect.X, rect.Y, rect.Width, rect.Height / 3);
-        using (var sheen = new LinearGradientBrush(sheenRect,
-                   Color.FromArgb(20, 255, 255, 255),
-                   Color.FromArgb(0, 255, 255, 255),
-                   LinearGradientMode.Vertical))
+        using (var border = new LinearGradientBrush(rect, kindColor, Color.FromArgb(65, 255, 255, 255), 135f))
+        using (var borderPen = new Pen(border, 1.1f * Math.Max(1, Scale(1))))
         {
-            g.SetClip(path);
-            g.FillRectangle(sheen, sheenRect);
-            g.ResetClip();
-        }
-
-        using (var borderPen = new Pen(Color.FromArgb(72, 255, 255, 255), Math.Max(1f, Scale(1))))
             g.DrawPath(borderPen, path);
+        }
 
         var pad = Scale(14);
         var dismissSize = Scale(22);
@@ -537,6 +551,21 @@ public sealed class LilaScreenOverlayForm : Form
                 Color.FromArgb(245, 247, 250),
                 TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
 
+            // 24-segment sci-fi progress bar
+            var doneCount = (int)item.TaskStage;
+            var filledSegs = Math.Clamp((int)Math.Round((doneCount / 5f) * 24f), 0, 24);
+            var segGap = Scale(2);
+            var segW = Math.Max(Scale(3), (contentW - 23 * segGap) / 24);
+            var segY = contentY + Scale(22);
+            var segH = Scale(6);
+            using var segOnBrush = new SolidBrush(kindColor);
+            using var segOffBrush = new SolidBrush(Color.FromArgb(32, 255, 255, 255));
+            for (var seg = 0; seg < 24; seg++)
+            {
+                var sx = contentX + seg * (segW + segGap);
+                g.FillRectangle(seg < filledSegs ? segOnBrush : segOffBrush, sx, segY, segW, segH);
+            }
+
             string[] steps =
             [
                 "Owner approved",
@@ -545,9 +574,8 @@ public sealed class LilaScreenOverlayForm : Form
                 "Completed",
                 item.TaskStage == ScreenTaskStage.CompletedNotVerified ? "Verified: pending" : "Verified"
             ];
-            var stepY = contentY + Scale(22);
-            var stepH = Scale(16);
-            var doneCount = (int)item.TaskStage;
+            var stepY = contentY + Scale(32);
+            var stepH = Scale(15);
             for (var s = 0; s < steps.Length; s++)
             {
                 var isDone = s < doneCount;
@@ -667,13 +695,29 @@ public sealed class LilaScreenOverlayForm : Form
 
     private Color StateAccentColor() => _visualState switch
     {
-        IslandVisualState.Listening => Indigo,
+        IslandVisualState.Listening => Cyan,
         IslandVisualState.Thinking => Violet,
         IslandVisualState.Speaking => SpeakingPink,
         IslandVisualState.Attention or IslandVisualState.Interrupted => Amber,
         IslandVisualState.Muted or IslandVisualState.Error => Coral,
         _ => Indigo
     };
+
+    private static GraphicsPath ChamferedRect(RectangleF bounds, float cut)
+    {
+        var path = new GraphicsPath();
+        var c = Math.Min(cut, Math.Min(bounds.Width, bounds.Height) / 3f);
+        path.AddPolygon([
+            new PointF(bounds.Left + c, bounds.Top),
+            new PointF(bounds.Right, bounds.Top),
+            new PointF(bounds.Right, bounds.Bottom - c),
+            new PointF(bounds.Right - c, bounds.Bottom),
+            new PointF(bounds.Left, bounds.Bottom),
+            new PointF(bounds.Left, bounds.Top + c)
+        ]);
+        path.CloseFigure();
+        return path;
+    }
 
     private static GraphicsPath RoundedRect(RectangleF bounds, float radius)
     {

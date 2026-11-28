@@ -10,24 +10,49 @@ public sealed class WindowsCredentialStore : ICredentialStore
     private const uint PersistLocalMachine = 2;
     private const string Target = "Lila.Desktop/127.0.0.1:8765";
 
+    private readonly object _cacheLock = new();
+    private bool _hasCachedToken;
+    private string? _cachedToken;
+
     public string? ReadToken()
     {
+        lock (_cacheLock)
+        {
+            if (_hasCachedToken)
+                return _cachedToken;
+        }
+
         if (!CredRead(Target, GenericCredential, 0, out var pointer))
         {
             var error = Marshal.GetLastWin32Error();
             if (error == 1168) // ERROR_NOT_FOUND
+            {
+                lock (_cacheLock)
+                {
+                    _cachedToken = null;
+                    _hasCachedToken = true;
+                }
                 return null;
+            }
             throw new InvalidOperationException($"Windows Credential Manager read failed ({error}).");
         }
 
         try
         {
             var credential = Marshal.PtrToStructure<NativeCredential>(pointer);
-            if (credential.CredentialBlob == IntPtr.Zero || credential.CredentialBlobSize == 0)
-                return null;
-            var bytes = new byte[checked((int)credential.CredentialBlobSize)];
-            Marshal.Copy(credential.CredentialBlob, bytes, 0, bytes.Length);
-            return Encoding.UTF8.GetString(bytes);
+            string? value = null;
+            if (credential.CredentialBlob != IntPtr.Zero && credential.CredentialBlobSize > 0)
+            {
+                var bytes = new byte[checked((int)credential.CredentialBlobSize)];
+                Marshal.Copy(credential.CredentialBlob, bytes, 0, bytes.Length);
+                value = Encoding.UTF8.GetString(bytes);
+            }
+            lock (_cacheLock)
+            {
+                _cachedToken = value;
+                _hasCachedToken = true;
+            }
+            return value;
         }
         finally
         {
@@ -38,7 +63,8 @@ public sealed class WindowsCredentialStore : ICredentialStore
     public void WriteToken(string token)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(token);
-        var bytes = Encoding.UTF8.GetBytes(token.Trim());
+        var trimmed = token.Trim();
+        var bytes = Encoding.UTF8.GetBytes(trimmed);
         if (bytes.Length > 5_120)
             throw new ArgumentOutOfRangeException(nameof(token), "Credential is too long.");
 
@@ -57,6 +83,11 @@ public sealed class WindowsCredentialStore : ICredentialStore
             if (!CredWrite(ref credential, 0))
                 throw new InvalidOperationException(
                     $"Windows Credential Manager write failed ({Marshal.GetLastWin32Error()}).");
+            lock (_cacheLock)
+            {
+                _cachedToken = trimmed;
+                _hasCachedToken = true;
+            }
         }
         finally
         {
@@ -70,6 +101,11 @@ public sealed class WindowsCredentialStore : ICredentialStore
         if (!CredDelete(Target, GenericCredential, 0) && Marshal.GetLastWin32Error() != 1168)
             throw new InvalidOperationException(
                 $"Windows Credential Manager delete failed ({Marshal.GetLastWin32Error()}).");
+        lock (_cacheLock)
+        {
+            _cachedToken = null;
+            _hasCachedToken = false;
+        }
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
