@@ -1,0 +1,403 @@
+{
+  "provenance": {
+    "q4_0_gguf": {
+      "bytes": 15715854400,
+      "bpw": 4.5987,
+      "sha256": "6b320761c807d0effe3c20f876d1a2dde206c232cd5daeb02e652f843da13178"
+    },
+    "asi_patha_q4_0x2": {
+      "bytes": 16428867584,
+      "sha256": "0cebacdb53a8e50cea1fdf1d59c74f3a1c82ffe555127b4525cf02009369b8a9"
+    },
+    "convert_log_excerpt": ""
+  },
+  "correctness_evidence": {
+    "llama_gen_text": "1.24.810.707 I \n (SSDs) use parallel flash channels and internal wear leveling to sustain high sequential read throughput over time.\n\n<think>\nThe user wants me to write a short",
+    "llama_tokenized_ids": [
+      16,
+      13,
+      17,
+      19,
+      13,
+      23,
+      16,
+      15,
+      13,
+      22,
+      15,
+      22,
+      353,
+      695,
+      318,
+      1178,
+      64688,
+      8,
+      958,
+      14835,
+      7960,
+      11407,
+      321,
+      5138,
+      9558,
+      70504,
+      310,
+      13480,
+      1496,
+      49282,
+      1301,
+      61610,
+      888,
+      854,
+      13,
+      271,
+      248068,
+      198,
+      760,
+      1156,
+      6587,
+      728,
+      310,
+      3165,
+      264,
+      2716
+    ],
+    "asi_off_ids": [
+      318,
+      1178,
+      64688,
+      8,
+      958,
+      14835,
+      7960,
+      11407,
+      321,
+      5138,
+      9558,
+      70504,
+      310,
+      13480,
+      1496,
+      49282,
+      1301,
+      61610,
+      888,
+      854,
+      13,
+      271,
+      248068,
+      198,
+      760,
+      1156,
+      6587,
+      728,
+      310,
+      3165,
+      264,
+      2716
+    ],
+    "asi_auto_ids": [
+      318,
+      1178,
+      64688,
+      8,
+      958,
+      14835,
+      7960,
+      11407,
+      321,
+      5138,
+      9558,
+      70504,
+      310,
+      13480,
+      1496,
+      49282,
+      1301,
+      61610,
+      888,
+      854,
+      13,
+      271,
+      248068,
+      198,
+      760,
+      1156,
+      6587,
+      728,
+      310,
+      3165,
+      264,
+      2716
+    ],
+    "asi_off_vs_auto_exact": true,
+    "first_divergence_vs_llama_idx": 0,
+    "phase1b_llama_perplexity_ref": {
+      "ppl": "5.3690 +/- 0.3171",
+      "kl_cut16": "0.053612 +/- 0.004757",
+      "n_tokens": 2040,
+      "bpw": 4.5987
+    }
+  },
+  "rounds_5g_extra": [
+    {
+      "round": 4,
+      "order": [
+        "asi_off",
+        "asi_auto",
+        "llama"
+      ],
+      "arms": {
+        "asi_off": {
+          "rc": 0,
+          "oom_kill": 0,
+          "total_s": 1403.8234451180033,
+          "cg_peak_mb": 1637.38,
+          "parsed": {
+            "n_prompt": 31,
+            "pinned_bytes": 0,
+            "load_s": 1.361621,
+            "prefill_s": 188.27541,
+            "decode_s": 1212.495554,
+            "total_s": 1402.134484,
+            "decode_tps": 0.026392,
+            "dec_sdd_gb_tok": 13.7092,
+            "total_proc_rb_gb": 467.1332,
+            "majflt": 10,
+            "tokens": "318,1178,64688,8,958,14835,7960,11407,321,5138,9558,70504,310,13480,1496,49282,1301,61610,888,854,13,271,248068,198,760,1156,6587,728,310,3165,264,2716"
+          }
+        },
+        "asi_auto": {
+          "rc": 0,
+          "oom_kill": 0,
+          "total_s": 1425.3118364660043,
+          "cg_peak_mb": 4311.93,
+          "parsed": {
+            "n_prompt": 31,
+            "pinned_bytes": 2781280256,
+            "load_s": 100.891024,
+            "prefill_s": 277.643678,
+            "decode_s": 1046.132557,
+            "total_s": 1424.677808,
+            "decode_tps": 0.030589,
+            "dec_sdd_gb_tok": 10.9267,
+            "total_proc_rb_gb": 375.4947,
+            "majflt": 5,
+            "tokens": "318,1178,64688,8,958,14835,7960,11407,321,5138,9558,70504,310,13480,1496,49282,1301,61610,888,854,13,271,248068,198,760,1156,6587,728,310,3165,264,2716"
+          }
+        },
+        "llama": {
+          "rc": 0,
+          "oom_kill": 0,
+          "total_s": 2096.0094474569923,
+          "cg_peak_mb": 5120.0,
+          "parsed": {
+            "n_prompt": 31,
+            "prefill_s": 90.76911,
+            "decode_s": 1906.62686,
+            "decode_tps": 0.016259080709688522,
+            "gen_text": "1.24.810.707 I \n (SSDs) use parallel flash channels and internal wear leveling to sustain high sequential read throughput over time.\n\n<think>\nThe user wants me to write a short"
+          }
+        }
+      }
+    },
+    {
+      "round": 5,
+      "order": [
+        "asi_auto",
+        "llama",
+        "asi_off"
+      ],
+      "arms": {
+        "asi_auto": {
+          "rc": 0,
+          "oom_kill": 0,
+          "total_s": 1136.2392990949886,
+          "cg_peak_mb": 4311.62,
+          "parsed": {
+            "n_prompt": 31,
+            "pinned_bytes": 2781280256,
+            "load_s": 30.717603,
+            "prefill_s": 241.74555,
+            "decode_s": 860.948504,
+            "total_s": 1133.414994,
+            "decode_tps": 0.037168,
+            "dec_sdd_gb_tok": 10.9268,
+            "total_proc_rb_gb": 375.4939,
+            "majflt": 4,
+            "tokens": "318,1178,64688,8,958,14835,7960,11407,321,5138,9558,70504,310,13480,1496,49282,1301,61610,888,854,13,271,248068,198,760,1156,6587,728,310,3165,264,2716"
+          }
+        },
+        "llama": {
+          "rc": 0,
+          "oom_kill": 0,
+          "total_s": 2724.5976633629907,
+          "cg_peak_mb": 5120.0,
+          "parsed": {
+            "n_prompt": 31,
+            "prefill_s": 230.32073,
+            "decode_s": 2077.14876,
+            "decode_tps": 0.014924304217864491,
+            "gen_text": "6.55.484.586 I \n (SSDs) use parallel flash channels and internal wear leveling to sustain high sequential read throughput over time.\n\n<think>\nThe user wants me to write a short"
+          }
+        },
+        "asi_off": {
+          "rc": 0,
+          "oom_kill": 0,
+          "total_s": 1261.8448078469955,
+          "cg_peak_mb": 1637.17,
+          "parsed": {
+            "n_prompt": 31,
+            "pinned_bytes": 0,
+            "load_s": 1.706124,
+            "prefill_s": 138.958947,
+            "decode_s": 1120.653349,
+            "total_s": 1261.320283,
+            "decode_tps": 0.028555,
+            "dec_sdd_gb_tok": 13.7085,
+            "total_proc_rb_gb": 467.3012,
+            "majflt": 11,
+            "tokens": "318,1178,64688,8,958,14835,7960,11407,321,5138,9558,70504,310,13480,1496,49282,1301,61610,888,854,13,271,248068,198,760,1156,6587,728,310,3165,264,2716"
+          }
+        }
+      }
+    }
+  ],
+  "rounds_4g": [
+    {
+      "round": 1,
+      "order": [
+        "llama",
+        "asi_off",
+        "asi_auto"
+      ],
+      "arms": {
+        "llama": {
+          "rc": 0,
+          "oom_kill": 0,
+          "total_s": 1866.8606369500048,
+          "cg_peak_mb": 4096.0,
+          "parsed": {
+            "n_prompt": 31,
+            "prefill_s": 154.10636,
+            "decode_s": 1487.73803,
+            "decode_tps": 0.0208370017939247,
+            "gen_text": "3.43.151.189 I \n (SSDs) use parallel flash channels and internal wear leveling to sustain high sequential read throughput over time.\n\n<think>\nThe user wants me to write a short"
+          }
+        },
+        "asi_off": {
+          "rc": 0,
+          "oom_kill": 0,
+          "total_s": 1527.0329986769939,
+          "cg_peak_mb": 1637.35,
+          "parsed": {
+            "n_prompt": 31,
+            "pinned_bytes": 0,
+            "load_s": 4.312243,
+            "prefill_s": 285.029363,
+            "decode_s": 1235.076562,
+            "total_s": 1524.420124,
+            "decode_tps": 0.025909,
+            "dec_sdd_gb_tok": 13.7095,
+            "total_proc_rb_gb": 467.3012,
+            "majflt": 8,
+            "tokens": "318,1178,64688,8,958,14835,7960,11407,321,5138,9558,70504,310,13480,1496,49282,1301,61610,888,854,13,271,248068,198,760,1156,6587,728,310,3165,264,2716"
+          }
+        },
+        "asi_auto": {
+          "rc": 0,
+          "oom_kill": 0,
+          "total_s": 1269.8620518690002,
+          "cg_peak_mb": 3373.53,
+          "parsed": {
+            "n_prompt": 31,
+            "pinned_bytes": 1816918016,
+            "load_s": 64.100505,
+            "prefill_s": 225.514292,
+            "decode_s": 978.620487,
+            "total_s": 1268.237428,
+            "decode_tps": 0.032699,
+            "dec_sdd_gb_tok": 11.892,
+            "total_proc_rb_gb": 407.3186,
+            "majflt": 6,
+            "tokens": "318,1178,64688,8,958,14835,7960,11407,321,5138,9558,70504,310,13480,1496,49282,1301,61610,888,854,13,271,248068,198,760,1156,6587,728,310,3165,264,2716"
+          }
+        }
+      }
+    },
+    {
+      "round": 2,
+      "order": [
+        "asi_off",
+        "asi_auto",
+        "llama"
+      ],
+      "arms": {
+        "asi_off": {
+          "rc": 0,
+          "oom_kill": 0,
+          "total_s": 1226.8916188709993,
+          "cg_peak_mb": 1636.48,
+          "parsed": {
+            "n_prompt": 31,
+            "pinned_bytes": 0,
+            "load_s": 11.7159,
+            "prefill_s": 132.252236,
+            "decode_s": 1081.690428,
+            "total_s": 1225.659182,
+            "decode_tps": 0.029583,
+            "dec_sdd_gb_tok": 13.7085,
+            "total_proc_rb_gb": 467.3007,
+            "majflt": 2,
+            "tokens": "318,1178,64688,8,958,14835,7960,11407,321,5138,9558,70504,310,13480,1496,49282,1301,61610,888,854,13,271,248068,198,760,1156,6587,728,310,3165,264,2716"
+          }
+        },
+        "asi_auto": {
+          "rc": 0,
+          "oom_kill": 0,
+          "total_s": 1102.6262308600126,
+          "cg_peak_mb": 3373.18,
+          "parsed": {
+            "n_prompt": 31,
+            "pinned_bytes": 1816918016,
+            "load_s": 24.806721,
+            "prefill_s": 138.774481,
+            "decode_s": 937.103294,
+            "total_s": 1100.685952,
+            "decode_tps": 0.034148,
+            "dec_sdd_gb_tok": 11.8909,
+            "total_proc_rb_gb": 407.3183,
+            "majflt": 2,
+            "tokens": "318,1178,64688,8,958,14835,7960,11407,321,5138,9558,70504,310,13480,1496,49282,1301,61610,888,854,13,271,248068,198,760,1156,6587,728,310,3165,264,2716"
+          }
+        },
+        "llama": {
+          "rc": 0,
+          "oom_kill": 0,
+          "total_s": 1628.1766673400125,
+          "cg_peak_mb": 4096.0,
+          "parsed": {
+            "n_prompt": 31,
+            "prefill_s": 116.10711,
+            "decode_s": 1428.24776,
+            "decode_tps": 0.02170491763977981,
+            "gen_text": "1.23.352.019 I \n (SSDs) use parallel flash channels and internal wear leveling to sustain high sequential read throughput over time.\n\n<think>\nThe user wants me to write a short"
+          }
+        }
+      }
+    }
+  ],
+  "combined_5g_n5_medians": {
+    "llama": {
+      "total_s_med": 1314.2858829700053,
+      "decode_tps_med": 0.02692776616303115
+    },
+    "asi_off": {
+      "total_s_med": 1251.2333935330025,
+      "decode_tps_med": 0.028555
+    },
+    "asi_auto": {
+      "total_s_med": 1035.7702612650028,
+      "decode_tps_med": 0.036852
+    }
+  }
+}

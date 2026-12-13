@@ -1,0 +1,402 @@
+[
+  {
+    "label": "850M_auto_sieve1bit",
+    "mem_limit": "850M",
+    "hog_mb": 0,
+    "pin_mode": "auto",
+    "sieve_mode": "1bit",
+    "rc": 0,
+    "wall_ms": 12646.31,
+    "cg_dir_found": true,
+    "peak_mb": 781.63,
+    "peak_sample": {
+      "t_ms": 4622.4,
+      "cur_mb": 781.63,
+      "anon_mb": 779.51,
+      "file_mb": 0.01,
+      "kernel_mb": 1.66,
+      "slab_mb": 0.03
+    },
+    "last_events": {
+      "low": 0,
+      "high": 0,
+      "max": 0,
+      "oom": 0,
+      "oom_kill": 0,
+      "oom_group_kill": 0
+    },
+    "last_stat_mb": {
+      "anon": 201.95,
+      "file": 0.01,
+      "kernel": 1.41,
+      "slab": 0.03,
+      "pgtables": 0.0
+    },
+    "planner_decision": "PLANNER_DECISION mode=auto plan=LARGER_THAN_RAM host_avail_mb=5323.6 cg_limit_mb=850.0 cg_cur_mb=0.9 psi_avg10=0.00 eff_avail_mb=849.1 est_overhead_mb=444.5 reserve_mb=212.5 pin_budget_mb=192.1 pinned_mb=191.0 reason=\"mode=auto (eff_avail 849 - overhead 445 - reserve 212)\"",
+    "init_line": "INIT done in 1.771s: n_prompt=31 pinned=270/320 (191.04 MiB / 0.187 GiB), init_ssd=0.00 MiB, proc_rb=230.82 MiB, sdd=230.82 MiB, vmhwm=363.2 MiB",
+    "quartz_result": "QUARTZ_RESULT model=/tmp/p2_08b_patha_q4km.asi pin_mode=auto ram_budget_mb=0 pin_mb=-1 n_prompt=31 pinned_bytes=200322304 pinned_tensors=270/320 est_overhead_mb=444.5 reserve_mb=212.5 eff_avail_mb=849.1 load_s=1.770986 prefill_s=2.298343 decode_s=8.379261 total_s=12.449554 n_tokens=8 mean_s_tok=1.047408 med_s_tok=1.016545 min_s_tok=0.772765 max_s_tok=1.463163 tok_s=0.954738 internal_gb_tok=0.3182 proc_rb_gb_tok=0.3182 proc_rc_gb_tok=0.3182 sdd_gb_tok=0.3182 total_proc_rb_gb=3.2158 total_proc_rc_gb=3.2155 total_sdd_gb=3.2158 internal_gib_tok=0.2964 proc_rb_gib_tok=0.2964 sdd_gib_tok=0.2964 quartz_pinned_hit_gb=0.0000 wafer_prefetch_hits=0 eff_ssd_mb_s=303.8 pswpin_delta=0 pswpout_delta=0 vmhwm_mb=782.4 cg_peak_mb=781.6 majflt=2 cold_pct=0.00 tokens=318,1178,64688,8,958,14835,7960,11407",
+    "journal_user": "Dec 10 20:01:40 ticketlab systemd[850]: Started asi-diag-153685-850M_auto_sieve1bit.scope - /usr/bin/taskset -c 0,2 /home/ticket/workspaces/lila/source/engine/experiments/exp_rigor_v27_pass2/exp_quartz_bench --model /tmp/p2_08b_patha_q4km.asi --pin-mode auto --sieve 1bit --max-ctx 512 --threads 2 --n-tokens 8 --prompt-tokens 7734,264,2716,10597,11782,24228,1204,6235,20105,19505,958,14835,7960,11407,321,5138,9558,70504,310,13480,1496,49282,1301,61610,888,854,25,845,44408,20105,19505.\nDec 10 20:01:52 ticketlab systemd[850]: asi-diag-153685-850M_auto_sieve1bit.scope: Consumed 7.018s CPU time.",
+    "journal_kern": "",
+    "n_samples": 483
+  },
+  {
+    "label": "850M_auto_sieveoff",
+    "mem_limit": "850M",
+    "hog_mb": 0,
+    "pin_mode": "auto",
+    "sieve_mode": "off",
+    "rc": 0,
+    "wall_ms": 16320.43,
+    "cg_dir_found": true,
+    "peak_mb": 782.74,
+    "peak_sample": {
+      "t_ms": 7307.3,
+      "cur_mb": 782.5,
+      "anon_mb": 780.65,
+      "file_mb": 0.0,
+      "kernel_mb": 1.67,
+      "slab_mb": 0.03
+    },
+    "last_events": {
+      "low": 0,
+      "high": 0,
+      "max": 0,
+      "oom": 0,
+      "oom_kill": 0,
+      "oom_group_kill": 0
+    },
+    "last_stat_mb": {
+      "anon": 218.7,
+      "file": 0.0,
+      "kernel": 1.38,
+      "slab": 0.02,
+      "pgtables": 0.0
+    },
+    "planner_decision": "PLANNER_DECISION mode=auto plan=LARGER_THAN_RAM host_avail_mb=5269.5 cg_limit_mb=850.0 cg_cur_mb=0.4 psi_avg10=0.00 eff_avail_mb=849.6 est_overhead_mb=444.5 reserve_mb=212.5 pin_budget_mb=192.6 pinned_mb=192.2 reason=\"mode=auto (eff_avail 850 - overhead 445 - reserve 212)\"",
+    "init_line": "INIT done in 1.855s: n_prompt=31 pinned=271/320 (192.17 MiB / 0.188 GiB), init_ssd=0.00 MiB, proc_rb=231.95 MiB, sdd=231.95 MiB, vmhwm=364.4 MiB",
+    "quartz_result": "QUARTZ_RESULT model=/tmp/p2_08b_patha_q4km.asi pin_mode=auto ram_budget_mb=0 pin_mb=-1 n_prompt=31 pinned_bytes=201501952 pinned_tensors=271/320 est_overhead_mb=444.5 reserve_mb=212.5 eff_avail_mb=849.6 load_s=1.854806 prefill_s=4.393655 decode_s=9.934222 total_s=16.183832 n_tokens=8 mean_s_tok=1.241778 med_s_tok=1.226684 min_s_tok=0.986420 max_s_tok=1.509165 tok_s=0.805297 internal_gb_tok=0.3170 proc_rb_gb_tok=0.3170 proc_rc_gb_tok=0.3170 sdd_gb_tok=0.3170 total_proc_rb_gb=3.2051 total_proc_rc_gb=3.2048 total_sdd_gb=3.2051 internal_gib_tok=0.2953 proc_rb_gib_tok=0.2953 sdd_gib_tok=0.2953 quartz_pinned_hit_gb=0.0000 wafer_prefetch_hits=0 eff_ssd_mb_s=255.3 pswpin_delta=0 pswpout_delta=0 vmhwm_mb=783.6 cg_peak_mb=782.7 majflt=0 cold_pct=0.00 tokens=318,1178,64688,8,958,14835,7960,11407",
+    "journal_user": "Dec 10 20:01:52 ticketlab systemd[850]: Started asi-diag-153685-850M_auto_sieveoff.scope - /usr/bin/taskset -c 0,2 /home/ticket/workspaces/lila/source/engine/experiments/exp_rigor_v27_pass2/exp_quartz_bench --model /tmp/p2_08b_patha_q4km.asi --pin-mode auto --sieve off --max-ctx 512 --threads 2 --n-tokens 8 --prompt-tokens 7734,264,2716,10597,11782,24228,1204,6235,20105,19505,958,14835,7960,11407,321,5138,9558,70504,310,13480,1496,49282,1301,61610,888,854,25,845,44408,20105,19505.\nDec 10 20:02:10 ticketlab systemd[850]: asi-diag-153685-850M_auto_sieveoff.scope: Consumed 9.935s CPU time.",
+    "journal_kern": "",
+    "n_samples": 607
+  },
+  {
+    "label": "850M_off_sieve1bit",
+    "mem_limit": "850M",
+    "hog_mb": 0,
+    "pin_mode": "off",
+    "sieve_mode": "1bit",
+    "rc": -9,
+    "wall_ms": 11928.13,
+    "cg_dir_found": true,
+    "peak_mb": 850.0,
+    "peak_sample": {
+      "t_ms": 11796.6,
+      "cur_mb": 849.82,
+      "anon_mb": 848.02,
+      "file_mb": 0.0,
+      "kernel_mb": 1.8,
+      "slab_mb": 0.03
+    },
+    "last_events": {
+      "low": 0,
+      "high": 0,
+      "max": 20,
+      "oom": 1,
+      "oom_kill": 1,
+      "oom_group_kill": 0
+    },
+    "last_stat_mb": {
+      "anon": 1.03,
+      "file": 0.0,
+      "kernel": 1.79,
+      "slab": 0.02,
+      "pgtables": 0.0
+    },
+    "planner_decision": "PLANNER_DECISION mode=off plan=LARGER_THAN_RAM host_avail_mb=5063.3 cg_limit_mb=850.0 cg_cur_mb=0.4 psi_avg10=0.00 eff_avail_mb=849.6 est_overhead_mb=444.5 reserve_mb=212.5 pin_budget_mb=0.0 pinned_mb=0.0 reason=\"mode=off (0 MiB pinned)\"",
+    "init_line": "INIT done in 0.187s: n_prompt=31 pinned=0/320 (0.00 MiB / 0.000 GiB), init_ssd=0.00 MiB, proc_rb=38.73 MiB, sdd=38.73 MiB, vmhwm=171.5 MiB",
+    "quartz_result": "",
+    "journal_user": "Dec 10 20:02:10 ticketlab systemd[850]: Started asi-diag-153685-850M_off_sieve1bit.scope - /usr/bin/taskset -c 0,2 /home/ticket/workspaces/lila/source/engine/experiments/exp_rigor_v27_pass2/exp_quartz_bench --model /tmp/p2_08b_patha_q4km.asi --pin-mode off --sieve 1bit --max-ctx 512 --threads 2 --n-tokens 8 --prompt-tokens 7734,264,2716,10597,11782,24228,1204,6235,20105,19505,958,14835,7960,11407,321,5138,9558,70504,310,13480,1496,49282,1301,61610,888,854,25,845,44408,20105,19505.\nDec 10 20:02:22 ticketlab systemd[850]: asi-diag-153685-850M_off_sieve1bit.scope: A process of this unit has been killed by the OOM killer.\nDec 10 20:02:22 ticketlab systemd[850]: asi-diag-153685-850M_off_sieve1bit.scope: Failed with result 'oom-kill'.\nDec 10 20:02:22 ticketlab systemd[850]: asi-diag-153685-850M_off_sieve1bit.scope: Consumed 8.624s CPU time, 850.0M memory peak, 0B memory swap peak.",
+    "journal_kern": "Dec 10 20:02:22 ticketlab kernel: pgscan_direct 0\nDec 10 20:02:22 ticketlab kernel: pgscan_khugepaged 0\nDec 10 20:02:22 ticketlab kernel: pgscan_proactive 0\nDec 10 20:02:22 ticketlab kernel: pgsteal_kswapd 0\nDec 10 20:02:22 ticketlab kernel: pgsteal_direct 0\nDec 10 20:02:22 ticketlab kernel: pgsteal_khugepaged 0\nDec 10 20:02:22 ticketlab kernel: pgsteal_proactive 0\nDec 10 20:02:22 ticketlab kernel: pgfault 225208\nDec 10 20:02:22 ticketlab kernel: pgmajfault 0\nDec 10 20:02:22 ticketlab kernel: pgrefill 0\nDec 10 20:02:22 ticketlab kernel: pgactivate 1\nDec 10 20:02:22 ticketlab kernel: pgdeactivate 0\nDec 10 20:02:22 ticketlab kernel: pglazyfree 0\nDec 10 20:02:22 ticketlab kernel: pglazyfreed 0\nDec 10 20:02:22 ticketlab kernel: swpin_zero 0\nDec 10 20:02:22 ticketlab kernel: swpout_zero 0\nDec 10 20:02:22 ticketlab kernel: thp_fault_alloc 0\nDec 10 20:02:22 ticketlab kernel: thp_collapse_alloc 0\nDec 10 20:02:22 ticketlab kernel: thp_swpout 0\nDec 10 20:02:22 ticketlab kernel: thp_swpout_fallback 0\nDec 10 20:02:22 ticketlab kernel: Tasks state (memory values in pages):\nDec 10 20:02:22 ticketlab kernel: [  pid  ]   uid  tgid total_vm      rss rss_anon rss_file rss_shmem pgtables_bytes swapents oom_score_adj name\nDec 10 20:02:22 ticketlab kernel: [  25311]  1000 25311   252535   217788   217060      728         0  1818624        0             0 exp_quartz_benc\nDec 10 20:02:22 ticketlab kernel: oom-kill:constraint=CONSTRAINT_MEMCG,nodemask=(null),cpuset=distro-115,mems_allowed=0,oom_memcg=/wsl-user/distro-115/user.slice/user-1000.slice/user@1000.service/app.slice/asi-diag-153685-850M_off_sieve1bit.scope,task_memcg=/wsl-user/distro-115/user.slice/user-1000.slice/user@1000.service/app.slice/asi-diag-153685-850M_off_sieve1bit.scope,task=exp_quartz_benc,pid=25311,uid=1000\nDec 10 20:02:22 ticketlab kernel: Memory cgroup out of memory: Killed process 25311 (exp_quartz_benc) total-vm:1010140kB, anon-rss:868240kB, file-rss:2912kB, shmem-rss:0kB, UID:1000 pgtables:1776kB oom_score_adj:0",
+    "n_samples": 458
+  },
+  {
+    "label": "850M_off_sieveoff",
+    "mem_limit": "850M",
+    "hog_mb": 0,
+    "pin_mode": "off",
+    "sieve_mode": "off",
+    "rc": -9,
+    "wall_ms": 12450.58,
+    "cg_dir_found": true,
+    "peak_mb": 850.0,
+    "peak_sample": {
+      "t_ms": 12322.1,
+      "cur_mb": 850.0,
+      "anon_mb": 847.81,
+      "file_mb": 0.0,
+      "kernel_mb": 1.81,
+      "slab_mb": 0.03
+    },
+    "last_events": {
+      "low": 0,
+      "high": 0,
+      "max": 21,
+      "oom": 1,
+      "oom_kill": 1,
+      "oom_group_kill": 0
+    },
+    "last_stat_mb": {
+      "anon": 92.25,
+      "file": 0.0,
+      "kernel": 1.77,
+      "slab": 0.02,
+      "pgtables": 0.0
+    },
+    "planner_decision": "PLANNER_DECISION mode=off plan=LARGER_THAN_RAM host_avail_mb=4158.4 cg_limit_mb=850.0 cg_cur_mb=0.6 psi_avg10=0.00 eff_avail_mb=849.4 est_overhead_mb=444.5 reserve_mb=212.5 pin_budget_mb=0.0 pinned_mb=0.0 reason=\"mode=off (0 MiB pinned)\"",
+    "init_line": "INIT done in 0.288s: n_prompt=31 pinned=0/320 (0.00 MiB / 0.000 GiB), init_ssd=0.00 MiB, proc_rb=38.73 MiB, sdd=38.73 MiB, vmhwm=171.4 MiB",
+    "quartz_result": "",
+    "journal_user": "Dec 10 20:02:22 ticketlab systemd[850]: Started asi-diag-153685-850M_off_sieveoff.scope - /usr/bin/taskset -c 0,2 /home/ticket/workspaces/lila/source/engine/experiments/exp_rigor_v27_pass2/exp_quartz_bench --model /tmp/p2_08b_patha_q4km.asi --pin-mode off --sieve off --max-ctx 512 --threads 2 --n-tokens 8 --prompt-tokens 7734,264,2716,10597,11782,24228,1204,6235,20105,19505,958,14835,7960,11407,321,5138,9558,70504,310,13480,1496,49282,1301,61610,888,854,25,845,44408,20105,19505.\nDec 10 20:02:34 ticketlab systemd[850]: asi-diag-153685-850M_off_sieveoff.scope: A process of this unit has been killed by the OOM killer.\nDec 10 20:02:34 ticketlab systemd[850]: asi-diag-153685-850M_off_sieveoff.scope: Failed with result 'oom-kill'.\nDec 10 20:02:34 ticketlab systemd[850]: asi-diag-153685-850M_off_sieveoff.scope: Consumed 7.353s CPU time.",
+    "journal_kern": "Dec 10 20:02:34 ticketlab kernel: pgscan_direct 0\nDec 10 20:02:34 ticketlab kernel: pgscan_khugepaged 0\nDec 10 20:02:34 ticketlab kernel: pgscan_proactive 0\nDec 10 20:02:34 ticketlab kernel: pgsteal_kswapd 0\nDec 10 20:02:34 ticketlab kernel: pgsteal_direct 0\nDec 10 20:02:34 ticketlab kernel: pgsteal_khugepaged 0\nDec 10 20:02:34 ticketlab kernel: pgsteal_proactive 0\nDec 10 20:02:34 ticketlab kernel: pgfault 225276\nDec 10 20:02:34 ticketlab kernel: pgmajfault 0\nDec 10 20:02:34 ticketlab kernel: pgrefill 0\nDec 10 20:02:34 ticketlab kernel: pgactivate 1\nDec 10 20:02:34 ticketlab kernel: pgdeactivate 0\nDec 10 20:02:34 ticketlab kernel: pglazyfree 0\nDec 10 20:02:34 ticketlab kernel: pglazyfreed 0\nDec 10 20:02:34 ticketlab kernel: swpin_zero 0\nDec 10 20:02:34 ticketlab kernel: swpout_zero 0\nDec 10 20:02:34 ticketlab kernel: thp_fault_alloc 0\nDec 10 20:02:34 ticketlab kernel: thp_collapse_alloc 0\nDec 10 20:02:34 ticketlab kernel: thp_swpout 0\nDec 10 20:02:34 ticketlab kernel: thp_swpout_fallback 0\nDec 10 20:02:34 ticketlab kernel: Tasks state (memory values in pages):\nDec 10 20:02:34 ticketlab kernel: [  pid  ]   uid  tgid total_vm      rss rss_anon rss_file rss_shmem pgtables_bytes swapents oom_score_adj name\nDec 10 20:02:34 ticketlab kernel: [  25343]  1000 25343   252535   217837   217101      736         0  1822720        0             0 exp_quartz_benc\nDec 10 20:02:34 ticketlab kernel: oom-kill:constraint=CONSTRAINT_MEMCG,nodemask=(null),cpuset=distro-115,mems_allowed=0,oom_memcg=/wsl-user/distro-115/user.slice/user-1000.slice/user@1000.service/app.slice/asi-diag-153685-850M_off_sieveoff.scope,task_memcg=/wsl-user/distro-115/user.slice/user-1000.slice/user@1000.service/app.slice/asi-diag-153685-850M_off_sieveoff.scope,task=exp_quartz_benc,pid=25343,uid=1000\nDec 10 20:02:34 ticketlab kernel: Memory cgroup out of memory: Killed process 25343 (exp_quartz_benc) total-vm:1010140kB, anon-rss:868404kB, file-rss:2944kB, shmem-rss:0kB, UID:1000 pgtables:1780kB oom_score_adj:0",
+    "n_samples": 458
+  },
+  {
+    "label": "1200M_hog300_auto_sieve1bit",
+    "mem_limit": "1200M",
+    "hog_mb": 300,
+    "pin_mode": "auto",
+    "sieve_mode": "1bit",
+    "rc": -15,
+    "wall_ms": 13295.38,
+    "cg_dir_found": true,
+    "peak_mb": 1200.0,
+    "peak_sample": {
+      "t_ms": 13106.4,
+      "cur_mb": 1196.7,
+      "anon_mb": 893.2,
+      "file_mb": 300.02,
+      "kernel_mb": 3.27,
+      "slab_mb": 0.75
+    },
+    "last_events": {
+      "low": 0,
+      "high": 0,
+      "max": 25,
+      "oom": 1,
+      "oom_kill": 1,
+      "oom_group_kill": 0
+    },
+    "last_stat_mb": {
+      "anon": 0.0,
+      "file": 16.88,
+      "kernel": 0.26,
+      "slab": 0.24,
+      "pgtables": 0.0
+    },
+    "planner_decision": "PLANNER_DECISION mode=auto plan=LARGER_THAN_RAM host_avail_mb=3867.0 cg_limit_mb=1200.0 cg_cur_mb=306.7 psi_avg10=0.00 eff_avail_mb=893.3 est_overhead_mb=444.5 reserve_mb=512.0 pin_budget_mb=0.0 pinned_mb=0.0 reason=\"mode=auto (eff_avail 893 - overhead 445 - reserve 512)\"",
+    "init_line": "INIT done in 0.266s: n_prompt=31 pinned=0/320 (0.00 MiB / 0.000 GiB), init_ssd=0.00 MiB, proc_rb=38.73 MiB, sdd=38.73 MiB, vmhwm=171.5 MiB",
+    "quartz_result": "",
+    "journal_user": "Dec 10 20:02:34 ticketlab systemd[850]: Started asi-diag-153685-1200M_hog300_auto_sieve1bit.scope - /usr/bin/taskset -c 0,2 python3 -c \"import mmap, os, subprocess, sys; sz=300*1024*1024; b=mmap.mmap(-1, sz); [b.__setitem__(o, 0x5A) for o in range(0, sz, 4096)]; sys.exit(subprocess.call(sys.argv[1:]))\" /home/ticket/workspaces/lila/source/engine/experiments/exp_rigor_v27_pass2/exp_quartz_bench --model /tmp/p2_08b_patha_q4km.asi --pin-mode auto --sieve 1bit --max-ctx 512 --threads 2 --n-tokens 8 --prompt-tokens 7734,264,2716,10597,11782,24228,1204,6235,20105,19505,958,14835,7960,11407,321,5138,9558,70504,310,13480,1496,49282,1301,61610,888,854,25,845,44408,20105,19505.\nDec 10 20:02:49 ticketlab systemd[850]: asi-diag-153685-1200M_hog300_auto_sieve1bit.scope: A process of this unit has been killed by the OOM killer.\nDec 10 20:02:49 ticketlab systemd[850]: asi-diag-153685-1200M_hog300_auto_sieve1bit.scope: Failed with result 'oom-kill'.\nDec 10 20:02:49 ticketlab systemd[850]: asi-diag-153685-1200M_hog300_auto_sieve1bit.scope: Consumed 9.195s CPU time.",
+    "journal_kern": "Dec 10 20:02:49 ticketlab kernel: pgscan_khugepaged 0\nDec 10 20:02:49 ticketlab kernel: pgscan_proactive 0\nDec 10 20:02:49 ticketlab kernel: pgsteal_kswapd 0\nDec 10 20:02:49 ticketlab kernel: pgsteal_direct 4\nDec 10 20:02:49 ticketlab kernel: pgsteal_khugepaged 0\nDec 10 20:02:49 ticketlab kernel: pgsteal_proactive 0\nDec 10 20:02:49 ticketlab kernel: pgfault 314788\nDec 10 20:02:49 ticketlab kernel: pgmajfault 1\nDec 10 20:02:49 ticketlab kernel: pgrefill 3\nDec 10 20:02:49 ticketlab kernel: pgactivate 1\nDec 10 20:02:49 ticketlab kernel: pgdeactivate 3\nDec 10 20:02:49 ticketlab kernel: pglazyfree 0\nDec 10 20:02:49 ticketlab kernel: pglazyfreed 0\nDec 10 20:02:49 ticketlab kernel: swpin_zero 0\nDec 10 20:02:49 ticketlab kernel: swpout_zero 0\nDec 10 20:02:49 ticketlab kernel: thp_fault_alloc 0\nDec 10 20:02:49 ticketlab kernel: thp_collapse_alloc 0\nDec 10 20:02:49 ticketlab kernel: thp_swpout 0\nDec 10 20:02:49 ticketlab kernel: thp_swpout_fallback 0\nDec 10 20:02:49 ticketlab kernel: Tasks state (memory values in pages):\nDec 10 20:02:49 ticketlab kernel: [  pid  ]   uid  tgid total_vm      rss rss_anon rss_file rss_shmem pgtables_bytes swapents oom_score_adj name\nDec 10 20:02:49 ticketlab kernel: [  25368]  1000 25368    81030    79794     1269     1725     76800   679936        0             0 python3\nDec 10 20:02:49 ticketlab kernel: [  25369]  1000 25369   252535   229014   228274      740         0  1908736        0             0 exp_quartz_benc\nDec 10 20:02:49 ticketlab kernel: oom-kill:constraint=CONSTRAINT_MEMCG,nodemask=(null),cpuset=distro-115,mems_allowed=0,oom_memcg=/wsl-user/distro-115/user.slice/user-1000.slice/user@1000.service/app.slice/asi-diag-153685-1200M_hog300_auto_sieve1bit.scope,task_memcg=/wsl-user/distro-115/user.slice/user-1000.slice/user@1000.service/app.slice/asi-diag-153685-1200M_hog300_auto_sieve1bit.scope,task=exp_quartz_benc,pid=25369,uid=1000\nDec 10 20:02:49 ticketlab kernel: Memory cgroup out of memory: Killed process 25369 (exp_quartz_benc) total-vm:1010140kB, anon-rss:913096kB, file-rss:2960kB, shmem-rss:0kB, UID:1000 pgtables:1864kB oom_score_adj:0",
+    "n_samples": 483
+  },
+  {
+    "label": "1200M_hog300_auto_sieveoff",
+    "mem_limit": "1200M",
+    "hog_mb": 300,
+    "pin_mode": "auto",
+    "sieve_mode": "off",
+    "rc": -15,
+    "wall_ms": 13707.1,
+    "cg_dir_found": true,
+    "peak_mb": 1200.0,
+    "peak_sample": {
+      "t_ms": 13515.9,
+      "cur_mb": 1200.0,
+      "anon_mb": 896.71,
+      "file_mb": 300.0,
+      "kernel_mb": 3.29,
+      "slab_mb": 0.75
+    },
+    "last_events": {
+      "low": 0,
+      "high": 0,
+      "max": 22,
+      "oom": 1,
+      "oom_kill": 1,
+      "oom_group_kill": 0
+    },
+    "last_stat_mb": {
+      "anon": 104.71,
+      "file": 53.21,
+      "kernel": 2.23,
+      "slab": 0.38,
+      "pgtables": 0.0
+    },
+    "planner_decision": "PLANNER_DECISION mode=auto plan=LARGER_THAN_RAM host_avail_mb=3866.7 cg_limit_mb=1200.0 cg_cur_mb=306.7 psi_avg10=0.00 eff_avail_mb=893.3 est_overhead_mb=444.5 reserve_mb=512.0 pin_budget_mb=0.0 pinned_mb=0.0 reason=\"mode=auto (eff_avail 893 - overhead 445 - reserve 512)\"",
+    "init_line": "INIT done in 0.262s: n_prompt=31 pinned=0/320 (0.00 MiB / 0.000 GiB), init_ssd=0.00 MiB, proc_rb=38.73 MiB, sdd=38.73 MiB, vmhwm=171.5 MiB",
+    "quartz_result": "",
+    "journal_user": "Dec 10 20:02:49 ticketlab systemd[850]: Started asi-diag-153685-1200M_hog300_auto_sieveoff.scope - /usr/bin/taskset -c 0,2 python3 -c \"import mmap, os, subprocess, sys; sz=300*1024*1024; b=mmap.mmap(-1, sz); [b.__setitem__(o, 0x5A) for o in range(0, sz, 4096)]; sys.exit(subprocess.call(sys.argv[1:]))\" /home/ticket/workspaces/lila/source/engine/experiments/exp_rigor_v27_pass2/exp_quartz_bench --model /tmp/p2_08b_patha_q4km.asi --pin-mode auto --sieve off --max-ctx 512 --threads 2 --n-tokens 8 --prompt-tokens 7734,264,2716,10597,11782,24228,1204,6235,20105,19505,958,14835,7960,11407,321,5138,9558,70504,310,13480,1496,49282,1301,61610,888,854,25,845,44408,20105,19505.\nDec 10 20:03:02 ticketlab systemd[850]: asi-diag-153685-1200M_hog300_auto_sieveoff.scope: A process of this unit has been killed by the OOM killer.\nDec 10 20:03:03 ticketlab systemd[850]: asi-diag-153685-1200M_hog300_auto_sieveoff.scope: Failed with result 'oom-kill'.\nDec 10 20:03:03 ticketlab systemd[850]: asi-diag-153685-1200M_hog300_auto_sieveoff.scope: Consumed 9.096s CPU time.",
+    "journal_kern": "Dec 10 20:03:02 ticketlab kernel: pgscan_khugepaged 0\nDec 10 20:03:02 ticketlab kernel: pgscan_proactive 0\nDec 10 20:03:02 ticketlab kernel: pgsteal_kswapd 0\nDec 10 20:03:02 ticketlab kernel: pgsteal_direct 4\nDec 10 20:03:02 ticketlab kernel: pgsteal_khugepaged 0\nDec 10 20:03:02 ticketlab kernel: pgsteal_proactive 0\nDec 10 20:03:02 ticketlab kernel: pgfault 314778\nDec 10 20:03:02 ticketlab kernel: pgmajfault 1\nDec 10 20:03:02 ticketlab kernel: pgrefill 0\nDec 10 20:03:02 ticketlab kernel: pgactivate 0\nDec 10 20:03:02 ticketlab kernel: pgdeactivate 0\nDec 10 20:03:02 ticketlab kernel: pglazyfree 0\nDec 10 20:03:02 ticketlab kernel: pglazyfreed 0\nDec 10 20:03:02 ticketlab kernel: swpin_zero 0\nDec 10 20:03:02 ticketlab kernel: swpout_zero 0\nDec 10 20:03:02 ticketlab kernel: thp_fault_alloc 0\nDec 10 20:03:02 ticketlab kernel: thp_collapse_alloc 0\nDec 10 20:03:02 ticketlab kernel: thp_swpout 0\nDec 10 20:03:02 ticketlab kernel: thp_swpout_fallback 0\nDec 10 20:03:02 ticketlab kernel: Tasks state (memory values in pages):\nDec 10 20:03:02 ticketlab kernel: [  pid  ]   uid  tgid total_vm      rss rss_anon rss_file rss_shmem pgtables_bytes swapents oom_score_adj name\nDec 10 20:03:02 ticketlab kernel: [  25406]  1000 25406    81030    79757     1258     1731     76768   684032        0             0 python3\nDec 10 20:03:02 ticketlab kernel: [  25407]  1000 25407   252535   229015   228280      735         0  1908736        0             0 exp_quartz_benc\nDec 10 20:03:02 ticketlab kernel: oom-kill:constraint=CONSTRAINT_MEMCG,nodemask=(null),cpuset=distro-115,mems_allowed=0,oom_memcg=/wsl-user/distro-115/user.slice/user-1000.slice/user@1000.service/app.slice/asi-diag-153685-1200M_hog300_auto_sieveoff.scope,task_memcg=/wsl-user/distro-115/user.slice/user-1000.slice/user@1000.service/app.slice/asi-diag-153685-1200M_hog300_auto_sieveoff.scope,task=exp_quartz_benc,pid=25407,uid=1000\nDec 10 20:03:02 ticketlab kernel: Memory cgroup out of memory: Killed process 25407 (exp_quartz_benc) total-vm:1010140kB, anon-rss:913120kB, file-rss:2940kB, shmem-rss:0kB, UID:1000 pgtables:1864kB oom_score_adj:0",
+    "n_samples": 476
+  },
+  {
+    "label": "1200M_hog300_off_sieve1bit",
+    "mem_limit": "1200M",
+    "hog_mb": 300,
+    "pin_mode": "off",
+    "sieve_mode": "1bit",
+    "rc": -15,
+    "wall_ms": 16891.5,
+    "cg_dir_found": true,
+    "peak_mb": 1200.0,
+    "peak_sample": {
+      "t_ms": 16651.4,
+      "cur_mb": 1199.73,
+      "anon_mb": 896.08,
+      "file_mb": 300.02,
+      "kernel_mb": 3.29,
+      "slab_mb": 0.75
+    },
+    "last_events": {
+      "low": 0,
+      "high": 0,
+      "max": 20,
+      "oom": 1,
+      "oom_kill": 1,
+      "oom_group_kill": 0
+    },
+    "last_stat_mb": {
+      "anon": 97.92,
+      "file": 48.12,
+      "kernel": 2.09,
+      "slab": 0.24,
+      "pgtables": 0.0
+    },
+    "planner_decision": "PLANNER_DECISION mode=off plan=LARGER_THAN_RAM host_avail_mb=3824.3 cg_limit_mb=1200.0 cg_cur_mb=306.7 psi_avg10=0.00 eff_avail_mb=893.3 est_overhead_mb=444.5 reserve_mb=512.0 pin_budget_mb=0.0 pinned_mb=0.0 reason=\"mode=off (0 MiB pinned)\"",
+    "init_line": "INIT done in 0.216s: n_prompt=31 pinned=0/320 (0.00 MiB / 0.000 GiB), init_ssd=0.00 MiB, proc_rb=38.73 MiB, sdd=38.73 MiB, vmhwm=171.4 MiB",
+    "quartz_result": "",
+    "journal_user": "Dec 10 20:03:03 ticketlab systemd[850]: Started asi-diag-153685-1200M_hog300_off_sieve1bit.scope - /usr/bin/taskset -c 0,2 python3 -c \"import mmap, os, subprocess, sys; sz=300*1024*1024; b=mmap.mmap(-1, sz); [b.__setitem__(o, 0x5A) for o in range(0, sz, 4096)]; sys.exit(subprocess.call(sys.argv[1:]))\" /home/ticket/workspaces/lila/source/engine/experiments/exp_rigor_v27_pass2/exp_quartz_bench --model /tmp/p2_08b_patha_q4km.asi --pin-mode off --sieve 1bit --max-ctx 512 --threads 2 --n-tokens 8 --prompt-tokens 7734,264,2716,10597,11782,24228,1204,6235,20105,19505,958,14835,7960,11407,321,5138,9558,70504,310,13480,1496,49282,1301,61610,888,854,25,845,44408,20105,19505.\nDec 10 20:03:21 ticketlab systemd[850]: asi-diag-153685-1200M_hog300_off_sieve1bit.scope: A process of this unit has been killed by the OOM killer.\nDec 10 20:03:21 ticketlab systemd[850]: asi-diag-153685-1200M_hog300_off_sieve1bit.scope: Failed with result 'oom-kill'.\nDec 10 20:03:21 ticketlab systemd[850]: asi-diag-153685-1200M_hog300_off_sieve1bit.scope: Consumed 12.035s CPU time.",
+    "journal_kern": "Dec 10 20:03:21 ticketlab kernel: pgscan_khugepaged 0\nDec 10 20:03:21 ticketlab kernel: pgscan_proactive 0\nDec 10 20:03:21 ticketlab kernel: pgsteal_kswapd 0\nDec 10 20:03:21 ticketlab kernel: pgsteal_direct 4\nDec 10 20:03:21 ticketlab kernel: pgsteal_khugepaged 0\nDec 10 20:03:21 ticketlab kernel: pgsteal_proactive 0\nDec 10 20:03:21 ticketlab kernel: pgfault 314724\nDec 10 20:03:21 ticketlab kernel: pgmajfault 1\nDec 10 20:03:21 ticketlab kernel: pgrefill 0\nDec 10 20:03:21 ticketlab kernel: pgactivate 1\nDec 10 20:03:21 ticketlab kernel: pgdeactivate 0\nDec 10 20:03:21 ticketlab kernel: pglazyfree 0\nDec 10 20:03:21 ticketlab kernel: pglazyfreed 0\nDec 10 20:03:21 ticketlab kernel: swpin_zero 0\nDec 10 20:03:21 ticketlab kernel: swpout_zero 0\nDec 10 20:03:21 ticketlab kernel: thp_fault_alloc 0\nDec 10 20:03:21 ticketlab kernel: thp_collapse_alloc 0\nDec 10 20:03:21 ticketlab kernel: thp_swpout 0\nDec 10 20:03:21 ticketlab kernel: thp_swpout_fallback 0\nDec 10 20:03:21 ticketlab kernel: Tasks state (memory values in pages):\nDec 10 20:03:21 ticketlab kernel: [  pid  ]   uid  tgid total_vm      rss rss_anon rss_file rss_shmem pgtables_bytes swapents oom_score_adj name\nDec 10 20:03:21 ticketlab kernel: [  25430]  1000 25430    81030    79713     1230     1683     76800   688128        0             0 python3\nDec 10 20:03:21 ticketlab kernel: [  25431]  1000 25431   252535   228975   228247      728         0  1908736        0             0 exp_quartz_benc\nDec 10 20:03:21 ticketlab kernel: oom-kill:constraint=CONSTRAINT_MEMCG,nodemask=(null),cpuset=distro-115,mems_allowed=0,oom_memcg=/wsl-user/distro-115/user.slice/user-1000.slice/user@1000.service/app.slice/asi-diag-153685-1200M_hog300_off_sieve1bit.scope,task_memcg=/wsl-user/distro-115/user.slice/user-1000.slice/user@1000.service/app.slice/asi-diag-153685-1200M_hog300_off_sieve1bit.scope,task=exp_quartz_benc,pid=25431,uid=1000\nDec 10 20:03:21 ticketlab kernel: Memory cgroup out of memory: Killed process 25431 (exp_quartz_benc) total-vm:1010140kB, anon-rss:912988kB, file-rss:2912kB, shmem-rss:0kB, UID:1000 pgtables:1864kB oom_score_adj:0",
+    "n_samples": 595
+  },
+  {
+    "label": "1200M_hog300_off_sieveoff",
+    "mem_limit": "1200M",
+    "hog_mb": 300,
+    "pin_mode": "off",
+    "sieve_mode": "off",
+    "rc": -15,
+    "wall_ms": 13394.51,
+    "cg_dir_found": true,
+    "peak_mb": 1200.0,
+    "peak_sample": {
+      "t_ms": 13260.6,
+      "cur_mb": 1193.67,
+      "anon_mb": 890.16,
+      "file_mb": 300.02,
+      "kernel_mb": 3.27,
+      "slab_mb": 0.74
+    },
+    "last_events": {
+      "low": 0,
+      "high": 0,
+      "max": 38,
+      "oom": 1,
+      "oom_kill": 1,
+      "oom_group_kill": 0
+    },
+    "last_stat_mb": {
+      "anon": 0.0,
+      "file": 28.14,
+      "kernel": 2.13,
+      "slab": 0.3,
+      "pgtables": 0.0
+    },
+    "planner_decision": "PLANNER_DECISION mode=off plan=LARGER_THAN_RAM host_avail_mb=3846.8 cg_limit_mb=1200.0 cg_cur_mb=306.7 psi_avg10=0.00 eff_avail_mb=893.3 est_overhead_mb=444.5 reserve_mb=512.0 pin_budget_mb=0.0 pinned_mb=0.0 reason=\"mode=off (0 MiB pinned)\"",
+    "init_line": "INIT done in 0.320s: n_prompt=31 pinned=0/320 (0.00 MiB / 0.000 GiB), init_ssd=0.00 MiB, proc_rb=38.73 MiB, sdd=38.73 MiB, vmhwm=171.6 MiB",
+    "quartz_result": "",
+    "journal_user": "Dec 10 20:03:21 ticketlab systemd[850]: Started asi-diag-153685-1200M_hog300_off_sieveoff.scope - /usr/bin/taskset -c 0,2 python3 -c \"import mmap, os, subprocess, sys; sz=300*1024*1024; b=mmap.mmap(-1, sz); [b.__setitem__(o, 0x5A) for o in range(0, sz, 4096)]; sys.exit(subprocess.call(sys.argv[1:]))\" /home/ticket/workspaces/lila/source/engine/experiments/exp_rigor_v27_pass2/exp_quartz_bench --model /tmp/p2_08b_patha_q4km.asi --pin-mode off --sieve off --max-ctx 512 --threads 2 --n-tokens 8 --prompt-tokens 7734,264,2716,10597,11782,24228,1204,6235,20105,19505,958,14835,7960,11407,321,5138,9558,70504,310,13480,1496,49282,1301,61610,888,854,25,845,44408,20105,19505.\nDec 10 20:03:34 ticketlab systemd[850]: asi-diag-153685-1200M_hog300_off_sieveoff.scope: A process of this unit has been killed by the OOM killer.\nDec 10 20:03:34 ticketlab systemd[850]: asi-diag-153685-1200M_hog300_off_sieveoff.scope: Failed with result 'oom-kill'.\nDec 10 20:03:34 ticketlab systemd[850]: asi-diag-153685-1200M_hog300_off_sieveoff.scope: Consumed 10.275s CPU time.",
+    "journal_kern": "Dec 10 20:03:34 ticketlab kernel: pgscan_khugepaged 0\nDec 10 20:03:34 ticketlab kernel: pgscan_proactive 0\nDec 10 20:03:34 ticketlab kernel: pgsteal_kswapd 0\nDec 10 20:03:34 ticketlab kernel: pgsteal_direct 4\nDec 10 20:03:34 ticketlab kernel: pgsteal_khugepaged 0\nDec 10 20:03:34 ticketlab kernel: pgsteal_proactive 0\nDec 10 20:03:34 ticketlab kernel: pgfault 314786\nDec 10 20:03:34 ticketlab kernel: pgmajfault 1\nDec 10 20:03:34 ticketlab kernel: pgrefill 0\nDec 10 20:03:34 ticketlab kernel: pgactivate 1\nDec 10 20:03:34 ticketlab kernel: pgdeactivate 0\nDec 10 20:03:34 ticketlab kernel: pglazyfree 0\nDec 10 20:03:34 ticketlab kernel: pglazyfreed 0\nDec 10 20:03:34 ticketlab kernel: swpin_zero 0\nDec 10 20:03:34 ticketlab kernel: swpout_zero 0\nDec 10 20:03:34 ticketlab kernel: thp_fault_alloc 0\nDec 10 20:03:34 ticketlab kernel: thp_collapse_alloc 0\nDec 10 20:03:34 ticketlab kernel: thp_swpout 0\nDec 10 20:03:34 ticketlab kernel: thp_swpout_fallback 0\nDec 10 20:03:34 ticketlab kernel: Tasks state (memory values in pages):\nDec 10 20:03:34 ticketlab kernel: [  pid  ]   uid  tgid total_vm      rss rss_anon rss_file rss_shmem pgtables_bytes swapents oom_score_adj name\nDec 10 20:03:34 ticketlab kernel: [  25470]  1000 25470    81030    79745     1247     1730     76768   684032        0             0 python3\nDec 10 20:03:34 ticketlab kernel: [  25471]  1000 25471   252535   229042   228271      771         0  1900544        0             0 exp_quartz_benc\nDec 10 20:03:34 ticketlab kernel: oom-kill:constraint=CONSTRAINT_MEMCG,nodemask=(null),cpuset=distro-115,mems_allowed=0,oom_memcg=/wsl-user/distro-115/user.slice/user-1000.slice/user@1000.service/app.slice/asi-diag-153685-1200M_hog300_off_sieveoff.scope,task_memcg=/wsl-user/distro-115/user.slice/user-1000.slice/user@1000.service/app.slice/asi-diag-153685-1200M_hog300_off_sieveoff.scope,task=exp_quartz_benc,pid=25471,uid=1000\nDec 10 20:03:34 ticketlab kernel: Memory cgroup out of memory: Killed process 25471 (exp_quartz_benc) total-vm:1010140kB, anon-rss:913084kB, file-rss:3084kB, shmem-rss:0kB, UID:1000 pgtables:1856kB oom_score_adj:0",
+    "n_samples": 488
+  },
+  {
+    "label": "2G_off_sieve1bit",
+    "mem_limit": "2G",
+    "hog_mb": 0,
+    "pin_mode": "off",
+    "sieve_mode": "1bit",
+    "rc": 0,
+    "wall_ms": 23068.85,
+    "cg_dir_found": true,
+    "peak_mb": 968.48,
+    "peak_sample": {
+      "t_ms": 12744.5,
+      "cur_mb": 968.48,
+      "anon_mb": 966.07,
+      "file_mb": 0.0,
+      "kernel_mb": 2.03,
+      "slab_mb": 0.03
+    },
+    "last_events": {
+      "low": 0,
+      "high": 0,
+      "max": 0,
+      "oom": 0,
+      "oom_kill": 0,
+      "oom_group_kill": 0
+    },
+    "last_stat_mb": {
+      "anon": 105.84,
+      "file": 0.0,
+      "kernel": 0.71,
+      "slab": 0.02,
+      "pgtables": 0.0
+    },
+    "planner_decision": "PLANNER_DECISION mode=off plan=LARGER_THAN_RAM host_avail_mb=4013.9 cg_limit_mb=2048.0 cg_cur_mb=0.7 psi_avg10=0.00 eff_avail_mb=2047.3 est_overhead_mb=444.5 reserve_mb=512.0 pin_budget_mb=0.0 pinned_mb=0.0 reason=\"mode=off (0 MiB pinned)\"",
+    "init_line": "INIT done in 0.250s: n_prompt=31 pinned=0/320 (0.00 MiB / 0.000 GiB), init_ssd=0.00 MiB, proc_rb=38.73 MiB, sdd=38.73 MiB, vmhwm=171.5 MiB",
+    "quartz_result": "QUARTZ_RESULT model=/tmp/p2_08b_patha_q4km.asi pin_mode=off ram_budget_mb=0 pin_mb=-1 n_prompt=31 pinned_bytes=0 pinned_tensors=0/320 est_overhead_mb=444.5 reserve_mb=512.0 eff_avail_mb=2047.3 load_s=0.250125 prefill_s=6.080437 decode_s=16.542628 total_s=22.873623 n_tokens=8 mean_s_tok=2.067829 med_s_tok=1.908571 min_s_tok=1.742173 max_s_tok=2.988301 tok_s=0.483599 internal_gb_tok=0.5196 proc_rb_gb_tok=0.5196 proc_rc_gb_tok=0.5196 sdd_gb_tok=0.5196 total_proc_rb_gb=5.0541 total_proc_rc_gb=5.0538 total_sdd_gb=5.0541 internal_gib_tok=0.4840 proc_rb_gib_tok=0.4840 sdd_gib_tok=0.4840 quartz_pinned_hit_gb=0.0000 wafer_prefetch_hits=0 eff_ssd_mb_s=251.3 pswpin_delta=0 pswpout_delta=0 vmhwm_mb=969.1 cg_peak_mb=968.5 majflt=0 cold_pct=0.00 tokens=318,1178,64688,8,958,14835,7960,11407",
+    "journal_user": "Dec 10 20:03:34 ticketlab systemd[850]: Started asi-diag-153685-2G_off_sieve1bit.scope - /usr/bin/taskset -c 0,2 /home/ticket/workspaces/lila/source/engine/experiments/exp_rigor_v27_pass2/exp_quartz_bench --model /tmp/p2_08b_patha_q4km.asi --pin-mode off --sieve 1bit --max-ctx 512 --threads 2 --n-tokens 8 --prompt-tokens 7734,264,2716,10597,11782,24228,1204,6235,20105,19505,958,14835,7960,11407,321,5138,9558,70504,310,13480,1496,49282,1301,61610,888,854,25,845,44408,20105,19505.\nDec 10 20:03:59 ticketlab systemd[850]: asi-diag-153685-2G_off_sieve1bit.scope: Consumed 13.085s CPU time.",
+    "journal_kern": "",
+    "n_samples": 832
+  },
+  {
+    "label": "2G_off_sieveoff",
+    "mem_limit": "2G",
+    "hog_mb": 0,
+    "pin_mode": "off",
+    "sieve_mode": "off",
+    "rc": 0,
+    "wall_ms": 23640.64,
+    "cg_dir_found": true,
+    "peak_mb": 968.56,
+    "peak_sample": {
+      "t_ms": 12273.3,
+      "cur_mb": 968.56,
+      "anon_mb": 966.07,
+      "file_mb": 0.0,
+      "kernel_mb": 2.04,
+      "slab_mb": 0.03
+    },
+    "last_events": {
+      "low": 0,
+      "high": 0,
+      "max": 0,
+      "oom": 0,
+      "oom_kill": 0,
+      "oom_group_kill": 0
+    },
+    "last_stat_mb": {
+      "anon": 343.49,
+      "file": 0.0,
+      "kernel": 1.9,
+      "slab": 0.03,
+      "pgtables": 0.0
+    },
+    "planner_decision": "PLANNER_DECISION mode=off plan=LARGER_THAN_RAM host_avail_mb=4158.6 cg_limit_mb=2048.0 cg_cur_mb=0.5 psi_avg10=0.00 eff_avail_mb=2047.5 est_overhead_mb=444.5 reserve_mb=512.0 pin_budget_mb=0.0 pinned_mb=0.0 reason=\"mode=off (0 MiB pinned)\"",
+    "init_line": "INIT done in 0.234s: n_prompt=31 pinned=0/320 (0.00 MiB / 0.000 GiB), init_ssd=0.00 MiB, proc_rb=38.73 MiB, sdd=38.73 MiB, vmhwm=171.4 MiB",
+    "quartz_result": "QUARTZ_RESULT model=/tmp/p2_08b_patha_q4km.asi pin_mode=off ram_budget_mb=0 pin_mb=-1 n_prompt=31 pinned_bytes=0 pinned_tensors=0/320 est_overhead_mb=444.5 reserve_mb=512.0 eff_avail_mb=2047.5 load_s=0.233619 prefill_s=5.749171 decode_s=17.528624 total_s=23.511899 n_tokens=8 mean_s_tok=2.191078 med_s_tok=2.295746 min_s_tok=1.372282 max_s_tok=2.832920 tok_s=0.456396 internal_gb_tok=0.5196 proc_rb_gb_tok=0.5196 proc_rc_gb_tok=0.5196 sdd_gb_tok=0.5196 total_proc_rb_gb=5.0635 total_proc_rc_gb=5.0632 total_sdd_gb=5.0635 internal_gib_tok=0.4840 proc_rb_gib_tok=0.4840 sdd_gib_tok=0.4840 quartz_pinned_hit_gb=0.0000 wafer_prefetch_hits=0 eff_ssd_mb_s=237.2 pswpin_delta=0 pswpout_delta=0 vmhwm_mb=969.0 cg_peak_mb=968.6 majflt=0 cold_pct=0.00 tokens=318,1178,64688,8,958,14835,7960,11407",
+    "journal_user": "Dec 10 20:03:59 ticketlab systemd[850]: Started asi-diag-153685-2G_off_sieveoff.scope - /usr/bin/taskset -c 0,2 /home/ticket/workspaces/lila/source/engine/experiments/exp_rigor_v27_pass2/exp_quartz_bench --model /tmp/p2_08b_patha_q4km.asi --pin-mode off --sieve off --max-ctx 512 --threads 2 --n-tokens 8 --prompt-tokens 7734,264,2716,10597,11782,24228,1204,6235,20105,19505,958,14835,7960,11407,321,5138,9558,70504,310,13480,1496,49282,1301,61610,888,854,25,845,44408,20105,19505.\nDec 10 20:04:24 ticketlab systemd[850]: asi-diag-153685-2G_off_sieveoff.scope: Consumed 12.119s CPU time.",
+    "journal_kern": "",
+    "n_samples": 869
+  }
+]
