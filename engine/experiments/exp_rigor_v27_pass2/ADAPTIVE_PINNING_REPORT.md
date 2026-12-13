@@ -10,10 +10,10 @@
 | :--- | :--- | :--- | :---: |
 | **1. Correctness & Compatibility** | `100%` parity (`off == auto == explicit`), `0.0` Path A diff, legacy `Q4_REPACK` loads & decodes under `auto`, production regression tests pass | `100%` parity (`0.8B` `9/9`, `27B` `3/3` + `96/96` + all 4 cgroups `tok=318`); legacy `lila_qwen35_08b_v26_r4.asi` passes (`13,198,48,13`); `test_quant_kernels` & `test_asi_v2` PASS *(note: `test_multi_quant.c` blocked by unpromoted `source/engine/asi/` recovery state)* | **PASS (with note)** |
 | **2. Adaptive Memory Safety (`auto`)** | `0` OOM kills (`oom_kill == 0, rc == 0`) & `cg_peak <= limit - 128 MiB` across all tested limits & pressure conditions | **`27B` (`3G`, `4G`, `5G`, `5G+1.5G hog`): PASS** (`0` OOMs, `723–1,050 MiB` headroom). **`0.8B` (`10/10` tight cgroups: `850M`, `1200M+300M hog`, `2G` × `auto`/`off` × `1bit`/`off`): PASS** (`0` OOMs, `275–510 MiB` headroom after `large_slots` partitioning). **Dynamic hooks (`oneshot n=1`, `pressure_evict`, `hot_swap`): PASS** (`0` OOMs). | **PASS** |
-| **3A. Target Speed (`0.8B` In-RAM)** | Candidate v2.7 beats both Production v2.6 and `llama.cpp` on unrounded median decode `tok/s` with 95% CI `> 1.0×`, and no TTFT regression vs Production v2.6 | Median `16.19` vs `12.09` (`prod`) and `10.45` (`llama`), **95% CI `[0.67, 1.90]` & `[0.74, 2.57]`** (crossed `1.0` due to host variance in R1–R3); TTFT `1,767 ms` vs `1,567 ms` (`prod`) / `35,957 ms` (`llama`). **Remains FAILED until quiet repeat measurements clear CI & TTFT thresholds.** | **FAIL (CI & TTFT)** |
+| **3A. Target Speed (`0.8B` / `1.1B` In-RAM)** | Candidate clears TTFT parity/win vs Production v2.6 and achieves decode `95% CI > 1.0×` vs baselines | **Idle-CPU (`loadavg=0.39`) `0.8B` sealed `0x11` (`N=10`):** TTFT **PASS** (`712.98 ms` vs `809.43 ms`, `0.867×`, 95% CI `[0.737, 0.938]`, `100%` parity); decode **`21.255` vs `22.704 tok/s`** (`0.958×`, CI `[0.878, 1.571]`, parity). **Idle-CPU (`loadavg=0.40`) `TinyLlama Q4_0` (`N=15`):** `ASI Q4_0x2` `5.419` vs `llama Q4_0` `6.023 tok/s` (`0.853×`, CI `[0.688, 1.162]`). | **TTFT PASS / DECODE OPEN** |
 | **3B. Target Speed (`27B` Out-of-Core)** | `pin=auto` beats `pin=off` and `llama.cpp` on unrounded `n=32` decode `tok/s`; report exact break-even $N^*$ | **`5G` (`N=5` combined):** `pin=auto` **`0.036852 tok/s`** (`1,035.77 s`) beat `llama.cpp` (`0.026928 tok/s`, `1,314.29 s`, **`1.369×`**) and `pin=off` (`0.028555 tok/s`, `1,251.23 s`, **`1.291×`**). **`4G` (`N=2`):** `pin=auto` (`0.0327 / 0.0341 tok/s`) beat `pin=off` (`0.0259 / 0.0296`) and `llama` (`0.0208 / 0.0217`) with `0` OOMs. | **PASS (`27B` `4G` & `5G`)** |
 
-**Overall Recommendation:** **KEEP EXPERIMENTAL** — Gate 2 (Adaptive Memory Safety) now **PASSES** across all `0.8B` and `27B` cgroups; `0.8B` 3-way CI & TTFT gates remain **FAILED** until quiet repeat measurements clear their thresholds, and interactive two-path `asi-convert` integration is next.
+**Overall Recommendation:** **KEEP EXPERIMENTAL** — Gate 1, Gate 2 (`0.8B` + `27B` + dynamic hooks), Gate 3B (`27B` `4G` & `5G`), `0.8B` TTFT (`0.867×`, CI `[0.737, 0.938]`), and Two-Path RAM-aware `asi_convert_p2` (`4/4` tests) all **PASS**. Gate 3A decode speedup remains **OPEN** (`0.8B` `v2.6.1` vs `v2.6.0` is parity `0.958×` on `Q4_REPACK`, and `TinyLlama Q4_0x2` `5.42` vs `llama Q4_0` `6.02 tok/s` needs dense `Q4_0x2` kernel tuning before claiming a `Q4_0` decode win).
 
 ---
 
@@ -58,15 +58,27 @@ Logs: [`logs/adaptive_suite_08b.json`](file:///wsl.localhost/Ubuntu-24.04/home/t
     - `oneshot_n1_850M`: `rc=0`, `oom_kill=0`, `peak=383.26 MiB`, `pinned_bytes=0` (`mode=auto (one-shot n=1, skipping upfront pin)`).
     - `pressure_evict_trigger` (`950M` + delayed `260 MiB` hog): `rc=0`, `oom_kill=0`, `peak=912.82 MiB`, `[QUARTZ_PRESSURE_EVICT]` freed `256.6 MiB` across 4 boundary checks, `100%` token parity.
     - `hot_swap_unit_test` (`850M`, free-before-alloc): `rc=0`, `oom_kill=0`, `peak=330.34 MiB`, `[QUARTZ_HOT_SWAP]` (`swapped=1`, `pinned_before=239,164,672` → `pinned_after=236,068,096 <= budget=239,415,184`).
-  - **`0.8B` Perf & TTFT Gates:** Remain **FAILED** pending quiet repeat measurements.
+  - **`0.8B` Perf & TTFT Gates:** See Sections 3.1–3.3 for the idle-CPU (`loadavg 0.39–0.40`) follow-up measurements.
 
-### 3.1 `TinyLlama-1.1B-Chat-v1.0.Q4_0` (`N=15` Counterbalanced Rounds, `n=64`, `2 GiB` Cgroup)
+### 3.1 `TinyLlama-1.1B-Chat-v1.0.Q4_0` (`N=15` Counterbalanced Rounds, `n=64`, `2 GiB` Cgroup, Idle CPU `loadavg=0.40`)
 Logs: [`logs/tinyllama_q4_0_bench_n15.json`](file:///wsl.localhost/Ubuntu-24.04/home/ticket/workspaces/lila/source/engine/experiments/exp_rigor_v27_pass2/logs/tinyllama_q4_0_bench_n15.json). Added native `Q4_0` (`18 B/32w`) and lossless `Q4_0x2` (`max_abs_diff == 0.0`) kernels in `fix_08b/runtime/q4k.h`, `fix_08b/asi/asi_dense.c`, and `asi_graph_vm.c`.
 - **Reliability & Parity:** `15/15` rounds `rc=0`, `0` OOMs across all 3 arms; `ASI Q4_0` and `ASI Q4_0x2` matched `llama-completion` prefix `, World!\n\n` (`6/64` exact token overlap due to tiny-model / greedy tie-break divergence after token 6).
-- **Decode `tok/s` (`N=15`, `taskset -c 0,2`):**
-  - `llama-completion Q4_0 --no-repack`: median **`4.8281 tok/s`** (`IQR=2.2189`, `min=2.5346`, `max=8.9791`), `cg_peak ~633 MiB`.
-  - `ASI Q4_0` (`qt=2u`, `607.63 MiB`): median **`4.7672 tok/s`** (`IQR=1.4842`, `min=2.9080`, `max=6.6347`; paired median ratio vs `llama`: `0.9408×`, 95% CI `[0.8661, 1.3424]`).
-  - `ASI Q4_0x2` (`qt=102u`, `638.88 MiB`): median **`5.2841 tok/s`** (`IQR=2.3929`, `min=3.4734`, `max=7.1863`; paired median ratio vs `llama`: **`1.0301×`**, 95% CI `[0.8069, 1.4486]`; vs `ASI Q4_0`: `1.0300×`, 95% CI `[0.8522, 1.3639]`). Both CIs cross `1.0` under host variance.
+- **Decode `tok/s` (`N=15`, `taskset -c 0,2`, `loadavg=0.40`):**
+  - `llama-completion Q4_0 --no-repack`: median **`6.023163 tok/s`** (`IQR=3.00167`, `min=2.866569`, `max=11.346036`).
+  - `ASI Q4_0` (`qt=2u`, `607.63 MiB`): median **`4.755850 tok/s`** (`IQR=2.534456`, `min=2.323803`, `max=6.782902`; paired median ratio vs `llama`: `0.847601×`, 95% CI `[0.614116, 1.034438]`).
+  - `ASI Q4_0x2` (`qt=102u`, `638.88 MiB`): median **`5.418690 tok/s`** (`IQR=0.983000`, `min=3.496792`, `max=6.904870`; paired median ratio vs `llama`: **`0.853335×`**, 95% CI `[0.687662, 1.161624]`; vs `ASI Q4_0`: `1.068831×`, 95% CI `[0.838242, 1.394508]`).
+
+### 3.2 Idle-CPU `0.8B` Rebuilt `v2.6.1` vs Real `v2.6.0` (Sealed `0x11` `v26_r4.asi`, `loadavg=0.39`)
+Logs: [`logs/rebuilt_vs_real_v26_sealed_08b.json`](file:///wsl.localhost/Ubuntu-24.04/home/ticket/workspaces/lila/source/engine/experiments/exp_rigor_v27_pass2/logs/rebuilt_vs_real_v26_sealed_08b.json). `N=10` counterbalanced TTFT (`n=1`) + `N=10` counterbalanced decode (`n=64`), `MemoryMax=2G, MemorySwapMax=0`, `taskset -c 0,2`, `threads=2`.
+- **TTFT (`N=10`, whole-process `wall_ms`):** `v26_real` median **`809.433 ms`** (`IQR=143.174`), `rebuilt v2.6.1` median **`712.980 ms`** (`IQR=101.233`), paired median ratio **`0.867008×`** (**13.3% faster**, 95% CI **`[0.737418, 0.938336]`**), `load_ms` `10.271` vs `9.477 ms`, `100%` parity, `rc0_all=True`. **PASS.**
+- **Decode (`N=10`, `n=64`):** `v26_real` median **`22.704231 tok/s`** (`IQR=6.666403`), `rebuilt v2.6.1` median **`21.255138 tok/s`** (`IQR=2.940020`), paired median ratio **`0.957893×`** (95% CI **`[0.878179, 1.570960]`**), `100%` parity, `rc0_all=True`. **Parity (not a speedup over `v2.6.0` on `Q4_REPACK`).**
+
+### 3.3 Two-Path RAM-Aware `asi_convert_p2` Verification (`4/4` PASS)
+Logs: [`logs/verify_asi_convert_p2.json`](file:///wsl.localhost/Ubuntu-24.04/home/ticket/workspaces/lila/source/engine/experiments/exp_rigor_v27_pass2/logs/verify_asi_convert_p2.json). Upgraded [`asi_convert_p2.cpp`](file:///wsl.localhost/Ubuntu-24.04/home/ticket/workspaces/lila/source/engine/experiments/exp_rigor_v27_pass2/asi_convert_p2.cpp) with `MemAvailable` + cgroup `memory.max`/`memory.current` headroom detection, `asi.toml` `[convert] default_path_b` persistence, `--config`/`--no-config`/`--interactive`/`--non-interactive`, Path A `Q4_0 -> Q4_0x2` auto SIMD repack, and Path B `Q4_0x2 + Q8_0 ssm_gates` default:
+- `test1_path_a_q4_0_auto`: `TinyLlama Q4_0` auto-selected `path_a_lossless_q4_0x2_simd` (`qt=102`).
+- `test2_path_a_refuse_double_quant`: `--requant q4_repack` without `--force-double-quant` refused double-quant (`path_a_lossless_native`, `qt=2`).
+- `test3_path_b_interactive_and_toml`: synthetic `F16` GGUF prompted on `--interactive`, saved `default_path_b = "none"` to `asi.toml`, and skipped the menu on run 2.
+- `test4_path_b_noninteractive_default`: `--no-config --non-interactive` auto-selected `path_b_single_step_q4_0x2_g32` (`qt=102`).
 
 ---
 

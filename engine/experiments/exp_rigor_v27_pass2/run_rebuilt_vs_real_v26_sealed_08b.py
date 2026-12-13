@@ -113,7 +113,7 @@ def main():
         print(f"TTFT R{i+1}: v26_real={v_w:.1f}ms(load={v_l:.1f}) rebuilt={r_w:.1f}ms(load={r_l:.1f}) parity={row['parity']}", flush=True)
 
     dec_rounds = []
-    for i in range(6):
+    for i in range(10):
         order = ["v26_real", "rebuilt"] if i % 2 == 0 else ["rebuilt", "v26_real"]
         row = {"round": i + 1, "order": order, "arms": {k: run_one(arms[k], 64) for k in order}}
         row["parity"] = row["arms"]["v26_real"]["parsed"].get("tokens") == row["arms"]["rebuilt"]["parsed"].get("tokens")

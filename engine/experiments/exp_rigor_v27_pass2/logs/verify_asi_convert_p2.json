@@ -1,0 +1,79 @@
+{
+  "test1_path_a_q4_0_auto": {
+    "ok": true,
+    "meta": {
+      "format": "asi-v2",
+      "packer": "asi_convert_p2",
+      "architecture": "llama",
+      "n_tensors": 201,
+      "wafer_align": 64,
+      "has_graph": true,
+      "has_sieve": false,
+      "convert_path": "path_a_lossless_q4_0x2_simd",
+      "source_quant": "Q4_0",
+      "convert_action": "lossless_q4_0x2_repack"
+    },
+    "blk0_q_qt": 102
+  },
+  "test2_path_a_refuse_double_quant": {
+    "ok": true,
+    "meta": {
+      "format": "asi-v2",
+      "packer": "asi_convert_p2",
+      "architecture": "llama",
+      "n_tensors": 201,
+      "wafer_align": 64,
+      "has_graph": true,
+      "has_sieve": false,
+      "convert_path": "path_a_lossless_native",
+      "source_quant": "Q4_0",
+      "convert_action": "native_passthrough"
+    },
+    "blk0_q_qt": 2
+  },
+  "test3_path_b_interactive_and_toml": {
+    "ok": true,
+    "toml": "[convert]\ndefault_path_b = \"none\"",
+    "meta_run1": {
+      "format": "asi-v2",
+      "packer": "asi_convert_p2",
+      "architecture": "llama",
+      "n_tensors": 12,
+      "wafer_align": 64,
+      "has_graph": true,
+      "has_sieve": false,
+      "convert_path": "path_b_full_precision",
+      "source_quant": "F16",
+      "convert_action": "native_passthrough"
+    },
+    "meta_run2": {
+      "format": "asi-v2",
+      "packer": "asi_convert_p2",
+      "architecture": "llama",
+      "n_tensors": 12,
+      "wafer_align": 64,
+      "has_graph": true,
+      "has_sieve": false,
+      "convert_path": "path_b_full_precision",
+      "source_quant": "F16",
+      "convert_action": "native_passthrough"
+    }
+  },
+  "test4_path_b_noninteractive_default": {
+    "ok": true,
+    "meta": {
+      "format": "asi-v2",
+      "packer": "asi_convert_p2",
+      "architecture": "llama",
+      "n_tensors": 12,
+      "wafer_align": 64,
+      "has_graph": true,
+      "has_sieve": false,
+      "convert_path": "path_b_single_step_q4_0x2_g32",
+      "source_quant": "F16",
+      "convert_action": "single_step_q4_0x2"
+    },
+    "blk0_q_qt": 102
+  },
+  "all_pass": true
+}
