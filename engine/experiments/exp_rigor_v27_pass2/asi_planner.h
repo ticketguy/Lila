@@ -106,8 +106,26 @@ AsiPlanner *asi_planner_create_adaptive(const char *asi_path,
                                         char *err_buf,
                                         size_t err_cap);
 
+AsiPlanner *asi_planner_create_adaptive_ex(const char *asi_path,
+                                           uint64_t ram_budget_mb,
+                                           AsiPinMode pin_mode,
+                                           uint64_t explicit_pin_mb,
+                                           uint32_t max_ctx,
+                                           uint32_t force_batch,
+                                           uint32_t n_threads,
+                                           int mmap_stream,
+                                           int expect_sieve,
+                                           uint32_t expected_gen_tokens,
+                                           char *err_buf,
+                                           size_t err_cap);
+
 void asi_planner_reset_decode_stats(AsiPlanner *p);
 void asi_planner_free(AsiPlanner *p);
+
+/* Safe token-boundary adaptive hooks (call only when no layer slots are held): */
+size_t asi_planner_check_pressure(AsiPlanner *p);
+int    asi_planner_rebalance_hot_slots(AsiPlanner *p);
+void   asi_planner_test_inject_hits(AsiPlanner *p, uint32_t tensor_idx, uint64_t hits);
 
 const AsiV2Cartridge *asi_planner_cartridge(const AsiPlanner *p);
 AsiGraphVM           *asi_planner_vm(AsiPlanner *p);

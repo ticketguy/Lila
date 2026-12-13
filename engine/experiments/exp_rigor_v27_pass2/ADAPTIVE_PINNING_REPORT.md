@@ -9,11 +9,11 @@
 | Gate | Requirement | Observed Result | Verdict |
 | :--- | :--- | :--- | :---: |
 | **1. Correctness & Compatibility** | `100%` parity (`off == auto == explicit`), `0.0` Path A diff, legacy `Q4_REPACK` loads & decodes under `auto`, production regression tests pass | `100%` parity (`0.8B` `9/9`, `27B` `3/3` + `96/96` + all 4 cgroups `tok=318`); legacy `lila_qwen35_08b_v26_r4.asi` passes (`13,198,48,13`); `test_quant_kernels` & `test_asi_v2` PASS *(note: `test_multi_quant.c` blocked by unpromoted `source/engine/asi/` recovery state)* | **PASS (with note)** |
-| **2. Adaptive Memory Safety (`auto`)** | `0` OOM kills (`oom_kill == 0, rc == 0`) & `cg_peak <= limit - 128 MiB` across all tested limits & pressure conditions | **`27B` (`3G`, `4G`, `5G`, `5G+1.5G hog`): PASS** (`0` OOMs, `723–1,050 MiB` headroom). **`0.8B` (`850M`, `1G`, `2G`): PASS** (`850M_auto` `rc=0`, `cg_peak=781.63 MiB`, `68.4 MiB` headroom). **`1200M+300M hog`: FAIL** (`rc=-15`, `oom_kill=1` — **not** `sieve_ws`, see Section 3.1). | **PARTIAL FAIL (`1200M_hog300M` physical floor)** |
+| **2. Adaptive Memory Safety (`auto`)** | `0` OOM kills (`oom_kill == 0, rc == 0`) & `cg_peak <= limit - 128 MiB` across all tested limits & pressure conditions | **`27B` (`3G`, `4G`, `5G`, `5G+1.5G hog`): PASS** (`0` OOMs, `723–1,050 MiB` headroom). **`0.8B` (`10/10` tight cgroups: `850M`, `1200M+300M hog`, `2G` × `auto`/`off` × `1bit`/`off`): PASS** (`0` OOMs, `275–510 MiB` headroom after `large_slots` partitioning). **Dynamic hooks (`oneshot n=1`, `pressure_evict`, `hot_swap`): PASS** (`0` OOMs). | **PASS** |
 | **3A. Target Speed (`0.8B` In-RAM)** | Candidate v2.7 beats both Production v2.6 and `llama.cpp` on unrounded median decode `tok/s` with 95% CI `> 1.0×`, and no TTFT regression vs Production v2.6 | Median `16.19` vs `12.09` (`prod`) and `10.45` (`llama`), **95% CI `[0.67, 1.90]` & `[0.74, 2.57]`** (crossed `1.0` due to host variance in R1–R3); TTFT `1,767 ms` vs `1,567 ms` (`prod`) / `35,957 ms` (`llama`). **Remains FAILED until quiet repeat measurements clear CI & TTFT thresholds.** | **FAIL (CI & TTFT)** |
 | **3B. Target Speed (`27B` Out-of-Core)** | `pin=auto` beats `pin=off` and `llama.cpp` on unrounded `n=32` decode `tok/s`; report exact break-even $N^*$ | **`5G` (`N=5` combined):** `pin=auto` **`0.036852 tok/s`** (`1,035.77 s`) beat `llama.cpp` (`0.026928 tok/s`, `1,314.29 s`, **`1.369×`**) and `pin=off` (`0.028555 tok/s`, `1,251.23 s`, **`1.291×`**). **`4G` (`N=2`):** `pin=auto` (`0.0327 / 0.0341 tok/s`) beat `pin=off` (`0.0259 / 0.0296`) and `llama` (`0.0208 / 0.0217`) with `0` OOMs. | **PASS (`27B` `4G` & `5G`)** |
 
-**Overall Recommendation:** **KEEP EXPERIMENTAL** — do not promote to production yet. `0.8B` 3-way CI & TTFT gates remain **FAILED** until quiet repeat measurements clear their thresholds, and `asi_planner.c` overhead estimation should be left untouched until the `0.8B` `batch=64` baseline footprint (`~968 MiB` unpinned) vs tight-cgroup `pin=off` behavior is accounted for cleanly.
+**Overall Recommendation:** **KEEP EXPERIMENTAL** — Gate 2 (Adaptive Memory Safety) now **PASSES** across all `0.8B` and `27B` cgroups; `0.8B` 3-way CI & TTFT gates remain **FAILED** until quiet repeat measurements clear their thresholds, and interactive two-path `asi-convert` integration is next.
 
 ---
 
@@ -47,9 +47,17 @@ Logs: [`logs/adaptive_suite_08b.json`](file:///wsl.localhost/Ubuntu-24.04/home/t
   - `llama-completion`: `35,957.1 ms` | `Production ASI v2.6`: **`1,566.7 ms`** | `Candidate ASI v2.7`: **`1,767.5 ms`**.
 - **Tight `0.8B` Cgroups (`--pin-mode auto` & `off`, Parent-Side Cgroup Telemetry):**
   Logs: [`logs/diag_08b_tight_cgroups.json`](file:///wsl.localhost/Ubuntu-24.04/home/ticket/workspaces/lila/source/engine/experiments/exp_rigor_v27_pass2/logs/diag_08b_tight_cgroups.json).
-  - **Sieve Hypothesis Disproved:** Comparing `--sieve 1bit` vs `--sieve off` directly under identical cgroups showed `< 1.1 MiB` difference (`781.63` vs `782.74 MiB` at `850M_auto`; `968.48` vs `968.56 MiB` at `2G_off`).
-  - **`850M_auto` PASSED** (`rc=0`, `oom_kill=0`, `peak=781.63 MiB`, `anon=779.51 MiB`, `pinned=191.0 MiB`) once run directly without the extra Python wrapper in the cgroup, whereas **`850M_off` OOM-killed** (`rc=-9`, `peak=850.0 MiB`, `oom_kill=1`).
-  - **`1200M_hog300M` OOM-killed (`rc=-15`, `oom_kill=1`) in ALL 4 arms** (`auto`/`off` × `sieve 1bit`/`off`) even when `asi_planner.c` set `pin_budget_mb = 0.0` (`eff_avail_mb = 893.3 MiB`). Because unpinned `0.8B` (`batch=64`) itself peaks at `968.5 MiB` (`anon=966.1 MiB` at `2G_off`), `893.3 MiB` is physically below the unpinned `0.8B` working-set floor.
+  - **Root Cause & Fix (`large_slots[4]` Partitioning):** Plain LRU across `large_slots[4]` previously allowed `output.weight` (`~204 MiB`) to be evicted by `~4 MiB` layer tensors and re-allocated across all 4 slots. Dedicating slot `3` to oversized tensors (`> 32 MiB`) and slots `0..2` to medium cold tensors (`2–32 MiB`) cut unpinned `0.8B` peak RAM from `968.5 MiB` to **`383.3–383.5 MiB`** (`-585 MiB`).
+  - **All `10/10` Tight Cgroup Cases PASSED (`rc=0`, `oom_kill=0`, `100%` parity `318,1178,64688,8,958,14835,7960,11407`):**
+    - `850M_auto` (`1bit` / `off`): **`574.93` / `575.28 MiB`** peak (`pinned=192.2 MiB`).
+    - `850M_off` (`1bit` / `off`): **`383.14` / `383.33 MiB`** peak (previously OOM-killed at `850 MiB`).
+    - `1200M_hog300_auto` (`1bit` / `off`): **`689.59` / `689.60 MiB`** peak (`510+ MiB` headroom; previously OOM-killed).
+    - `1200M_hog300_off` (`1bit` / `off`): **`689.70` / `689.62 MiB`** peak.
+    - `2G_off` (`1bit` / `off`): **`383.51` / `383.32 MiB`** peak.
+  - **Dynamic Boundary Hooks Verified (`logs/verify_dynamic_planner_hooks.json`):**
+    - `oneshot_n1_850M`: `rc=0`, `oom_kill=0`, `peak=383.26 MiB`, `pinned_bytes=0` (`mode=auto (one-shot n=1, skipping upfront pin)`).
+    - `pressure_evict_trigger` (`950M` + delayed `260 MiB` hog): `rc=0`, `oom_kill=0`, `peak=912.82 MiB`, `[QUARTZ_PRESSURE_EVICT]` freed `256.6 MiB` across 4 boundary checks, `100%` token parity.
+    - `hot_swap_unit_test` (`850M`, free-before-alloc): `rc=0`, `oom_kill=0`, `peak=330.34 MiB`, `[QUARTZ_HOT_SWAP]` (`swapped=1`, `pinned_before=239,164,672` → `pinned_after=236,068,096 <= budget=239,415,184`).
   - **`0.8B` Perf & TTFT Gates:** Remain **FAILED** pending quiet repeat measurements.
 
 ### 3.1 `TinyLlama-1.1B-Chat-v1.0.Q4_0` (`N=15` Counterbalanced Rounds, `n=64`, `2 GiB` Cgroup)

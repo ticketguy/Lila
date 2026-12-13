@@ -52,6 +52,7 @@ struct AsiPlanner {
 
     /* Quartz Runner: pinned buffers per tensor (NULL if cold) */
     uint8_t       **pinned_ptrs;
+    uint64_t       *tensor_hits;
     int32_t         embed_tensor_idx;
 
     /* Small Quartz token_embd row cache (for Larger-than-RAM) */
@@ -264,9 +265,12 @@ static uint64_t estimate_runtime_overhead_bytes(const AsiPlanner *p,
     /* 2. Wafer ring buffer */
     oh += (uint64_t)WAFER_RING_SLOTS * WAFER_RING_SLOT_SIZE;
 
-    /* 3. Top-4 large cold staging slots (> 2 MiB) + Pass 2 pin staging buffer */
+    /* 3. Partitioned large cold staging slots (> 2 MiB):
+     *    slots 0..2 for medium tensors (<= 32 MiB), slot 3 for 1 oversized tensor (> 32 MiB)
+     *    + Pass 2 pin staging buffer */
     int has_separate_output = (find_cart_tensor(cart, "output.weight") != NULL);
-    uint64_t top4[4] = {0, 0, 0, 0};
+    uint64_t top3_med[3] = {0, 0, 0};
+    uint64_t max_oversize = 0;
     uint64_t max_pinnable = 0;
     uint64_t emb_row_bytes = (uint64_t)H * 2ULL;
     for (uint32_t i = 0; i < cart->n_tensors; ++i) {
@@ -278,12 +282,14 @@ static uint64_t estimate_runtime_overhead_bytes(const AsiPlanner *p,
         }
         if (t->data_size + 2u * WAFER_OD_ALIGN > WAFER_RING_SLOT_SIZE) {
             uint64_t sz = t->data_size + 2u * WAFER_OD_ALIGN;
-            if (sz > top4[3]) {
-                top4[3] = sz;
-                for (int k = 3; k > 0 && top4[k] > top4[k - 1]; --k) {
-                    uint64_t tmp = top4[k - 1];
-                    top4[k - 1] = top4[k];
-                    top4[k] = tmp;
+            if (sz > 32ULL * 1024ULL * 1024ULL) {
+                if (sz > max_oversize) max_oversize = sz;
+            } else if (sz > top3_med[2]) {
+                top3_med[2] = sz;
+                for (int k = 2; k > 0 && top3_med[k] > top3_med[k - 1]; --k) {
+                    uint64_t tmp = top3_med[k - 1];
+                    top3_med[k - 1] = top3_med[k];
+                    top3_med[k] = tmp;
                 }
             }
         }
@@ -293,7 +299,8 @@ static uint64_t estimate_runtime_overhead_bytes(const AsiPlanner *p,
             max_pinnable = t->data_size;
         }
     }
-    for (int k = 0; k < 4; ++k) oh += top4[k];
+    for (int k = 0; k < 3; ++k) oh += top3_med[k];
+    oh += max_oversize;
     if (max_pinnable > 0) oh += max_pinnable + 2u * WAFER_OD_ALIGN;
 
     /* 4. KV cache + DeltaNet recurrent states */
@@ -511,6 +518,7 @@ static const uint8_t *planner_resolve_weight(void *ctx, int32_t weight_idx)
     AsiPlanner *p = (AsiPlanner *)ctx;
     if (weight_idx < 0 || (uint32_t)weight_idx >= p->cart.n_tensors) return NULL;
     __sync_fetch_and_add(&p->stats.quartz_lookups, 1ULL);
+    if (p->tensor_hits) __sync_fetch_and_add(&p->tensor_hits[weight_idx], 1ULL);
     if (p->pinned_ptrs[weight_idx]) {
         __sync_fetch_and_add(&p->stats.quartz_hits, 1ULL);
         return p->pinned_ptrs[weight_idx];
@@ -520,10 +528,16 @@ static const uint8_t *planner_resolve_weight(void *ctx, int32_t weight_idx)
     uint64_t foff = p->weights_file_base + t->data_offset;
     size_t dsize = (size_t)t->data_size;
 
-    /* Large tensor fallback (> 2 MiB slot): up to 4 concurrent pinned tensors per node */
+    /* Large tensor fallback (> 2 MiB slot):
+     *   - Slot 3: dedicated to oversized tensors (> 32 MiB, e.g., output.weight)
+     *   - Slots 0..2: medium cold tensors (2 MiB < need <= 32 MiB), best-fit reuse */
     if (dsize + 2u * WAFER_OD_ALIGN > WAFER_RING_SLOT_SIZE) {
+        size_t need = dsize + 2u * WAFER_OD_ALIGN;
+        int is_oversize = (need > 32ULL * 1024ULL * 1024ULL) ? 1 : 0;
+        int s_lo = is_oversize ? 3 : 0;
+        int s_hi = is_oversize ? 4 : 3;
         pthread_mutex_lock(&p->io_mu);
-        for (int s = 0; s < 4; ++s) {
+        for (int s = s_lo; s < s_hi; ++s) {
             if (p->large_slots[s].widx == weight_idx && p->large_slots[s].buf) {
                 __sync_fetch_and_add(&p->stats.quartz_hits, 1ULL);
                 p->large_slots[s].pin_count++;
@@ -536,19 +550,28 @@ static const uint8_t *planner_resolve_weight(void *ctx, int32_t weight_idx)
         }
         int best = -1;
         uint64_t best_tick = UINT64_MAX;
-        for (int s = 0; s < 4; ++s) {
+        for (int s = s_lo; s < s_hi; ++s) {
             if (p->large_slots[s].pin_count > 0) continue;
             if (p->large_slots[s].widx < 0) { best = s; break; }
-            if (p->large_slots[s].lru_tick < best_tick) {
+            if (p->large_slots[s].cap >= need && p->large_slots[s].lru_tick < best_tick) {
                 best_tick = p->large_slots[s].lru_tick;
                 best = s;
+            }
+        }
+        if (best < 0) {
+            best_tick = UINT64_MAX;
+            for (int s = s_lo; s < s_hi; ++s) {
+                if (p->large_slots[s].pin_count > 0) continue;
+                if (p->large_slots[s].lru_tick < best_tick) {
+                    best_tick = p->large_slots[s].lru_tick;
+                    best = s;
+                }
             }
         }
         if (best < 0) {
             pthread_mutex_unlock(&p->io_mu);
             return NULL;
         }
-        size_t need = dsize + 2u * WAFER_OD_ALIGN;
         if (need > p->large_slots[best].cap) {
             free(p->large_slots[best].buf);
             p->large_slots[best].buf = (uint8_t *)planner_aligned_alloc(WAFER_OD_ALIGN, need);
@@ -861,6 +884,24 @@ AsiPlanner *asi_planner_create_adaptive(const char *asi_path,
                                         char *err_buf,
                                         size_t err_cap)
 {
+    return asi_planner_create_adaptive_ex(asi_path, ram_budget_mb, pin_mode, explicit_pin_mb,
+                                          max_ctx, force_batch, n_threads, mmap_stream,
+                                          expect_sieve, 0u, err_buf, err_cap);
+}
+
+AsiPlanner *asi_planner_create_adaptive_ex(const char *asi_path,
+                                           uint64_t ram_budget_mb,
+                                           AsiPinMode pin_mode,
+                                           uint64_t explicit_pin_mb,
+                                           uint32_t max_ctx,
+                                           uint32_t force_batch,
+                                           uint32_t n_threads,
+                                           int mmap_stream,
+                                           int expect_sieve,
+                                           uint32_t expected_gen_tokens,
+                                           char *err_buf,
+                                           size_t err_cap)
+{
     if (!asi_path) return NULL;
     AsiPlanner *p = (AsiPlanner *)calloc(1, sizeof(AsiPlanner));
     if (!p) return NULL;
@@ -992,6 +1033,10 @@ AsiPlanner *asi_planner_create_adaptive(const char *asi_path,
                 snprintf(p->stats.pin_reason, sizeof(p->stats.pin_reason),
                          "mode=explicit (%llu MiB)", (unsigned long long)explicit_pin_mb);
             }
+        } else if (pin_mode == ASI_PIN_AUTO && expected_gen_tokens == 1u) {
+            quartz_budget = 0;
+            snprintf(p->stats.pin_reason, sizeof(p->stats.pin_reason),
+                     "mode=auto (one-shot n=1, skipping upfront pin)");
         } else {
             quartz_budget = (eff_avail > required) ? (eff_avail - required) : 0ULL;
             snprintf(p->stats.pin_reason, sizeof(p->stats.pin_reason),
@@ -1003,6 +1048,7 @@ AsiPlanner *asi_planner_create_adaptive(const char *asi_path,
         p->stats.pin_budget_bytes = quartz_budget;
 
         p->pinned_ptrs = (uint8_t **)calloc(p->cart.n_tensors, sizeof(uint8_t *));
+        p->tensor_hits = (uint64_t *)calloc(p->cart.n_tensors, sizeof(uint64_t));
         uint64_t pinned_bytes = 0;
         uint32_t pinned_cnt = 0;
 
@@ -1130,6 +1176,7 @@ void asi_planner_free(AsiPlanner *p)
         for (uint32_t i = 0; i < p->cart.n_tensors; ++i) free(p->pinned_ptrs[i]);
     }
     free(p->pinned_ptrs);
+    free(p->tensor_hits);
 
     if (p->embed_cache) {
         for (uint32_t i = 0; i < EMBED_CACHE_ROWS; ++i) free(p->embed_cache[i].row_data);
@@ -1162,6 +1209,137 @@ void asi_planner_get_stats(const AsiPlanner *p, AsiPlannerStats *out)
 {
     if (!p || !out) return;
     *out = p->stats;
+}
+
+size_t asi_planner_check_pressure(AsiPlanner *p)
+{
+    if (!p || p->mmap_stream || p->stats.mode != ASI_PLAN_LARGER_THAN_RAM ||
+        p->stats.pin_mode != ASI_PIN_AUTO || !p->pinned_ptrs || p->stats.quartz_pinned_bytes == 0) {
+        return 0;
+    }
+    uint64_t h_tot = 0, h_avail = 0, cg_max = UINT64_MAX, cg_high = UINT64_MAX, cg_cur = 0;
+    double psi = 0.0;
+    read_host_meminfo(&h_tot, &h_avail);
+    read_cgroup_mem_limits(&cg_max, &cg_high, &cg_cur, &psi);
+
+    uint64_t eff_avail = h_avail;
+    uint64_t cg_lim = (cg_max < cg_high) ? cg_max : cg_high;
+    if (cg_lim < UINT64_MAX) {
+        uint64_t cg_free = (cg_lim > cg_cur) ? (cg_lim - cg_cur) : 0ULL;
+        if (cg_free < eff_avail) eff_avail = cg_free;
+    }
+    uint64_t min_free = p->stats.safety_reserve_bytes / 2ULL;
+    if (eff_avail >= min_free && psi <= 15.0) return 0;
+
+    uint64_t target_free = (eff_avail < min_free) ? (min_free - eff_avail) : (64ULL * 1024ULL * 1024ULL);
+    size_t freed_total = 0;
+    uint32_t evicted = 0;
+    while (freed_total < target_free) {
+        int best = -1;
+        uint64_t best_hits = UINT64_MAX;
+        uint64_t best_sz = 0;
+        for (uint32_t i = 0; i < p->cart.n_tensors; ++i) {
+            if (!p->pinned_ptrs[i]) continue;
+            uint64_t sz = p->cart.tensors[i].data_size;
+            if (sz <= 512ULL * 1024ULL) continue; /* Keep tiny norms/biases */
+            uint64_t hits = p->tensor_hits ? p->tensor_hits[i] : 0ULL;
+            if (hits < best_hits || (hits == best_hits && sz > best_sz)) {
+                best_hits = hits;
+                best_sz = sz;
+                best = (int)i;
+            }
+        }
+        if (best < 0) break;
+        free(p->pinned_ptrs[best]);
+        p->pinned_ptrs[best] = NULL;
+        p->stats.quartz_pinned_bytes -= best_sz;
+        p->stats.n_tensors_pinned--;
+        p->stats.n_tensors_cold++;
+        freed_total += (size_t)best_sz;
+        evicted++;
+    }
+    if (evicted > 0) {
+        fprintf(stderr, "[QUARTZ_PRESSURE_EVICT] evicted=%u freed_mb=%.1f eff_avail_mb=%.1f psi=%.2f\n",
+                evicted, (double)freed_total / (1024.0 * 1024.0),
+                (double)eff_avail / (1024.0 * 1024.0), psi);
+    }
+    return freed_total;
+}
+
+int asi_planner_rebalance_hot_slots(AsiPlanner *p)
+{
+    if (!p || p->mmap_stream || p->stats.mode != ASI_PLAN_LARGER_THAN_RAM ||
+        p->stats.pin_mode != ASI_PIN_AUTO || !p->pinned_ptrs || !p->tensor_hits ||
+        p->stats.quartz_pinned_bytes == 0) {
+        return 0;
+    }
+    /* Find hottest cold pinnable tensor and coldest pinned tensor (> 512 KiB) */
+    int hot_cold = -1;
+    uint64_t hot_hits = 0;
+    for (uint32_t i = 0; i < p->cart.n_tensors; ++i) {
+        if (p->pinned_ptrs[i]) continue;
+        const AsiV2TensorEntry *t = &p->cart.tensors[i];
+        if (strcmp(t->name, "token_embd.weight") == 0 || strcmp(t->name, "output.weight") == 0) continue;
+        if (t->data_size > 128ULL * 1024ULL * 1024ULL) continue;
+        if (p->tensor_hits[i] > hot_hits) {
+            hot_hits = p->tensor_hits[i];
+            hot_cold = (int)i;
+        }
+    }
+    if (hot_cold < 0) return 0;
+
+    int cool_pin = -1;
+    uint64_t cool_hits = UINT64_MAX;
+    uint64_t hot_sz = p->cart.tensors[hot_cold].data_size;
+    for (uint32_t i = 0; i < p->cart.n_tensors; ++i) {
+        if (!p->pinned_ptrs[i]) continue;
+        const AsiV2TensorEntry *t = &p->cart.tensors[i];
+        if (t->data_size <= 512ULL * 1024ULL || t->data_size < hot_sz) continue;
+        if (p->tensor_hits[i] < cool_hits) {
+            cool_hits = p->tensor_hits[i];
+            cool_pin = (int)i;
+        }
+    }
+    if (cool_pin < 0 || hot_hits <= 2ULL * cool_hits + 4ULL) return 0;
+    if (hot_sz == 0 || hot_sz > 128ULL * 1024ULL * 1024ULL) return 0;
+
+    /* Free cooling pinned tensor FIRST to avoid a 2x RAM spike during swap */
+    uint64_t cool_sz = p->cart.tensors[cool_pin].data_size;
+    free(p->pinned_ptrs[cool_pin]);
+    p->pinned_ptrs[cool_pin] = NULL;
+    p->stats.quartz_pinned_bytes -= cool_sz;
+    p->stats.n_tensors_pinned--;
+    p->stats.n_tensors_cold++;
+
+    size_t stage_cap = (size_t)hot_sz + 2u * WAFER_OD_ALIGN;
+    uint8_t *stage = (uint8_t *)planner_aligned_alloc(WAFER_OD_ALIGN, stage_cap);
+    uint8_t *buf = (uint8_t *)planner_aligned_alloc(64, (size_t)hot_sz);
+    const uint8_t *rd = (stage && buf)
+        ? odirect_read_aligned(p, stage, stage_cap,
+                               p->weights_file_base + p->cart.tensors[hot_cold].data_offset,
+                               (size_t)hot_sz)
+        : NULL;
+    if (!rd) {
+        free(buf);
+        free(stage);
+        return 0;
+    }
+    memcpy(buf, rd, (size_t)hot_sz);
+    free(stage);
+    p->pinned_ptrs[hot_cold] = buf;
+    p->stats.quartz_pinned_bytes += hot_sz;
+    p->stats.n_tensors_pinned++;
+    p->stats.n_tensors_cold--;
+    fprintf(stderr, "[QUARTZ_HOT_SWAP] in=%s(hits=%llu) out=%s(hits=%llu)\n",
+            p->cart.tensors[hot_cold].name, (unsigned long long)hot_hits,
+            p->cart.tensors[cool_pin].name, (unsigned long long)cool_hits);
+    return 1;
+}
+
+void asi_planner_test_inject_hits(AsiPlanner *p, uint32_t tensor_idx, uint64_t hits)
+{
+    if (!p || !p->tensor_hits || tensor_idx >= p->cart.n_tensors) return;
+    p->tensor_hits[tensor_idx] = hits;
 }
 
 double asi_planner_measure_cold_pagecache(AsiPlanner *p)

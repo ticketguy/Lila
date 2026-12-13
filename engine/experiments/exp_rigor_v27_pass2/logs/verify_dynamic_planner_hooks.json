@@ -1,0 +1,39 @@
+{
+  "oneshot_n1_850M": {
+    "rc": 0,
+    "peak_mb": 383.26,
+    "oom_kill": 0,
+    "pinned_bytes": 0,
+    "has_oneshot_reason": true,
+    "planner_decision": [
+      "PLANNER_DECISION mode=auto plan=LARGER_THAN_RAM host_avail_mb=3853.8 cg_limit_mb=850.0 cg_cur_mb=0.4 psi_avg10=0.00 eff_avail_mb=849.6 est_overhead_mb=444.5 reserve_mb=212.5 pin_budget_mb=0.0 pinned_mb=0.0 reason=\"mode=auto (one-shot n=1, skipping upfront pin)\""
+    ],
+    "quartz_result": "QUARTZ_RESULT model=/tmp/p2_08b_patha_q4km.asi pin_mode=auto ram_budget_mb=0 pin_mb=-1 n_prompt=31 pinned_bytes=0 pinned_tensors=0/320 est_overhead_mb=444.5 reserve_mb=212.5 eff_avail_mb=849.6 load_s=0.585565 prefill_s=11.349484 decode_s=3.520596 total_s=15.463216 n_tokens=1 mean_s_tok=3.520596 med_s_tok=3.520580 min_s_tok=3.520580 max_s_tok=3.520580 tok_s=0.284043 internal_gb_tok=0.3111 proc_rb_gb_tok=0.3111 proc_rc_gb_tok=0.3111 sdd_gb_tok=0.3111 total_proc_rb_gb=1.2114 total_proc_rc_gb=1.2517 total_sdd_gb=1.2114 internal_gib_tok=0.2897 proc_rb_gib_tok=0.2897 sdd_gib_tok=0.2897 quartz_pinned_hit_gb=0.0000 wafer_prefetch_hits=0 eff_ssd_mb_s=88.4 pswpin_delta=0 pswpout_delta=0 vmhwm_mb=385.0 cg_peak_mb=383.3 majflt=0 cold_pct=0.00 tokens=318"
+  },
+  "pressure_evict_trigger": {
+    "rc": 0,
+    "peak_mb": 912.82,
+    "oom_kill": 0,
+    "triggered": true,
+    "tokens": "318,1178,64688,8,958,14835,7960,11407",
+    "evict_lines": [
+      "[QUARTZ_PRESSURE_EVICT] evicted=22 freed_mb=83.6 eff_avail_mb=37.0 psi=0.00",
+      "[QUARTZ_PRESSURE_EVICT] evicted=37 freed_mb=77.9 eff_avail_mb=41.9 psi=0.00",
+      "[QUARTZ_PRESSURE_EVICT] evicted=49 freed_mb=77.1 eff_avail_mb=41.9 psi=0.00",
+      "[QUARTZ_PRESSURE_EVICT] evicted=16 freed_mb=18.0 eff_avail_mb=41.9 psi=0.00"
+    ],
+    "planner_decision": [
+      "PLANNER_DECISION mode=auto plan=LARGER_THAN_RAM host_avail_mb=3841.2 cg_limit_mb=950.0 cg_cur_mb=5.5 psi_avg10=0.00 eff_avail_mb=944.5 est_overhead_mb=444.5 reserve_mb=237.5 pin_budget_mb=262.5 pinned_mb=262.4 reason=\"mode=auto (eff_avail 945 - overhead 445 - reserve 238)\""
+    ]
+  },
+  "hot_swap_unit_test": {
+    "rc": 0,
+    "peak_mb": 330.34,
+    "oom_kill": 0,
+    "triggered": true,
+    "stdout": "HOT_SWAP_TEST swapped=1 pinned_before=239164672 pinned_after=236068096 budget=239415184\nTEST_DYNAMIC_PLANNER_PASS",
+    "hot_swap_lines": [
+      "[QUARTZ_HOT_SWAP] in=blk.23.ffn_up.weight(hits=100) out=blk.0.attn_qkv.weight(hits=1)"
+    ]
+  }
+}

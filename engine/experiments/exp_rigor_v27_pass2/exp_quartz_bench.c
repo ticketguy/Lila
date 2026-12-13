@@ -219,7 +219,7 @@ int main(int argc, char **argv)
     double t0 = now_sec();
     char err[256] = {0};
     if (batch_sz == 0) batch_sz = 1;
-    AsiPlanner *planner = asi_planner_create_adaptive(model_path, ram_budget_mb, pin_mode, pin_mb, max_ctx, batch_sz, n_threads, 0, expect_sieve, err, sizeof(err));
+    AsiPlanner *planner = asi_planner_create_adaptive_ex(model_path, ram_budget_mb, pin_mode, pin_mb, max_ctx, batch_sz, n_threads, 0, expect_sieve, n_tokens, err, sizeof(err));
     if (!planner) {
         fprintf(stderr, "planner create failed: %s\n", err);
         return 1;
@@ -286,6 +286,8 @@ int main(int argc, char **argv)
         double s0 = now_sec();
         out_ids[step] = cur_tok;
         if (step + 1u < n_tokens) {
+            asi_planner_check_pressure(planner);
+            asi_planner_rebalance_hot_slots(planner);
             if (asi_graph_vm_forward_token(vm, cur_tok, n_prompt + step, logits) != 0) {
                 fprintf(stderr, "decode failed at step %u\n", step);
                 return 1;
