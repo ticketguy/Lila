@@ -1,604 +1,175 @@
-# ASI research journal
-
-## Where we are
-
-We are trying to make ASI generate text faster while keeping the working
-system's answers and support for different languages. The long-term target is
-150 tokens per second. A token can be a word or part of a word.
-
-The current experiment saves calculations spent on guesses that will be thrown
-away. It has passed the completed checks against working ASI. We do not yet know
-whether it is faster, or whether this exact idea is new enough to count as a
-research contribution. Your working ASI is still preserved.
-
-We are now finding llama.cpp's strongest C++ settings, including its own
-guess-ahead feature. After that, we will compare three things fairly: working
-ASI, our experiment and the strongest C++ control. We will also measure working
-ASI with guessing switched off.
-
-[The short progress summary](ASI_RESEARCH_STATUS.md) shows the latest stage.
-[The roadmap](ROADMAP.md) keeps the wider goals. The more technical notes and
-raw evidence are saved separately, so this journal can stay readable.
-
-## How we will work
-
-- Record how the working system performs before replacing anything.
-- Understand the problem, read the code and check what other researchers have
-  already tried.
-- Build each experiment separately, with new libraries where useful.
-- Check that its answers remain correct, then measure its speed.
-- Compare against working ASI and properly tuned native C++ llama.cpp.
-- Keep the working system if the experiment is slower or the evidence is weak.
-- Write down the clues, changes, tests, failures and decisions at each stage.
-
-The raw benchmark files save every completed measurement. This journal explains
-what the measurements mean. We keep both good and bad results.
-
-## Record 1 — the starting point
-
-**What inspired the work.** You proposed generating several tokens together so
-the CPU could reuse weights it had already read. The earlier prototype showed
-that guessing ahead can waste time when the guesses are wrong. The review also
-showed that we needed a much stronger C++ comparison before claiming a win.
-
-**What the existing measurements showed.** An earlier 15-run native comparison
-measured about 10.6 tokens per second for working ASI and 11.6 for C++ on Turn 1.
-On Turn 2, it measured about 10.3 versus 11.2. That comparison did not show an ASI
-win. It also had C++ guessing disabled, so it was not the strongest comparison
-you requested. [The earlier raw result is preserved](baselines/broadwell_native_cpp_default_n15_2026-11-16.json).
-
-**What we protected.** We saved the working ASI library and checked that the
-production engine and its main math code still match their starting files.
-The file fingerprints are in the evidence records. None of our experimental
-libraries has replaced your working ASI.
-
-**Decision.** Treat the earlier result as the starting point. Do not use it to
-claim a win against llama.cpp's best settings.
-
-## Record 2 — stop calculating scores for dead guesses
-
-**The problem.** ASI can guess several tokens ahead. The real model then checks
-them. If an earlier guess is wrong, later guesses on that same path are thrown
-away. But the old path still spent time scoring those later guesses against the
-whole dictionary.
-
-**The clue in the code.** The engine checks the guesses in order, but its big
-dictionary calculation was happening before that check finished. That meant
-there was an opportunity to stop some useless work earlier.
-
-**The experiment.** While checking a guess, look for an actual dictionary token
-whose score proves the guess cannot win. Once that happens, stop calculating
-the remaining dictionary scores for later guesses that will be discarded.
-
-For example, suppose we guessed A, B and C. If the real model proves A wrong,
-there is no reason to finish scoring the possible continuations after B and C.
-We still finish all scores needed to choose the real replacement for A.
-
-**How we built it.** We made a small C library that tells the CPU workers how
-far ahead they still need to calculate. Once a guess is proved wrong, that limit
-only moves backward. We also made a separate experimental ASI library, so we
-can compare it without touching the working engine.
-
-This uses real calculated scores, not a confidence guess. It keeps the whole
-dictionary available, including every language. If the new helper cannot run
-correctly, the engine uses the original calculation.
-
-**What it can and cannot save.** It can save useless calculations for rejected
-future guesses. The CPU still reads the main model weights and fully checks
-the live answer. This experiment alone is not a promise of 150 tokens per
-second.
-
-**How we checked it.** The saved model tests compared about 399 million scoring
-numbers with working ASI. They matched exactly on the tested cases, using one
-and two CPU workers. The cases included English, French, Spanish, Yoruba,
-Arabic, Chinese and code. We also checked a run with random sampling, a wrong
-cached guess and restoring a saved prompt state.
-
-Those tests show that this change kept working ASI's behavior on the tested
-cases. They do not show a speed win or prove quality on every possible task.
-
-The smaller C tests cover 756 combinations of the scoring calculation, plus
-ties, invalid values and workers acting at the same time. The earlier handoff
-reported successful memory checks. We still need to archive a fresh execution
-log without running it alongside a performance test. An existing compiler
-warning is recorded in the engineering notes.
-
-**Is it new?** Guessing ahead, checking several tokens together and speeding up
-dictionary work are already known ideas. Our narrower idea is to stop later
-dictionary work after the real model has already proved an earlier guess wrong.
-We have checked related work, but that does not yet prove nobody has done this
-exact thing. [The prior-work record includes sources and open questions](../engine/experiments/spec_verify/PRIOR_ART.md).
-
-**Decision.** Keep it as an experiment until the stronger speed comparison
-finishes. The working engine stays in place.
-
-## Record 3 — build a fair C++ opponent
-
-**The problem.** An ASI experiment could look fast simply because we compared
-it with poorly configured llama.cpp. You explicitly asked for its strongest
-C++ configuration, including its own guessing feature.
-
-**What we built.** We built the original upstream C++ engine with its CPU
-optimizations. We also built a version with an extra math library that might
-help it read long prompts faster. The original upstream source was kept
-unchanged, and the exact source version and build files are recorded.
-
-We made a reusable benchmark library that runs both engines directly in native
-code. Python only organizes the runs and calculates the statistics. The timed
-generation does not go through the Python llama.cpp wrapper.
 
-**What we are testing.** We are varying the number of CPU workers, how prompts
-are grouped, the attention calculation, weight layout, waiting behavior and
-llama.cpp's different ways of guessing from earlier text. We are also checking
-which physical CPU cores the workers use.
 
-Some settings may read prompts faster but generate tokens slower. We will keep
-the strongest measured controls for both jobs, rather than hide that tradeoff.
-
-**Limits.** This is a search over a recorded list of settings on this laptop and
-model. It cannot prove we found the best setting on every machine. The model
-does not contain trained extra prediction heads, and we have not added another
-trained draft model.
-
-**Decision.** Choose the C++ settings first. Then start a fresh 15-run comparison
-with those settings fixed. Do not choose the opponent afterward to flatter ASI.
-
-## Record 4 — a C++ check changed a nearly tied token
-
-**What went wrong.** One guess-ahead check chose a different token from ordinary
-C++ generation. The two leading choices were very close. We then compared the
-full scoring numbers and found differences larger than our declared debugging
-limits. That check failed, and it remains recorded as a failure.
-
-**Our first suspicion.** C++ uses a different multiplication path for larger
-groups of tokens. We tried shorter groups. The difference remained. We also
-switched off weight rearrangement; the difference remained there too. So those
-tests did not support blaming only the larger multiplication path or weight
-layout.
-
-One early packing test also used the wrong data layout. We marked that test
-invalid. After correcting it, we did not find the claimed sum error in its
-100 cases. We are not using an incorrect test to claim an upstream bug.
-
-**What tracing revealed.** The first three recurrent layers agreed exactly.
-The first difference appeared in an attention calculation and was tiny:
-roughly 0.0000002. Farther through the model, a tiny difference crossed a
-rounding boundary. One stored internal number became 9 instead of 10. Later
-calculations magnified that difference until a nearly tied token changed.
-
-This explains the first affected position. It does not certify every later
-guess, memory restore or sampling setting.
-
-**A separate engineering fix.** We also found that our benchmark connection
-was not handling rejected guesses exactly as the upstream C++ example does.
-After restoring the saved state, upstream rechecks the accepted part and the
-replacement token before committing the output. We corrected our connection
-to follow that rule and count the extra work in its timings.
-
-The numerical checks still showed differences after that correction. So we
-are not presenting the engineering fix as solving every accuracy difference.
-The original upstream example is also built unchanged, and its output is saved
-as a separate behavior check. Fifty automated checks for our native benchmark
-tools have passed; that is not a model-quality or speed verdict.
-
-**Decision.** Keep faster normal C++ settings in the speed comparison, and
-report changed outputs honestly. Do not weaken the opponent by hiding them.
-Do not claim equal quality just because the model weights match. Working ASI
-and our ASI experiment must still match each other on their required checks.
-
-[The detailed evidence record is available separately](../engine/bench/LOOKUP_VALIDATION.md).
-
-## Record 5 — the final speed result is still pending
-
-The first stage of CPU-setting tests has finished. The other engine settings
-and guess-ahead methods are being tested. These early runs help choose settings;
-they are not enough to establish a speed win.
-
-The final test will use 15 interleaved rounds, with warmups recorded separately.
-Each engine receives the same token inputs and context size. We will keep slow
-runs too. The results will show generation speed, prompt-reading speed, start
-delay, memory use and whether the experimental answers match working ASI.
-
-We will retain working ASI if the experiment is slower or its improvement is
-not supported. We have not claimed a new speed win or changed ASI's defaults.
-
-Other model sizes, other processors, broader quality tests, outside reproduction,
-persistent prompt state and loading tools only when needed remain on the
-roadmap. This current experiment does not complete those jobs.
-
-## A timing problem we are keeping visible
-
-The computer's calendar clock moved backward during some tests. We use a
-separate stopwatch-style clock that keeps moving forward for the actual speed
-measurements. The calendar-clock changes stay in the raw records. A timestamp
-alone is not proof of an independent run on another day.
-
-## Evidence and later updates
-
-The first snapshot preserves the test results, build records, failed checks
-and file fingerprints. [Open the evidence index](research/2026-11-17/checkpoint_001_initial_research_record/metadata.json).
-The [initial engineering notes](research/2026-11-17/checkpoint_001_initial_research_record/engineering_notes_initial.md)
-retain the more technical explanation.
-
-Later updates below will explain each stage in plain English. The linked
-evidence files keep the exact numbers and implementation details.
-
-### 2026-11-17T00:43:54.044891+00:00 — Plain english journal
-
-The journal now explains the problem, inspiration, code clues, experiment, checks and failed ideas in plain English. The original engineering explanation is preserved separately. We are still choosing the strongest C++ settings before the final speed comparison.
-
-We have tested 31 different C++ settings so far. 0 settings did not run successfully. Completed stages: CPU worker settings. We have collected 0 repeat measurements. These setting tests help choose the opponent; they are not the final proof of a speed win.
-
-[Saved evidence and file fingerprints](research/2026-11-17/checkpoint_002_plain_english_journal/metadata.json).
-
-### 2026-11-17T00:53:06.720284+00:00 — Cpp search progress
-
-The original C++ engine is still being tested to find strong settings for this laptop and model, including its own guess-ahead methods. Each completed measurement is saved. The working ASI engine and its separate experiment have not been replaced.
-
-We have tested 45 different C++ settings so far. 0 settings did not run successfully. Completed stages: CPU worker settings, engine settings. We have collected 0 repeat measurements. These setting tests help choose the opponent; they are not the final proof of a speed win.
-
-[Saved evidence and file fingerprints](research/2026-11-17/checkpoint_003_cpp_search_progress/metadata.json).
-
-### 2026-11-17T00:56:29.062154+00:00 — Prefix cache code finding
-
-We found that moving memory notes after tools is only part of the cache fix. ASI currently saves the whole system message, so changing memory still changes the cache key. A future experiment must save the unchanging beginning separately, then read the changing notes from that state. Splitting at the wrong token boundary or simply moving a state counter backward would be incorrect. This is a code finding, not a measured improvement; the working prompt and cache have not changed.
-
-We have tested 50 different C++ settings so far. 0 settings did not run successfully. Completed stages: CPU worker settings, engine settings. We have collected 0 repeat measurements. These setting tests help choose the opponent; they are not the final proof of a speed win.
-
-[Saved evidence and file fingerprints](research/2026-11-17/checkpoint_004_prefix_cache_code_finding/metadata.json).
-
-### 2026-11-17T00:59:11.942932+00:00 — Cpp search progress
-
-The original C++ engine is still being tested to find strong settings for this laptop and model, including its own guess-ahead methods. Each completed measurement is saved. The working ASI engine and its separate experiment have not been replaced.
-
-We have tested 54 different C++ settings so far. 0 settings did not run successfully. Completed stages: CPU worker settings, engine settings, prompt group sizes. We have collected 0 repeat measurements. These setting tests help choose the opponent; they are not the final proof of a speed win.
-
-[Saved evidence and file fingerprints](research/2026-11-17/checkpoint_005_cpp_search_progress/metadata.json).
-
-### 2026-11-17T01:06:33.498820+00:00 — Dictionary work cancellation observed
-
-The saved answer checks show that the experiment skipped about 23 percent of dictionary calculations within guess batches, using one and two CPU workers. The returned scoring numbers matched working ASI on those tests. This does not mean generation is 23 percent faster: model-layer work and the full dictionary read for the live answer remain. Four more related papers have been retrieved for method review; novelty and the final speed result remain unproved.
-
-We have tested 67 different C++ settings so far. 0 settings did not run successfully. Completed stages: CPU worker settings, engine settings, prompt group sizes. We have collected 0 repeat measurements. These setting tests help choose the opponent; they are not the final proof of a speed win.
-
-[Saved evidence and file fingerprints](research/2026-11-17/checkpoint_006_dictionary_work_cancellation_observed/metadata.json).
-
-### 2026-11-17T01:07:59.636942+00:00 — Quality reference scope checked
-
-We checked what the older high-precision reference actually loads. It uses the same compressed model weights and avoids one extra compression step in the calculations. That is useful for checking runtime math, but it does not establish quality against the original full-precision model. The stronger dataset and task-quality checks stay on the roadmap.
-
-We have tested 69 different C++ settings so far. 0 settings did not run successfully. Completed stages: CPU worker settings, engine settings, prompt group sizes. We have collected 0 repeat measurements. These setting tests help choose the opponent; they are not the final proof of a speed win.
-
-[Saved evidence and file fingerprints](research/2026-11-17/checkpoint_007_quality_reference_scope_checked/metadata.json).
-
-### 2026-11-17T01:08:34.506552+00:00 — Cpp search progress
-
-The original C++ engine is still being tested to find strong settings for this laptop and model, including its own guess-ahead methods. Each completed measurement is saved. The working ASI engine and its separate experiment have not been replaced.
-
-We have tested 70 different C++ settings so far. 0 settings did not run successfully. Completed stages: CPU worker settings, engine settings, prompt group sizes. We have collected 0 repeat measurements. These setting tests help choose the opponent; they are not the final proof of a speed win.
-
-[Saved evidence and file fingerprints](research/2026-11-17/checkpoint_008_cpp_search_progress/metadata.json).
-
-### 2026-11-17T01:16:26.505980+00:00 — Second variant prepared
-
-We prepared a separate second variant that checks a few rival tokens before the big dictionary scan. If a rival has a real higher score, it can prove a guess wrong earlier and avoid later wasted calculations. The real answer still receives a full dictionary check, and every language remains available. These extra checks also cost time. This variant has not yet been built or tested; it will not run alongside the current performance job. The first experiment and working ASI remain preserved.
-
-We have tested 84 different C++ settings so far. 0 settings did not run successfully. Completed stages: CPU worker settings, engine settings, prompt group sizes. We have collected 0 repeat measurements. These setting tests help choose the opponent; they are not the final proof of a speed win.
-
-[Saved evidence and file fingerprints](research/2026-11-17/checkpoint_009_second_variant_prepared/metadata.json).
-
-### 2026-11-17T01:17:55.208303+00:00 — Cpp search progress
-
-The original C++ engine is still being tested to find strong settings for this laptop and model, including its own guess-ahead methods. Each completed measurement is saved. The working ASI engine and its separate experiment have not been replaced.
-
-We have tested 87 different C++ settings so far. 0 settings did not run successfully. Completed stages: CPU worker settings, engine settings, prompt group sizes. We have collected 0 repeat measurements. These setting tests help choose the opponent; they are not the final proof of a speed win.
-
-[Saved evidence and file fingerprints](research/2026-11-17/checkpoint_010_cpp_search_progress/metadata.json).
-
-### 2026-11-17T01:19:39.950336+00:00 — Paper evidence scope corrected
-
-We corrected the paper to label its older speed tables as Python-binding comparisons. The newer C++ result and stronger-control search must stand on their own evidence. We also clarified that the high-precision math check retains compressed weights, and that the old 1.4-second chat timer starts after boot. The new source review records what four related papers already do; neither ASI variant is being claimed as new or faster yet.
-
-We have tested 90 different C++ settings so far. 0 settings did not run successfully. Completed stages: CPU worker settings, engine settings, prompt group sizes. We have collected 0 repeat measurements. These setting tests help choose the opponent; they are not the final proof of a speed win.
-
-[Saved evidence and file fingerprints](research/2026-11-17/checkpoint_011_paper_evidence_scope_corrected/metadata.json).
-
-### 2026-11-17T01:21:40.743347+00:00 — Cpp search progress
-
-The original C++ engine is still being tested to find strong settings for this laptop and model, including its own guess-ahead methods. Each completed measurement is saved. The working ASI engine and its separate experiment have not been replaced.
-
-We have tested 94 different C++ settings so far. 0 settings did not run successfully. Completed stages: CPU worker settings, engine settings, prompt group sizes, guessing methods. We have collected 0 repeat measurements. These setting tests help choose the opponent; they are not the final proof of a speed win.
-
-[Saved evidence and file fingerprints](research/2026-11-17/checkpoint_012_cpp_search_progress/metadata.json).
-
-### 2026-11-17T01:46:29.202402+00:00 — Cpp search progress
-
-The original C++ engine is still being tested to find strong settings for this laptop and model, including its own guess-ahead methods. Each completed measurement is saved. The working ASI engine and its separate experiment have not been replaced.
-
-We have tested 108 different C++ settings so far. 0 settings did not run successfully. Completed stages: CPU worker settings, engine settings, prompt group sizes, guessing methods. We have collected 0 repeat measurements. These setting tests help choose the opponent; they are not the final proof of a speed win.
-
-[Saved evidence and file fingerprints](research/2026-11-17/checkpoint_013_cpp_search_progress/metadata.json).
-
-### 2026-11-17T01:48:52.735225+00:00 — Cpp search progress
-
-The original C++ engine is still being tested to find strong settings for this laptop and model, including its own guess-ahead methods. Each completed measurement is saved. The working ASI engine and its separate experiment have not been replaced.
-
-We have tested 112 different C++ settings so far. 0 settings did not run successfully. Completed stages: CPU worker settings, engine settings, prompt group sizes, guessing methods, combined guessing methods. We have collected 0 repeat measurements. These setting tests help choose the opponent; they are not the final proof of a speed win.
-
-[Saved evidence and file fingerprints](research/2026-11-17/checkpoint_014_cpp_search_progress/metadata.json).
-
-### 2026-11-17T01:50:42.579524+00:00 — Continuation recovered
-
-The C++ setting search is still running. We recovered its saved job and queued the final comparison behind it, so only one speed test runs at a time. Before measuring, the continuation will check that the saved answer tests and chosen C++ settings belong to the exact files being timed. Those added evidence checks have not yet run. The journal remains in plain English, and the exact restart details are saved separately.
-
-We have tested 114 different C++ settings so far. 0 settings did not run successfully. Completed stages: CPU worker settings, engine settings, prompt group sizes, guessing methods, combined guessing methods. We have collected 0 repeat measurements. These setting tests help choose the opponent; they are not the final proof of a speed win.
-
-[Saved evidence and file fingerprints](research/2026-11-17/checkpoint_015_continuation_recovered/metadata.json).
-
-### 2026-11-17T01:58:26.135772+00:00 — Cpp search progress
-
-The original C++ engine is still being tested to find strong settings for this laptop and model, including its own guess-ahead methods. Each completed measurement is saved. The working ASI engine and its separate experiment have not been replaced.
-
-We have tested 125 different C++ settings so far. 0 settings did not run successfully. Completed stages: CPU worker settings, engine settings, prompt group sizes, guessing methods, combined guessing methods. We have collected 0 repeat measurements. These setting tests help choose the opponent; they are not the final proof of a speed win.
-
-[Saved evidence and file fingerprints](research/2026-11-17/checkpoint_016_cpp_search_progress/metadata.json).
-
-### 2026-11-17T02:01:05.017631+00:00 — Three more method checks
-
-We checked three more related papers. One improves how randomly chosen guesses are accepted, but its authors say the extra benefit disappears when always choosing the top token. Another skips parts of the model and discusses accuracy tradeoffs. A third learns a smaller dictionary to search and sometimes misses the original top choice. Those results do not prove our experiment is new or faster. They reinforce why we are keeping every language and using exact rejection evidence before skipping work.
-
-We have tested 129 different C++ settings so far. 0 settings did not run successfully. Completed stages: CPU worker settings, engine settings, prompt group sizes, guessing methods, combined guessing methods. We have collected 0 repeat measurements. These setting tests help choose the opponent; they are not the final proof of a speed win.
-
-[Saved evidence and file fingerprints](research/2026-11-17/checkpoint_017_three_more_method_checks/metadata.json).
-
-### 2026-11-17T02:03:41.530515+00:00 — Cpp search progress
-
-The original C++ engine is still being tested to find strong settings for this laptop and model, including its own guess-ahead methods. Each completed measurement is saved. The working ASI engine and its separate experiment have not been replaced.
-
-We have tested 133 different C++ settings so far. 0 settings did not run successfully. Completed stages: CPU worker settings, engine settings, prompt group sizes, guessing methods, combined guessing methods, guess length settings. We have collected 0 repeat measurements. These setting tests help choose the opponent; they are not the final proof of a speed win.
-
-[Saved evidence and file fingerprints](research/2026-11-17/checkpoint_018_cpp_search_progress/metadata.json).
-
-### 2026-11-17T02:12:00.381769+00:00 — Second variant refined and app wait reviewed
-
-The second variant now shares repeated guessed-token rows across its checks and reuses their scores. It also stops repeatedly checking the cancellation signal once only the real answer remains, including with one CPU worker. The code is prepared, but it has not been built or timed. A separate app review found that Lila collects the full reply before returning it, so a fast first model token does not establish a fast first visible word. We also recorded a multilingual character-boundary check to perform later. These app findings are not novelty or speed-win claims.
-
-We have tested 146 different C++ settings so far. 0 settings did not run successfully. Completed stages: CPU worker settings, engine settings, prompt group sizes, guessing methods, combined guessing methods, guess length settings. We have collected 0 repeat measurements. These setting tests help choose the opponent; they are not the final proof of a speed win.
-
-[Saved evidence and file fingerprints](research/2026-11-17/checkpoint_019_second_variant_refined_and_app_wait_reviewed/metadata.json).
-
-### 2026-11-17T02:13:13.301038+00:00 — Cpp search progress
-
-The original C++ engine is still being tested to find strong settings for this laptop and model, including its own guess-ahead methods. Each completed measurement is saved. The working ASI engine and its separate experiment have not been replaced.
-
-We have tested 148 different C++ settings so far. 0 settings did not run successfully. Completed stages: CPU worker settings, engine settings, prompt group sizes, guessing methods, combined guessing methods, guess length settings. We have collected 0 repeat measurements. These setting tests help choose the opponent; they are not the final proof of a speed win.
-
-[Saved evidence and file fingerprints](research/2026-11-17/checkpoint_020_cpp_search_progress/metadata.json).
-
-### 2026-11-17T02:16:03.479479+00:00 — Cpp search progress
-
-The original C++ engine is still being tested to find strong settings for this laptop and model, including its own guess-ahead methods. Each completed measurement is saved. The working ASI engine and its separate experiment have not been replaced.
-
-We have tested 153 different C++ settings so far. 0 settings did not run successfully. Completed stages: CPU worker settings, engine settings, prompt group sizes, guessing methods, combined guessing methods, guess length settings, CPU settings for guessing. We have collected 0 repeat measurements. These setting tests help choose the opponent; they are not the final proof of a speed win.
-
-[Saved evidence and file fingerprints](research/2026-11-17/checkpoint_021_cpp_search_progress/metadata.json).
-
-### 2026-11-17T02:25:33.019996+00:00 — Cpp search progress
-
-The original C++ engine is still being tested to find strong settings for this laptop and model, including its own guess-ahead methods. Each completed measurement is saved. The working ASI engine and its separate experiment have not been replaced.
-
-We have tested 153 different C++ settings so far. 0 settings did not run successfully. Completed stages: CPU worker settings, engine settings, prompt group sizes, guessing methods, combined guessing methods, guess length settings, CPU settings for guessing. We have collected 0 repeat measurements. These setting tests help choose the opponent; they are not the final proof of a speed win.
-
-[Saved evidence and file fingerprints](research/2026-11-17/checkpoint_022_cpp_search_progress/metadata.json).
-
-### 2026-11-17T02:35:11.275633+00:00 — Cpp search progress
-
-The original C++ engine is still being tested to find strong settings for this laptop and model, including its own guess-ahead methods. Each completed measurement is saved. The working ASI engine and its separate experiment have not been replaced.
-
-We have tested 153 different C++ settings so far. 0 settings did not run successfully. Completed stages: CPU worker settings, engine settings, prompt group sizes, guessing methods, combined guessing methods, guess length settings, CPU settings for guessing. We have collected 13 repeat measurements. These setting tests help choose the opponent; they are not the final proof of a speed win.
-
-[Saved evidence and file fingerprints](research/2026-11-17/checkpoint_023_cpp_search_progress/metadata.json).
-
-### 2026-11-17T02:44:39.115410+00:00 — E02 fallback checks prepared
-
-We added nine deliberate checks for the second experiment: repeated guessed tokens, tied scores and returning to the original dictionary calculation when the helper cannot be used. These are prepared checks, not passing results yet. They will run when the timed comparison is finished. The first experiment and working ASI remain preserved.
-
-We have tested 153 different C++ settings so far. 0 settings did not run successfully. Completed stages: CPU worker settings, engine settings, prompt group sizes, guessing methods, combined guessing methods, guess length settings, CPU settings for guessing. We have collected 28 repeat measurements. These setting tests help choose the opponent; they are not the final proof of a speed win.
-
-[Saved evidence and file fingerprints](research/2026-11-17/checkpoint_024_e02_fallback_checks_prepared/metadata.json).
-
-### 2026-11-17T02:44:46.595833+00:00 — Cpp search progress
-
-The original C++ engine is still being tested to find strong settings for this laptop and model, including its own guess-ahead methods. Each completed measurement is saved. The working ASI engine and its separate experiment have not been replaced.
-
-We have tested 153 different C++ settings so far. 0 settings did not run successfully. Completed stages: CPU worker settings, engine settings, prompt group sizes, guessing methods, combined guessing methods, guess length settings, CPU settings for guessing. We have collected 28 repeat measurements. These setting tests help choose the opponent; they are not the final proof of a speed win.
-
-[Saved evidence and file fingerprints](research/2026-11-17/checkpoint_025_cpp_search_progress/metadata.json).
-
-### 2026-11-17T02:50:12.247732+00:00 — Runtime explanations checked
-
-We checked earlier explanations against the code and saved files. The local recurrent scratch area is a 64-kilobyte heap buffer per worker, not a two-kilobyte stack buffer. The saved roofline file also does not contain the earlier headline decode speed. We are keeping those details separate from the fresh speed comparison. The code review records a scratch-allocation case that still needs a deliberate test; no new runtime failure or speed gain is claimed.
-
-We have tested 153 different C++ settings so far. 0 settings did not run successfully. Completed stages: CPU worker settings, engine settings, prompt group sizes, guessing methods, combined guessing methods, guess length settings, CPU settings for guessing. We have collected 35 repeat measurements. These setting tests help choose the opponent; they are not the final proof of a speed win.
-
-[Saved evidence and file fingerprints](research/2026-11-17/checkpoint_026_runtime_explanations_checked/metadata.json).
-
-### 2026-11-17T02:54:22.084681+00:00 — Cpp search progress
-
-The original C++ engine is still being tested to find strong settings for this laptop and model, including its own guess-ahead methods. Each completed measurement is saved. The working ASI engine and its separate experiment have not been replaced.
-
-We have tested 153 different C++ settings so far. 0 settings did not run successfully. Completed stages: CPU worker settings, engine settings, prompt group sizes, guessing methods, combined guessing methods, guess length settings, CPU settings for guessing. We have collected 36 repeat measurements. These setting tests help choose the opponent; they are not the final proof of a speed win.
-
-[Saved evidence and file fingerprints](research/2026-11-17/checkpoint_027_cpp_search_progress/metadata.json).
-
-### 2026-11-17T02:57:42.005875+00:00 — Cpp settings selected
-
-The C++ setting search has finished. Its fastest measured generation, guess-ahead and prompt-reading settings are saved separately. These small setting tests choose the controls; they do not establish an ASI speed win. The next step is the fresh 15-round comparison.
-
-We have tested 153 different C++ settings so far. 0 settings did not run successfully. Completed stages: CPU worker settings, engine settings, prompt group sizes, guessing methods, combined guessing methods, guess length settings, CPU settings for guessing, repeat checks. We have collected 36 repeat measurements. These setting tests help choose the opponent; they are not the final proof of a speed win.
-
-[Saved evidence and file fingerprints](research/2026-11-17/checkpoint_028_cpp_settings_selected/metadata.json).
-
-### 2026-11-17T02:57:50.877167+00:00 — Candidate memory check recorded
-
-The saved candidate test completed its fresh memory-check run successfully. We also checked that the saved answer tests and selected C++ settings belong to the exact libraries and model files being timed. The full logs and file fingerprints are saved; the next step is the full speed comparison.
-
-We have tested 153 different C++ settings so far. 0 settings did not run successfully. Completed stages: CPU worker settings, engine settings, prompt group sizes, guessing methods, combined guessing methods, guess length settings, CPU settings for guessing, repeat checks. We have collected 36 repeat measurements. These setting tests help choose the opponent; they are not the final proof of a speed win.
-
-[Saved evidence and file fingerprints](research/2026-11-17/checkpoint_029_candidate_memory_check_recorded/metadata.json).
-
-### 2026-11-17T02:58:00.958016+00:00 — Final comparison started
-
-The strongest measured C++ settings are fixed. The final comparison is starting with working ASI, the separate experiment and the selected C++ controls. Warmups are recorded separately; slow measurements will be kept.
-
-The final comparison has 0 of 15 complete rounds.
-
-[Saved evidence and file fingerprints](research/2026-11-17/checkpoint_030_final_comparison_started/metadata.json).
-
-### 2026-11-17T03:00:14.983394+00:00 — E02 redundant rejection checks removed
-
-The second variant now avoids checking an already-failed guess repeatedly. Only finding an earlier wrong guess can cut the remaining work further, so it checks those earlier positions instead. The real replacement still gets every dictionary score. This refinement is prepared code and has not been built or timed. The first experiment has now started its fresh 15-round comparison against the fixed C++ controls.
-
-We have tested 153 different C++ settings so far. 0 settings did not run successfully. Completed stages: CPU worker settings, engine settings, prompt group sizes, guessing methods, combined guessing methods, guess length settings, CPU settings for guessing, repeat checks. We have collected 36 repeat measurements. These setting tests help choose the opponent; they are not the final proof of a speed win.
-
-The final comparison has 0 of 15 complete rounds.
-
-[Saved evidence and file fingerprints](research/2026-11-17/checkpoint_031_e02_redundant_rejection_checks_removed/metadata.json).
-
-### 2026-11-17T03:07:28.615970+00:00 — Findings after cpp selection
-
-The saved model checks show that the first experiment avoided 23.37 percent of dictionary-score calculations inside guessed-token batches and kept all returned scores identical to working ASI on those tests. That is not a 23 percent generation-speed gain. The first complete round of the fresh comparison had the selected C++ engine ahead in generation; one round cannot settle the result. The full 15-round run remains active. We also recorded that the current prompt cache keys the whole system message, and the chat path collects the full answer before returning it. Those app findings have not yet been changed or timed.
-
-We have tested 153 different C++ settings so far. 0 settings did not run successfully. Completed stages: CPU worker settings, engine settings, prompt group sizes, guessing methods, combined guessing methods, guess length settings, CPU settings for guessing, repeat checks. We have collected 36 repeat measurements. These setting tests help choose the opponent; they are not the final proof of a speed win.
-
-The final comparison has 2 of 15 complete rounds.
-
-[Saved evidence and file fingerprints](research/2026-11-17/checkpoint_032_findings_after_cpp_selection/metadata.json).
-
-### 2026-11-17T03:10:10.538284+00:00 — Comparison round 3
-
-Completed 3 of 15 full comparison rounds. The experiment and working ASI produced the same tokens in these rounds. All speed and memory measurements are preserved. A speed verdict waits for the full test.
-
-The final comparison has 3 of 15 complete rounds.
-
-[Saved evidence and file fingerprints](research/2026-11-17/checkpoint_033_comparison_round_3/metadata.json).
-
-### 2026-11-17T03:19:05.020855+00:00 — Comparison round 6
-
-Completed 6 of 15 full comparison rounds. The experiment and working ASI produced the same tokens in these rounds. All speed and memory measurements are preserved. A speed verdict waits for the full test.
-
-The final comparison has 6 of 15 complete rounds.
-
-[Saved evidence and file fingerprints](research/2026-11-17/checkpoint_034_comparison_round_6/metadata.json).
-
-### 2026-11-17T03:25:16.705771+00:00 — Agent handoff prepared
-
-A handoff note and a portable source/evidence package are ready for the next agent. They include the user goal, novelty and no-regression rules, completed findings, libraries and pending work. The packaged benchmark snapshot has seven of fifteen rounds; the live run continues on this machine. Streaming has been investigated but not implemented. Model weights, credentials and external dependency checkouts are excluded from the package. The next agent should read the live state before starting another timing, compiler or model job.
-
-The final comparison has 7 of 15 complete rounds.
-
-[Saved evidence and file fingerprints](research/2026-11-17/checkpoint_035_agent_handoff_prepared/metadata.json).
-
-### 2026-11-17T03:28:09.249048+00:00 — Comparison round 9
-
-Completed 9 of 15 full comparison rounds. The experiment and working ASI produced the same tokens in these rounds. All speed and memory measurements are preserved. A speed verdict waits for the full test.
-
-The final comparison has 9 of 15 complete rounds.
-
-[Saved evidence and file fingerprints](research/2026-11-17/checkpoint_036_comparison_round_9/metadata.json).
-
-### 2026-11-17T03:33:44.472028+00:00 — Comparison round 12
-
-Completed 12 of 15 full comparison rounds. The experiment and working ASI produced the same tokens in these rounds. All speed and memory measurements are preserved. A speed verdict waits for the full test.
-
-The final comparison has 12 of 15 complete rounds.
-
-[Saved evidence and file fingerprints](research/2026-11-17/checkpoint_037_comparison_round_12/metadata.json).
-
-### 2026-11-17T03:39:25.817372+00:00 — Comparison round 15
-
-Completed 15 of 15 full comparison rounds. The experiment and working ASI produced the same tokens in these rounds. All speed and memory measurements are preserved. A speed verdict waits for the full test.
-
-The final comparison has 15 of 15 complete rounds.
-
-[Saved evidence and file fingerprints](research/2026-11-17/checkpoint_038_comparison_round_15/metadata.json).
-
-### 2026-11-17T03:39:35.123645+00:00 — Final comparison complete
-
-The full comparison has finished. All measured rounds and the calculated results are saved. The evidence does not justify replacing working ASI, so it remains in place.
-
-The final comparison has 15 of 15 complete rounds.
-
-The decision is to keep working ASI.
-
-[Saved evidence and file fingerprints](research/2026-11-17/checkpoint_039_final_comparison_complete/metadata.json).
-
-### 2026-11-19T00:28:00+00:00 — E02 validation, full-vocab 1-bit/2-bit lm_head filter prototype, live streaming, and frontier harness upgrades
-
-We completed four parallel tracks while keeping the working ASI engine (`engine/asi/liblila_asi.so`, commit `bf85dbe`) byte-identical:
-
-1. **Second speculative-verification variant (E02) validated and diagnosed**:
-   - Built `engine/experiments/spec_verify_probes` in isolation. It passed all `1,080` streaming Q6_K/Q8_K test combinations and `9` repeated-ID/tie/fallback edge cases under AddressSanitizer and UndefinedBehaviorSanitizer (`0` errors), and matched working ASI bit-for-bit across `398,801,920` returned scores on 1 and 2 CPU workers (`engine/experiments/spec_verify_probes/build/model_parity.json`).
-   - E02's cross-position rival probes caught an earlier rejection before the dictionary scan started in `14 of 142` speculative batches, avoiding `23.3767%` of streamed dictionary row-lanes (compared with `23.3737%` in E01).
-   - Layer-by-layer timing (`engine/experiments/spec_verify_probes/build/e01_e02_validation_and_analysis.json`) explained why non-speculative ASI (`working_nospec`, `12.93 / 13.05 tok/s` median) beat speculative ASI (`working`, `11.95 / 10.24 tok/s`) and E01 (`11.18 / 11.07 tok/s`) on the non-repetitive T1/T2 prompts: outside the two `<think>\n\n</think>\n\n` headers (`6/6` accepted), n-gram guessing on ordinary prose drafted `15` tokens across `5` batches and accepted only `2` (`13.3%` hit rate). Even after E01/E02 cut the `B=4` dictionary cost on a miss from `~63 ms` back to `~32 ms`, the upstream 24-layer Transformer/DeltaNet trunk already spent `+56 ms` (`~102 ms` vs `~46 ms` for `B=1`) computing the rejected draft positions. Working ASI remains in place.
-
-2. **Breaking the `208.59 MB` single-token dictionary (`lm_head`) bandwidth wall across all `248,320` vocabulary tokens (`engine/experiments/lm_head_filter`)**:
-   - Tested coarse-to-fine full-vocabulary screening directly on the real `248,320 x 1024` `Q6_K` weights and `output_norm.weight` of `Qwen3.5-0.8B` (`engine/experiments/lm_head_filter/build/multilingual_recall_report.json`).
-   - Proved mathematically and empirically why 64-dim (`16-element` sub-block mean) and 128-dim (`8-element` group mean) sketches fail (`6.33%` and `12.51%` variance retained; `42.86%` and `71.43%` top-1 recall at `K=2048`), why low-rank SVD (`32.13%` energy at rank 64) fails on the nearly isotropic 248,320-token matrix, and why Cauchy-Schwarz upper-bound pruning prunes `0.0%` of rows in 1024 dimensions.
-   - Built an AVX2 two-stage full-dimensional 1-bit/2-bit sign/level filter (`1BIT_512` at `16.39 MB`, `1BIT_1024` at `32.28 MB`, and `2BIT_1024` at `64.07 MB`) that keeps all 512–1024 coordinates with an `output_norm`-weighted FP16 row scale and re-scores the top-`K` candidates in sorted ascending DRAM order with exact `Q6_K`. Across all 14 multilingual queries (English, Code, French, Spanish, Chinese, Arabic, Yoruba), `1BIT_512` (`11.52x` `lm_head` DRAM reduction: `208.59 MB -> 18.11 MB`), `1BIT_1024` (`6.13x` reduction: `34.00 MB`, median rank `0`), and `2BIT_1024` (`3.17x` reduction: `65.79 MB`, `100%` top-1 already at `K=256` and `99.11%` top-64 recall at `K=2048`) achieved `100.0%` top-1 agreement while keeping every language active.
-
-3. **End-to-end live answer streaming and incremental UTF-8 token decoding (`src/core/asi_backend.py`, `src/core/lilacore.py`, `src/daemon/service.py`, `windows/`)**:
-   - Replaced per-token `.decode("utf-8", errors="replace")` with `IncrementalBpeUtf8Decoder` so multi-byte UTF-8 characters split across BPE token boundaries never corrupt into `U+FFFD`.
-   - Added `IncrementalVisibleStreamFilter`, per-request SSE streaming on `/chat` (`"stream": true`) and `/chat/stream`, and live progressive bubble updates in `LilaApiClient.cs` and `MainForm.cs` while keeping `<think>`, `<tool_call>`, `<|memory_start|>`, `<load_tools>`, and redacted credentials out of visible previews (`8/8` tests passed in `tests/test_response_streaming.py`).
-
-4. **Static-before-dynamic prompt state caching, multi-round session continuation, and lazy tool loading (`src/core/personality.py`, `src/core/asi_backend.py`, `src/harness/`, `src/core/lilacore.py`)**:
-   - Placed unchanging identity, rules, and static tool descriptions before dynamic memory notes and upgraded `AsiLlamaAdapter` (since renamed to `AsiRuntime`) to verify exact token-prefix boundaries (`prompt_ids[:k] == static_ids`), restore the saved static prefix state (`ASIPFX02`), and evaluate only the dynamic memory + user suffix tokens (`0.0` max absolute logit difference across all `248,320` logits; `4.36x` faster warm-turn prefill across changing memory notes in `engine/experiments/tool_prefix/eval_tool_prefix.py`).
-   - Added multi-round recurrent session continuation (`_session_token_ids` delta evaluation on tool rounds 2+), opt-in lazy tool schema loading (`LILA_LAZY_TOOLS=1`, cutting static tool tokens by `58.4%` from `841` to `350`), bounded `<think>` token budget (`max_think_tokens`), resilient `<tool_call>` JSON auto-repair, adaptive tool rounds with duplicate-call stall detection, 65%/35% head+tail output truncation, automatic context compaction, and surgical search/replace file patching (`11/11` tests in `tests/test_static_prefix_and_lazy_tools.py` and `129/129` existing harness tests passed).
-
-### 2026-11-19T01:25:00+00:00 — Renamed `AsiLlamaAdapter` to `AsiRuntime`, codified ASI codenames, and recorded live service backend audit
-
-1. **Retired `AsiLlamaAdapter` -> `AsiRuntime`**:
-   - Renamed the standalone C runtime host wrapper in `src/core/asi_backend.py` (and all live call sites, unit tests, qualification checks, benchmark scripts, and active technical papers) to `AsiRuntime`. ASI has zero runtime dependency on `llama.cpp`; the old class name only existed because it originally mirrored `llama_cpp.Llama.create_chat_completion()`.
-2. **Established Abstract Codename Convention (`paper/ASI_VERSIONS.md` & `ASI_VERSION_CATALOG`)**:
-   - Standardized distinct names across historical builds, runtime stances, and isolated engine experiments: **ASI (Genesis)** (`v2.0`), **ASI (Anvil)** (`v2.1`), **ASI (Voyager)** (`v2.2` / `v2.3` non-speculative stance `LILA_ASI_SPECULATIVE=0`), **ASI (Hydra)** (`v2.3` Trial 11 prototype, discarded), **ASI (Medusa)** (`v2.3` `bf85dbe` preserved production `.so`), **ASI (Troy Gate)** (`E01`, evaluated & kept isolated), **ASI (Argus)** (`E02`, validated & diagnosed), and **ASI (Prism)** (`E03`, two-stage full-vocab 1-bit/2-bit `lm_head` filter prototype).
-3. **Live Daemon Audit (`PID 61755`)**:
-   - Checked `/proc/61755/maps` and `/proc/61755/environ` on the active headless daemon (`lila.service`, port `8765`): it currently maps `llama_cpp/lib/libllama.so` + `Qwen3.5-0.8B-heretic-Q4_K_M-imatrix.gguf` because `LilaCore._boot_gguf()` only activates `AsiRuntime` when `LILA_BACKEND=asi` or a `.asi` model path is provided, and `/home/ticket/.config/systemd/user/lila.service` does not set `LILA_BACKEND=asi` yet.
-
-### 2026-11-19T18:45:00+00:00 — Enforced earned-codename policy and launched Exp E03 (`lm_head_candidate`) + Exp E04 (`dense_transformer`)
-
-1. **Earned-Codename Policy & Single-Binary Clarity (`paper/ASI_VERSIONS.md`, `src/core/asi_backend.py`)**:
-   - Tightened naming so ordinary builds and modes use plain engineering IDs (`ASI v2.0`–`v2.3`, `Exp E01`–`E04`), and codenames remain unassigned (`0` awarded so far) until an architecture passes `N >= 15` native benchmarks, real quality parity, and prior-art novelty verification.
-   - Clarified explicitly that `ASI v2.3` (`engine/asi/liblila_asi.so`, `bf85dbe`) is one binary with `LILA_ASI_SPECULATIVE=1` (`working`) and `LILA_ASI_SPECULATIVE=0` (`working_nospec`) runtime switches — not two separate engines.
-2. **Started Isolated Tracks 1 & 2**:
-   - **Exp E03 (`engine/experiments/lm_head_candidate/`)**: Wiring the full-vocab two-stage `1BIT_512`/`1BIT_1024`/`2BIT_1024` `lm_head` filter + confidence-gated speculation into a full ASI candidate for perplexity/KL quality audits and `N >= 15` native C++ comparison.
-   - **Exp E04 (`engine/experiments/dense_transformer/`)**: Implementing `g_asi_arch_dense_transformer` (`Llama`, `Gemma`, `Qwen2`, `Qwen3`) in isolation with ASan/UBSan and FP32 reference verification.
-
-### 2026-11-20T10:33:00+00:00 — Promoted `ASI v2.4 with Sieve` (working feature name) into main `engine/asi/` and launched Exp E05 & Exp E06
-
-1. **Promotion into `source/engine/asi/` (`liblila_asi.so`, SHA-256 `f40fb330...`)**:
-   - Integrated `Exp E03` (two-stage full-vocabulary `lm_head` screening — working feature name **`Sieve`** — + confidence-gated speculation) and `Exp E04` (`g_asi_arch_dense_transformer` for Llama/Gemma/Qwen2/Qwen3 with Sieve hook) into `source/engine/asi/` and `source/engine/Makefile`.
-   - `Sieve` is explicitly documented as a **working name attached to the `lm_head` feature**, not an engine-wide claim until broader multi-machine validation holds up.
-   - Passed `make clean && make liblila-asi test-v2` (0 failures) and `34/34` Python unit tests (`1.356s`). Live `lila.service` stays on `llama-cpp-python` untouched for ongoing live testing.
-2. **Evidence That Cleared Promotion (`paper/audit_bundle_2026-11-20/`)**:
-   - `N = 15` native C++ comparison: `20.57 / 19.80 tok/s` vs C++ `llama.cpp` `15.23 / 14.68 tok/s` (`+35.1%` / `+34.9%` ratio of medians; `+45.3%` / `+42.1%` paired median gain; formal **`BEATS`**), `644.9` vs `924.8 MiB` RAM.
-   - `5,062`-position real-text multilingual audit: `5,060 / 5,062` (`99.9605%`) exact top-1 vs ASI-Exact (`0.0395%` miss rate, `100.0%` on English/Code/French/Yoruba/Chinese), exact tie vs `FP32-Ref` (`4,876 / 5,062`).
-   - Full G0 gate: `320/320` (`100%`) batch-vs-token top-1, `316/320` (`98.75%`) vs `llama.cpp`, `5/5` fresh-load determinism at `1T` & `2T`.
-   - Held-out 36 scripted tool tasks: full-schema (`20/36`) beat lazy `<load_tools>` (`15/36`, `0/36` `<load_tools>` invocations on `0.8B`), confirming full-schema cached in `.asip` stays default for `0.8B`.
-3. **Launched Next Batch of Isolated C Experiments on Top of `ASI v2.4 with Sieve`**:
-   - **Exp E05 (`engine/experiments/grammar_sparse_head/`)**: C DFA `<tool_call>` format guardrails + Grammar-Aware Sparse `lm_head` + forced-token fast-forward.
-   - **Exp E06 (`engine/experiments/state_centric_c/`)**: C Forkable CoW State Tree (`ASITREE1`) + per-branch provenance + C Confidence API (`logprob`, `margin`, `entropy`) + Adaptive Gear-Shifter.
-
-### 2026-11-20T11:00:00+00:00 — Exp E05 (Grammar-Aware Sparse `lm_head`) & Exp E06 (State-Centric C11 Tree + WAL + Confidence API + Gear-Shifter) passed on real `Qwen3.5-0.8B`
-
-1. **Exp E05 (`engine/experiments/grammar_sparse_head/` — 0 ASan/UBSan/LSan errors)**:
-   - Pure C11 `<tool_call>` JSON-Schema DFA (`560` states for 5 tools, zero external deps) wired to Sieve's sparse `Q6_K` Stage-2 runner + forced-token fast-forward (`engine/experiments/grammar_sparse_head/build/bench_qwen35_toolcall.json`).
-   - Exact mathematical parity on legal rows (`max_abs_diff = 0.0`) and `50/50` (`100%`) adversarial schema validity.
-   - On 10 real `Qwen3.5-0.8B` tool-call prompts: valid tool JSON jumped from `5/10 (50.0%)` to `10/10 (100.0%)`, `72.9%` (`234/321`) of tool tokens skipped `lm_head` via forced-token fast-forward, sparse exact `Q6_K` averaged `0.144 ms/call` (`46.3×` vs Sieve, `338×` vs full `Q6_K`), amortized `lm_head` dropped to `0.924 ms/tok`, and end-to-end 10-prompt tool-call time dropped `2.24×` (`25.57 s` → `11.42 s`, `35.6 ms/tok`).
-2. **Exp E06 (`engine/experiments/state_centric_c/` — 6/6 real-model tests, 0 ASan/UBSan/LSan errors)**:
-   - Pure C11 16-slot Copy-on-Write State Tree (`ASITREE1`, dual CRC-64) with per-branch provenance (`ACTIVE`/`COMMITTED`/`ABANDONED`), crash-recoverable Session WAL, `lila_asi_sample_ex`, and Adaptive Gear-Shifter (`engine/experiments/state_centric_c/build/e06_adaptive_and_telemetry.json`).
-   - Verified zero cross-branch DeltaNet + KV pollution (`memcmp == 0`), rejected committing abandoned branches, recovered `6/6` bit-identical post-crash sampled tokens after injecting a corrupt trailing WAL record, matched FP64 Python confidence stats (`<= 1.12e-7` entropy diff), and recovered `8/8` real multilingual misses on `1bit512 K=1024` via `margin=1.50` fallback.
-
-
-
-
-
+### 2026-12-05T01:42:00+01:00 — `ASI v2.7` Larger-than-RAM `Qwen3.8-27B` Rigor Audit (Step 1 + Step 2A inside `5.0 GiB` Cgroup)
+
+All runs below are isolated in `source/engine/experiments/exp_quartz_static_pin/` and `source/engine/experiments/exp_rigor_v27/` (zero edits to `source/engine/asi/`, `source/engine/runtime/`, `source/engine/tools/`, or `models/`), pinned to physical cores `0,2` (`taskset -c 0,2`, `threads=2`), serialized with `flock /tmp/asi_bench.lock`, cold-cache dropped via `POSIX_FADV_DONTNEED`, and bounded by **`systemd-run --user --scope -p MemoryMax=5G -p MemorySwapMax=0`** (`memory.max = 5368709120`, `memory.swap.max = 0`).
+
+1. **Step 1 — `Quartz Runner` Static Whole-Layer Pinning + 4-Way I/O Audit (`exp_quartz_static_pin/REPORT.md`)**:
+   - **Root-Cause Fixes:** Removed the `<= 2 MiB` tensor-size filter in `asi_planner.c` so `Quartz Runner` pins whole trunk layers + `output.weight` (`3,198.9 MiB` / `513/851` tensors at `--pin-mb 3200`, `0` host swap-out; `--pin-mb 3700` hit `25.95 s/tok` med but triggered `867` swap-outs on the `5.86 GiB` WSL2 VM). Fixed an accidental `output.weight` `pin_count` leak in `asi_graph_vm_enable_sieve` and separated init vs. decode SSD accounting (`internal == /proc/self/io read_bytes == rchar ≈ /sys/block/sdd/stat` within **`0.00%–0.04%`**).
+   - **Zero-Speculation `B=1` (`n=8`):** `llama.cpp --mmap` (`Q4_0`) scored `0.02014 tok/s` (`49.66 s/tok` pure, `524.36 s` wall, `16.15 GB/tok`, `5,120.0 MiB` cgroup peak, `4,574` MajFlt); `ASI Wafer-Stream + Quartz` (`--pin-mb 3200`, `Q4_REPACK`) scored **`0.03341 tok/s` mean (`0.03569 tok/s` median, `28.02 s/tok`, `300.68 s` wall)** = **`1.66×` mean / `1.77×` median faster than `llama.cpp --mmap` at `B=1`**, reading **`10.94 GB/tok`** (**`-32.2%`** SSD bytes), `3,745.3 MiB` cgroup peak, `5` MajFlt, `0.00%` cold page-cache, `8/8` parity.
+
+2. **Step 2A — 27B Cold Load + `pp64` + 3-Domain Speculative Head-to-Head (`192` tokens/arm in `5.0 GiB` Cgroup)**:
+   - **Cold Load & `pp64`:** `ASI` cold-loaded in **`12.95 s`** (**`5.0×` faster** than `llama.cpp` `64.80 s`); `pp64` took `257.93 s` (`batch=16`, `3,758.7 MiB` peak, `23` MajFlt) vs `llama.cpp` `194.68 s` (`ubatch=512`, `4,503.2 MiB` peak, `655` MajFlt).
+   - **Arm A (`llama-lookup --mmap`, `Q4_0`, `3` domains × `64` tok):** `prose 0.03500`, `code 0.18100`, `json 0.05100 tok/s` (`201 tok` in `3,524.78 s` = `0.05702 tok/s` overall, `48,918` MajFlt, `376,804` swap-outs). **Critical correctness finding:** `llama_memory_seq_rm` in `llama-lookup` corrupts `qwen35` DeltaNet recurrent states on rejected drafts, producing degenerate repetition loops on all 3 domains.
+   - **Arm B (`ASI Quartz+Wafer + Set-Tree K=8`, Universal Portable NO MTP, `--pin-mb 2500`, `192` tok):** `prose 0.03242` (`1.4545 tok/sweep`, `8.06 GB/tok`), `code 0.03803` (`1.3617 tok/sweep`, `8.59 GB/tok`), `json 0.05141 tok/s` (`1.7778 tok/sweep`, `6.57 GB/tok`). Overall **`0.03917 tok/s`** (`1.5118 tok/sweep`, `7.74 GB/tok`, `0.00%` cold page-cache, **`48/48` (`100%`) parity vs `B=1`**).
+   - **Arm C (`ASI Quartz+Wafer + MTP + Set-Tree K=8`, MTP-equipped models only, `--pin-mb 1900`, `192` tok):** `prose 0.06670` (`2.7826 tok/sweep`, `4.42 GB/tok`), `code 0.08144` (`3.7647 tok/sweep`, `3.27 GB/tok`), `json 0.05149 tok/s` (`3.2000 tok/sweep`, `3.90 GB/tok`). Overall **`0.06425 tok/s`** (**`3.19×` over `llama.cpp B=1`**), **`3.2000 tok/sweep`**, **`3.86 GB/tok`** (**`-76.1%`** SSD reads vs `llama.cpp B=1`), `3,920.5 MiB` peak, `0.00%` cold page-cache, **`192/192` (`100%`) parity vs Arm B**.
+
+### 2026-12-05T06:43:00+01:00 — `ASI v2.7` Step 2B (27B Quality Audit) + Step 2C (`0.8B` Quiet `N=15` & `3,146`-Token Quality Gate) (`exp_rigor_v27/MASTER_RIGOR_REPORT.md`)
+
+1. **Step 2B — 27B Quality Audit (`510` Scored Tokens, `-c 512 --chunks 2`, `5.0 GiB` Cgroup for Q4):**
+   - Verified `add_bos_token` absent on `Qwen3.8-27B-Uncensored-Q8_0.gguf`. After fixing a 1-char `branch_mode=1 -> 0` bug in `exp_rigor_27b_ppl.c` (validated via a `0.8B` sanity gate) and re-generating `Q8_0` `.kld`:
+     - `llama.cpp Q8_0` (Reference): `PPL = 4.1436` (`4.1592 ± 0.4422` chunk-est).
+     - `llama.cpp Q4_0`: `PPL = 4.2192 ± 0.4441`, `Mean KLD = 0.036953 ± 0.003768`, `Same top p = 95.098%`.
+     - `ASI Q4_REPACK` (`qwen38_27b_v27_r4.asi`): **`PPL = 4.2480`** (`+0.68%` vs `Q4_0`), **`Mean KLD = 0.223685`**, **`Top-1 match = 92.35% (471/510)`**.
+2. **Step 2C — `0.8B` In-RAM Quiet `N=15` (`loadavg=0.24`, `2294.7 MHz`, `add_bos_token` Absent):**
+   - **`B=1/2/3` (`v27_ab_rowmajor.asi`, `0` parity mismatches):** `B=1: 26.565`, `B=2: 26.923` (`38/56`), `B=3: 26.688 tok/s` (`52/88`).
+   - **Cold/Warm Load (`N=15`):** `v27 Q4R dense` **`8.40 ms` warm / `48.45 ms` cold** vs `llama.cpp Q4_K_M --mmap` `824.70 ms` / `1,954.48 ms` (**`98×` / `40×`**).
+   - **Prefill `pp128` (`N=15`):** `v27 Q4R dense` **`63.79 tok/s` (`2T`)** / **`77.13 tok/s` (`4T`)** vs `llama.cpp` `62.44` / `64.42 tok/s` (`+19.7%` at `4T`, `2.70×` vs `v2.6.0 Q4R col-50%`).
+   - **Pure `B=1` Decode (`SPEC=0`, `2T`, `N=15`):** `v27 Q4R dense` **`26.929 tok/s` (`37.1 ms/tok`)** vs `llama.cpp Q4_K_M` `16.530 tok/s` (`60.5 ms/tok`) (**`1.63×`**) and `v2.6.0 Q4R col-50%` `17.744 tok/s` (**`1.52×`**); `v2.7-cand Q6_K` regressed `-9.0%` vs `v2.6.0 Q6_K` (`16.188` vs `17.781 tok/s`).
+   - **Speculative `SPEC=1` (`2T`, `N=15` across Prose/Code/JSON):** `v27 Q4R dense` **`24.770 tok/s` (`67.86%` accept, `558.8 MiB`)** vs `llama-lookup Q4_K_M` `21.054 tok/s` (`16.72%` accept) and `v2.6.0 Q4R col-50%` `18.710 tok/s` (`66.67%` accept).
+   - **Quality Gate (`3,146` tokens):** `64/64` (`100%`) parity on all 3 domains; `Q6_K` `PPL=11.3877`, `v2.6.0 Q4R col-50%` `PPL=13.2003` (`KL=0.273445`), **`v2.7-cand Q4R dense` `PPL=12.2351` (`KL=0.220679`, `-19.3%` lower KL)**.
+   - All temporary `/tmp` model files cleaned up; full analysis and verdicts recorded in `source/engine/experiments/exp_rigor_v27/MASTER_RIGOR_REPORT.md`.
+
+### 2026-12-05T21:30:00+01:00 — Rigor Pass 2, Task 1 (quality gate): 0.8B KL root-cause bisection (`exp_rigor_v27_pass2/`)
+
+Setup: `2,040` scored tokens (`-c 512 --chunks 8`) on mixed Prose/Code/JSON (`heldout_mixed_2048.txt`). The reference logits come from `llama.cpp` on `Qwen3.5-0.8B-heretic-Q4_K_M-imatrix.gguf` (`PPL 16.7558 ± 1.299`). KL uses llama.cpp's `p_log_base > -16` cutoff (`kl_cut16`). CIs are 10,000-resample bootstrap.
+
+| Run | Weights | kl_cut16 [95% CI] | top-1 | asi PPL |
+|---|---|---:|---:|---:|
+| A1 | ASI reading the identical Q4_K_M tensors | **0.0041** [0.0039, 0.0043] | 97.21% | 16.68 |
+| A3 | Q4_REPACK (g64), all 2D tensors, Q8_64 activations | 0.1840 [0.1742, 0.1944] | 81.76% | 20.47 |
+| A4 | same as A3, FP32 dot (activation quant off) | 0.1824 [0.1727, 0.1927] | 82.06% | 20.41 |
+| A5 | `lila_qwen35_08b_trained.asi` Q6_K | 0.2805 | 78.28% | 16.98 |
+| B1* | Q4_0 (g32), all 2D tensors | 0.1294 | 83.73% | 17.93 |
+| B2* | Q4_REPACK + ssm_alpha/beta kept Q8_0 | 0.1895 | 81.57% | 18.86 |
+| B3 | Q4_REPACK + ssm_alpha/beta/attn_v/ssm_out/first+last layer kept | 0.0917 [0.0866, 0.0975] | 87.50% | 18.31 |
+| B4* | Q4_REPACK on layers 0–5 only (rest exact) | 0.0740 | 87.45% | 16.83 |
+| B4* | Q4_REPACK on layers 6–11 only | 0.0332 | 90.59% | 16.73 |
+| B4* | Q4_REPACK on layers 12–17 only | 0.0348 | 91.96% | 17.03 |
+| B4* | Q4_REPACK on layers 18–23 only | 0.0488 | 90.39% | 16.65 |
+
+`*` = 510-token screening run (2 chunks). Treat these as indicative only.
+
+Findings:
+1. **The ASI runtime math is clean.** On identical weights, ASI matches llama.cpp to kl_cut16 = 0.004 with 100% top-5 agreement.
+2. **The previous 27B KL figure was inflated by the harness.** `exp_rigor_27b_ppl.c` computed KL over the full vocabulary, without llama.cpp's −16 log-prob cutoff. On 0.8B that adds about +0.10 of noise from the uint16 quantization of the `.kld` tail. The 27B ASI Q4_REPACK number (0.224) therefore can't be compared with llama.cpp Q4_0 (0.037) and has to be re-measured with kl_cut16.
+3. **The Sieve LM head is not the cause.** Sieve ON (A2) changes top-1 by −0.15%. It was also inactive in the 27B quality run.
+4. **Activation quantization is not the cause.** Q8_64 activation quantization contributes only about 0.002 KL (A3 vs A4).
+5. **The KL gap is weight quantization in the converter.** `asi_convert_v27` quantizes every 2D tensor uniformly. Group size helps (g32 at 0.129 vs g64 at 0.184), and protecting sensitive tensors helps (0.092). The early layers (0–5) drift most. Keeping only the SSM gates at Q8_0 does nothing.
+6. **Confound (stated plainly):** this 0.8B Q4_REPACK was re-quantized from an already Q4_K_M (imatrix, mixed-precision) source, and the reference *is* that Q4_K_M. These numbers measure requantization loss relative to Q4_K_M, not quality at equal bit width against an FP16/Q8 reference. The clean bit-width comparison is the 27B run against a Q8_0 reference.
+
+Gate status: **FAIL / HOLD.** The best ASI 4-bit variant (B3, 0.092) is still far above A1. Speed claims stay on hold, per the rigor protocol.
+
+Next steps:
+- Re-run the 27B quality comparison against Q8_0 with kl_cut16, on ≥2,000 tokens.
+- Try a quantizer with g32 plus protection for sensitive and early layers, optionally imatrix-weighted, and compare it with llama.cpp Q4_0 at matched bits per weight.
+
+**Positioning note (related work):** PowerInfer-2's 11.68 tok/s on a 47B model used TurboSparse-Mixtral-47B, a retrained ~90%-sparse MoE with ~4B active parameters. It ran with 19 GB of usable RAM on UFS 4.0. At a 7 GB RAM limit it fell to 2.13 tok/s, with about 2.6 GB of that spent on neuron predictors. Apple's LLM in a Flash likewise relies on ReLU-sparsified models. Neither result transfers to unmodified dense SwiGLU/DeltaNet models under a 5 GiB cap on SATA. Ideas worth carrying over: row-column bundling (fits the 256 KiB Wafer tiles), a sliding-window delta cache (fits Quartz), and native-sparse MoE through `fetch([expert_ids])`.
+
+### 2026-12-06T01:05:00+01:00 — 0.8B `Q6_K` & `SPEC=1` Regression Check (`exp_rigor_v27_pass2/FIX_08B_REPORT.md`)
+
+1. **Profiling (`LILA_ASI_PROFILE=1`):** Confirmed `v2.7-cand` `Q6_K SPEC=0` executes the fused `RMSNorm+Q8_K` path (`norm=0.00 ms`, `16.596` vs `v2.6.0` `15.057 tok/s` serialized), and in interleaved `N=15` (`loadavg=0.23`), `v26_q6k` (`13.517`, `iqr=5.514`), `v27_q6k` (`13.227`, `iqr=2.565`), and `fix08b_q6k` (`13.313`, `iqr=5.292`) all fell within `<2%` (`<0.5×` IQR) — showing no structural `Q6_K` regression.
+2. **Rolling-Acceptance `SPEC=1` Auto-Bypass (`fix_08b`, `100%` parity `192/192` across Prose/Code/JSON):**
+   - `Q6_K SPEC=1`: **`13.870`** vs `v2.7-cand` `12.031 tok/s` (**`+15.3%`**).
+   - `Q4R SPEC=1`: **`23.776`** vs `v2.7-cand` `21.158 tok/s` (**`+12.4%`**, `code` **`29.007`** vs `SPEC=0` `25.103 tok/s`), vs `fix08b Q4R SPEC=0` `24.744 tok/s`.
+   - **Remaining gap:** `spec_win_drafted >= 4` waited for 4 misses before bypassing, so `prose` (`2` drafts) and `json` (`20.245` vs `24.526 tok/s`) still paid initial miss overhead. Verdict: **HOLD** (keep isolated, tighten trigger from 4 misses to 2 before any promotion; zero edits to `source/engine/`).
+
+### 2026-12-06T01:14:00+01:00 — Rigor Pass 2 Phase 1A (Two-Path Auto-Detect Converter) & Phase 2 (`27B` Lossless rANS Probe)
+
+1. **Phase 1A (`exp_rigor_v27_pass2/asi_convert_p2.cpp`) — `PASS`:**
+   - Added `--requant auto` (default) and `--force-double-quant` (off by default).
+   - Verified on `Qwen3.5-0.8B-heretic-Q4_K_M-imatrix.gguf` (`--requant auto` and `--requant q4_repack` without `--force-double-quant`): both refused 4-bit → 4-bit double quantization and emitted bit-exact `ASI_SEC_WEIGHTS` (`SHA-256: 960be45f4b110d91132f1fa294ec0bbb2802c549ec6fa8d7d2736af0462d50b8`, `max_abs_diff == 0.0`) with `METADATA` recording `convert_path=path_a_lossless_native, source_quant=Q4_K, convert_action=native_passthrough`.
+2. **Phase 2 (`exp_rigor_v27_pass2/rans_probe.cpp`, `logs/phase2_rans_probe.txt`) — `FAIL → CLEAN DROP`:**
+   - Sampled `16` full layers (`3.01 GiB` / `6.09B` real `Q4_REPACK` weights) of `qwen38_27b_v27_r4.asi` (`27B`):
+     - **Real nibble Shannon entropy:** `3.6595 bpw` (`+ 0.250 bpw` fp16 scale = **`3.9095 bpw`** vs `4.250 bpw` raw → **information-theoretic ceiling is only `8.0%` reduction / `1.09×`**, not `15 → 6–8 GB`).
+     - **Real 4-way interleaved rANS (`roundtrip_err = 0` on every tile, `taskset -c 0,2`):**
+       - `Tile=256`: `-2.32%` (`16.32 GB`), `2T_decode = 173.3 MB/s (iqr=6.0)`
+       - `Tile=512`: `2.83%` (`15.50 GB`), `2T_decode = 97.9 MB/s (iqr=6.7)`
+       - `Tile=1024`: `5.40%` (`15.09 GB`), `2T_decode = 106.0 MB/s (iqr=44.2)`
+   - Fails both gates (`>= 20%` cut and `>= 600 MB/s` 2-core decode). Cleanly **DROP**ped.
+
+### 2026-12-07T13:45:00+01:00 — Rigor Pass 2 Phase 1B (`27B` `2,040`-Token Task 1 Quality Gate)
+
+- **Harness & Scope:** `-c 512 --chunks 8` (`2,040` scored tokens) on `exp_rigor_v27_pass2/heldout_mixed_2048.txt`, `5.0 GiB` cgroup (`MemoryMax=5G, MemorySwapMax=0`), serialized under `/tmp/asi_bench.lock`, `taskset -c 0,2`. Logits saved from `Qwen3.8-27B-Uncensored-Q8_0.gguf` (`26.89 GiB`). `10,000`-resample bootstrap 95% CIs in `exp_rigor_v27_pass2/logs/p1b_27b_bootstrap.txt`.
+- **Results:**
+  1. **`Q8_0` reference (`llama-perplexity`, `N=2040`):** `PPL = 5.1497 ± 0.3016` (`llama-perplexity` `Mean PPL(base) = 5.1443 ± 0.3005`; `exp_p2_ppl` `base_ppl = 5.1443 [4.5886, 5.7734]`).
+  2. **`llama.cpp Q4_0` (`4.5987 bpw`, `N=2040`):** `PPL = 5.3690 ± 0.3171`, `kl_cut16 = 0.053612 ± 0.004757`, `Same top p = 92.157 ± 0.595%` (`logs/p1b_27b_llama_q4_0.out`). **Task 1 gate (`<= 1.5×`) threshold: `kl_cut16 <= 0.0804`.**
+  3. **`ASI Path B Q4_0-g32` (`Q8_0 -> Q4_0 group=32 + Q8_0 ssm_gates`, `N=2040`) — `PASS`:**
+     - `asi_ppl = 5.3663 (95% CI [4.7856, 6.0345])`
+     - **`kl_cut16 = 0.052971 (95% CI [0.043399, 0.064696])`** (`0.988×` of `llama.cpp Q4_0`; upper 95% CI `0.0647 < 0.0804`)
+     - `kl_full = 0.206054 (95% CI [0.195779, 0.218331])` (`+0.153` `.kld` `-16.0f` tail quantization noise)
+     - `top1 = 92.16% (1880/2040, 95% CI [90.98%, 93.33%])`, `top5 = 99.51% (2030/2040, 95% CI [99.22%, 99.80%])` (`logs/p1b_27b_pathb_q4_0.out`).
+  4. **`ASI Q4_REPACK` (`qwen38_27b_v27_r4.asi`, interrupted at `N=1224` / chunk 5/8 by server restart) — `HOLD`:**
+     - At `N=1224`: `base_ppl = 4.9114 [4.2630, 5.6678]`, `asi_ppl = 5.2948 [4.5721, 6.1520]`, `kl_cut16 = 0.083724 [0.069753, 0.100770]` (`~1.25×` of `llama.cpp Q4_0` at chunk 5 `0.06486`), `top1 = 89.95%`, `top5 = 99.26%` (`logs/p1b_27b_q4_repack.err`, `logs/p1b_27b_bootstrap.txt`). Chunks 6–8 did not complete before the WSL reboot wiped `/tmp/p2_27b_q8_2040.kld`.
+- **Conclusion:** `Path B Q4_0-g32 + Q8_0 ssm_gates` **clears the 27B Task 1 quality gate** (`kl_cut16 = 0.052971` vs `llama.cpp Q4_0` `0.053612`). Next: build a lossless SIMD `Q4_0-g32` (`36 B / 64 weights`) AVX2 `dot2` kernel + v2.7 speed stack so `Q4_0-g32` approaches `Q4_REPACK` throughput with `0.000000` weight diff.
+
+### 2026-12-08T00:50:00+01:00 — Rigor Pass 2 Phase 3A (`0.8B` Lossless `Q4_0x2`, `Q4_K_M` Prefetch, 2-Miss `SPEC=1` Fix, & Task 2 TTFT)
+
+- **Implementation (isolated in `exp_rigor_v27_pass2/fix_08b/` + `asi_convert_p2.cpp`, zero edits to `source/engine/`):**
+  - **`ASI_QUANT_Q4_0X2` (`102u`, 36 B / 64 weights):** Pairs two `group=32` `Q4_0` blocks (`d0, d1, qs0[16], qs1[16]`) with `max_abs_diff == 0.000000`, fused `RMSNorm + Q8_32x2`, 2-row `dot2` AVX2 kernel, `+128 B` full-row prefetch, and Sieve `lm_head` dispatch (`test_q4_0x2_exact.c`: `max_dequant_diff=0.000000000`, `max_q_diff=0`, `max_dot_err=0.000007629`).
+  - **Native `Q4_K`/`Q6_K` `+128 B` full-row prefetch (`lila_prefetch_row`)** and **2-miss `SPEC=1` auto-bypass (`spec_consec_misses >= 2u`)**.
+- **Parity Gate (`192/192` = `100%` across Prose/Code/JSON, `64` tokens/domain):**
+  - `Q4_0x2 (LILA_ASI_FP32_REF=1)` vs `Q4_0_std`: `192/192`
+  - `Q4_0x2 (Q8_32x2)` vs `Q4_0_std`: `192/192`
+  - `SPEC=1` (2-miss bypass) vs `SPEC=0` on `Q4_0x2`, `Q4_REPACK`, `Path A Q4_K_M`, `Q6_K`: `192/192` on all four (`logs/phase3a_08b.json`).
+- **Bench 3A.1 (`0.8B`, `N=15` interleaved across Prose/Code/JSON, `taskset -c 0,2`):**
+  - `Q4_REPACK SPEC=1` (2-miss bypass): **`26.685 tok/s`** (`iqr=6.224`; `prose=27.305`, `code=27.456`, `json=25.794`) vs `Q4_REPACK SPEC=0` `24.891 tok/s` (**`+7.2%` overall, beating `SPEC=0` on all 3 domains** — 2-miss bypass eliminated the Prose/JSON regression!).
+  - `Q4_0x2 SPEC=0`: **`22.270 tok/s`** (`iqr=7.122`; `prose=22.066`, `code=21.942`, `json=22.863`); `Q4_0x2 SPEC=1`: `21.970 tok/s` (`prose=24.240`, `code=21.283`, `json=22.095`).
+  - `Path A Q4_K_M SPEC=0`: `20.578 tok/s` (`iqr=7.312`); `Q6_K SPEC=0` / `SPEC=1`: `15.942` / `15.709 tok/s`.
+- **Bench 3A.2 (`0.8B` Matched-Weight & Matched-Prompt `ASI` vs `llama.cpp`, `N=15` interleaved, `p_len=100, n_gen=64`):**
+  - **`Q4_K_M` matched:** ASI **`20.489 tok/s`** (`iqr=1.822`, `min=16.419`, `max=23.303`) vs `llama.cpp` **`17.295 tok/s`** (`iqr=0.653`, `min=12.081`, `max=18.368`) → **`1.185×` faster** on identical weights.
+  - **`Q4_0` matched:** ASI `Q4_0x2` `15.946 tok/s` (`iqr=14.562`, `max=23.763`) vs `llama.cpp` `15.263 tok/s` (`iqr=12.222`, `max=18.280`) — high IQR due to transient background load during that pair.
+- **Bench 3A.3 (Task 2 — `0.8B` Cold & Warm TTFT, `N=10`, process start → 1st generated token):**
+  - **`Q4_0` matched:** Cold ASI **`3,103.2 ms`** (`iqr=287.4`) vs `llama.cpp` **`5,249.6 ms`** (`iqr=639.4`, **`1.69×` faster**); Warm ASI **`2,621.9 ms`** vs `llama.cpp` **`3,842.8 ms`** (**`1.47×` faster**).
+  - **`Q4_K_M` matched:** Cold ASI **`2,718.1 ms`** (`iqr=715.1`) vs `llama.cpp` **`4,916.8 ms`** (`iqr=592.0`, **`1.81×` faster**); Warm ASI **`1,866.3 ms`** vs `llama.cpp` **`3,609.0 ms`** (**`1.93×` faster**).
+  - *(Note: supersedes earlier `8.40 ms` / `48.45 ms` figures, which measured lazy `mmap`/file open rather than full process-start-to-first-token TTFT.)*
+
+### 2026-12-08T21:00:00+01:00 — Rigor Pass 2 Clean Re-Verification (`Phase 3A-Clean` Complete; `Phase 3B-Clean` Blocked on Host `C:\` Space)
+
+- **Full Report:** [`source/engine/experiments/exp_rigor_v27_pass2/PASS2_CLEAN_REPORT.md`](file:///wsl.localhost/Ubuntu-24.04/home/ticket/workspaces/lila/source/engine/experiments/exp_rigor_v27_pass2/PASS2_CLEAN_REPORT.md) (git commit `fb4e6f12bb07ba238f279b3e6ff6f08d4244d6e2`, zero edits to production `source/engine/`).
+- **`Phase 3A-Clean` (`0.8B`, `N=15` interleaved paired A/B on `prose.txt` `p_len=34`, `n=64`, cores `0,2`, `logs/phase3a_clean.json`; quiet gate timed out at `301.9s` with `loadavg_1m=1.97`):**
+  - **`Q4_0` matched (`ASI Q4_0x2` vs `llama-cli Q4_0 --repack 0`):** `Sieve ON` median **`19.6482 tok/s`** (IQR `4.7877`, paired ratio **`1.6156×`**, 95% CI `[1.3276, 1.7334]`); `Sieve OFF` **`14.2436 tok/s`** (`1.1526×` `[0.9717, 1.3373]`) vs `llama-cli` `13.5000 tok/s`. Cold TTFT `1,787.34 ms` vs `3,710.99 ms` (`0.4792×`); Warm TTFT `1,114.86 ms` vs `2,612.06 ms` (`0.4146×`).
+  - **`Q4_K_M` matched (`ASI Path A Q4_K_M` vs `llama-cli Q4_K_M`):** `Sieve ON` median **`20.2969 tok/s`** (IQR `3.5610`, paired ratio **`1.4090×`**, 95% CI `[1.1750, 1.5035]`); `Sieve OFF` **`15.0905 tok/s`** (`0.9754×` `[0.8542, 1.1000]`) vs `llama-cli` `14.8000 tok/s`. Cold TTFT `1,781.70 ms` vs `3,785.66 ms` (`0.4723×`); Warm TTFT `975.57 ms` vs `2,588.15 ms` (`0.3998×`).
+  - **`Spark` (`SPEC=1` 2-miss bypass vs `SPEC=0`, `N=15`, `Sieve ON`):** `192/192` token parity across Prose/Code/JSON on both `Q4_0x2` (`23.1651 -> 23.7012 tok/s`, no prose/JSON regression) and `Path A Q4_K_M` (`21.2374 -> 26.8031 tok/s`, `+33.3%` overall, `+41.6%` code, `+43.7%` JSON).
+- **`Phase 3B-Clean` (`27B`, `5 GiB` cgroup):** **BLOCKED / NOT RUN** — host `C:\` has `4.20 GB` free (`ext4.vhdx` `66.09 GB` could not be marked sparse while IDE held `\\wsl.localhost`), and no pre-converted `27B` `.asi`/`Q4_0.gguf` exists on disk. `run_phase3b_clean.py` is ready once `35+ GB` is reclaimed on `C:\`.
+
+### 2026-12-09T18:20:00+01:00 — Rigor Pass 2 `Phase 3B-Clean` Complete (`27B`, `MemoryMax=5G, MemorySwapMax=0`, WSL `ext4`)
+
+- **Report & Logs:** [`source/engine/experiments/exp_rigor_v27_pass2/PASS2_CLEAN_REPORT.md`](file:///wsl.localhost/Ubuntu-24.04/home/ticket/workspaces/lila/source/engine/experiments/exp_rigor_v27_pass2/PASS2_CLEAN_REPORT.md), [`logs/phase3b_clean.json`](file:///wsl.localhost/Ubuntu-24.04/home/ticket/workspaces/lila/source/engine/experiments/exp_rigor_v27_pass2/logs/phase3b_clean.json) (`0` edits to production `source/engine/`).
+- **Bugs Caught & Fixed in `exp_rigor_v27_pass2/`:**
+  1. `asi_graph_vm.c`: Fixed swapped `(qt, cols)` argument order at all 8 `lila_quant_row_bytes(cols, qt, is_repacked)` call sites (`tokens=0` bug) and added `F32`/`F16`/`Q4_0`/`Q8_0` support in `fix_08b/runtime/q4k.h`.
+  2. `asi_planner.c` Pass 2: Raised pin-eligible tensor size cap from `2 MiB` (`WAFER_RING_SLOT_SIZE`) to `128 MiB` (`!= output.weight`), allowing `--pin-mb 2800` to pin `2.733 GiB` (`2,934,634,496 B`) while leaving `~355 MiB` headroom under `MemoryMax=5G` (`--pin-mb 3200` OOM'd at `5,137 MiB`).
+- **Results (`27B`, `prose.txt` `n_prompt == 31`, `3` interleaved `A-B-C` rounds × `16` tokens = `48` tokens/arm):**
+  - **Arm A (`llama-completion Q4_0 --no-repack -lm mmap -c 512`):** `0.03 tok/s` (`iqr=0.01`), `proc_rb=13.5591 GB/tok`, `cg_peak=5,120.0 MiB`, `MajFlt=9,803`.
+  - **Arm B (`ASI Path B Q4_0x2 --pin-mb 25 --batch 64`):** `0.0231 tok/s` (`iqr=0.0081`), `sdd=13.6937 GB/tok` (exact 4-way I/O match), `cg_peak=1,962.2 MiB` (`-61.7%`), `MajFlt=3`.
+  - **Arm C (`ASI Path B Q4_0x2 --pin-mb 2800 --batch 64`):** `0.0288 tok/s` (`iqr=0.0065`), `sdd=10.7857 GB/tok` (`-21.2%` vs Arm B, `-20.5%` vs `llama.cpp`), `cg_peak=4,764.4 MiB`, `MajFlt=5`, **`48/48` (`100%`) Arm B == Arm C token parity**.
+  - **Cold / Warm TTFT (`N=3`):** Cold `230.9 s` vs `211.6 s`; Warm `348.4 s` vs `296.4 s` (`ASI` incurs `~12–22 s` upfront `2.73 GiB` pin load over WSL `ext4`).
+
+### 2026-12-10T10:35:00+01:00 — Adaptive Pinning & Matched Baseline Gate (`KEEP EXPERIMENTAL`)
+
+- **Report & Logs:** [`source/engine/experiments/exp_rigor_v27_pass2/ADAPTIVE_PINNING_REPORT.md`](file:///wsl.localhost/Ubuntu-24.04/home/ticket/workspaces/lila/source/engine/experiments/exp_rigor_v27_pass2/ADAPTIVE_PINNING_REPORT.md), [`logs/adaptive_suite_08b.json`](file:///wsl.localhost/Ubuntu-24.04/home/ticket/workspaces/lila/source/engine/experiments/exp_rigor_v27_pass2/logs/adaptive_suite_08b.json), [`logs/adaptive_suite_27b.json`](file:///wsl.localhost/Ubuntu-24.04/home/ticket/workspaces/lila/source/engine/experiments/exp_rigor_v27_pass2/logs/adaptive_suite_27b.json). Zero edits to production `source/engine/`.
+- **Adaptive Planner (`asi_planner.c`):** Added `off | auto | explicit` modes, cgroup v2/v1 + `/proc/meminfo` + PSI introspection, analytical overhead estimation, and `PLANNER_DECISION` load-time logging.
+- **27B Exact Matched Path A `Q4_0` (`5 GiB` cgroup, `n=32`, 3 counterbalanced rounds):**
+  - `ASI pin=auto` (`2.59 GiB` pinned) hit **`0.036852 tok/s`** decode (`1,004.84 s` total, `375.69 GB` whole-process reads, `cg_peak=4,314.8 MiB`, `MajFlt=5`), beating **both** `llama.cpp` (`0.030142 tok/s`, `1,173.61 s` total, `385.09 GB` reads, `cg_peak=5,120.0 MiB`, `MajFlt=25,982`) and `ASI pin=off` (`0.029338 tok/s`, `1,220.29 s` total, `467.30 GB` reads, `cg_peak=1,643.0 MiB`) with **`96/96` (`100%`) parity** and amortization break-even **$N^* = 3.49$ tokens**.
+  - Multi-budget `auto` safety (`3G`, `4G`, `5G`, `5G + 1.5 GiB` hog): **`0` OOMs**, `723–1,050 MiB` headroom, `100%` parity.
+- **Why `KEEP EXPERIMENTAL` (Not Promoted Yet):**
+  1. `0.8B` tight cgroups (`850M`, `1200M_hog300M`) OOM-killed (`rc=-15`) because `sieve_ws` at `batch=64, V=248k` exceeded the fixed `16 MiB` Sieve estimate (`1G` and `2G` passed with `0` OOMs).
+  2. `0.8B` 3-way matched decode (`N=9`) had median `16.19` vs `12.09` (`prod`) / `10.45` (`llama`), but 95% CIs (`[0.67, 1.90]` / `[0.74, 2.57]`) crossed `1.0` due to host load variance in R1–R3, and TTFT was `1,767 ms` vs `1,567 ms` (`prod`).
+
+### 2026-12-10T10:50:00+01:00 — Native `Q4_0` (`18 B / 32w`) & `Q4_0x2` Dense Kernels (`TinyLlama-1.1B-Q4_0` Verified)
+
+- **Scope (isolated in `exp_rigor_v27_pass2/`, zero edits to production `source/engine/`):**
+  - [`fix_08b/runtime/q4k.h`](file:///wsl.localhost/Ubuntu-24.04/home/ticket/workspaces/lila/source/engine/experiments/exp_rigor_v27_pass2/fix_08b/runtime/q4k.h): Added native `Q4_0` (`18 B / 32w`) AVX2 + scalar dot/matvec kernels (`q4_0_dot_fp32`, `q4_0_dot_q8_32x2_scalar`, `q4_0_dot_q8_32x2_simd`, `q4_0_dot2_q8_32x2_avx2`, `q4_0_matvec_range`).
+  - [`fix_08b/asi/asi_dense.c`](file:///wsl.localhost/Ubuntu-24.04/home/ticket/workspaces/lila/source/engine/experiments/exp_rigor_v27_pass2/fix_08b/asi/asi_dense.c) & [`asi_graph_vm.c`](file:///wsl.localhost/Ubuntu-24.04/home/ticket/workspaces/lila/source/engine/experiments/exp_rigor_v27_pass2/asi_graph_vm.c): Wired native `Q4_0` (`2u`) and lossless `Q4_0x2` (`102u`) across `dense_expected_bytes`, `dense_embed_lookup`, `dense_dot_row_fp32`, `dense_eval_mat_range`, `dense_matmul_multi`, and `vm_matvec_range`.
+- **`TinyLlama-1.1B-Chat-v1.0.Q4_0.gguf` Verification (`N=5` counterbalanced, `n=64`, `taskset -c 0,2`, [`logs/tinyllama_q4_0_bench.json`](file:///wsl.localhost/Ubuntu-24.04/home/ticket/workspaces/lila/source/engine/experiments/exp_rigor_v27_pass2/logs/tinyllama_q4_0_bench.json)):**
+  - **Correctness:** Both `ASI` native `Q4_0` and `Path A Q4_0x2` output `, World!\n\n` on `Hello` (`29892,2787,29991,13,13`), matching `llama-completion` greedy output.
+  - **Speed (medians):** `ASI Path A Q4_0x2` **`8.1538 tok/s`** (`1.093×` vs `llama.cpp`) > `llama.cpp Q4_0 --no-repack` **`7.4619 tok/s`** > `ASI native Q4_0` **`6.9491 tok/s`** (`exp_quartz_bench` `Q4_0` also jumped `9.9×` from `0.664` to `6.564 tok/s`).
+
+### 2026-12-11T05:00:00+01:00 — Follow-Up Verification: Tight `0.8B` Telemetry, `TinyLlama` `N=15`, & Expanded `27B` (`5G` `N=5` + `4G` `N=2`)
+
+- **Report & Logs:** Updated [`ADAPTIVE_PINNING_REPORT.md`](file:///wsl.localhost/Ubuntu-24.04/home/ticket/workspaces/lila/source/engine/experiments/exp_rigor_v27_pass2/ADAPTIVE_PINNING_REPORT.md), [`logs/diag_08b_tight_cgroups.json`](file:///wsl.localhost/Ubuntu-24.04/home/ticket/workspaces/lila/source/engine/experiments/exp_rigor_v27_pass2/logs/diag_08b_tight_cgroups.json), [`logs/tinyllama_q4_0_bench_n15.json`](file:///wsl.localhost/Ubuntu-24.04/home/ticket/workspaces/lila/source/engine/experiments/exp_rigor_v27_pass2/logs/tinyllama_q4_0_bench_n15.json), and [`logs/adaptive_suite_27b_expanded.json`](file:///wsl.localhost/Ubuntu-24.04/home/ticket/workspaces/lila/source/engine/experiments/exp_rigor_v27_pass2/logs/adaptive_suite_27b_expanded.json). Zero edits to production `source/engine/`.
+- **Tight `0.8B` Per-Cgroup Telemetry (`diag_08b_tight_cgroups.json`):** Disproved the `sieve_ws` hypothesis (`--sieve 1bit` vs `--sieve off` differed by `< 1.1 MiB`: `781.63` vs `782.74 MiB` at `850M_auto`, `968.48` vs `968.56 MiB` at `2G_off`). `850M_auto` passed (`rc=0`, `cg_peak=781.63 MiB`, `pinned=191.0 MiB`), while `1200M_hog300M` (`893.3 MiB` headroom) OOM-killed in all 4 arms because unpinned `0.8B` (`batch=64`) peaks at `968.5 MiB` (`anon=966.1 MiB`). `0.8B` perf and TTFT gates remain **FAILED**.
+- **`TinyLlama-1.1B-Q4_0` (`N=15` counterbalanced, `n=64`, `MemoryMax=2G`):** `15/15` `rc=0`, `0` OOMs. Medians: `ASI Q4_0x2` **`5.2841 tok/s`** (`1.0301×` vs `llama`, 95% CI `[0.8069, 1.4486]`) vs `llama-completion` **`4.8281 tok/s`** vs `ASI Q4_0` **`4.7672 tok/s`** (`0.9408×` vs `llama`, 95% CI `[0.8661, 1.3424]`).
+- **`27B` Expanded (`5G` `N=5` combined + `4G` `N=2`, `n=32`, `MemorySwapMax=0`):**
+  - `5G` (`N=5`): `ASI pin=auto` **`0.036852 tok/s`** (`1,035.77 s` total) beat `llama.cpp` (`0.026928 tok/s`, `1,314.29 s`, **`1.369×`** decode) and `ASI pin=off` (`0.028555 tok/s`, `1,251.23 s`, **`1.291×`** decode) with `160/160` (`100%`) `off == auto` parity.
+  - `4G` (`N=2`): `0` OOMs across all 3 arms; `ASI pin=auto` (`0.0327 / 0.0341 tok/s`, `cg_peak=3,373.5 MiB`) beat `pin=off` (`0.0259 / 0.0296 tok/s`, `1,637.4 MiB`) and `llama` (`0.0208 / 0.0217 tok/s`, `4,096.0 MiB`) with `64/64` parity.

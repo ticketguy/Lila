@@ -1,16 +1,16 @@
 #include "asi_dense.h"
+#include "asi_platform.h"
 #include "asi_pool.h"
 #include "lila_asi.h"
 #include "q4k.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <math.h>
-#include <pthread.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 #define ASI_DENSE_SESSION_MAGIC 0x44454E53u /* "DENS" */
 #define ASI_DENSE_DEFAULT_BATCH_CHUNK 512u
@@ -111,6 +111,10 @@ typedef struct {
     DenseRopeMode rope_mode;
     DenseFfnAct ffn_act;
     int fp32_ref;
+    /* E08-E: opt-in per-layer streaming prefetch + interior-page MADV_DONTNEED eviction */
+    int stream_evict;
+    /* E08-D: YaRN attention temperature scale (1.0f for standard/linear/ntk/llama3) */
+    float rope_attn_mscale;
 
     const AsiV2TensorEntry *token_embd;
     const AsiV2TensorEntry *output_norm;
@@ -183,32 +187,160 @@ static inline const uint8_t *dense_tensor_data(const AsiV2Cartridge *cart, const
     return cart->weights_data + t->data_offset;
 }
 
-static inline float dense_bf16_to_fp32(uint16_t b)
+static int dense_ascii_ieq(const char *a, const char *b)
 {
-    uint32_t u = ((uint32_t)b) << 16;
-    float f;
-    memcpy(&f, &u, sizeof(f));
-    return f;
+    if (!a || !b) return 0;
+    while (*a && *b)
+    {
+        if (tolower((unsigned char)*a) != tolower((unsigned char)*b)) return 0;
+        ++a;
+        ++b;
+    }
+    return *a == '\0' && *b == '\0';
+}
+
+/* E08-E: Prefetch (is_evict=0) or interior-page MADV_DONTNEED evict (is_evict=1) dense layer tensors. */
+static void dense_stream_advise_layer(const AsiV2Cartridge *cart, const DenseLayerWeights *lw, int is_evict)
+{
+    if (!cart || !cart->owns_mmap || !lw) return;
+    const AsiV2TensorEntry *ts[12] = {
+        lw->attn_norm, lw->ffn_norm, lw->attn_post_norm, lw->ffn_post_norm,
+        lw->attn_qkv, lw->attn_q, lw->attn_k, lw->attn_v, lw->attn_output,
+        lw->ffn_gate, lw->ffn_up, lw->ffn_down
+    };
+    for (size_t i = 0; i < sizeof(ts) / sizeof(ts[0]); ++i)
+    {
+        const AsiV2TensorEntry *t = ts[i];
+        if (!t || t->data_size == 0u) continue;
+        const void *ptr = dense_tensor_data(cart, t);
+        if (is_evict)
+            asi_stream_evict_pages(ptr, (size_t)t->data_size);
+        else
+            asi_stream_prefetch_pages(ptr, (size_t)t->data_size);
+    }
+}
+
+/* E08-D: Unified RoPE frequency scaling (Standard / Linear / NTK / YaRN / Llama-3.1). */
+static void dense_init_rope_inv_freq(DenseSession *s)
+{
+    s->rope_attn_mscale = 1.0f;
+    if (s->rope_dim < 2u || !s->rope_inv_freq) return;
+
+    /* LILA_ASI_ROPE_SCALE_MODE: Select long-context RoPE frequency scaling in dense models ("standard" [default]|"linear"|"ntk"|"yarn"|"llama3"). */
+    const char *mode_env = getenv("LILA_ASI_ROPE_SCALE_MODE");
+    /* LILA_ASI_ROPE_SCALE_FACTOR: Context extension multiplier applied by LILA_ASI_ROPE_SCALE_MODE (default: 1.0). */
+    const char *fac_env = getenv("LILA_ASI_ROPE_SCALE_FACTOR");
+    /* LILA_ASI_ROPE_ORIG_CTX: Original training context length for YaRN / Llama-3.1 frequency bands (default: model max_seq_len or 4096). */
+    const char *orig_env = getenv("LILA_ASI_ROPE_ORIG_CTX");
+
+    int mode = 0; /* 0=standard, 1=linear, 2=ntk, 3=yarn, 4=llama31 */
+    if (mode_env && mode_env[0] != '\0')
+    {
+        if (dense_ascii_ieq(mode_env, "linear"))
+            mode = 1;
+        else if (dense_ascii_ieq(mode_env, "ntk"))
+            mode = 2;
+        else if (dense_ascii_ieq(mode_env, "yarn"))
+            mode = 3;
+        else if (dense_ascii_ieq(mode_env, "llama3") ||
+                 dense_ascii_ieq(mode_env, "llama31") ||
+                 dense_ascii_ieq(mode_env, "llama3.1"))
+            mode = 4;
+    }
+
+    double factor = 1.0;
+    if (fac_env && fac_env[0] != '\0')
+    {
+        double parsed = strtod(fac_env, NULL);
+        if (isfinite(parsed) && parsed > 0.0) factor = parsed;
+    }
+
+    uint32_t orig_ctx = (s->cart->config.max_seq_len > 0u) ? s->cart->config.max_seq_len : 4096u;
+    if (orig_env && orig_env[0] != '\0')
+    {
+        long parsed_ctx = strtol(orig_env, NULL, 10);
+        if (parsed_ctx >= 1 && parsed_ctx <= 10485760L) orig_ctx = (uint32_t)parsed_ctx;
+    }
+
+    uint32_t half = s->rope_dim / 2u;
+    if (mode == 0)
+    {
+        for (uint32_t i = 0; i < half; ++i)
+            s->rope_inv_freq[i] = 1.0f / powf(s->rope_theta, (float)(2u * i) / (float)s->rope_dim);
+        return;
+    }
+
+    double d_rope = (double)s->rope_dim;
+    double theta = (double)s->rope_theta;
+    const double pi = 3.14159265358979323846;
+    const double beta_fast = 32.0;
+    const double beta_slow = 1.0;
+    const double low_freq_factor = 1.0;
+    const double high_freq_factor = 4.0;
+
+    if (mode == 3 && factor > 1.0)
+        s->rope_attn_mscale = 0.1f * logf((float)factor) + 1.0f;
+
+    for (uint32_t i = 0; i < half; ++i)
+    {
+        double exp_arg = (2.0 * (double)i) / d_rope;
+        double base_inv = 1.0 / pow(theta, exp_arg);
+        double scaled_inv = base_inv;
+
+        if (mode == 1)
+        {
+            scaled_inv = base_inv / factor;
+        }
+        else if (mode == 2)
+        {
+            if (d_rope > 2.0)
+            {
+                double adj_theta = theta * pow(factor, d_rope / (d_rope - 2.0));
+                scaled_inv = 1.0 / pow(adj_theta, exp_arg);
+            }
+            else
+            {
+                scaled_inv = base_inv / factor;
+            }
+        }
+        else if (mode == 3)
+        {
+            double wavelen = (2.0 * pi) / base_inv;
+            double ratio = (double)orig_ctx / wavelen;
+            double gamma = (ratio - beta_slow) / (beta_fast - beta_slow);
+            if (gamma < 0.0) gamma = 0.0;
+            if (gamma > 1.0) gamma = 1.0;
+            scaled_inv = (1.0 - gamma) * (base_inv / factor) + gamma * base_inv;
+        }
+        else if (mode == 4)
+        {
+            double wavelen = (2.0 * pi) / base_inv;
+            double lo_wl = (double)orig_ctx / low_freq_factor;
+            double hi_wl = (double)orig_ctx / high_freq_factor;
+            if (wavelen < hi_wl)
+                scaled_inv = base_inv;
+            else if (wavelen > lo_wl)
+                scaled_inv = base_inv / factor;
+            else
+            {
+                double smooth = ((double)orig_ctx / wavelen - low_freq_factor) /
+                                (high_freq_factor - low_freq_factor);
+                scaled_inv = (1.0 - smooth) * (base_inv / factor) + smooth * base_inv;
+            }
+        }
+        s->rope_inv_freq[i] = (float)scaled_inv;
+    }
 }
 
 static size_t dense_expected_bytes(uint32_t quant_type, uint32_t layout_flags, uint64_t cols, uint64_t rows)
 {
     if (cols == 0 || rows == 0) return 0;
-    switch (quant_type)
-    {
-        case 0u:  return (size_t)(cols * rows * sizeof(float));   /* F32 */
-        case 1u:  return (size_t)(cols * rows * sizeof(uint16_t));/* F16 */
-        case 30u: return (size_t)(cols * rows * sizeof(uint16_t));/* BF16 */
-        case 8u:  return (size_t)(((cols + 31u) / 32u) * rows * 34u); /* Q8_0 */
-        case 12u: return (size_t)(((cols + 255u) / 256u) * rows * Q4_K_BLOCK_SIZE); /* Q4_K */
-        case 14u: { /* Q6_K */
-            size_t blk = (layout_flags & ASI_TENSOR_LAYOUT_AVX2_REPACK)
-                ? sizeof(LilaQ6KRepackedBlock)
-                : Q6_K_BLOCK_SIZE;
-            return (size_t)(((cols + 255u) / 256u) * rows * blk);
-        }
-        default: return 0;
-    }
+    return lila_quant_matrix_bytes(
+        quant_type,
+        cols,
+        rows,
+        (layout_flags & ASI_TENSOR_LAYOUT_AVX2_REPACK) ? 1 : 0,
+        (layout_flags & ASI_TENSOR_LAYOUT_COL_MAJOR) ? 1 : 0);
 }
 
 static const AsiV2TensorEntry *dense_req_2d(const AsiV2Cartridge *cart,
@@ -297,7 +429,7 @@ static const float *dense_bind_1d_f32(DenseSession *s,
         {
             uint16_t bits;
             memcpy(&bits, raw + i * 2u, 2u);
-            buf[i] = (t->quant_type == 1u) ? fp16_to_fp32(bits) : dense_bf16_to_fp32(bits);
+            buf[i] = (t->quant_type == 1u) ? fp16_to_fp32(bits) : bf16_to_fp32(bits);
         }
         return buf;
     }
@@ -445,87 +577,16 @@ static void dense_apply_rope(float *vec, uint32_t rope_dim, uint32_t pos,
     }
 }
 
-static void dense_dequant_q4k_row(float *out, const uint8_t *row_data, int cols)
-{
-    int n_blocks = (cols + QK_K - 1) / QK_K;
-    for (int b = 0; b < n_blocks; ++b)
-    {
-        if (b * QK_K + QK_K <= cols)
-        {
-            dequant_q4k_block(out + b * QK_K, row_data + (size_t)b * Q4_K_BLOCK_SIZE);
-        }
-        else
-        {
-            float tmp[QK_K];
-            dequant_q4k_block(tmp, row_data + (size_t)b * Q4_K_BLOCK_SIZE);
-            memcpy(out + b * QK_K, tmp, (size_t)(cols - b * QK_K) * sizeof(float));
-        }
-    }
-}
-
-static void dense_dequant_q8_0_row(float *out, const uint8_t *row_data, int cols)
-{
-    int n_blocks = (cols + 31) / 32;
-    for (int b = 0; b < n_blocks; ++b)
-    {
-        const uint8_t *blk = row_data + (size_t)b * 34u;
-        uint16_t d_raw;
-        memcpy(&d_raw, blk, 2u);
-        float d = fp16_to_fp32(d_raw);
-        const int8_t *qs = (const int8_t *)(blk + 2u);
-        int base = b * 32;
-        int n = cols - base;
-        if (n > 32) n = 32;
-        for (int j = 0; j < n; ++j)
-            out[base + j] = d * (float)qs[j];
-    }
-}
-
 static int dense_lookup_embed(const DenseSession *s, int32_t token_id, float *out)
 {
     const AsiV2TensorEntry *emb = s->token_embd;
     const uint8_t *base = dense_tensor_data(s->cart, emb);
     uint32_t H = s->cart->config.hidden_size;
+    int is_repacked = (emb->layout_flags & ASI_TENSOR_LAYOUT_AVX2_REPACK) ? 1 : 0;
     size_t row_bytes = dense_expected_bytes(emb->quant_type, emb->layout_flags, H, 1u);
-    if (row_bytes == 0) return -1;
+    if (row_bytes == 0 || !lila_quant_is_supported(emb->quant_type)) return -1;
     const uint8_t *src = base + (size_t)token_id * row_bytes;
-
-    switch (emb->quant_type)
-    {
-        case 0u:
-            memcpy(out, src, (size_t)H * sizeof(float));
-            break;
-        case 1u:
-            for (uint32_t i = 0; i < H; ++i)
-            {
-                uint16_t bits;
-                memcpy(&bits, src + (size_t)i * 2u, 2u);
-                out[i] = fp16_to_fp32(bits);
-            }
-            break;
-        case 30u:
-            for (uint32_t i = 0; i < H; ++i)
-            {
-                uint16_t bits;
-                memcpy(&bits, src + (size_t)i * 2u, 2u);
-                out[i] = dense_bf16_to_fp32(bits);
-            }
-            break;
-        case 8u:
-            dense_dequant_q8_0_row(out, src, (int)H);
-            break;
-        case 12u:
-            dense_dequant_q4k_row(out, src, (int)H);
-            break;
-        case 14u:
-            if (emb->layout_flags & ASI_TENSOR_LAYOUT_AVX2_REPACK)
-                dequant_q6k_repacked_row(out, src, (int)H);
-            else
-                dequant_q6k_row(out, src, (int)H);
-            break;
-        default:
-            return -1;
-    }
+    lila_dequant_row(out, src, (int)H, emb->quant_type, is_repacked);
 
     if (s->embed_scale != 1.0f)
     {
@@ -541,67 +602,11 @@ static int dense_lookup_embed(const DenseSession *s, int32_t token_id, float *ou
     return 0;
 }
 
-static float dense_dot_row_fp32(const uint8_t *row_ptr, const float *x, int cols,
-                                uint32_t quant_type, int is_repacked)
+static float dense_dot_row_fp32(const uint8_t *w_base, int row, const float *x,
+                                int cols, int rows, uint32_t quant_type,
+                                int is_repacked, int is_col_major)
 {
-    if (quant_type == 0u)
-    {
-        if (((uintptr_t)row_ptr & 3u) == 0u)
-            return lila_fp32_dot_slice((const float *)row_ptr, x, cols);
-        float tmp[QK_K];
-        float sum = 0.0f;
-        for (int base = 0; base < cols; base += QK_K)
-        {
-            int n = cols - base;
-            if (n > QK_K) n = QK_K;
-            memcpy(tmp, row_ptr + (size_t)base * sizeof(float), (size_t)n * sizeof(float));
-            sum += lila_fp32_dot_slice(tmp, x + base, n);
-        }
-        return sum;
-    }
-    if (quant_type == 12u || quant_type == 14u)
-    {
-        return lila_quant_dot_fp32(row_ptr, x, cols, quant_type, is_repacked);
-    }
-    if (quant_type == 1u || quant_type == 30u)
-    {
-        float tmp[QK_K];
-        float sum = 0.0f;
-        for (int base = 0; base < cols; base += QK_K)
-        {
-            int n = cols - base;
-            if (n > QK_K) n = QK_K;
-            for (int j = 0; j < n; ++j)
-            {
-                uint16_t bits;
-                memcpy(&bits, row_ptr + (size_t)(base + j) * 2u, 2u);
-                tmp[j] = (quant_type == 1u) ? fp16_to_fp32(bits) : dense_bf16_to_fp32(bits);
-            }
-            sum += lila_fp32_dot_slice(tmp, x + base, n);
-        }
-        return sum;
-    }
-    if (quant_type == 8u)
-    {
-        float tmp[32];
-        float sum = 0.0f;
-        int n_blocks = (cols + 31) / 32;
-        for (int b = 0; b < n_blocks; ++b)
-        {
-            const uint8_t *blk = row_ptr + (size_t)b * 34u;
-            uint16_t d_raw;
-            memcpy(&d_raw, blk, 2u);
-            float d = fp16_to_fp32(d_raw);
-            const int8_t *qs = (const int8_t *)(blk + 2u);
-            int base = b * 32;
-            int n = cols - base;
-            if (n > 32) n = 32;
-            for (int j = 0; j < n; ++j) tmp[j] = d * (float)qs[j];
-            sum += lila_fp32_dot_slice(tmp, x + base, n);
-        }
-        return sum;
-    }
-    return 0.0f;
+    return lila_quant_dot_fp32_at(w_base, row, x, cols, rows, quant_type, is_repacked, is_col_major);
 }
 
 static float dense_q6k_repacked_dot_q8k(const uint8_t *row_ptr, const LilaQ8KBlock *qx, int bpr)
@@ -714,14 +719,20 @@ typedef struct {
     int rows[3];
     uint32_t quant_type[3];
     int is_repacked[3];
+    int is_col_major[3];
     size_t row_bytes[3];
     int n_mats;
 
     const float *in;
     const LilaQ8KBlock *qx;
+    const LilaQ8_32x2Block *qx32;
+    const LilaQ8_64Block *qx64;
+    const LilaQ3LutBlock *q3_luts;
     int n_tokens;
     int cols;
     int bpr;
+    int n_blk64;
+    int n_blk128;
     int fp32_ref;
     int apply_ffn_act;
     DenseFfnAct ffn_act;
@@ -733,12 +744,76 @@ static void dense_eval_mat_range(const DenseMatmulCtx *ctx, int m, int start, in
 {
     uint32_t qt = ctx->quant_type[m];
     int rep = ctx->is_repacked[m];
+    int cm = ctx->is_col_major[m];
     int n_tok = ctx->n_tokens;
     int rows = ctx->rows[m];
     int cols = ctx->cols;
     size_t rb = ctx->row_bytes[m];
 
-    if (!ctx->fp32_ref && (qt == 12u || qt == 14u))
+    if (!ctx->fp32_ref && qt == 2u && ctx->qx32)
+    {
+        for (int t = 0; t < n_tok; ++t)
+        {
+            q4_0_matvec_range(ctx->out[m] + (size_t)t * (size_t)rows, ctx->w[m],
+                              ctx->qx32 + (size_t)t * (size_t)ctx->n_blk64,
+                              start, end, cols);
+        }
+    }
+    else if (!ctx->fp32_ref && qt == 102u && ctx->qx32)
+    {
+        for (int t = 0; t < n_tok; ++t)
+        {
+            q4_0x2_matvec_range(ctx->out[m] + (size_t)t * (size_t)rows, ctx->w[m],
+                                ctx->qx32 + (size_t)t * (size_t)ctx->n_blk64,
+                                start, end, ctx->n_blk64);
+        }
+    }
+    else if (!ctx->fp32_ref && qt == ASI_QUANT_Q4_REPACK && !cm)
+    {
+        if (n_tok <= 1)
+            q4_repack_matvec_range(ctx->out[m], ctx->w[m], ctx->qx64, start, end, ctx->n_blk64);
+        else
+            q4_repack_matmul_batch_q8_range(ctx->out[m], ctx->w[m], ctx->qx64, n_tok, start, end, rows, ctx->n_blk64);
+    }
+    else if (!ctx->fp32_ref && qt == ASI_QUANT_Q3_SPLITLUT)
+    {
+        if (n_tok <= 1)
+        {
+            q3_splitlut_matvec_range(ctx->out[m], ctx->w[m], ctx->q3_luts, start, end, rows, ctx->n_blk128);
+        }
+        else
+        {
+            size_t tile_bytes = (size_t)ctx->n_blk128 * Q3_SPLITLUT_BLK_BYTES;
+            int t0 = start / Q3_SPLITLUT_TILE_ROWS;
+            int t1 = (end + Q3_SPLITLUT_TILE_ROWS - 1) / Q3_SPLITLUT_TILE_ROWS;
+            for (int tile = t0; tile < t1; ++tile)
+            {
+                int r_base = tile * Q3_SPLITLUT_TILE_ROWS;
+                int valid = rows - r_base;
+                if (valid > Q3_SPLITLUT_TILE_ROWS) valid = Q3_SPLITLUT_TILE_ROWS;
+                const uint8_t *tp = ctx->w[m] + (size_t)tile * tile_bytes;
+                for (int tok = 0; tok < n_tok; ++tok)
+                {
+                    const LilaQ3LutBlock *lb = ctx->q3_luts + (size_t)tok * (size_t)ctx->n_blk128;
+                    if (r_base >= start && r_base + valid <= end)
+                    {
+                        q3_splitlut_tile_simd(tp, ctx->n_blk128, lb, valid,
+                                              ctx->out[m] + (size_t)tok * (size_t)rows + (size_t)r_base);
+                    }
+                    else
+                    {
+                        float tmp[Q3_SPLITLUT_TILE_ROWS];
+                        q3_splitlut_tile_simd(tp, ctx->n_blk128, lb, valid, tmp);
+                        int lo = (start > r_base) ? (start - r_base) : 0;
+                        int hi = (end < r_base + valid) ? (end - r_base) : valid;
+                        float *dst = ctx->out[m] + (size_t)tok * (size_t)rows;
+                        for (int lr = lo; lr < hi; ++lr) dst[r_base + lr] = tmp[lr];
+                    }
+                }
+            }
+        }
+    }
+    else if (!ctx->fp32_ref && (qt == 12u || qt == 14u))
     {
         if (n_tok <= 1)
         {
@@ -768,10 +843,10 @@ static void dense_eval_mat_range(const DenseMatmulCtx *ctx, int m, int start, in
             }
         }
     }
-    else if (ctx->fp32_ref && (qt == 12u || qt == 14u) && n_tok > 1)
+    else if (ctx->fp32_ref && (qt == 12u || qt == 14u || qt == 100u || qt == 101u) && n_tok > 1)
     {
-        lila_quant_matmul_batch_fp32_range(ctx->w[m], ctx->in, cols, ctx->out[m],
-                                            n_tok, rows, start, end, cols, qt, rep);
+        lila_quant_matmul_batch_fp32_range_ex(ctx->w[m], ctx->in, cols, ctx->out[m],
+                                               n_tok, rows, start, end, cols, qt, rep, cm);
     }
     else
     {
@@ -781,9 +856,7 @@ static void dense_eval_mat_range(const DenseMatmulCtx *ctx, int m, int start, in
             float *ot = ctx->out[m] + (size_t)t * (size_t)rows;
             for (int i = start; i < end; ++i)
             {
-                const uint8_t *rp = ctx->w[m] + (size_t)i * rb;
-                if (i + 2 < end) LILA_PREFETCH(rp + 2 * rb);
-                ot[i] = dense_dot_row_fp32(rp, xt, cols, qt, rep);
+                ot[i] = dense_dot_row_fp32(ctx->w[m], i, xt, cols, rows, qt, rep, cm);
             }
         }
     }
@@ -909,11 +982,16 @@ static int dense_matmul_multi(DenseSession *s,
     ctx.n_tokens = n_tokens;
     ctx.cols = cols;
     ctx.bpr = (cols + QK_K - 1) / QK_K;
+    ctx.n_blk64 = (cols + Q4_REPACK_GROUP_SIZE - 1) / Q4_REPACK_GROUP_SIZE;
+    ctx.n_blk128 = (cols + Q3_SPLITLUT_BLK_COLS - 1) / Q3_SPLITLUT_BLK_COLS;
     ctx.fp32_ref = s->fp32_ref;
     ctx.apply_ffn_act = apply_ffn_act;
     ctx.ffn_act = s->ffn_act;
 
     int needs_q8k = 0;
+    int needs_q8_32x2 = 0;
+    int needs_q8_64 = 0;
+    int needs_q3 = 0;
     int max_rows = 0;
     for (int m = 0; m < n_mats; ++m)
     {
@@ -922,12 +1000,19 @@ static int dense_matmul_multi(DenseSession *s,
         ctx.rows[m] = (int)ts[m]->shape[1];
         ctx.quant_type[m] = ts[m]->quant_type;
         ctx.is_repacked[m] = (ts[m]->layout_flags & ASI_TENSOR_LAYOUT_AVX2_REPACK) ? 1 : 0;
-        ctx.row_bytes[m] = dense_expected_bytes(ts[m]->quant_type, ts[m]->layout_flags, (uint64_t)cols, 1u);
+        ctx.is_col_major[m] = (ts[m]->layout_flags & ASI_TENSOR_LAYOUT_COL_MAJOR) ? 1 : 0;
+        ctx.row_bytes[m] = lila_quant_row_bytes(ts[m]->quant_type, cols, ctx.is_repacked[m]);
         ctx.bias[m] = biases ? biases[m] : NULL;
         atomic_init(&ctx.next_row[m], 0);
         if (ctx.rows[m] > max_rows) max_rows = ctx.rows[m];
         if (!s->fp32_ref && (ts[m]->quant_type == 12u || ts[m]->quant_type == 14u))
             needs_q8k = 1;
+        if (!s->fp32_ref && (ts[m]->quant_type == 2u || ts[m]->quant_type == 102u))
+            needs_q8_32x2 = 1;
+        if (!s->fp32_ref && ts[m]->quant_type == ASI_QUANT_Q4_REPACK && !ctx.is_col_major[m])
+            needs_q8_64 = 1;
+        if (!s->fp32_ref && ts[m]->quant_type == ASI_QUANT_Q3_SPLITLUT)
+            needs_q3 = 1;
     }
 
     LilaQ8KBlock stack_qx[64];
@@ -940,14 +1025,58 @@ static int dense_matmul_multi(DenseSession *s,
         dense_quantize_batch_q8k(s->pool, tmp_qx, in, n_tokens, cols);
         ctx.qx = tmp_qx;
     }
+    LilaQ8_32x2Block stack_qx32[64];
+    LilaQ8_32x2Block *tmp_qx32 = NULL;
+    if (needs_q8_32x2)
+    {
+        size_t need32 = (size_t)n_tokens * (size_t)ctx.n_blk64;
+        tmp_qx32 = (need32 <= 64u) ? stack_qx32 : lila_q8_32x2_alloc(need32);
+        if (!tmp_qx32)
+        {
+            if (tmp_qx && tmp_qx != stack_qx) dense_aligned_free(tmp_qx);
+            return -1;
+        }
+        for (int t = 0; t < n_tokens; ++t)
+            quantize_vec_q8_32x2(tmp_qx32 + (size_t)t * (size_t)ctx.n_blk64, in + (size_t)t * (size_t)cols, cols);
+        ctx.qx32 = tmp_qx32;
+    }
+    LilaQ8_64Block stack_qx64[128];
+    LilaQ8_64Block *tmp_qx64 = NULL;
+    if (needs_q8_64)
+    {
+        size_t need = (size_t)n_tokens * (size_t)ctx.n_blk64;
+        tmp_qx64 = (need <= 128u) ? stack_qx64 : (LilaQ8_64Block *)dense_aligned_alloc(32u, need * sizeof(LilaQ8_64Block));
+        if (!tmp_qx64) { if (tmp_qx && tmp_qx != stack_qx) dense_aligned_free(tmp_qx); if (tmp_qx32 && tmp_qx32 != stack_qx32) lila_q8_32x2_free(tmp_qx32); return -1; }
+        for (int tok = 0; tok < n_tokens; ++tok)
+            quantize_vec_q8_64_strided(tmp_qx64 + tok, n_tokens, in + (size_t)tok * (size_t)cols, cols);
+        ctx.qx64 = tmp_qx64;
+    }
+    LilaQ3LutBlock stack_q3[32];
+    LilaQ3LutBlock *tmp_q3 = NULL;
+    if (needs_q3)
+    {
+        size_t need = (size_t)n_tokens * (size_t)ctx.n_blk128;
+        tmp_q3 = (need <= 32u) ? stack_q3 : (LilaQ3LutBlock *)dense_aligned_alloc(32u, need * sizeof(LilaQ3LutBlock));
+        if (!tmp_q3)
+        {
+            if (tmp_qx && tmp_qx != stack_qx) dense_aligned_free(tmp_qx);
+            if (tmp_qx32 && tmp_qx32 != stack_qx32) lila_q8_32x2_free(tmp_qx32);
+            if (tmp_qx64 && tmp_qx64 != stack_qx64) dense_aligned_free(tmp_qx64);
+            return -1;
+        }
+        for (int tok = 0; tok < n_tokens; ++tok)
+            q3_splitlut_build_lut(tmp_q3 + (size_t)tok * (size_t)ctx.n_blk128, in + (size_t)tok * (size_t)cols, cols);
+        ctx.q3_luts = tmp_q3;
+    }
 
     if (s->pool && (max_rows >= 32 || (max_rows >= 16 && n_tokens > 1)))
         asi_pool_run(s->pool, dense_matmul_worker, &ctx);
     else
         dense_matmul_worker(0, 1, &ctx);
 
-    if (tmp_qx && tmp_qx != stack_qx)
-        dense_aligned_free(tmp_qx);
+    if (tmp_qx && tmp_qx != stack_qx) dense_aligned_free(tmp_qx);
+    if (tmp_qx64 && tmp_qx64 != stack_qx64) dense_aligned_free(tmp_qx64);
+    if (tmp_q3 && tmp_q3 != stack_q3) dense_aligned_free(tmp_q3);
     return 0;
 }
 
@@ -1433,8 +1562,13 @@ static int dense_init_session(const AsiV2Cartridge *cart,
     s->rope_mode = (c->arch_id == ASI_ARCH_DENSE_LLAMA) ? DENSE_ROPE_NORM : DENSE_ROPE_NEOX;
     s->ffn_act   = (c->arch_id == ASI_ARCH_DENSE_GEMMA) ? DENSE_ACT_GEGLU : DENSE_ACT_SWIGLU;
 
+    /* LILA_ASI_FP32_REF: Dequantize dense weights to FP32 before matvec for golden parity (1=on, 0=off [default]). */
     const char *fp32_env = getenv("LILA_ASI_FP32_REF");
     s->fp32_ref = (fp32_env && atoi(fp32_env) != 0) ? 1 : 0;
+    /* LILA_ASI_STREAM_EVICT: E08-E per-layer MADV_WILLNEED prefetch + strict interior-page MADV_DONTNEED eviction for mmap weights (1=on, 0=off [default]). */
+    const char *ev_env = getenv("LILA_ASI_STREAM_EVICT");
+    s->stream_evict = (cart->owns_mmap && ev_env && atoi(ev_env) != 0) ? 1 : 0;
+    s->rope_attn_mscale = 1.0f;
 
     s->pool = asi_pool_create((int)s->n_threads);
     if (!s->pool)
@@ -1510,8 +1644,7 @@ static int dense_init_session(const AsiV2Cartridge *cart,
             dense_free_session((AsiArchSession *)s);
             return -1;
         }
-        for (uint32_t i = 0; i < half; ++i)
-            s->rope_inv_freq[i] = 1.0f / powf(s->rope_theta, (float)(2u * i) / (float)s->rope_dim);
+        dense_init_rope_inv_freq(s);
     }
 
     int any_fused_qkv = 0;
@@ -1713,7 +1846,7 @@ static int dense_forward_token(AsiArchSession *session, int32_t token_id, uint32
 
     uint32_t H = c->hidden_size;
     uint32_t I = c->intermediate_size;
-    float attn_scale = 1.0f / sqrtf((float)s->head_dim);
+    float attn_scale = (s->rope_attn_mscale * s->rope_attn_mscale) / sqrtf((float)s->head_dim);
     DenseScratch *sc = &s->scratch;
 
     asi_pool_begin(s->pool);
@@ -1723,8 +1856,13 @@ static int dense_forward_token(AsiArchSession *session, int32_t token_id, uint32
         return -1;
     }
 
+    if (s->stream_evict && c->n_layers > 0u)
+        dense_stream_advise_layer(s->cart, &s->layers[0], 0);
+
     for (uint32_t l = 0; l < c->n_layers; ++l)
     {
+        if (s->stream_evict && l + 1u < c->n_layers)
+            dense_stream_advise_layer(s->cart, &s->layers[l + 1u], 0);
         const DenseLayerWeights *lw = &s->layers[l];
         DenseKVState *kv = &s->kv_states[l];
 
@@ -1817,6 +1955,8 @@ static int dense_forward_token(AsiArchSession *session, int32_t token_id, uint32
         if (lw->ffn_post_norm_f32)
             dense_rmsnorm(sc->proj_out, sc->proj_out, lw->ffn_post_norm_f32, H, s->rms_norm_eps);
         dense_add_vec(sc->x, sc->proj_out, H);
+        if (s->stream_evict)
+            dense_stream_advise_layer(s->cart, lw, 1);
     }
 
     dense_rmsnorm(sc->x_norm, sc->x, s->output_norm_f32, H, s->rms_norm_eps);
@@ -1955,7 +2095,7 @@ static int dense_forward_chunk(DenseSession *s,
     const AsiV2ModelConfig *c = &s->cart->config;
     uint32_t H = c->hidden_size;
     uint32_t I = c->intermediate_size;
-    float attn_scale = 1.0f / sqrtf((float)s->head_dim);
+    float attn_scale = (s->rope_attn_mscale * s->rope_attn_mscale) / sqrtf((float)s->head_dim);
     DenseScratch *sc = &s->scratch;
 
     DenseEmbdBatchCtx ectx = {s, token_ids, sc->xb, B};
@@ -1968,8 +2108,13 @@ static int dense_forward_chunk(DenseSession *s,
                           NULL, s->layers[0].attn_norm_f32, B, H, s->rms_norm_eps,
                           0, 1, !s->fp32_ref);
 
+    if (s->stream_evict && c->n_layers > 0u)
+        dense_stream_advise_layer(s->cart, &s->layers[0], 0);
+
     for (uint32_t l = 0; l < c->n_layers; ++l)
     {
+        if (s->stream_evict && l + 1u < c->n_layers)
+            dense_stream_advise_layer(s->cart, &s->layers[l + 1u], 0);
         const DenseLayerWeights *lw = &s->layers[l];
         DenseKVState *kv = &s->kv_states[l];
 
@@ -2060,6 +2205,8 @@ static int dense_forward_chunk(DenseSession *s,
         dense_norm_quant_pool(s->pool, sc->xb, sc->projb, sc->xnb, sc->qx_h,
                               lw->ffn_post_norm_f32, next_an, B, H, s->rms_norm_eps,
                               1, (next_an != NULL), (next_an != NULL && !s->fp32_ref));
+        if (s->stream_evict)
+            dense_stream_advise_layer(s->cart, lw, 1);
     }
 
     int rc = 0;
@@ -2089,6 +2236,7 @@ static int dense_forward_batch(AsiArchSession *session,
     if (n_tokens == 1u)
         return dense_forward_token(session, token_ids[0], pos_start, out_last_logits);
 
+    /* LILA_ASI_BATCH_CHUNK_MAX: Maximum prompt tokens per dense prefill chunk batch (default: ASI_DENSE_DEFAULT_BATCH_CHUNK = 512). */
     uint32_t chunk_max = ASI_DENSE_DEFAULT_BATCH_CHUNK;
     const char *env_cm = getenv("LILA_ASI_BATCH_CHUNK_MAX");
     if (env_cm && env_cm[0] != '\0')
@@ -2140,7 +2288,7 @@ _Static_assert(sizeof(DensePrefixSnapshotHeader) == 144, "DensePrefixSnapshotHea
 _Static_assert(offsetof(DensePrefixSnapshotHeader, header_crc64) == 136, "header_crc64 offset mismatch");
 
 static uint64_t g_dense_crc64_tab[256];
-static pthread_once_t g_dense_crc64_once = PTHREAD_ONCE_INIT;
+static AsiOnce g_dense_crc64_once = ASI_ONCE_INIT;
 
 static void dense_crc64_init(void)
 {
@@ -2155,7 +2303,7 @@ static void dense_crc64_init(void)
 
 static uint64_t dense_crc64_update(uint64_t crc, const uint8_t *data, size_t len)
 {
-    pthread_once(&g_dense_crc64_once, dense_crc64_init);
+    asi_call_once(&g_dense_crc64_once, dense_crc64_init);
     for (size_t i = 0; i < len; ++i)
         crc = (crc << 8) ^ g_dense_crc64_tab[((crc >> 56) ^ data[i]) & 0xFFu];
     return crc;
@@ -2250,7 +2398,7 @@ static int dense_save_prefix_file(const AsiArchSession *session,
     size_t tcap = flen + 64u;
     char *tmp_path = (char *)malloc(tcap);
     if (!tmp_path) return -1;
-    int tn = snprintf(tmp_path, tcap, "%s.tmp.%ld", filepath, (long)getpid());
+    int tn = snprintf(tmp_path, tcap, "%s.tmp.%ld", filepath, asi_getpid());
     if (tn <= 0 || (size_t)tn >= tcap) { free(tmp_path); return -1; }
 
     FILE *fp = fopen(tmp_path, "wb");
@@ -2260,19 +2408,18 @@ static int dense_save_prefix_file(const AsiArchSession *session,
         fwrite(s->prefix_k, 1, (size_t)kv_bytes, fp) != (size_t)kv_bytes ||
         fwrite(s->prefix_v, 1, (size_t)kv_bytes, fp) != (size_t)kv_bytes)
     {
-        fclose(fp); unlink(tmp_path); free(tmp_path);
+        fclose(fp); asi_unlink(tmp_path); free(tmp_path);
         return -1;
     }
-    if (fflush(fp) != 0) { fclose(fp); unlink(tmp_path); free(tmp_path); return -1; }
-    int fd = fileno(fp);
-    if (fd >= 0 && fsync(fd) != 0 && errno != EINVAL && errno != EROFS)
+    if (fflush(fp) != 0) { fclose(fp); asi_unlink(tmp_path); free(tmp_path); return -1; }
+    if (asi_fsync_file(fp) != 0)
     {
-        fclose(fp); unlink(tmp_path); free(tmp_path);
+        fclose(fp); asi_unlink(tmp_path); free(tmp_path);
         return -1;
     }
-    if (fclose(fp) != 0 || rename(tmp_path, filepath) != 0)
+    if (fclose(fp) != 0 || asi_atomic_rename(tmp_path, filepath) != 0)
     {
-        unlink(tmp_path); free(tmp_path);
+        asi_unlink(tmp_path); free(tmp_path);
         return -1;
     }
     free(tmp_path);
