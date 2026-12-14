@@ -1,0 +1,25 @@
+{
+  "loadavg_start": "1.74 0.98 1.27 1/192 23911",
+  "loadavg_end": "2.32 1.31 1.37 4/194 23949",
+  "test1_tinyllama_q4_0x2": {
+    "rc": 0,
+    "wall_ms": 30746.1,
+    "cg_peak_mb": 9.18,
+    "oom_kill": 0,
+    "output": "Running as unit: live-tiny-23865.scope; invocation ID: 40aa26f3408b45bcb800752f89c5d4a2\n</s> <0x0A><|assistant|><0x0A>A computer uses RAM (Random Access Memory) and storage (hard disk or solid-state drive) to run an AI model. RAM is a temporary storage device that stores data temporarily while the computer is processing other tasks. When an AI model needs to access data, it requests it from RAM. Once the data is in RAM, it can be accessed quickly and efficiently.<0x0A><0x0A>Storage, on the other hand,[DENSE_PROFILE] tokens=95 total_ms=15150.22 (159.48 ms/tok) qkv=1680.33ms(11.1%) gqa=438.77ms(2.9%) attn_out=1257.07ms(8.3%) ffn_gu=7361.21ms(48.6%) ffn_down=2942.39ms(19.4%) lm_head=1170.02ms(7.7%) other=300.42ms(2.0%) heap_qx32_allocs=0\n\n\n[ASI v2.6 | mode=fast | prefill=21 tok in 14069.3 ms (1.5 tok/s) | decode=96 tok in 15178.6 ms (6.32 tok/s)]\n"
+  },
+  "test2_qwen35_08b_sealed": {
+    "rc": 0,
+    "wall_ms": 14678.5,
+    "cg_peak_mb": 49.41,
+    "oom_kill": 0,
+    "output": "Running as unit: live-08b-23865.scope; invocation ID: 152b48900b914cdda8c6d1eee021da9f\n<think>\n\n</think>\n\n1. It utilizes a specialized hardware accelerator (like a GPU) to perform heavy mathematical calculations directly on the device's memory.\n2. The system employs a highly optimized software kernel that minimizes latency by reducing the number of data transfers between the CPU and GPU.\n3. It leverages advanced machine learning algorithms to predict the next state of the data in real-time, allowing the system to process millions of operations per second.\n\n[ASI v2.6 | mode=fast | prefill=26 tok in 3988.7 ms (6.5 tok/s) | decode=90 tok in 10191.0 ms (8.83 tok/s)]\n"
+  },
+  "test3_quartz_850m_auto": {
+    "rc": 0,
+    "wall_ms": 12336.49,
+    "cg_peak_mb": 574.95,
+    "oom_kill": 0,
+    "output": "Running as unit: live-quartz-23865.scope; invocation ID: 6771542e2c3443d89ff0c10dcd77542e\nPLANNER_DECISION mode=auto plan=LARGER_THAN_RAM host_avail_mb=4191.0 cg_limit_mb=850.0 cg_cur_mb=1.6 psi_avg10=0.00 eff_avail_mb=848.4 est_overhead_mb=440.0 reserve_mb=212.5 pin_budget_mb=195.8 pinned_mb=195.0 reason=\"mode=auto (eff_avail 848 - overhead 440 - reserve 212)\"\nINIT done in 1.929s: n_prompt=8 pinned=272/320 (194.98 MiB / 0.190 GiB), init_ssd=0.00 MiB, proc_rb=196.04 MiB, sdd=196.04 MiB, vmhwm=364.2 MiB\n  decode step 1/16: tok=20105 elapsed=0.584s\n  decode step 2/16: tok=4779 elapsed=0.569s\n  decode step 3/16: tok=369 elapsed=0.417s\n  decode step 4/16: tok=2086 elapsed=0.434s\n  decode step 5/16: tok=494 elapsed=0.412s\n  decode step 6/16: tok=8343 elapsed=0.403s\n  decode step 7/16: tok=23222 elapsed=0.428s\n  decode step 8/16: tok=5638 elapsed=0.468s\n  decode step 9/16: tok=13 elapsed=0.683s\n  decode step 10/16: tok=271 elapsed=0.486s\n  decode step 11/16: tok=248068 elapsed=0.706s\n  decode step 12/16: tok=271 elapsed=0.555s\n  decode step 13/16: tok=248069 elapsed=0.431s\n  decode step 14/16: tok=271 elapsed=0.472s\n  decode step 15/16: tok=332 elapsed=0.403s\n  decode step 16/16: tok=60130 elapsed=0.715s\nQUARTZ_RESULT model=/tmp/live_08b_sealed.asi pin_mode=auto ram_budget_mb=0 pin_mb=-1 n_prompt=8 pinned_bytes=204451072 pinned_tensors=272/320 est_overhead_mb=440.0 reserve_mb=212.5 eff_avail_mb=848.4 load_s=1.928803 prefill_s=2.044266 decode_s=8.166204 total_s=12.141942 n_tokens=16 mean_s_tok=0.510388 med_s_tok=0.470221 min_s_tok=0.402857 max_s_tok=0.715474 tok_s=1.959295 internal_gb_tok=0.1055 proc_rb_gb_tok=0.1055 proc_rc_gb_tok=0.1055 sdd_gb_tok=0.1055 total_proc_rb_gb=2.3131 total_proc_rc_gb=2.3534 total_sdd_gb=2.3131 internal_gib_tok=0.0982 proc_rb_gib_tok=0.0982 sdd_gib_tok=0.0982 quartz_pinned_hit_gb=0.0000 wafer_prefetch_hits=0 eff_ssd_mb_s=206.7 pswpin_delta=0 pswpout_delta=0 vmhwm_mb=575.4 cg_peak_mb=575.0 majflt=1 cold_pct=0.00 tokens=20105,4779,369,2086,494,8343,23222,5638,13,271,248068,271,248069,271,332,60130\n"
+  }
+}

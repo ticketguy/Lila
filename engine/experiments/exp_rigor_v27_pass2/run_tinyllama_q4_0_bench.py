@@ -164,13 +164,21 @@ def bootstrap_ratio_ci(xs, ys, n_resamples=10000, seed=42):
 def main():
     os.makedirs(f"{P2}/logs", exist_ok=True)
     ensure_models()
+    print("Cooling down 15s after model conversion...", flush=True)
+    time.sleep(15)
+    t_idle0 = time.monotonic()
+    while time.monotonic() - t_idle0 < 120.0:
+        if float(open("/proc/loadavg").read().split()[0]) < 0.50:
+            break
+        time.sleep(5)
+    print("Start loadavg:", open("/proc/loadavg").read().strip(), flush=True)
 
     provenance = {
         "tinyllama_q4_0_gguf": {"path": GGUF, "bytes": os.path.getsize(GGUF), "sha256": sha256_file(GGUF)},
         "asi_q4_0": {"path": ASI_Q4, "bytes": os.path.getsize(ASI_Q4), "sha256": sha256_file(ASI_Q4)},
         "asi_q4_0x2": {"path": ASI_X2, "bytes": os.path.getsize(ASI_X2), "sha256": sha256_file(ASI_X2)},
         "ab_harness_cand": {"sha256": sha256_file(f"{P2}/fix_08b/ab_harness_cand")},
-        "liblila_asi_cand": {"sha256": sha256_file(f"{P2}/fix_08b/asi/liblila_asi.so")},
+        "liblila_asi_cand": {"sha256": sha256_file(f"{P2}/fix_08b/asi/liblila_asi.so")} if os.path.exists(f"{P2}/fix_08b/asi/liblila_asi.so") else {"note": "static_linked_into_ab_harness_cand"},
         "llama_completion": {"sha256": sha256_file(f"{LBIN}/llama-completion")},
         "asi_convert_p2": {"sha256": sha256_file(f"{P2}/asi_convert_p2")},
     }
@@ -198,8 +206,10 @@ def main():
 
     rounds = []
     for r in range(15):
+        if r > 0:
+            time.sleep(6)
         ord_ = orders[r % 3]
-        row = {"round": r + 1, "order": ord_, "arms": {}}
+        row = {"round": r + 1, "order": ord_, "loadavg": open("/proc/loadavg").read().strip(), "arms": {}}
         for k in ord_:
             res = run_cg_monitored(f"tl-{os.getpid()}-r{r+1}-{k}", cmds[k])
             parsed = parse_llama(res["output"]) if k == "llama_q4_0" else parse_ab(res["output"])
