@@ -39,6 +39,7 @@ public sealed class HarnessInspectorForm : Form
     private readonly Button _deactivateButton = new();
     private int _activeTabIndex;
     private CancellationTokenSource? _refreshCts;
+    private readonly System.Windows.Forms.Timer _asiLiveTimer = new() { Interval = 2000 };
 
     public HarnessInspectorForm(HttpClient http, ICredentialStore credentials)
     {
@@ -124,7 +125,8 @@ public sealed class HarnessInspectorForm : Form
             "Environment / Devices",
             "Eval & Traces",
             "Experiences",
-            "Capabilities"
+            "Capabilities",
+            "ASI Engine"
         };
         _tabButtons = new Button[tabTitles.Length];
         _tabPanels = new Panel[tabTitles.Length];
@@ -218,9 +220,18 @@ public sealed class HarnessInspectorForm : Form
             }
         };
 
+        _asiLiveTimer.Tick += async (_, _) =>
+        {
+            if (_activeTabIndex == 5 && !IsDisposed && _refreshButton.Enabled)
+                await RefreshAllAsync();
+        };
+        _asiLiveTimer.Start();
+
         Shown += async (_, _) => await RefreshAllAsync();
         FormClosed += (_, _) =>
         {
+            _asiLiveTimer.Stop();
+            _asiLiveTimer.Dispose();
             _refreshCts?.Cancel();
             _refreshCts?.Dispose();
         };
@@ -243,7 +254,7 @@ public sealed class HarnessInspectorForm : Form
     {
         _refreshCts?.Cancel();
         _refreshCts?.Dispose();
-        _refreshCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        _refreshCts = new CancellationTokenSource(TimeSpan.FromSeconds(25));
         var ct = _refreshCts.Token;
 
         _refreshButton.Enabled = false;
@@ -260,11 +271,12 @@ public sealed class HarnessInspectorForm : Form
             var capGapsTask = FetchSectionAsync("capabilities/gaps", ct);
             var capCandTask = FetchSectionAsync("capabilities/candidates", ct);
             var capAuditTask = FetchSectionAsync("capabilities/audit?limit=25", ct);
+            var asiMetricsTask = FetchSectionAsync("asi/metrics?limit=50", ct);
 
             await Task.WhenAll(
                 tasksTask, schedulesTask, envTask, evalTask,
                 tracesTask, expTask, capEngineTask, capGapsTask,
-                capCandTask, capAuditTask);
+                capCandTask, capAuditTask, asiMetricsTask);
 
             var tasksResult = await tasksTask;
             var schedulesResult = await schedulesTask;
@@ -276,6 +288,7 @@ public sealed class HarnessInspectorForm : Form
             var capGapsResult = await capGapsTask;
             var capCandResult = await capCandTask;
             var capAuditResult = await capAuditTask;
+            var asiMetricsResult = await asiMetricsTask;
 
             if (IsDisposed)
                 return;
@@ -316,6 +329,10 @@ public sealed class HarnessInspectorForm : Form
                 $"=== GET /capabilities/gaps ===\r\n{capGapsResult.Text}\r\n\r\n" +
                 $"=== GET /capabilities/candidates ===\r\n{capCandResult.Text}\r\n\r\n" +
                 $"=== GET /capabilities/audit?limit=25 ===\r\n{capAuditResult.Text}";
+
+            // Tab 5: ASI Engine Live Telemetry
+            _tabSummaries[5].Text = asiMetricsResult.Error ?? FormatAsiMetricsSummary(asiMetricsResult.Doc);
+            _tabOutputs[5].Text = $"=== GET /asi/metrics?limit=50 ===\r\n{asiMetricsResult.Text}";
 
             _statusLabel.Text = $"Last refreshed at {DateTime.Now:HH:mm:ss}";
         }
@@ -499,5 +516,21 @@ public sealed class HarnessInspectorForm : Form
             return arr.GetArrayLength();
         }
         return 0;
+    }
+
+    private static string FormatAsiMetricsSummary(JsonDocument? doc)
+    {
+        if (doc is null || doc.RootElement.ValueKind != JsonValueKind.Object)
+            return "ASI Engine v2.7 — waiting for telemetry";
+        var count = doc.RootElement.TryGetProperty("count", out var c) && c.TryGetInt32(out var ci) ? ci : 0;
+        if (!doc.RootElement.TryGetProperty("latest", out var latest) || latest.ValueKind != JsonValueKind.Object)
+            return $"ASI Engine v2.7 | Samples: {count} (run lila-asi-cli or lila-asi-quartz to stream)";
+        string model = latest.TryGetProperty("model", out var m) && m.ValueKind == JsonValueKind.String ? (m.GetString() ?? "-") : "-";
+        double dec = latest.TryGetProperty("decode_tps", out var d) && d.TryGetDouble(out var dv) ? dv : 0.0;
+        double pf = latest.TryGetProperty("prefill_tps", out var p) && p.TryGetDouble(out var pv) ? pv : 0.0;
+        double load = latest.TryGetProperty("load_ms", out var l) && l.TryGetDouble(out var lv) ? lv : 0.0;
+        double rss = latest.TryGetProperty("rss_mib", out var r) && r.TryGetDouble(out var rv) ? rv : 0.0;
+        string pin = latest.TryGetProperty("pin_mode", out var pm) && pm.ValueKind == JsonValueKind.String ? (pm.GetString() ?? "mmap") : "mmap";
+        return $"Model: {model} | Decode: {dec:F2} tok/s | Prefill: {pf:F1} tok/s | Load: {load:F1} ms | RSS: {rss:F1} MiB | Pin: {pin} | Samples: {count}";
     }
 }

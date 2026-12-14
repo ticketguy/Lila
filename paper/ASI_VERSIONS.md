@@ -4,16 +4,29 @@ ASI is a standalone C11/SIMD inference runtime and `.asi` v2 cartridge engine wi
 
 ## Naming Policy
 
-- **Engine versions use plain engineering IDs** (`ASI v2.0` through `ASI v2.6.1`).
+- **Engine versions use plain engineering IDs** (`ASI v2.0` through `ASI v2.7`).
 - **Feature codenames** are scoped specifically to the mechanism that changed:
   - **`Sieve`** *(from `Exp E03`)*: the two-stage full-vocabulary `lm_head` mechanism (`output_norm`-scaled 1-bit/2-bit Hadamard screening over all `248,320` tokens + sorted exact Stage-2 refinement) paired with confidence-gated speculation.
   - **`Rail`** *(from `Exp E05`)*: the pure-C11 `<tool_call>` JSON-Schema DFA + Grammar-Aware Sparse `lm_head` + forced-token fast-forward engine (`asi_grammar_sparse.h`, `e05_bridge.c`).
   - **`Anchor`** *(from `Exp E06`)*: the 16-slot CoW forkable state tree (`ASITREE1`), per-branch provenance, crash-recoverable Session WAL, M-RoPE `rope_delta` preservation across `ASIPFX02`/snapshots, fail-closed `DenseSession` guards, and C/Python confidence & fork/restore bindings.
   - **`Torrent`** *(from `Exp E07`)*: `MADV_HUGEPAGE` mmap prefetching, BLIS `6x16` L1-panel prefill (`blis_min_tokens=96`), `ASI_QUANT_Q4_REPACK` (`4.25 bpw`) & opt-in `ASI_QUANT_Q3_SPLITLUT` (`3.125 bpw`), post-multiply col-major sparse `ffn_down` (`q4_repack_col_major_matvec_range` outer-column loop), Broadwell-safe `B<=2` verification cap, and opt-in `ChunkWY-32`.
 
+  - **`Quartz` + `Wafer-Stream`** *(from `v2.7`)*: Live OS/cgroup headroom-aware adaptive pinning (`asi_planner.c`), `large_slots[4]` partitioned cold-slot staging, `n=1` one-shot skip, live `[QUARTZ_PRESSURE_EVICT]` & free-before-alloc `[QUARTZ_HOT_SWAP]`, and `O_DIRECT` double-buffered `ASIG0002` graph streaming (`lila-asi-quartz`).
+
 ---
 
-## Current Promoted Release: **`ASI v2.6.1` (`v2.6.0` + Repaired Build + Native `Q4_0` & Lossless `Q4_0x2` + Verified `0x11` Sieve)**
+## Current Promoted Release: **`ASI v2.7` (`Quartz` + `Wafer-Stream` + Universal `Q4_0x2` + Two-Path `asi-convert` + Live Harness Monitor)**
+
+- **Locations:** [`engine/asi/liblila_asi.so`](file:///home/ticketlabs/workspaces/lila/source/engine/asi/liblila_asi.so), [`engine/lila-asi-cli`](file:///home/ticketlabs/workspaces/lila/source/engine/lila-asi-cli), [`engine/lila-asi-quartz`](file:///home/ticketlabs/workspaces/lila/source/engine/lila-asi-quartz), [`engine/asi-convert`](file:///home/ticketlabs/workspaces/lila/source/engine/asi-convert), [`src/daemon/service.py`](file:///home/ticketlabs/workspaces/lila/source/src/daemon/service.py), [`windows/Lila.Desktop/HarnessInspectorForm.cs`](file:///home/ticketlabs/workspaces/lila/source/windows/Lila.Desktop/HarnessInspectorForm.cs).
+- **Full Research & Engineering Paper:** [`ASI_V27_RESEARCH_AND_ENGINEERING_REPORT.md`](file:///home/ticketlabs/workspaces/lila/source/paper/ASI_V27_RESEARCH_AND_ENGINEERING_REPORT.md).
+- **What Changed in `ASI v2.7`:**
+  1. **Universal Register-Adaptive `Q4_0x2` (`36B/64w`, `0.000000` error) + Auto-Sized `DenseScratch.qx32`:** Eliminated `22/token` heap allocations (`704 -> 0`), added `dot4` (16-reg AVX2) + `dot8` (32-reg AVX-512), 2-block L1-friendly prefetch, and vectorized F16C scales/bias — jumping `TinyLlama Q4_0x2` from `5.42` to **`10.25 tok/s` (`+89%`, `1.495×` over `ASI Q4_0`, 95% CI `[1.263, 1.936]`; `1.227×` median over `llama.cpp Q4_0`)**.
+  2. **Zero-Copy Serialized Sieve (`0x11`):** **`13.3%` faster TTFT** than real `v2.6.0` on idle CPU (`713 ms` vs `809 ms`, 95% CI `[0.737, 0.938]`, `100%` parity).
+  3. **`Quartz` Adaptive Pinning + `Wafer-Stream` `O_DIRECT` + `ASIG0002` VM:** Reads live OS/cgroup headroom (`MemAvailable` + `memory.max`/`memory.current`), `0` OOMs across `27B` (`3G/4G/5G/5G+hog`) and `10/10` tight `0.8B` cgroups (`850M/1200M+hog/2G`, `-585 MiB` peak RAM via `large_slots` partitioning), **`1.37×`** faster `27B` decode than `llama.cpp` at `5 GiB` (`N*=3.49` tokens), plus verified `n=1` skip, `[QUARTZ_PRESSURE_EVICT]`, and `[QUARTZ_HOT_SWAP]`.
+  4. **Two-Path RAM-Aware `asi-convert`:** Path A auto-repacks `Q4_0 -> Q4_0x2` losslessly and refuses accidental 4-bit double-quant; Path B checks live RAM + cgroup headroom, prompts when full precision fits (`F16`/`Q8_0`/`Q4_0x2`), persists to `asi.toml`, and defaults to `Q4_0x2` when tight (`4/4` tests PASS).
+  5. **Live Harness Monitor UI:** `lila-asi-cli` emits `~/.local/share/lila/asi_metrics.jsonl`; daemon exposes `GET/POST /asi/metrics` + `asi_metrics` SSE events; Desktop `HarnessInspectorForm` adds the live auto-refreshing **`ASI Engine`** tab.
+
+### Previous Release: **`ASI v2.6.1` (`v2.6.0` + Repaired Build + Native `Q4_0` & Lossless `Q4_0x2` + Verified `0x11` Sieve)**
 
 - **Location:** [`engine/asi/liblila_asi.so`](file:///home/ticketlabs/workspaces/lila/source/engine/asi/liblila_asi.so) (`992,528` B, SHA-256 `f51b68fbc7993306b8a41511dce2479a1f58a9177de9a5755769239adbca0b42`, identical to `liblila_asi_candidate.so`; `libasi_v2.so` `46,616` B `0cd5f6e59c6a02e85386e111031afe16b7a4c60c02be50d799922e52532d4150`; [`engine/lila-asi-cli`](file:///home/ticketlabs/workspaces/lila/source/engine/lila-asi-cli) `1,000,160` B `6ecc018dc8b2626e1b394b87bb61df1ba88304b9b97a49d311f870ef45a75ac6`).
 - **What Changed in `ASI v2.6.1` (Promoted over `v2.6.0`):**

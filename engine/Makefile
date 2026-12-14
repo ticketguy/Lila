@@ -39,9 +39,13 @@ ASI_V2_LIB_OBJ := $(ASI_V2_LIB_SRC:.c=.o)
 CXX := g++
 CXXFLAGS := -O3 -Wall -Wextra -std=c++17
 
-asi-convert: tools/asi_convert.cpp asi/asi_v2.h
-	$(CXX) $(CXXFLAGS) -I asi/ tools/asi_convert.cpp -o $@
-	@echo "\n✅ Built ./asi-convert (GGUF + Safetensors + Raw -> .asi v2, streaming <128 MiB RAM)"
+asi-convert: tools/asi_convert.cpp asi/asi_v2.h asi/asi_graph_v2.h
+	$(CXX) $(CXXFLAGS) -fopenmp -I asi/ tools/asi_convert.cpp -o $@
+	@echo "\n✅ Built ./asi-convert (v2.7 Two-Path RAM-aware GGUF + Safetensors + Raw -> .asi v2, streaming <128 MiB RAM)"
+
+lila-asi-quartz: tools/lila_asi_quartz.c asi/asi_graph_vm.o asi/asi_planner.o asi/asi_telemetry.o $(ASI_V2_LIB_OBJ)
+	$(CC) $(CFLAGS) -D_GNU_SOURCE -I runtime/ -I asi/ tools/lila_asi_quartz.c asi/asi_graph_vm.o asi/asi_planner.o asi/asi_telemetry.o $(ASI_V2_LIB_OBJ) -o $@ $(LDFLAGS)
+	@echo "\n✅ Built ./lila-asi-quartz (ASI v2.7 Quartz Adaptive Pinning + ASIG0002 VM + Wafer-Stream)"
 
 BENCH_PYTHON ?= python3
 NATIVE_BENCH_ARGS ?= --fetch
@@ -65,7 +69,7 @@ liblila-asi: asi/liblila_asi.so asi/liblila_asi_candidate.so asi/libasi_v2.so
 
 asi/liblila_asi_candidate.so: $(ASI_V2_LIB_SRC) asi/asi_v2.h asi/asi_vision.h asi/asi_kernels.h asi/asi_graph.h asi/asi_pairing.h asi/asi_ed25519.h asi/asi_platform.h asi/asi_cpu.h asi/asi_arch.h asi/asi_dense.h asi/lila_lm_head_candidate.h asi/lila_asi.h asi/asi_tokenizer.h asi/asi_grammar_sparse.h asi/asi_state_centric.h asi/asi_sc_internal.h runtime/q4k.h
 	$(CC) $(CFLAGS) -fPIC -shared -D_GNU_SOURCE -o $@ $(ASI_V2_LIB_SRC) -I runtime/ -I asi/ $(LDFLAGS)
-	@echo "\n✅ Built asi/liblila_asi_candidate.so (integrated ASI v2.6: Sieve + Dense + E05 + E06 + Vision V1-V8 + E07) for $(UNAME_M)"
+	@echo "\n✅ Built asi/liblila_asi_candidate.so (integrated ASI v2.7: Quartz + Wafer-Stream + Q4_0x2 + Sieve + Dense + E05 + E06 + Vision V1-V8 + E07) for $(UNAME_M)"
 
 asi/liblila_asi.so: asi/liblila_asi_candidate.so
 	cp -f asi/liblila_asi_candidate.so asi/liblila_asi.so
