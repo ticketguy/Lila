@@ -4,13 +4,14 @@
 
 **Lila** is composed of independent, standalone-capable Pure-C11 engines connected together by **LilaHub (ABI v1)** with zero `.NET` and zero Python in the core daemon or desktop UI:
 
-1. **Windows Desktop Presence (`native/lila_island/lila_island.exe`, `261 KB`, `~14 MB` RAM):**
-   - Translucent frosted-glass floating Island (collapsed `64×64` orb, tucked `22×56` hover-restoring edge tab, expanded `380×560` panel) + borderless floating Dynamic Island pill (`LWA_COLORKEY` transparency) + 4-tab **System Info & Harness Hub** (`480×580`).
+1. **Windows Desktop Presence (`native/lila_island/lila_island.exe`, `~14 MB` RAM):**
+   - Translucent frosted-glass floating Island (collapsed `64×64` orb, tucked `22×56` hover-restoring edge tab, expanded `380×560` panel) + borderless floating Dynamic Island pill (`LWA_COLORKEY` transparency) + 5-tab **System Info & Harness Hub** (`520×600`: `System Info`, `Hub`, `Devices`, `Capabilities`, `Harness`).
    - Connects over **persistent HTTP/1.1 Keep-Alive mTLS 1.2** (`lila_schannel.c` via native Windows Schannel + Credential Manager + `CurrentUser\MY` cert + constant-time SHA-256 server pin) with transparent auto-reconnect and a silent WSL2 keep-alive supervisor.
-   - Plays Lila's Kokoro-82M voice replies natively via Win32 `PlaySoundW` and toggles **Always-Active Voice Mode** with **`Fn+P` (`Pause`)** (plus push-to-talk `Right Ctrl` and instant `Esc` barge-in).
-2. **Headless Pure-C11 Daemon (`native/lila-daemon-c11`, `122 KB`):**
-   - Loads `engine/asi/liblila_asi.so` dynamically via `dlopen` (zero changes to `engine/asi/`) and serves persistent Keep-Alive mTLS REST + SSE streaming on `https://127.0.0.1:8765`.
-   - Exposes `lila-cli` (`84 KB`) for local terminal chat and `deploy/start-lila.sh` for Linux, macOS, and Raspberry Pi / Edge SBCs.
+   - Auto-loads persistent chat history, provides bubble context actions (`Copy`, `Reply`, `Forward`, `Highlight`) and clickable `Open <artifact>` pills, streams Kokoro-82M voice replies clause-by-clause via a 16-slot queue + `PlaySoundW`, and uses Windows `System.Speech` for PTT (`Right Ctrl` / Mic) and **Always-Active Voice Mode** (`Fn+P` / `Pause`).
+2. **Headless Pure-C11 Daemon, CLI & Relay (`native/lila-daemon-c11`, `native/lila-cli`, `native/lila-relay`):**
+   - Loads `engine/asi/liblila_asi.so` dynamically via `dlopen` (zero changes to `engine/asi/`), reports dynamic `engine_version` & `.asi` cartridge metadata, reuses prefix KV/SSM cache across turns, and serves persistent Keep-Alive mTLS REST + SSE streaming on `https://127.0.0.1:8765`.
+   - Runs a general `<tool_call>` loop (`sandbox_write`, `sandbox_run`, `artifact_create`, etc.) and persists turns to `~/.local/share/lila/conversations/history.jsonl`.
+   - `lila-relay` provides a standalone Pure-C11 relay server for far-away paired devices when local no-internet LAN is unreachable.
 3. **Strict Architectural Separation:**
    - **`lila_hub` (`native/lila_hub/`):** Pure connector board (auto-discovers built-ins, drop-in `plugins/*/lila_plugin.json`, and remote Edge/MCU nodes over HTTP `/cmd`). Does **not** own capability logic.
    - **`lila_capabilities` (`native/lila_capabilities/`):** Independent zero-`malloc` Capability Engine owning versioned skills/bundles, prompt-injection filtering, SHA-256 hash-chained audit ledger, task-scoped activation, Context Reclamation, and gap tracking. During chat, `lila-daemon-c11` automatically activates matching capabilities (`system.hardware`, `hub.systems`, `media.sensa`), injects live verified C11 telemetry into the turn context, and reclaims immediately after.

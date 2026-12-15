@@ -37,7 +37,7 @@ All sizing is scaled automatically for your Windows monitor DPI (`DeviceDpi / 96
 
 Clicking **`⋯`** on the Island header opens 10 controls:
 1. **Highlight screen / comment** — Starts interactive region capture.
-2. **Lila's work drawer** (`LilaWorkDrawerForm.cs`, `384×580`) — Displays recent `ScreenItem` cards (`Research` with sources, `Image` preview, `Video` player link, `Task` lifecycle with `Cancel task`, `Screen sharing` redaction toggle, `Clear`) AND the **Capability Candidates** section (`GET /capabilities/candidates`, `Promote`, `Rollback to v{N-1}`).
+2. **Lila's work drawer** (`520×600`, 5 tabs) — **System Info** (CPU/RAM/Disk + dynamic ASI v2.7 & cartridge metadata), **Hub** (discovered standalones), **Devices** (`Close (No Internet)` / `Far (Relay)` badges, `Probe All`, `+ Pair Device`, `Ping`, `Remove`), **Capabilities** (interactive skill toggles), and **Harness** (sandbox, approvals, traces).
 3. **Screen sharing privacy** — Redacts visible cards when you are sharing your screen.
 4. **Live captions** — Toggles live voice captions on the bottom screen overlay.
 5. **Settings** (`SettingsSheetControl.cs`) — In-panel settings sheet with WSL distro selection, Windows sign-in startup toggle (`HKCU` Run key, **off by default**), opt-in Sentinel telemetry toggle, Hold/Toggle shortcut switches + arming delay (`100–600ms`), and Credential Manager API token storage (`"Lila.Desktop/127.0.0.1:8765"`).

@@ -3,7 +3,6 @@
  */
 
 #include "lila_asi_bridge.h"
-#include "lila_personality.h"
 #include "../lila_hal.h"
 
 #include <stdio.h>
@@ -25,7 +24,21 @@
 #  define lila_dlclose(h)   dlclose(h)
 #endif
 
-/* Minimal ABI mirrors matching source/engine/asi/asi_v2.h (96-byte AsiV2ModelConfig) */
+/* Minimal ABI mirrors matching source/engine/asi/asi_v2.h */
+typedef struct {
+    uint32_t magic;
+    uint32_t version;
+    uint32_t arch_id;
+    uint32_t flags;
+    uint32_t n_sections;
+    uint32_t reserved;
+    uint64_t total_size;
+    uint64_t section_table_offset;
+    uint8_t  identity_hash[24];
+} BridgeAsiHeader;
+
+_Static_assert(sizeof(BridgeAsiHeader) == 64, "BridgeAsiHeader must match 64-byte AsiV2Header");
+
 typedef struct {
     uint32_t arch_id;
     uint32_t n_layers;
@@ -55,9 +68,12 @@ _Static_assert(sizeof(BridgeAsiModelConfig) == 96, "BridgeAsiModelConfig must ma
 typedef void *(*fn_open_t)(const char *, char *, size_t);
 typedef void  (*fn_close_t)(void *);
 typedef int   (*fn_model_info_t)(const void *, BridgeAsiModelConfig *);
+typedef int   (*fn_model_header_t)(const void *, BridgeAsiHeader *);
 typedef void *(*fn_sess_create_t)(void *, uint32_t, uint32_t, char *, size_t);
 typedef void  (*fn_sess_free_t)(void *);
 typedef void  (*fn_sess_reset_t)(void *);
+typedef int   (*fn_save_prefix_t)(void *, uint32_t);
+typedef int   (*fn_restore_prefix_t)(void *, uint32_t *);
 typedef int   (*fn_eval_token_t)(void *, int32_t, uint32_t, float *);
 typedef int   (*fn_eval_batch_t)(void *, const int32_t *, uint32_t, uint32_t, float *);
 typedef int32_t (*fn_sample_t)(const float *, uint32_t, float, uint32_t, float, uint64_t *);
@@ -73,6 +89,7 @@ struct LilaAsiBridge {
     void                *model;
     void                *session;
     void                *tok;
+    BridgeAsiHeader      hdr;
     BridgeAsiModelConfig info;
     float               *logits;
     uint32_t             max_ctx;
@@ -80,15 +97,25 @@ struct LilaAsiBridge {
     int32_t              im_end_id;
     int32_t              endoftext_id;
     uint64_t             rng_state;
+    char                 engine_version[16];
     char                 model_name[128];
     char                 transient_ctx[2048];
+    LilaContextWindow    fallback_ctx;
+
+    /* Pre-evaluated static system prompt prefix for instant TTFT */
+    int32_t             *sys_prefix_ids;
+    uint32_t             sys_prefix_n;
+    int                  prefix_cache_ready;
 
     fn_open_t            p_open;
     fn_close_t           p_close;
     fn_model_info_t      p_model_info;
+    fn_model_header_t    p_model_header;
     fn_sess_create_t     p_sess_create;
     fn_sess_free_t       p_sess_free;
     fn_sess_reset_t      p_sess_reset;
+    fn_save_prefix_t     p_save_prefix;
+    fn_restore_prefix_t  p_restore_prefix;
     fn_eval_token_t      p_eval_token;
     fn_eval_batch_t      p_eval_batch;
     fn_sample_t          p_sample;
@@ -109,6 +136,34 @@ struct LilaAsiBridge {
     } \
     memcpy(&(dst), &_sym, sizeof(_sym)); \
 } while (0)
+
+#define LOAD_OPT_SYM(dst, name) do { \
+    void *_sym = lila_dlsym(b->dl, (name)); \
+    if (_sym) memcpy(&(dst), &_sym, sizeof(_sym)); \
+} while (0)
+
+static void prewarm_system_prefix(LilaAsiBridge *b) {
+    if (!b || !b->p_save_prefix || !b->p_restore_prefix) return;
+    char sys_buf[2048];
+    int slen = snprintf(sys_buf, sizeof(sys_buf), "<|im_start|>system\n%s<|im_end|>\n",
+                        lila_personality_system_prompt());
+    if (slen <= 0 || (size_t)slen >= sizeof(sys_buf)) return;
+
+    int32_t *ids = (int32_t *)malloc(512u * sizeof(int32_t));
+    if (!ids) return;
+    int32_t n_sys = b->p_tok_encode(b->tok, sys_buf, (size_t)slen, 1u, ids, 512u);
+    if (n_sys > 0 && (uint32_t)n_sys < b->max_ctx - 128u) {
+        b->p_sess_reset(b->session);
+        if (b->p_eval_batch(b->session, ids, (uint32_t)n_sys, 0u, b->logits) == 0 &&
+            b->p_save_prefix(b->session, (uint32_t)n_sys) == 0) {
+            b->sys_prefix_ids = ids;
+            b->sys_prefix_n = (uint32_t)n_sys;
+            b->prefix_cache_ready = 1;
+            return;
+        }
+    }
+    free(ids);
+}
 
 LilaAsiBridge *lila_asi_bridge_open(const LilaAsiBridgeConfig *cfg, char *err_buf, size_t err_cap) {
     if (!cfg || !cfg->lib_path || !cfg->model_path) {
@@ -150,6 +205,17 @@ LilaAsiBridge *lila_asi_bridge_open(const LilaAsiBridgeConfig *cfg, char *err_bu
     LOAD_SYM(b->p_tok_encode,  fn_tok_encode_t,  "lila_asi_tok_encode");
     LOAD_SYM(b->p_tok_decode,  fn_tok_decode_t,  "lila_asi_tok_decode");
 
+    LOAD_OPT_SYM(b->p_model_header,   "lila_asi_model_header");
+    LOAD_OPT_SYM(b->p_save_prefix,    "lila_asi_session_save_prefix");
+    LOAD_OPT_SYM(b->p_restore_prefix, "lila_asi_session_restore_prefix");
+
+    /* Dynamically probe engine version from exported v2.7 symbols (zero hardcode) */
+    if (lila_dlsym(b->dl, "lila_asi_cp_fork") != NULL || b->p_save_prefix != NULL) {
+        snprintf(b->engine_version, sizeof(b->engine_version), "2.7.0");
+    } else {
+        snprintf(b->engine_version, sizeof(b->engine_version), "2.6.0");
+    }
+
     char asi_err[256] = {0};
     b->model = b->p_open(cfg->model_path, asi_err, sizeof(asi_err));
     if (!b->model) {
@@ -158,13 +224,17 @@ LilaAsiBridge *lila_asi_bridge_open(const LilaAsiBridgeConfig *cfg, char *err_bu
         return NULL;
     }
 
+    if (b->p_model_header) (void)b->p_model_header(b->model, &b->hdr);
     if (b->p_model_info(b->model, &b->info) != 0 || b->info.vocab_size == 0) {
         if (err_buf && err_cap) snprintf(err_buf, err_cap, "lila_asi_model_info failed");
         lila_asi_bridge_close(b);
         return NULL;
     }
 
-    b->max_ctx = cfg->max_ctx ? cfg->max_ctx : 2048u;
+    b->max_ctx = cfg->max_ctx ? cfg->max_ctx : 4096u;
+    if (b->info.max_seq_len > 0 && b->max_ctx > b->info.max_seq_len) {
+        b->max_ctx = b->info.max_seq_len;
+    }
     uint32_t n_threads = cfg->n_threads ? cfg->n_threads : 2u;
 
     b->session = b->p_sess_create(b->model, b->max_ctx, n_threads, asi_err, sizeof(asi_err));
@@ -192,6 +262,7 @@ LilaAsiBridge *lila_asi_bridge_open(const LilaAsiBridgeConfig *cfg, char *err_bu
     b->im_end_id    = b->p_tok_find(b->tok, "<|im_end|>", 10);
     b->endoftext_id = b->p_tok_find(b->tok, "<|endoftext|>", 13);
     b->rng_state    = 0x9E3779B97F4A7C15ULL ^ lila_hal_now_ms();
+    lila_context_init(&b->fallback_ctx);
 
     const char *slash = strrchr(cfg->model_path, '/');
     const char *bslash = strrchr(cfg->model_path, '\\');
@@ -200,11 +271,13 @@ LilaAsiBridge *lila_asi_bridge_open(const LilaAsiBridgeConfig *cfg, char *err_bu
     if (bslash && bslash + 1 > base) base = bslash + 1;
     snprintf(b->model_name, sizeof(b->model_name), "%s", base);
 
+    prewarm_system_prefix(b);
     return b;
 }
 
 void lila_asi_bridge_close(LilaAsiBridge *b) {
     if (!b) return;
+    if (b->sys_prefix_ids) { free(b->sys_prefix_ids); b->sys_prefix_ids = NULL; }
     if (b->logits)  { free(b->logits); b->logits = NULL; }
     if (b->tok && b->p_tok_free)         { b->p_tok_free(b->tok); b->tok = NULL; }
     if (b->session && b->p_sess_free)    { b->p_sess_free(b->session); b->session = NULL; }
@@ -221,6 +294,25 @@ const char *lila_asi_bridge_model_name(const LilaAsiBridge *b) {
     return (b && b->model_name[0]) ? b->model_name : "unloaded";
 }
 
+void lila_asi_bridge_meta(const LilaAsiBridge *b, LilaAsiMeta *out) {
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+    if (!b) {
+        snprintf(out->engine_version, sizeof(out->engine_version), "unloaded");
+        snprintf(out->model_name, sizeof(out->model_name), "unloaded");
+        return;
+    }
+    snprintf(out->engine_version, sizeof(out->engine_version), "%s", b->engine_version);
+    snprintf(out->model_name, sizeof(out->model_name), "%s", b->model_name);
+    out->cartridge_version  = b->hdr.version;
+    out->n_layers           = b->info.n_layers;
+    out->hidden_size        = b->info.hidden_size;
+    out->vocab_size         = b->info.vocab_size;
+    out->max_ctx            = b->max_ctx;
+    out->total_size_mb      = (uint64_t)(b->hdr.total_size / (1024ULL * 1024ULL));
+    out->prefix_cache_ready = b->prefix_cache_ready;
+}
+
 void lila_asi_bridge_set_transient_context(LilaAsiBridge *b, const char *ctx_text) {
     if (!b) return;
     if (ctx_text && ctx_text[0]) {
@@ -230,8 +322,19 @@ void lila_asi_bridge_set_transient_context(LilaAsiBridge *b, const char *ctx_tex
     }
 }
 
-int lila_asi_bridge_chat(
+/* Exact 8-token x 3 consecutive loop detector (prevents runaway repetition without artificial token caps) */
+static int has_exact_repeat_loop(const int32_t *hist, uint32_t n) {
+    if (n < 24u) return 0;
+    const int32_t *a = hist + (n - 24u);
+    const int32_t *b = hist + (n - 16u);
+    const int32_t *c = hist + (n - 8u);
+    return (memcmp(a, b, 8u * sizeof(int32_t)) == 0 &&
+            memcmp(b, c, 8u * sizeof(int32_t)) == 0) ? 1 : 0;
+}
+
+int lila_asi_bridge_chat_ex(
     LilaAsiBridge *b,
+    LilaContextWindow *ctx,
     const char *user_text,
     uint32_t max_new_tokens,
     float temperature,
@@ -243,16 +346,14 @@ int lila_asi_bridge_chat(
     LilaAsiGenStats *out_stats
 ) {
     if (!lila_asi_bridge_is_ready(b) || !user_text || !out_response || out_cap < 2) return -1;
-    if (max_new_tokens == 0 || max_new_tokens > 1024u) max_new_tokens = 256u;
+    LilaContextWindow *use_ctx = ctx ? ctx : &b->fallback_ctx;
 
-    /* Full Lila behavioral identity + transient capability telemetry + sliding turn history */
     size_t ulen = strlen(user_text);
-    size_t pcap = ulen + strlen(b->transient_ctx) + 4096u;
+    size_t pcap = ulen + strlen(b->transient_ctx) + 16384u;
     char *prompt = (char *)malloc(pcap);
     if (!prompt) return -1;
 
-    static LilaContextWindow g_ctx;
-    int plen = lila_context_build_chatml_ex(&g_ctx, b->transient_ctx[0] ? b->transient_ctx : NULL,
+    int plen = lila_context_build_chatml_ex(use_ctx, b->transient_ctx[0] ? b->transient_ctx : NULL,
                                             user_text, prompt, pcap);
     if (plen <= 0 || (size_t)plen >= pcap) {
         free(prompt);
@@ -274,23 +375,41 @@ int lila_asi_bridge_chat(
         return -1;
     }
 
-    b->p_sess_reset(b->session);
-
     uint64_t t0 = lila_hal_now_ms();
-    int rc = b->p_eval_batch(b->session, ids, (uint32_t)n_prompt, 0u, b->logits);
+    int rc = -1;
+    int prefix_reused = 0;
+
+    /* Fast path: restore pre-evaluated system prompt KV/SSM state (~0.2 ms) & prefill only delta tokens! */
+    if (!b->transient_ctx[0] && b->prefix_cache_ready && b->p_restore_prefix &&
+        b->sys_prefix_n > 0 && (uint32_t)n_prompt > b->sys_prefix_n &&
+        memcmp(ids, b->sys_prefix_ids, (size_t)b->sys_prefix_n * sizeof(int32_t)) == 0) {
+        uint32_t restored = 0;
+        if (b->p_restore_prefix(b->session, &restored) == 0 && restored == b->sys_prefix_n) {
+            rc = b->p_eval_batch(b->session, ids + restored, (uint32_t)n_prompt - restored, restored, b->logits);
+            if (rc == 0) prefix_reused = 1;
+        }
+    }
+
+    if (rc != 0) {
+        b->p_sess_reset(b->session);
+        rc = b->p_eval_batch(b->session, ids, (uint32_t)n_prompt, 0u, b->logits);
+    }
+
     uint64_t t1 = lila_hal_now_ms();
     free(ids);
     if (rc != 0) return -1;
 
     uint32_t pos = (uint32_t)n_prompt;
+    uint32_t limit = (max_new_tokens > 0u) ? max_new_tokens : (b->max_ctx > pos ? (b->max_ctx - pos) : 0u);
     size_t out_len = 0;
     out_response[0] = '\0';
 
+    int32_t *gen_hist = (int32_t *)malloc((size_t)(limit + 1u) * sizeof(int32_t));
     uint32_t gen = 0;
     int cancelled = 0;
     uint64_t td0 = lila_hal_now_ms();
 
-    for (uint32_t step = 0; step < max_new_tokens && pos < b->max_ctx; ++step) {
+    for (uint32_t step = 0; step < limit && pos < b->max_ctx; ++step) {
         if (cancel_flag && *cancel_flag) {
             cancelled = 1;
             break;
@@ -303,6 +422,11 @@ int lila_asi_bridge_chat(
         if (next_tok < 0 || next_tok == b->eos_id ||
             next_tok == b->im_end_id || next_tok == b->endoftext_id) {
             break;
+        }
+
+        if (gen_hist) {
+            gen_hist[gen] = next_tok;
+            if (has_exact_repeat_loop(gen_hist, gen + 1u)) break;
         }
 
         char piece[256];
@@ -320,11 +444,12 @@ int lila_asi_bridge_chat(
         }
 
         gen++;
-        if (step + 1 < max_new_tokens && pos < b->max_ctx) {
+        if (step + 1 < limit && pos < b->max_ctx) {
             if (b->p_eval_token(b->session, next_tok, pos, b->logits) != 0) break;
             pos++;
         }
     }
+    free(gen_hist);
 
     uint64_t td1 = lila_hal_now_ms();
     if (out_stats) {
@@ -334,12 +459,31 @@ int lila_asi_bridge_chat(
         out_stats->decode_ms     = (double)(td1 - td0);
         out_stats->tok_per_sec   = (td1 > td0 && gen > 0) ? ((double)gen * 1000.0 / (double)(td1 - td0)) : 0.0;
         out_stats->cancelled     = cancelled;
+        out_stats->prefix_reused = prefix_reused;
     }
 
     if (!cancelled && out_response[0]) {
-        lila_context_push(&g_ctx, 1, user_text);
-        lila_context_push(&g_ctx, 0, out_response);
+        lila_context_push(use_ctx, 1, user_text);
+        lila_context_push(use_ctx, 0, out_response);
     }
 
     return 0;
+}
+
+int lila_asi_bridge_chat(
+    LilaAsiBridge *b,
+    const char *user_text,
+    uint32_t max_new_tokens,
+    float temperature,
+    const volatile int *cancel_flag,
+    LilaAsiTokenCallback on_token,
+    void *user_ctx,
+    char *out_response,
+    size_t out_cap,
+    LilaAsiGenStats *out_stats
+) {
+    return lila_asi_bridge_chat_ex(
+        b, NULL, user_text, max_new_tokens, temperature,
+        cancel_flag, on_token, user_ctx, out_response, out_cap, out_stats
+    );
 }

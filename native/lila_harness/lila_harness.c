@@ -14,7 +14,46 @@
 
 #ifndef _WIN32
 #  include <dirent.h>
+#  include <sys/stat.h>
+#  include <unistd.h>
 #endif
+
+static int sanitize_sandbox_name(const char *raw, char *out, size_t cap) {
+    if (!raw || !raw[0] || !out || cap < 8) return -1;
+    if (strstr(raw, "..")) return -1;
+    size_t o = 0;
+    for (const char *p = raw; *p && o + 1 < cap; ++p) {
+        unsigned char c = (unsigned char)*p;
+        if (c == '/' || c == '\\' || c == ':' || c < 0x20u) return -1;
+        out[o++] = (char)c;
+    }
+    out[o] = '\0';
+    return (o > 0) ? 0 : -1;
+}
+
+static void ensure_dir_tree(const char *path) {
+#ifndef _WIN32
+    char tmp[512];
+    snprintf(tmp, sizeof(tmp), "%s", path);
+    for (char *p = tmp + 1; *p; ++p) {
+        if (*p == '/') {
+            *p = '\0';
+            mkdir(tmp, 0700);
+            *p = '/';
+        }
+    }
+    mkdir(tmp, 0700);
+#else
+    (void)path;
+#endif
+}
+
+static void get_lila_sub_dir(const char *sub, char *out, size_t cap) {
+    const char *home = getenv("HOME");
+    if (!home || !home[0]) home = "/tmp";
+    snprintf(out, cap, "%s/.local/share/lila/%s", home, sub);
+    ensure_dir_tree(out);
+}
 
 void lila_harness_init(LilaHarness *h) {
     if (h) memset(h, 0, sizeof(*h));
@@ -66,6 +105,71 @@ static int exec_tool_now(LilaHarness *h, const char *tool, const char *target_ar
         lila_sentinel_json(&snap, out_buf, out_cap);
         record_trace(h, tool, "ok", 1, 0, lila_hal_now_ms() - t0);
         return 0;
+    }
+
+    if (strcmp(tool, "artifact_create") == 0 || strcmp(tool, "sandbox_write") == 0) {
+        char safe_name[128] = {0};
+        if (sanitize_sandbox_name(target_arg, safe_name, sizeof(safe_name)) != 0) {
+            snprintf(out_buf, out_cap, "invalid_sandbox_filename");
+            record_trace(h, tool, "denied", 0, -1, lila_hal_now_ms() - t0);
+            return -1;
+        }
+        int is_art = (strcmp(tool, "artifact_create") == 0);
+        char dir[384], full_path[512];
+        get_lila_sub_dir(is_art ? "artifacts" : "sandbox_work", dir, sizeof(dir));
+        snprintf(full_path, sizeof(full_path), "%s/%s", dir, safe_name);
+        FILE *f = fopen(full_path, "wb");
+        if (!f) {
+            snprintf(out_buf, out_cap, "%s_error: cannot write %s", tool, full_path);
+            record_trace(h, tool, "error", 0, -1, lila_hal_now_ms() - t0);
+            return -1;
+        }
+        const char *data = content_arg ? content_arg : "";
+        size_t wn = fwrite(data, 1, strlen(data), f);
+        fclose(f);
+        if (is_art) {
+            char win_path[560];
+            snprintf(win_path, sizeof(win_path), "\\\\wsl.localhost\\Ubuntu-24.04%s", full_path);
+            for (char *p = win_path + 26; *p; ++p) if (*p == '/') *p = '\\';
+            snprintf(out_buf, out_cap,
+                     "{\"ok\":true,\"name\":\"%s\",\"bytes\":%zu,\"path\":\"%s\",\"win_path\":\"%s\"}",
+                     safe_name, wn, full_path, win_path);
+        } else {
+            snprintf(out_buf, out_cap, "{\"ok\":true,\"file\":\"%s\",\"bytes\":%zu,\"sandbox_dir\":\"%s\"}",
+                     safe_name, wn, dir);
+        }
+        record_trace(h, tool, "ok", 1, 0, lila_hal_now_ms() - t0);
+        return 0;
+    }
+
+    if (strcmp(tool, "sandbox_run") == 0) {
+        if (!target_arg || !target_arg[0]) {
+            record_trace(h, tool, "error", 0, -1, 0);
+            return -1;
+        }
+        char sbox_dir[384];
+        get_lila_sub_dir("sandbox_work", sbox_dir, sizeof(sbox_dir));
+        char copy[512];
+        snprintf(copy, sizeof(copy), "%s", target_arg);
+        const char *argv[32];
+        int argc = 0;
+        char *p = copy;
+        while (*p && argc < 31) {
+            while (*p == ' ' || *p == '\t') p++;
+            if (!*p) break;
+            argv[argc++] = p;
+            while (*p && *p != ' ' && *p != '\t') p++;
+            if (*p) *p++ = '\0';
+        }
+        argv[argc] = NULL;
+        if (argc == 0) return -1;
+
+        LilaExecRequest req = { argv, sbox_dir, 10000u, out_cap > 1 ? (out_cap - 1) : 0, 512u, 0 };
+        LilaExecResult res;
+        int rc = lila_sandbox_exec(&req, out_buf, out_cap, &res);
+        record_trace(h, tool, (rc == 0 && res.exit_code == 0 && !res.timed_out) ? "ok" : "error",
+                     (rc == 0 && res.exit_code == 0) ? 1 : 0, res.exit_code, res.duration_ms);
+        return (rc == 0 && res.exit_code == 0) ? 0 : -1;
     }
 
     if (strcmp(tool, "file_read") == 0) {

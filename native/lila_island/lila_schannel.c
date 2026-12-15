@@ -69,7 +69,7 @@ static int schannel_connect(SchannelConn *c, const LilaSchannelAuth *auth, uint1
 
     SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (s == INVALID_SOCKET) return -1;
-    DWORD rcv_to = 60000, snd_to = 10000;
+    DWORD rcv_to = 180000, snd_to = 10000;
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&rcv_to, sizeof(rcv_to));
     setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char *)&snd_to, sizeof(snd_to));
 
@@ -511,7 +511,12 @@ int lila_schannel_sse_post(
         return -1;
     }
 
-    char line[8192];
+    size_t line_cap = 32768u;
+    char *line = (char *)malloc(line_cap);
+    if (!line) {
+        schannel_close(&conn);
+        return -1;
+    }
     size_t lpos = 0;
     int in_body = 0;
     int prev_cr = 0;
@@ -539,7 +544,7 @@ int lila_schannel_sse_post(
                 line[lpos] = '\0';
                 if (on_line && lpos > 0) on_line(line, user_ctx);
                 lpos = 0;
-            } else if (ch != '\r' && lpos + 1 < sizeof(line)) {
+            } else if (ch != '\r' && lpos + 1 < line_cap) {
                 line[lpos++] = ch;
             }
             prev_cr = (ch == '\r');
@@ -551,6 +556,7 @@ int lila_schannel_sse_post(
         on_line(line, user_ctx);
     }
 
+    free(line);
     schannel_close(&conn);
     return 0;
 }

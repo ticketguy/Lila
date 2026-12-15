@@ -86,6 +86,9 @@ void lila_cap_init(LilaCapabilityEngine *eng) {
     lila_cap_register(eng, LILA_CAP_BUNDLE, "hub.systems", "hub,systems,modules,plugins,edge,harness",
                       "hub_status,harness_traces",
                       "Inspect auto-discovered LilaHub standalones, Edge/MCU nodes, approvals, and tool traces.", "builtin");
+    lila_cap_register(eng, LILA_CAP_BUNDLE, "hub.devices", "device,phone,esp32,mcu,smart,lamp,relay,lan",
+                      "hub_devices,hub_cmd",
+                      "Coordinate paired phones, microcontrollers, and smart devices over Close LAN or Far Relay.", "builtin");
     lila_cap_register(eng, LILA_CAP_BUNDLE, "workspace.files", "file,read,write,code,search",
                       "file_read,file_list,file_write",
                       "Inspect, list, and safely edit files in the active workspace.", "builtin");

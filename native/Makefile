@@ -8,9 +8,12 @@ MOD_SRCS  := lila_hub/lila_hub.c lila_sandbox/lila_sandbox.c lila_system/lila_sy
 CORE_SRCS := lila_core/lila_policy.c lila_core/lila_oia.c lila_core/lila_asi_bridge.c lila_core/lila_tls.c lila_core/lila_daemon.c $(MOD_SRCS)
 UI_SRCS   := lila_island/lila_ui_state.c
 
-.PHONY: all cli win32 test asan clean
+.PHONY: all cli win32 relay test asan clean
 
-all: lila-daemon-c11 lila-cli
+all: lila-daemon-c11 lila-cli lila-relay
+
+lila-relay: lila_relay/lila_relay.c
+	$(CC) $(CFLAGS) lila_relay/lila_relay.c -o lila-relay -lpthread
 
 lila-daemon-c11: $(CORE_SRCS) lila_hal.h
 	$(CC) $(CFLAGS) -DLILA_DAEMON_MAIN $(CORE_SRCS) -o lila-daemon-c11 $(LDFLAGS)
@@ -54,4 +57,4 @@ asan: test_lila_core_asan test_lila_modules_asan test_lila_ui_state_asan
 	ASAN_OPTIONS=detect_leaks=1 ./test_lila_ui_state_asan
 
 clean:
-	rm -f lila-daemon-c11 lila-cli test_lila_core test_lila_modules test_lila_ui_state test_lila_core_asan test_lila_modules_asan test_lila_ui_state_asan
+	rm -f lila-daemon-c11 lila-cli lila-relay test_lila_core test_lila_modules test_lila_ui_state test_lila_core_asan test_lila_modules_asan test_lila_ui_state_asan

@@ -1,16 +1,13 @@
 /*
- * lila_hub.h — Pure C11 TicketLabs Connector Board & Standalone Plugin ABI
- *
- * Replaces `src/lila_hub/connector.py` with a deterministic, zero-Python C11 hub
- * that runs on Desktop, Mobile, Edge SBCs, and Bare-Metal MCUs (-DLILA_HUB_BAREMETAL).
+ * lila_hub.h — Pure C11 TicketLabs Connector Board, Standalone ABI & Device Coordinator
  *
  * Connects:
  *   1. Built-in / static or dynamic (.so / .dll) TicketLabs standalone modules
  *      via `LilaPluginDescriptorV1` (`lila-asi`, `lila-vtalks`, `lila-oia`,
- *      `lila-sandbox`, `lila-sentinel`, `lila-sensa`, future `lila-memory`).
+ *      `lila-sandbox`, `lila-sentinel`, `lila-sensa`, `lila-capabilities`, `lila-harness`).
  *   2. Zero-install drop-in `plugins/<name>/lila_plugin.json` manifests.
- *   3. Remote Edge / Microcontroller nodes (ESP32 / Pico W / Raspberry Pi) over
- *      HTTP/JSON `/cmd` (`lila_hub_register_edge_node`, `lila_hub_edge_send_cmd`).
+ *   3. Coordinated Devices (Phones, Microcontrollers, Smart Devices, Edge SBCs) with
+ *      dual Close (No-Internet LAN) + Far (Own Relay Server) auto-routing.
  */
 
 #ifndef LILA_HUB_H
@@ -25,16 +22,16 @@ extern "C" {
 
 #define LILA_HUB_ABI_VERSION    1u
 #define LILA_HUB_MAX_MODULES    32
-#define LILA_HUB_MAX_EDGE_NODES 16
+#define LILA_HUB_MAX_EDGE_NODES 24
 
 typedef enum {
-    LILA_MOD_ASI        = 1,
-    LILA_MOD_VTALKS     = 2,
-    LILA_MOD_OIA        = 3,
-    LILA_MOD_SANDBOX    = 4,
-    LILA_MOD_SENTINEL   = 5,
-    LILA_MOD_PERCEPTION = 6,
-    LILA_MOD_SENSA      = 7,
+    LILA_MOD_ASI          = 1,
+    LILA_MOD_VTALKS       = 2,
+    LILA_MOD_OIA          = 3,
+    LILA_MOD_SANDBOX      = 4,
+    LILA_MOD_SENTINEL     = 5,
+    LILA_MOD_PERCEPTION   = 6,
+    LILA_MOD_SENSA        = 7,
     LILA_MOD_MEMORY       = 8,
     LILA_MOD_PLUGIN       = 9,
     LILA_MOD_CAPABILITIES = 10,
@@ -66,8 +63,14 @@ typedef struct LilaHubModule {
 typedef struct LilaEdgeNode {
     int      active;
     char     node_id[64];
-    char     host[128];
-    uint16_t port;
+    char     device_type[24];        /* "phone", "mcu", "smart_device", "edge_sbc" */
+    char     host[128];              /* Close LAN host (no internet required) */
+    uint16_t port;                   /* Close LAN port */
+    char     relay_host[128];        /* Far remote relay host (when away from LAN) */
+    uint16_t relay_port;             /* Far remote relay port */
+    char     transport_mode[16];     /* "auto", "local_only", "relay_only" */
+    char     active_route[20];       /* "local_offline", "relay_online", "offline" */
+    int      last_rtt_ms;
     char     auth_token[128];
     char     capabilities[128];      /* e.g. "gpio_write,gpio_read,sensor_read,command" */
 } LilaEdgeNode;
@@ -77,6 +80,7 @@ typedef struct LilaHub {
     int           module_count;
     LilaEdgeNode  edges[LILA_HUB_MAX_EDGE_NODES];
     int           edge_count;
+    char          devices_file[512];
 } LilaHub;
 
 void lila_hub_init(LilaHub *hub);
@@ -96,15 +100,32 @@ const LilaHubModule *lila_hub_find_module(const LilaHub *hub, const char *module
 int  lila_hub_invoke(LilaHub *hub, const char *module_id, const char *action,
                      const char *json_args, char *out_json, size_t out_cap);
 
-/* Edge / MCU Node registry + HTTP/JSON `/cmd` dispatch */
+/* Coordinated Device Registry (Close No-Internet LAN + Far Own Relay) */
 int  lila_hub_register_edge(LilaHub *hub, const char *node_id, const char *host, uint16_t port,
                             const char *auth_token, const char *capabilities);
+int  lila_hub_register_device(LilaHub *hub, const char *node_id, const char *device_type,
+                              const char *local_host, uint16_t local_port,
+                              const char *relay_host, uint16_t relay_port,
+                              const char *transport_mode, const char *auth_token,
+                              const char *capabilities);
+int  lila_hub_remove_device(LilaHub *hub, const char *node_id);
 const LilaEdgeNode *lila_hub_find_edge(const LilaHub *hub, const char *node_id);
-int  lila_hub_edge_send_cmd(const LilaHub *hub, const char *node_id, const char *action,
+
+/* Probe all devices (400ms LAN check first, fallback to Relay if auto) */
+int  lila_hub_probe_devices(LilaHub *hub);
+
+/* Persist & load paired devices cleanly */
+int  lila_hub_set_devices_file(LilaHub *hub, const char *path);
+int  lila_hub_save_devices(const LilaHub *hub);
+int  lila_hub_load_devices(LilaHub *hub);
+
+/* Dispatch command automatically over Close LAN (no internet) or Far Relay */
+int  lila_hub_edge_send_cmd(LilaHub *hub, const char *node_id, const char *action,
                             const char *params_json, char *out_resp, size_t out_cap);
 
-/* Serialize full hub topology as JSON for GET /hub/status */
+/* Serialize full hub topology & coordinated devices as JSON */
 int  lila_hub_status_json(const LilaHub *hub, char *out_buf, size_t out_cap);
+int  lila_hub_devices_json(const LilaHub *hub, char *out_buf, size_t out_cap);
 
 #ifdef __cplusplus
 }

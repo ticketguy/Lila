@@ -269,7 +269,8 @@ def package_security_intel() -> Path:
         shutil.copytree(source / "security_intel", package,
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         shutil.copytree(source / "native", package / "native")
-        shutil.copytree(source / "docs", staged / "docs")
+        if (source / "docs").is_dir():
+            shutil.copytree(source / "docs", staged / "docs")
         metadata = (source / "pyproject.toml").read_text(encoding="utf-8")
         metadata = metadata.replace('where = ["."]', 'where = ["src"]')
         if "license =" not in metadata:

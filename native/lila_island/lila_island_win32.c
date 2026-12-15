@@ -60,12 +60,24 @@
 #define WM_LILA_SYSINFO      (WM_APP + 12)
 #define WM_LILA_SPEAK_DONE   (WM_APP + 13)
 #define WM_LILA_VOICE_TEXT   (WM_APP + 14)
+#define WM_LILA_ARTIFACT     (WM_APP + 15)
+#define WM_LILA_HISTORY      (WM_APP + 16)
+#define WM_LILA_PTT_PARTIAL  (WM_APP + 17)
+#define WM_LILA_PTT_FINAL    (WM_APP + 18)
 
 #define ID_INPUT_EDIT        101
 #define ID_ENROLL_P1         201
 #define ID_ENROLL_P2         202
 #define ID_ENROLL_OK         203
 #define ID_ENROLL_CANCEL     204
+#define ID_PAIR_ID           210
+#define ID_PAIR_TYPE         211
+#define ID_PAIR_LHOST        212
+#define ID_PAIR_LPORT        213
+#define ID_PAIR_RHOST        214
+#define ID_PAIR_RPORT        215
+#define ID_PAIR_OK           216
+#define ID_PAIR_CANCEL       217
 
 #define IDM_HIGHLIGHT        301
 #define IDM_WORK_DRAWER      302
@@ -78,6 +90,10 @@
 #define IDM_EXIT             309
 #define IDM_ALWAYS_VOICE     310
 #define IDM_VOICE_REPLIES    311
+#define IDM_BUBBLE_COPY      320
+#define IDM_BUBBLE_REPLY     321
+#define IDM_BUBBLE_FORWARD   322
+#define IDM_BUBBLE_HIGHLIGHT 323
 
 #define TIMER_ANIM_PULSE     1  /* 32 ms plasma orb + equalizer */
 #define TIMER_TRANSITION     2  /* 15 ms 160ms cubic ease-out bounds */
@@ -106,10 +122,15 @@ int lila_hal_random_bytes(uint8_t *out, size_t len) {
 /* ------------------------------------------------------------------------- */
 
 #define MAX_CHAT_ITEMS 160
-#define CHAT_TEXT_CAP  2048
+#define CHAT_TEXT_CAP  8192
 
 typedef struct {
     int  kind; /* 0=Lila, 1=User, 2=Warning */
+    int  highlighted;
+    RECT bubble_rect;
+    RECT artifact_rect;
+    char artifact_name[128];
+    char artifact_winpath[512];
     char text[CHAT_TEXT_CAP];
 } ChatItem;
 
@@ -132,6 +153,19 @@ typedef enum {
 #define SYSINFO_MAX_TRACES   8
 #define SYSINFO_MAX_CAPS    12
 #define SYSINFO_MAX_APPS     6
+#define SYSINFO_MAX_DEVICES 16
+
+typedef struct {
+    char   node_id[64];
+    char   device_type[32];
+    char   local_host[64];
+    int    local_port;
+    char   relay_host[64];
+    int    relay_port;
+    char   transport_mode[24];
+    char   active_route[24];
+    int    last_rtt_ms;
+} LilaDeviceInfo;
 
 typedef struct {
     int    loaded;
@@ -143,6 +177,12 @@ typedef struct {
     int    owner_enrolled;
     char   runtime[32];
     char   model[128];
+    char   engine_version[16];
+    int    cartridge_version;
+    int    n_layers;
+    int    hidden_size;
+    long long model_size_mb;
+    int    prefix_cache_ready;
     double last_tok_s;
     double last_prefill_ms;
     long long uptime_ms;
@@ -193,6 +233,9 @@ typedef struct {
     char   app_risks[SYSINFO_MAX_APPS][16];
     int    trace_count;
     char   trace_lines[SYSINFO_MAX_TRACES][96];
+    /* /hub/devices */
+    int    device_count;
+    LilaDeviceInfo devices[SYSINFO_MAX_DEVICES];
 } LilaSysInfo;
 
 typedef struct {
@@ -319,20 +362,32 @@ typedef struct {
 
     /* Live System Info & Harness Hub Drawer state + WSL2 Keep-Alive + Live Voice */
     LilaSysInfo     sysinfo;
-    int             drawer_tab;       /* 0=System Info, 1=Hub & Systems, 2=Capabilities, 3=Harness & Tasks */
+    int             drawer_tab;       /* 0=System Info, 1=Hub Systems, 2=Devices, 3=Capabilities, 4=Harness */
     int             drawer_scroll_y;
     int             drawer_max_scroll;
     RECT            drawer_cap_rects[SYSINFO_MAX_CAPS];
+    RECT            drawer_dev_probe_rect;
+    RECT            drawer_dev_pair_rect;
+    RECT            drawer_dev_ping_rects[SYSINFO_MAX_DEVICES];
+    RECT            drawer_dev_rm_rects[SYSINFO_MAX_DEVICES];
+    HWND            hwnd_pair;
     volatile LONG   sysinfo_busy;
     HANDLE          wsl_keepalive_proc;
     uint64_t        last_wsl_wake_ms;
-    /* Live Voice Playback (Kokoro-82M) & Always-Active Fn+P (Pause) Listener */
+    /* History & Bubble Context */
+    int             history_loaded;
+    int             ctx_msg_idx;
+    /* Live Voice Playback (Kokoro-82M Clause Queue) & Always-Active / PTT Listener */
     int             tts_replies_enabled;
     int             always_active_voice;
     volatile LONG   speaking_active;
     uint8_t        *playing_wav;
     HANDLE          speech_proc;
     volatile LONG   speech_stop_flag;
+    HANDLE          ptt_proc;
+    volatile LONG   ptt_stop_flag;
+    char            speak_accum[1024];
+    int             clauses_queued_this_turn;
 } LilaApp;
 
 static LilaApp g;
@@ -511,6 +566,11 @@ typedef struct {
     char final_reply[CHAT_TEXT_CAP];
 } SseStreamAcc;
 
+typedef struct {
+    char name[128];
+    char win_path[512];
+} ArtifactPost;
+
 static void on_chat_sse_line(const char *line, void *user_ctx) {
     SseStreamAcc *acc = (SseStreamAcc *)user_ctx;
     const char *p = line;
@@ -524,31 +584,48 @@ static void on_chat_sse_line(const char *line, void *user_ctx) {
             if (cur + strlen(delta) + 1 < sizeof(acc->final_reply)) strcat(acc->final_reply, delta);
             PostMessageW(g.hwnd_main, WM_LILA_CHAT_DELTA, 0, (LPARAM)_strdup(delta));
         }
+    } else if (strstr(p, "\"artifact\"")) {
+        ArtifactPost *ap = (ArtifactPost *)calloc(1, sizeof(ArtifactPost));
+        if (ap) {
+            json_extract_str(p, "name", ap->name, sizeof(ap->name));
+            json_extract_str(p, "win_path", ap->win_path, sizeof(ap->win_path));
+            if (!ap->win_path[0]) json_extract_str(p, "path", ap->win_path, sizeof(ap->win_path));
+            PostMessageW(g.hwnd_main, WM_LILA_ARTIFACT, 0, (LPARAM)ap);
+        }
     } else if (strstr(p, "\"answer_done\"")) {
-        char full[CHAT_TEXT_CAP] = {0};
-        if (json_extract_str(p, "response", full, sizeof(full)) && full[0]) {
-            snprintf(acc->final_reply, sizeof(acc->final_reply), "%s", full);
+        char *full = (char *)calloc(1, CHAT_TEXT_CAP);
+        if (full) {
+            if (json_extract_str(p, "response", full, CHAT_TEXT_CAP) && full[0]) {
+                snprintf(acc->final_reply, sizeof(acc->final_reply), "%s", full);
+            }
+            free(full);
         }
     }
 }
 
 static DWORD WINAPI chat_stream_worker(LPVOID arg) {
     char *user_text = (char *)arg;
-    char esc[4096], payload[4608];
-    json_escape_str(user_text, esc, sizeof(esc));
+    char *esc = (char *)calloc(1, 8192);
+    char *payload = (char *)calloc(1, 9216);
+    SseStreamAcc *acc = (SseStreamAcc *)calloc(1, sizeof(SseStreamAcc));
+    if (!esc || !payload || !acc) {
+        free(user_text); free(esc); free(payload); free(acc);
+        InterlockedExchange(&g.chat_busy, 0);
+        return 0;
+    }
+    json_escape_str(user_text, esc, 8192);
     free(user_text);
-    snprintf(payload, sizeof(payload), "{\"text\":\"%s\",\"stream\":true}", esc);
+    snprintf(payload, 9216, "{\"text\":\"%s\",\"stream\":true}", esc);
 
-    SseStreamAcc acc;
-    memset(&acc, 0, sizeof(acc));
     LilaSchannelAuth a = make_schannel_auth();
-    int rc = lila_schannel_sse_post(&a, 8765, "/chat", payload, on_chat_sse_line, &acc);
+    int rc = lila_schannel_sse_post(&a, 8765, "/chat", payload, on_chat_sse_line, acc);
     InterlockedExchange(&g.chat_busy, 0);
     if (rc != 0) {
         PostMessageW(g.hwnd_main, WM_LILA_CHAT_DONE, 0, (LPARAM)_strdup("Cannot reach Lila C11 daemon on 127.0.0.1:8765."));
     } else {
-        PostMessageW(g.hwnd_main, WM_LILA_CHAT_DONE, 1, (LPARAM)_strdup(acc.final_reply));
+        PostMessageW(g.hwnd_main, WM_LILA_CHAT_DONE, 1, (LPARAM)_strdup(acc->final_reply));
     }
+    free(esc); free(payload); free(acc);
     return 0;
 }
 
@@ -569,36 +646,6 @@ static DWORD WINAPI enroll_worker(LPVOID arg) {
     int rc = lila_http_json("POST", "/owner/enroll", payload, resp, 1024);
     lila_secure_zero(payload, sizeof(payload));
     PostMessageW(g.hwnd_main, WM_LILA_ENROLL_DONE, (WPARAM)(rc == 0 ? 1 : 0), (LPARAM)resp);
-    return 0;
-}
-
-static DWORD WINAPI voice_start_worker(LPVOID arg) {
-    (void)arg;
-    char *resp = (char *)calloc(1, 1024);
-    if (!resp) return 0;
-    int rc = lila_http_json("POST", "/voice/start", "{}", resp, 1024);
-    PostMessageW(g.hwnd_main, WM_LILA_VOICE_START, (WPARAM)(rc == 0 ? 1 : 0), (LPARAM)resp);
-    return 0;
-}
-
-static DWORD WINAPI voice_stop_worker(LPVOID arg) {
-    char *sid = (char *)arg;
-    char payload[256];
-    snprintf(payload, sizeof(payload), "{\"session_id\":\"%s\"}", sid ? sid : "");
-    free(sid);
-    char *resp = (char *)calloc(1, 8192);
-    if (!resp) return 0;
-    int rc = lila_http_json("POST", "/voice/stop", payload, resp, 8192);
-    PostMessageW(g.hwnd_main, WM_LILA_VOICE_STOP, (WPARAM)(rc == 0 ? 1 : 0), (LPARAM)resp);
-    return 0;
-}
-
-static DWORD WINAPI voice_cancel_worker(LPVOID arg) {
-    char *sid = (char *)arg;
-    char payload[256], resp[256];
-    snprintf(payload, sizeof(payload), "{\"session_id\":\"%s\"}", sid ? sid : "");
-    free(sid);
-    (void)lila_http_json("POST", "/voice/cancel", payload, resp, sizeof(resp));
     return 0;
 }
 
@@ -695,6 +742,12 @@ static DWORD WINAPI sysinfo_worker(LPVOID arg) {
         si->last_prefill_ms = json_get_dbl_key(buf, "last_prefill_ms", 0.0);
         json_extract_str(buf, "runtime", si->runtime, sizeof(si->runtime));
         json_extract_str(buf, "model", si->model, sizeof(si->model));
+        json_extract_str(buf, "engine_version", si->engine_version, sizeof(si->engine_version));
+        si->cartridge_version  = (int)json_get_ll_key(buf, "cartridge_version", 0);
+        si->n_layers           = (int)json_get_ll_key(buf, "n_layers", 0);
+        si->hidden_size        = (int)json_get_ll_key(buf, "hidden_size", 0);
+        si->model_size_mb      = json_get_ll_key(buf, "model_size_mb", 0);
+        si->prefix_cache_ready = (strstr(buf, "\"prefix_cache_ready\":true") != NULL) ? 1 : 0;
     }
 
     if (si->daemon_ok) {
@@ -796,6 +849,28 @@ static DWORD WINAPI sysinfo_worker(LPVOID arg) {
         }
 
         memset(buf, 0, 16384);
+        if (lila_http_json("GET", "/hub/devices", NULL, buf, 16384) == 0) {
+            const char *dp = strstr(buf, "\"devices\"");
+            if (dp) {
+                while ((dp = strstr(dp, "{\"node_id\":\"")) != NULL && si->device_count < SYSINFO_MAX_DEVICES) {
+                    int idx = si->device_count;
+                    LilaDeviceInfo *dv = &si->devices[idx];
+                    json_extract_str(dp, "node_id", dv->node_id, sizeof(dv->node_id));
+                    json_extract_str(dp, "device_type", dv->device_type, sizeof(dv->device_type));
+                    json_extract_str(dp, "local_host", dv->local_host, sizeof(dv->local_host));
+                    dv->local_port = (int)json_get_ll_key(dp, "local_port", 0);
+                    json_extract_str(dp, "relay_host", dv->relay_host, sizeof(dv->relay_host));
+                    dv->relay_port = (int)json_get_ll_key(dp, "relay_port", 0);
+                    json_extract_str(dp, "transport_mode", dv->transport_mode, sizeof(dv->transport_mode));
+                    json_extract_str(dp, "active_route", dv->active_route, sizeof(dv->active_route));
+                    dv->last_rtt_ms = (int)json_get_ll_key(dp, "last_rtt_ms", -1);
+                    si->device_count++;
+                    dp += 12;
+                }
+            }
+        }
+
+        memset(buf, 0, 16384);
         if (lila_http_json("GET", "/traces", NULL, buf, 16384) == 0) {
             const char *tp = buf;
             while ((tp = strstr(tp, "{\"seq\":")) != NULL && si->trace_count < SYSINFO_MAX_TRACES) {
@@ -837,43 +912,160 @@ static DWORD WINAPI cap_toggle_worker(LPVOID arg) {
     return 0;
 }
 
-/* Lila Live Voice Playback (Kokoro-82M neural TTS via /voice/speak -> Win32 PlaySoundW) */
+/* Lila Live Voice Playback: 16-slot Speech Clause Queue (Kokoro-82M via /voice/speak) */
+#define SPEAK_Q_CAP 16
+static CRITICAL_SECTION g_speak_cs;
+static HANDLE g_speak_sem = NULL;
+static int g_speak_cs_init = 0;
+static char *g_speak_q[SPEAK_Q_CAP];
+static int g_speak_head = 0, g_speak_tail = 0, g_speak_count = 0;
+static HANDLE g_speak_thread = NULL;
+
+static void init_speak_queue(void) {
+    if (!g_speak_cs_init) {
+        InitializeCriticalSection(&g_speak_cs);
+        g_speak_sem = CreateSemaphoreW(NULL, 0, SPEAK_Q_CAP, NULL);
+        g_speak_cs_init = 1;
+    }
+}
+
+static DWORD WINAPI speech_queue_worker(LPVOID arg) {
+    (void)arg;
+    for (;;) {
+        WaitForSingleObject(g_speak_sem, INFINITE);
+        char *clause = NULL;
+        EnterCriticalSection(&g_speak_cs);
+        if (g_speak_count > 0) {
+            clause = g_speak_q[g_speak_head];
+            g_speak_q[g_speak_head] = NULL;
+            g_speak_head = (g_speak_head + 1) % SPEAK_Q_CAP;
+            g_speak_count--;
+        }
+        LeaveCriticalSection(&g_speak_cs);
+        if (!clause) continue;
+
+        if (!g.is_muted && g.tts_replies_enabled) {
+            char *esc = (char *)calloc(1, 4096);
+            char *payload = (char *)calloc(1, 4608);
+            if (esc && payload) {
+                json_escape_str(clause, esc, 4096);
+                snprintf(payload, 4608, "{\"text\":\"%s\"}", esc);
+                LilaSchannelAuth a = make_schannel_auth();
+                uint8_t *wav = NULL;
+                size_t wlen = 0;
+                int rc = lila_schannel_post_binary(&a, 8765, "/voice/speak", payload, &wav, &wlen);
+                if (rc == 0 && wav && wlen > 44 && !g.is_muted) {
+                    InterlockedExchange(&g.speaking_active, 1);
+                    PlaySoundW((LPCWSTR)wav, NULL, SND_MEMORY | SND_SYNC | SND_NODEFAULT);
+                    InterlockedExchange(&g.speaking_active, 0);
+                }
+                free(wav);
+            }
+            free(esc); free(payload);
+        }
+        free(clause);
+
+        EnterCriticalSection(&g_speak_cs);
+        int rem = g_speak_count;
+        LeaveCriticalSection(&g_speak_cs);
+        if (rem == 0) PostMessageW(g.hwnd_main, WM_LILA_SPEAK_DONE, 0, 0);
+    }
+    return 0;
+}
+
 static void stop_lila_speaking(void) {
+    if (g_speak_cs_init) {
+        EnterCriticalSection(&g_speak_cs);
+        while (g_speak_count > 0) {
+            free(g_speak_q[g_speak_head]);
+            g_speak_q[g_speak_head] = NULL;
+            g_speak_head = (g_speak_head + 1) % SPEAK_Q_CAP;
+            g_speak_count--;
+        }
+        LeaveCriticalSection(&g_speak_cs);
+    }
     PlaySoundW(NULL, NULL, 0);
     InterlockedExchange(&g.speaking_active, 0);
 }
 
-static DWORD WINAPI speak_worker(LPVOID arg) {
-    char *text = (char *)arg;
-    if (!text || !text[0]) { free(text); return 0; }
-    char esc[2048], payload[2400];
-    json_escape_str(text, esc, sizeof(esc));
-    free(text);
-    snprintf(payload, sizeof(payload), "{\"text\":\"%s\"}", esc);
-
-    LilaSchannelAuth a = make_schannel_auth();
-    uint8_t *wav = NULL;
-    size_t wlen = 0;
-    int rc = lila_schannel_post_binary(&a, 8765, "/voice/speak", payload, &wav, &wlen);
-    if (rc == 0 && wav && wlen > 44 && !g.is_muted) {
-        InterlockedExchange(&g.speaking_active, 1);
-        PlaySoundW((LPCWSTR)wav, NULL, SND_MEMORY | SND_SYNC | SND_NODEFAULT);
-        InterlockedExchange(&g.speaking_active, 0);
+static void enqueue_speak_clause(const char *text) {
+    if (!g.tts_replies_enabled || g.is_muted || !text) return;
+    while (*text == ' ' || *text == '\t' || *text == '\r' || *text == '\n') text++;
+    if (!*text) return;
+    init_speak_queue();
+    if (!g_speak_thread) {
+        g_speak_thread = CreateThread(NULL, 0, speech_queue_worker, NULL, 0, NULL);
     }
-    free(wav);
-    PostMessageW(g.hwnd_main, WM_LILA_SPEAK_DONE, 0, 0);
-    return 0;
+    EnterCriticalSection(&g_speak_cs);
+    int pushed = 0;
+    if (g_speak_count < SPEAK_Q_CAP) {
+        g_speak_q[g_speak_tail] = _strdup(text);
+        g_speak_tail = (g_speak_tail + 1) % SPEAK_Q_CAP;
+        g_speak_count++;
+        pushed = 1;
+    }
+    LeaveCriticalSection(&g_speak_cs);
+    if (pushed) {
+        ReleaseSemaphore(g_speak_sem, 1, NULL);
+        if (g.visual_state != LILA_VIS_SPEAKING) {
+            g.visual_state = LILA_VIS_SPEAKING;
+            snprintf(g.status_text, sizeof(g.status_text), "Speaking...");
+            snprintf(g.dyn_title, sizeof(g.dyn_title), "Lila speaking");
+            snprintf(g.dyn_sub, sizeof(g.dyn_sub), "Press Esc to interrupt");
+            update_dynamic_island(1);
+        }
+    }
 }
 
 static void speak_reply_async(const char *text) {
     if (!g.tts_replies_enabled || g.is_muted || !text || !text[0]) return;
     stop_lila_speaking();
-    g.visual_state = LILA_VIS_SPEAKING;
-    snprintf(g.status_text, sizeof(g.status_text), "Speaking...");
-    snprintf(g.dyn_title, sizeof(g.dyn_title), "Lila speaking");
-    snprintf(g.dyn_sub, sizeof(g.dyn_sub), "Press Esc to interrupt");
-    update_dynamic_island(1);
-    CreateThread(NULL, 0, speak_worker, _strdup(text), 0, NULL);
+    enqueue_speak_clause(text);
+}
+
+static DWORD WINAPI history_load_worker(LPVOID arg) {
+    (void)arg;
+    char *resp = (char *)calloc(1, 65536);
+    if (!resp) return 0;
+    int rc = lila_http_json("GET", "/conversations/history", NULL, resp, 65536);
+    PostMessageW(g.hwnd_main, WM_LILA_HISTORY, (WPARAM)(rc == 0 ? 1 : 0), (LPARAM)resp);
+    return 0;
+}
+
+static DWORD WINAPI device_probe_worker(LPVOID arg) {
+    (void)arg;
+    char *resp = (char *)calloc(1, 4096);
+    if (resp) {
+        (void)lila_http_json("POST", "/hub/devices/probe", "{}", resp, 4096);
+        free(resp);
+    }
+    trigger_sysinfo_refresh();
+    return 0;
+}
+
+static DWORD WINAPI device_action_worker(LPVOID arg) {
+    char *spec = (char *)arg; /* format: "R\t<node_id>" or "P\t<node_id>" or "A\t<json>" */
+    if (!spec) return 0;
+    char *resp = (char *)calloc(1, 4096);
+    if (resp) {
+        if (spec[0] == 'R' && spec[1] == '\t') {
+            char payload[256];
+            snprintf(payload, sizeof(payload), "{\"node_id\":\"%s\"}", spec + 2);
+            (void)lila_http_json("POST", "/hub/devices/remove", payload, resp, 4096);
+        } else if (spec[0] == 'P' && spec[1] == '\t') {
+            char payload[512];
+            snprintf(payload, sizeof(payload), "{\"node_id\":\"%s\",\"action\":\"ping\",\"params_json\":\"{}\"}", spec + 2);
+            (void)lila_http_json("POST", "/hub/devices/cmd", payload, resp, 4096);
+            (void)lila_http_json("POST", "/hub/devices/probe", "{}", resp, 4096);
+        } else if (spec[0] == 'A' && spec[1] == '\t') {
+            (void)lila_http_json("POST", "/hub/devices/register", spec + 2, resp, 4096);
+            (void)lila_http_json("POST", "/hub/devices/probe", "{}", resp, 4096);
+        }
+        free(resp);
+    }
+    free(spec);
+    trigger_sysinfo_refresh();
+    return 0;
 }
 
 /* Always-Active Voice Mode (Fn+P / Pause): Silent built-in Windows SAPI continuous listener */
@@ -1236,6 +1428,8 @@ static void draw_elevated_card(GpGraphics *gr, float x, float y, float w, float 
     }
 }
 
+static void open_pair_device_modal(void);
+
 static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case WM_ERASEBKGND:
@@ -1279,11 +1473,11 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 trigger_sysinfo_refresh();
                 return 0;
             }
-            /* 4 Segmented Tab Pills (y in [58..90]) */
+            /* 5 Segmented Tab Pills (y in [58..90]) */
             if (y >= S(56) && y <= S(92)) {
                 int padX = S(16);
-                int tabW = (w - padX * 2 - S(18)) / 4;
-                for (int t = 0; t < 4; ++t) {
+                int tabW = (w - padX * 2 - S(24)) / 5;
+                for (int t = 0; t < 5; ++t) {
                     int tx0 = padX + t * (tabW + S(6));
                     if (x >= tx0 && x <= tx0 + tabW) {
                         g.drawer_tab = t;
@@ -1293,8 +1487,34 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     }
                 }
             }
-            /* Interactive Capability Toggle in Capabilities Tab */
+            /* Interactive Devices Tab (tab 2) */
             if (g.drawer_tab == 2) {
+                POINT pt = { x, y };
+                if (PtInRect(&g.drawer_dev_probe_rect, pt)) {
+                    CreateThread(NULL, 0, device_probe_worker, NULL, 0, NULL);
+                    return 0;
+                }
+                if (PtInRect(&g.drawer_dev_pair_rect, pt)) {
+                    open_pair_device_modal();
+                    return 0;
+                }
+                for (int i = 0; i < g.sysinfo.device_count; ++i) {
+                    if (PtInRect(&g.drawer_dev_ping_rects[i], pt)) {
+                        char spec[96];
+                        snprintf(spec, sizeof(spec), "P\t%s", g.sysinfo.devices[i].node_id);
+                        CreateThread(NULL, 0, device_action_worker, _strdup(spec), 0, NULL);
+                        return 0;
+                    }
+                    if (PtInRect(&g.drawer_dev_rm_rects[i], pt)) {
+                        char spec[96];
+                        snprintf(spec, sizeof(spec), "R\t%s", g.sysinfo.devices[i].node_id);
+                        CreateThread(NULL, 0, device_action_worker, _strdup(spec), 0, NULL);
+                        return 0;
+                    }
+                }
+            }
+            /* Interactive Capability Toggle in Capabilities Tab (tab 3) */
+            if (g.drawer_tab == 3) {
                 POINT pt = { x, y };
                 for (int i = 0; i < g.sysinfo.cap_item_count; ++i) {
                     if (PtInRect(&g.drawer_cap_rects[i], pt)) {
@@ -1325,19 +1545,24 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             int cardW = w - padX * 2;
             int body_top = S(100);
             int view_h = h - body_top - S(12);
-            int tabW = (cardW - S(18)) / 4;
+            int tabW = (cardW - S(24)) / 5;
 
             /* Estimate content height per tab for smooth mouse-wheel scroll */
             int total_content = S(440);
-            if (g.drawer_tab == 0) total_content = S(470);
+            if (g.drawer_tab == 0) total_content = S(490);
             else if (g.drawer_tab == 1) total_content = S(100) + ((si->mod_count + 1) / 2) * S(66) + S(70);
-            else if (g.drawer_tab == 2) total_content = S(96) + si->cap_item_count * S(58) + S(20);
-            else if (g.drawer_tab == 3) total_content = S(190) + (si->pending_approvals + si->trace_count) * S(34) + S(40);
+            else if (g.drawer_tab == 2) total_content = S(96) + (si->device_count > 0 ? si->device_count : 1) * S(82) + S(30);
+            else if (g.drawer_tab == 3) total_content = S(96) + si->cap_item_count * S(58) + S(20);
+            else if (g.drawer_tab == 4) total_content = S(190) + (si->pending_approvals + si->trace_count) * S(34) + S(40);
             g.drawer_max_scroll = (total_content > view_h) ? (total_content - view_h) : 0;
             if (g.drawer_scroll_y > g.drawer_max_scroll) g.drawer_scroll_y = g.drawer_max_scroll;
             if (g.drawer_scroll_y < 0) g.drawer_scroll_y = 0;
 
             memset(g.drawer_cap_rects, 0, sizeof(g.drawer_cap_rects));
+            memset(&g.drawer_dev_probe_rect, 0, sizeof(g.drawer_dev_probe_rect));
+            memset(&g.drawer_dev_pair_rect, 0, sizeof(g.drawer_dev_pair_rect));
+            memset(g.drawer_dev_ping_rects, 0, sizeof(g.drawer_dev_ping_rects));
+            memset(g.drawer_dev_rm_rects, 0, sizeof(g.drawer_dev_rm_rects));
 
             GpGraphics *gr = NULL;
             if (g.gp.CreateFromHDC(mdc, &gr) == 0 && gr) {
@@ -1353,8 +1578,8 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 LilaIconBtnStyle cb = { LILA_ICON_CLOSE, 0, 0, 0, 0, 0, 1, 0, 0, 0.0f, LILA_VIS_IDLE };
                 lila_draw_icon_button(&g.gp, gr, (float)(w - S(40)), (float)S(13), (float)S(28), (float)S(28), &cb);
 
-                /* 4 Segmented Tab Pills */
-                for (int t = 0; t < 4; ++t) {
+                /* 5 Segmented Tab Pills */
+                for (int t = 0; t < 5; ++t) {
                     int tx0 = padX + t * (tabW + S(6));
                     int sel = (g.drawer_tab == t);
                     lila_fill_rounded_box(&g.gp, gr, (float)tx0, (float)S(58), (float)tabW, (float)S(30),
@@ -1406,7 +1631,35 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     y += rows * S(62) + S(8);
                     draw_elevated_card(gr, (float)padX, (float)y, (float)cardW, (float)S(56), GP_ARGB(42, 255, 255, 255));
                 } else if (g.drawer_tab == 2) {
-                    /* Tab 2: Standalone Capability Engine + Interactive Skill Cards */
+                    /* Tab 2: Device Coordinator (Close No-Internet + Far Relay) */
+                    draw_elevated_card(gr, (float)padX, (float)y, (float)cardW, (float)S(68), GP_ARGB(60, 70, 225, 255));
+                    g.drawer_dev_probe_rect = (RECT){ padX + cardW - S(196), y + S(20), padX + cardW - S(114), y + S(46) };
+                    g.drawer_dev_pair_rect  = (RECT){ padX + cardW - S(106), y + S(20), padX + cardW - S(12),  y + S(46) };
+                    lila_fill_rounded_box(&g.gp, gr, (float)g.drawer_dev_probe_rect.left, (float)g.drawer_dev_probe_rect.top,
+                                          (float)S(82), (float)S(26), 10.0f * g.dpi_scale,
+                                          GP_ARGB(255, 28, 38, 56), GP_ARGB(90, 124, 156, 255), 1.0f);
+                    lila_fill_rounded_box(&g.gp, gr, (float)g.drawer_dev_pair_rect.left, (float)g.drawer_dev_pair_rect.top,
+                                          (float)S(94), (float)S(26), 10.0f * g.dpi_scale,
+                                          GP_ARGB(255, 24, 68, 54), GP_ARGB(140, 94, 224, 160), 1.0f);
+                    y += S(78);
+                    for (int i = 0; i < si->device_count; ++i) {
+                        const LilaDeviceInfo *dv = &si->devices[i];
+                        int is_loc = (strcmp(dv->active_route, "local_offline") == 0);
+                        int is_rel = (strcmp(dv->active_route, "relay_online") == 0);
+                        GpARGB brd = is_loc ? GP_ARGB(140, 94, 224, 160) : (is_rel ? GP_ARGB(140, 70, 225, 255) : GP_ARGB(45, 255, 255, 255));
+                        draw_elevated_card(gr, (float)padX, (float)y, (float)cardW, (float)S(72), brd);
+                        g.drawer_dev_ping_rects[i] = (RECT){ padX + cardW - S(124), y + S(22), padX + cardW - S(72), y + S(46) };
+                        g.drawer_dev_rm_rects[i]   = (RECT){ padX + cardW - S(66),  y + S(22), padX + cardW - S(12), y + S(46) };
+                        lila_fill_rounded_box(&g.gp, gr, (float)g.drawer_dev_ping_rects[i].left, (float)g.drawer_dev_ping_rects[i].top,
+                                              (float)S(52), (float)S(24), 9.0f * g.dpi_scale,
+                                              GP_ARGB(255, 30, 38, 56), GP_ARGB(70, 124, 156, 255), 1.0f);
+                        lila_fill_rounded_box(&g.gp, gr, (float)g.drawer_dev_rm_rects[i].left, (float)g.drawer_dev_rm_rects[i].top,
+                                              (float)S(54), (float)S(24), 9.0f * g.dpi_scale,
+                                              GP_ARGB(255, 58, 30, 34), GP_ARGB(90, 255, 110, 110), 1.0f);
+                        y += S(82);
+                    }
+                } else if (g.drawer_tab == 3) {
+                    /* Tab 3: Standalone Capability Engine + Interactive Skill Cards */
                     draw_elevated_card(gr, (float)padX, (float)y, (float)cardW, (float)S(68), GP_ARGB(60, 94, 224, 160));
                     y += S(78);
                     for (int i = 0; i < si->cap_item_count; ++i) {
@@ -1421,7 +1674,7 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                         y += S(58);
                     }
                 } else {
-                    /* Tab 3: Harness, Sandbox, Approvals & Verification Traces */
+                    /* Tab 4: Harness, Sandbox, Approvals & Verification Traces */
                     draw_elevated_card(gr, (float)padX, (float)y, (float)cardW, (float)S(72), GP_ARGB(60, 255, 184, 107));
                     y += S(82);
                     int appH = S(46) + (si->pending_approvals > 0 ? si->pending_approvals * S(26) : S(24));
@@ -1454,9 +1707,9 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             DrawTextW(mdc, L"Refresh", -1, &rr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
             /* Tab labels */
-            static const wchar_t *k_tabs[4] = { L"System Info", L"Hub Systems", L"Capabilities", L"Harness" };
+            static const wchar_t *k_tabs[5] = { L"System Info", L"Hub", L"Devices", L"Capabilities", L"Harness" };
             SelectObject(mdc, g.f_status);
-            for (int t = 0; t < 4; ++t) {
+            for (int t = 0; t < 5; ++t) {
                 int tx0 = padX + t * (tabW + S(6));
                 SetTextColor(mdc, (g.drawer_tab == t) ? RGB(245, 248, 255) : RGB(154, 165, 186));
                 RECT tabr = { tx0, S(58), tx0 + tabW, S(88) };
@@ -1537,13 +1790,17 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 char dup[32]; fmt_uptime_str(si->uptime_ms / 1000, dup, sizeof(dup));
                 const char *mname = si->model[0] ? si->model : (g.model_name[0] ? g.model_name : "lila_qwen35_08b_v26_r4.asi");
                 _snwprintf(wbuf, 1024,
-                    L"Model Cartridge: %hs\n"
-                    L"Decode Speed: %.2f tok/s    •    Prefill: %.0f ms\n"
-                    L"Transport: mTLS 1.2 (%hs)    •    OIA: %hs\n"
-                    L"Sensa C11: %d/8 Kernels    •    Voice TTS: %hs\n"
-                    L"Always-Active Voice (Fn+P): %hs\n"
-                    L"Daemon Uptime: %hs    •    Chat Messages: %d",
+                    L"ASI Engine: v%hs   •   Cartridge v%d (%dL/%dH, %lld MB)\n"
+                    L"Model: %hs\n"
+                    L"Decode Speed: %.2f tok/s   •   Prefill: %.0f ms   •   Prefix Cache: %hs\n"
+                    L"Transport: mTLS 1.2 (%hs)   •   OIA: %hs   •   Sensa: %d/8\n"
+                    L"Voice: %hs   •   Always-Active (Fn+P): %hs\n"
+                    L"Daemon Uptime: %hs   •   Chat Messages: %d",
+                    si->engine_version[0] ? si->engine_version : "2.7.0",
+                    si->cartridge_version ? si->cartridge_version : 2,
+                    si->n_layers, si->hidden_size, si->model_size_mb,
                     mname, si->last_tok_s, si->last_prefill_ms,
+                    si->prefix_cache_ready ? "Ready" : "Cold",
                     si->keep_alive_on ? "Keep-Alive" : "Active",
                     si->owner_enrolled ? "Enrolled" : "Not enrolled",
                     si->sensa_kernels, g.tts_replies_enabled ? "Kokoro-82M On" : "Off",
@@ -1598,7 +1855,57 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 DrawTextW(mdc, wbuf, -1, &se, DT_LEFT | DT_SINGLELINE);
 
             } else if (g.drawer_tab == 2) {
-                /* Tab 2: Standalone Capability Engine */
+                /* Tab 2: Device Coordinator (Close No-Internet + Far Relay) */
+                SelectObject(mdc, g.f_bold_sm);
+                SetTextColor(mdc, RGB(70, 225, 255));
+                RECT h1 = { tx, y + S(10), tw - S(200), y + S(28) };
+                DrawTextW(mdc, L"DEVICE COORDINATOR", -1, &h1, DT_LEFT | DT_SINGLELINE);
+                SelectObject(mdc, g.f_status);
+                SetTextColor(mdc, RGB(175, 186, 206));
+                _snwprintf(wbuf, 256, L"%d paired devices (LAN No-Internet / Far Relay)", si->device_count);
+                RECT s1 = { tx, y + S(32), tw - S(200), y + S(52) };
+                DrawTextW(mdc, wbuf, -1, &s1, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
+                SetTextColor(mdc, RGB(215, 226, 245));
+                DrawTextW(mdc, L"Probe All", -1, &g.drawer_dev_probe_rect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                SetTextColor(mdc, RGB(94, 224, 160));
+                DrawTextW(mdc, L"+ Pair Device", -1, &g.drawer_dev_pair_rect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                y += S(78);
+
+                if (si->device_count == 0) {
+                    SetTextColor(mdc, RGB(145, 158, 182));
+                    RECT empty_r = { tx, y + S(12), tw, y + S(40) };
+                    DrawTextW(mdc, L"No devices paired yet. Click '+ Pair Device' to add a phone or MCU.", -1, &empty_r, DT_LEFT | DT_SINGLELINE);
+                }
+                for (int i = 0; i < si->device_count; ++i) {
+                    const LilaDeviceInfo *dv = &si->devices[i];
+                    int is_loc = (strcmp(dv->active_route, "local_offline") == 0);
+                    int is_rel = (strcmp(dv->active_route, "relay_online") == 0);
+                    const wchar_t *badge = is_loc ? L"Close (No Internet)" : (is_rel ? L"Far (Relay)" : L"Offline");
+                    SelectObject(mdc, g.f_bold_sm);
+                    SetTextColor(mdc, RGB(238, 242, 252));
+                    _snwprintf(wbuf, 160, L"%hs  (%hs)", dv->node_id, dv->device_type);
+                    RECT dn = { tx, y + S(10), tw - S(136), y + S(28) };
+                    DrawTextW(mdc, wbuf, -1, &dn, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
+
+                    SelectObject(mdc, g.f_footer);
+                    SetTextColor(mdc, is_loc ? RGB(94, 224, 160) : (is_rel ? RGB(70, 225, 255) : RGB(255, 140, 140)));
+                    _snwprintf(wbuf, 256, L"● %ls  •  LAN %hs:%d  •  Relay %hs:%d  •  RTT %d ms",
+                               badge,
+                               dv->local_host[0] ? dv->local_host : "-", dv->local_port,
+                               dv->relay_host[0] ? dv->relay_host : "-", dv->relay_port,
+                               dv->last_rtt_ms);
+                    RECT ds = { tx, y + S(34), tw - S(136), y + S(54) };
+                    DrawTextW(mdc, wbuf, -1, &ds, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
+
+                    SetTextColor(mdc, RGB(215, 226, 245));
+                    DrawTextW(mdc, L"Ping", -1, &g.drawer_dev_ping_rects[i], DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                    SetTextColor(mdc, RGB(255, 145, 145));
+                    DrawTextW(mdc, L"Remove", -1, &g.drawer_dev_rm_rects[i], DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                    y += S(82);
+                }
+
+            } else if (g.drawer_tab == 3) {
+                /* Tab 3: Standalone Capability Engine */
                 SelectObject(mdc, g.f_bold_sm);
                 SetTextColor(mdc, RGB(94, 224, 160));
                 RECT h1 = { tx, y + S(10), tw, y + S(28) };
@@ -1713,7 +2020,7 @@ static void toggle_work_drawer(void) {
     RECT anchor, wa;
     GetWindowRect(g.hwnd_main, &anchor);
     get_work_area_for_rect(&anchor, &wa);
-    int w = S(480), h = S(580);
+    int w = S(520), h = S(600);
     if (w > (wa.right - wa.left) - S(24)) w = (wa.right - wa.left) - S(24);
     if (h > (wa.bottom - wa.top) - S(24)) h = (wa.bottom - wa.top) - S(24);
     int x = anchor.left - w - S(12);
@@ -1869,6 +2176,75 @@ static void show_caption_overlay(const char *speaker, const char *text) {
     SetTimer(g.hwnd_caption, TIMER_CAPTION_FADE, 5500, NULL);
 }
 
+static DWORD WINAPI ptt_voice_worker(LPVOID arg) {
+    (void)arg;
+    SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, TRUE };
+    HANDLE hRead = NULL, hWrite = NULL;
+    if (!CreatePipe(&hRead, &hWrite, &sa, 0)) return 0;
+    SetHandleInformation(hRead, HANDLE_FLAG_INHERIT, 0);
+
+    wchar_t cmd[] =
+        L"powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command \""
+        L"Add-Type -AssemblyName System.Speech; "
+        L"$r = New-Object System.Speech.Recognition.SpeechRecognitionEngine; "
+        L"$r.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar)); "
+        L"$r.SetInputToDefaultAudioDevice(); "
+        L"$r.BabbleTimeout = [TimeSpan]::FromSeconds(1.2); "
+        L"$r.InitialSilenceTimeout = [TimeSpan]::FromSeconds(8); "
+        L"$r.EndSilenceTimeout = [TimeSpan]::FromMilliseconds(600); "
+        L"$r.add_SpeechHypothesized({ param($s,$e); if ($e.Result -and $e.Result.Text) { "
+        L"  [Console]::Out.WriteLine('PARTIAL:' + $e.Result.Text.Trim()); [Console]::Out.Flush(); } }); "
+        L"$res = $r.Recognize([TimeSpan]::FromSeconds(10)); "
+        L"if ($res -and $res.Text) { [Console]::Out.WriteLine('FINAL:' + $res.Text.Trim()); [Console]::Out.Flush(); } "
+        L"else { [Console]::Out.WriteLine('FINAL:'); [Console]::Out.Flush(); }\"";
+
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    memset(&si, 0, sizeof(si));
+    memset(&pi, 0, sizeof(pi));
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW | STARTF_USESTDHANDLES;
+    si.wShowWindow = SW_HIDE;
+    si.hStdOutput = hWrite;
+    si.hStdError  = hWrite;
+
+    if (!CreateProcessW(NULL, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
+        CloseHandle(hWrite); CloseHandle(hRead);
+        PostMessageW(g.hwnd_main, WM_LILA_PTT_FINAL, 0, (LPARAM)_strdup(""));
+        return 0;
+    }
+    CloseHandle(hWrite);
+    g.ptt_proc = pi.hProcess;
+    CloseHandle(pi.hThread);
+
+    char line[1024];
+    size_t lp = 0;
+    char ch = 0;
+    DWORD nr = 0;
+    int got_final = 0;
+    while (!g.ptt_stop_flag && ReadFile(hRead, &ch, 1, &nr, NULL) && nr == 1) {
+        if (ch == '\n') {
+            line[lp] = '\0';
+            if (strncmp(line, "PARTIAL:", 8) == 0 && line[8]) {
+                PostMessageW(g.hwnd_main, WM_LILA_PTT_PARTIAL, 0, (LPARAM)_strdup(line + 8));
+            } else if (strncmp(line, "FINAL:", 6) == 0) {
+                got_final = 1;
+                PostMessageW(g.hwnd_main, WM_LILA_PTT_FINAL, 1, (LPARAM)_strdup(line + 6));
+                break;
+            }
+            lp = 0;
+        } else if (ch != '\r' && lp + 1 < sizeof(line)) {
+            line[lp++] = ch;
+        }
+    }
+    if (!got_final) {
+        PostMessageW(g.hwnd_main, WM_LILA_PTT_FINAL, 0, (LPARAM)_strdup(""));
+    }
+    CloseHandle(hRead);
+    if (g.ptt_proc) { TerminateProcess(g.ptt_proc, 0); CloseHandle(g.ptt_proc); g.ptt_proc = NULL; }
+    return 0;
+}
+
 static void begin_voice_capture(const char *sub_hint) {
     if (g.is_muted) {
         g.flashing_mute = 1;
@@ -1880,35 +2256,35 @@ static void begin_voice_capture(const char *sub_hint) {
     if (g.voice_active || g.voice_busy) return;
     g.voice_active = 1;
     g.voice_busy   = 1;
+    g.ptt_stop_flag = 0;
     g.visual_state = LILA_VIS_LISTENING;
     snprintf(g.status_text, sizeof(g.status_text), "Listening...");
     snprintf(g.dyn_title, sizeof(g.dyn_title), "Listening...");
     snprintf(g.dyn_sub, sizeof(g.dyn_sub), "%s", sub_hint ? sub_hint : "Release Right Ctrl to send");
     update_dynamic_island(1);
     InvalidateRect(g.hwnd_main, NULL, FALSE);
-    CreateThread(NULL, 0, voice_start_worker, NULL, 0, NULL);
+    CreateThread(NULL, 0, ptt_voice_worker, NULL, 0, NULL);
 }
 
 static void end_voice_capture(int cancel) {
     if (!g.voice_active) return;
     g.voice_active = 0;
-    char *sid = _strdup(g.voice_session_id);
     if (cancel) {
+        InterlockedExchange(&g.ptt_stop_flag, 1);
+        if (g.ptt_proc) { TerminateProcess(g.ptt_proc, 0); }
         g.voice_busy = 0;
         g.visual_state = g.is_muted ? LILA_VIS_MUTED : (g.is_ready ? LILA_VIS_IDLE : LILA_VIS_DISCONNECTED);
         snprintf(g.status_text, sizeof(g.status_text), "%s", g.is_ready ? "Ready" : "Checking Lila...");
         g.dyn_title[0] = g.dyn_sub[0] = '\0';
         update_dynamic_island(0);
         InvalidateRect(g.hwnd_main, NULL, FALSE);
-        CreateThread(NULL, 0, voice_cancel_worker, sid, 0, NULL);
     } else {
         g.visual_state = LILA_VIS_THINKING;
-        snprintf(g.status_text, sizeof(g.status_text), "Transcribing...");
-        snprintf(g.dyn_title, sizeof(g.dyn_title), "Thinking...");
+        snprintf(g.status_text, sizeof(g.status_text), "Finishing voice...");
+        snprintf(g.dyn_title, sizeof(g.dyn_title), "Transcribing...");
         snprintf(g.dyn_sub, sizeof(g.dyn_sub), "Processing your voice");
         update_dynamic_island(1);
         InvalidateRect(g.hwnd_main, NULL, FALSE);
-        CreateThread(NULL, 0, voice_stop_worker, sid, 0, NULL);
     }
 }
 
@@ -2069,6 +2445,108 @@ static void open_enroll_modal(void) {
         lila_win_apply_glass_backdrop(g.hwnd_enroll);
         SetForegroundWindow(g.hwnd_enroll);
         BringWindowToTop(g.hwnd_enroll);
+    }
+}
+
+/* Dark-Themed Centered + Pair Device Modal */
+static HWND g_pr_id = NULL, g_pr_type = NULL, g_pr_lhost = NULL, g_pr_lport = NULL, g_pr_rhost = NULL, g_pr_rport = NULL;
+
+static LRESULT CALLBACK pair_device_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+        case WM_CREATE:
+            CreateWindowExW(0, L"STATIC", L"Pair Device (Close LAN / Far Relay)", WS_CHILD | WS_VISIBLE,
+                            S(18), S(12), S(380), S(22), hwnd, NULL, g.hInst, NULL);
+            CreateWindowExW(0, L"STATIC", L"Node ID (e.g. phone-1, esp32-desk):", WS_CHILD | WS_VISIBLE,
+                            S(18), S(40), S(200), S(18), hwnd, NULL, g.hInst, NULL);
+            g_pr_id = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"phone-1", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
+                                      S(18), S(60), S(220), S(26), hwnd, (HMENU)ID_PAIR_ID, g.hInst, NULL);
+            CreateWindowExW(0, L"STATIC", L"Type (phone/mcu):", WS_CHILD | WS_VISIBLE,
+                            S(250), S(40), S(150), S(18), hwnd, NULL, g.hInst, NULL);
+            g_pr_type = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"phone", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
+                                        S(250), S(60), S(152), S(26), hwnd, (HMENU)ID_PAIR_TYPE, g.hInst, NULL);
+            CreateWindowExW(0, L"STATIC", L"Local LAN Host (No Internet):", WS_CHILD | WS_VISIBLE,
+                            S(18), S(96), S(220), S(18), hwnd, NULL, g.hInst, NULL);
+            g_pr_lhost = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"192.168.1.50", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
+                                         S(18), S(116), S(260), S(26), hwnd, (HMENU)ID_PAIR_LHOST, g.hInst, NULL);
+            CreateWindowExW(0, L"STATIC", L"Port:", WS_CHILD | WS_VISIBLE,
+                            S(290), S(96), S(112), S(18), hwnd, NULL, g.hInst, NULL);
+            g_pr_lport = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"8780", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
+                                         S(290), S(116), S(112), S(26), hwnd, (HMENU)ID_PAIR_LPORT, g.hInst, NULL);
+            CreateWindowExW(0, L"STATIC", L"Far Relay Host (optional):", WS_CHILD | WS_VISIBLE,
+                            S(18), S(152), S(220), S(18), hwnd, NULL, g.hInst, NULL);
+            g_pr_rhost = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"127.0.0.1", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
+                                         S(18), S(172), S(260), S(26), hwnd, (HMENU)ID_PAIR_RHOST, g.hInst, NULL);
+            CreateWindowExW(0, L"STATIC", L"Relay Port:", WS_CHILD | WS_VISIBLE,
+                            S(290), S(152), S(112), S(18), hwnd, NULL, g.hInst, NULL);
+            g_pr_rport = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"8790", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
+                                         S(290), S(172), S(112), S(26), hwnd, (HMENU)ID_PAIR_RPORT, g.hInst, NULL);
+            CreateWindowExW(0, L"BUTTON", L"Pair Device", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
+                            S(186), S(214), S(108), S(30), hwnd, (HMENU)ID_PAIR_OK, g.hInst, NULL);
+            CreateWindowExW(0, L"BUTTON", L"Cancel", WS_CHILD | WS_VISIBLE,
+                            S(302), S(214), S(100), S(30), hwnd, (HMENU)ID_PAIR_CANCEL, g.hInst, NULL);
+            for (HWND c = GetWindow(hwnd, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT))
+                SendMessageW(c, WM_SETFONT, (WPARAM)g.f_bubble, TRUE);
+            SetFocus(g_pr_id);
+            return 0;
+        case WM_CTLCOLORSTATIC:
+            SetTextColor((HDC)wp, RGB(245, 247, 250));
+            SetBkColor((HDC)wp, RGB(20, 24, 32));
+            return (LRESULT)g.br_dark_bg;
+        case WM_CTLCOLOREDIT:
+            SetTextColor((HDC)wp, RGB(245, 247, 250));
+            SetBkColor((HDC)wp, RGB(20, 24, 34));
+            return (LRESULT)g.br_input_bg;
+        case WM_ERASEBKGND: {
+            RECT rc; GetClientRect(hwnd, &rc);
+            FillRect((HDC)wp, &rc, g.br_dark_bg);
+            return 1;
+        }
+        case WM_COMMAND:
+            if (LOWORD(wp) == ID_PAIR_CANCEL) { DestroyWindow(hwnd); g.hwnd_pair = NULL; return 0; }
+            if (LOWORD(wp) == ID_PAIR_OK) {
+                char nid[64] = {0}, dt[32] = {0}, lh[64] = {0}, lp_s[16] = {0}, rh[64] = {0}, rp_s[16] = {0};
+                GetWindowTextA(g_pr_id, nid, sizeof(nid));
+                GetWindowTextA(g_pr_type, dt, sizeof(dt));
+                GetWindowTextA(g_pr_lhost, lh, sizeof(lh));
+                GetWindowTextA(g_pr_lport, lp_s, sizeof(lp_s));
+                GetWindowTextA(g_pr_rhost, rh, sizeof(rh));
+                GetWindowTextA(g_pr_rport, rp_s, sizeof(rp_s));
+                if (!nid[0]) return 0;
+                char spec[1024];
+                snprintf(spec, sizeof(spec),
+                    "A\t{\"node_id\":\"%s\",\"device_type\":\"%s\",\"local_host\":\"%s\",\"local_port\":%d,"
+                    "\"relay_host\":\"%s\",\"relay_port\":%d,\"transport_mode\":\"auto\"}",
+                    nid, dt[0] ? dt : "device", lh, atoi(lp_s), rh, atoi(rp_s));
+                CreateThread(NULL, 0, device_action_worker, _strdup(spec), 0, NULL);
+                DestroyWindow(hwnd);
+                g.hwnd_pair = NULL;
+                return 0;
+            }
+            break;
+        case WM_CLOSE:
+            DestroyWindow(hwnd);
+            g.hwnd_pair = NULL;
+            return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+static void open_pair_device_modal(void) {
+    if (g.hwnd_pair && IsWindow(g.hwnd_pair)) {
+        SetForegroundWindow(g.hwnd_pair);
+        return;
+    }
+    int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN);
+    int w = S(424), h = S(290);
+    int x = (sw - w) / 2, y = (sh - h) / 2;
+    g.hwnd_pair = CreateWindowExW(
+        WS_EX_TOPMOST, L"LilaPairModalC11", L"Pair Device",
+        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+        x, y, w, h, g.hwnd_drawer ? g.hwnd_drawer : g.hwnd_main, NULL, g.hInst, NULL
+    );
+    if (g.hwnd_pair) {
+        lila_win_apply_glass_backdrop(g.hwnd_pair);
+        SetForegroundWindow(g.hwnd_pair);
     }
 }
 
@@ -2245,18 +2723,24 @@ static void paint_conversation_bubbles(HDC hdc, GpGraphics *gr) {
     int b_heights[MAX_CHAT_ITEMS];
     int b_widths[MAX_CHAT_ITEMS];
     int total_h = padOuter;
+    wchar_t *wbuf = (wchar_t *)calloc(CHAT_TEXT_CAP, sizeof(wchar_t));
+    if (!wbuf) return;
 
     for (int i = 0; i < g.msg_count; ++i) {
-        wchar_t wbuf[CHAT_TEXT_CAP];
+        g.msgs[i].bubble_rect = (RECT){ 0, 0, 0, 0 };
+        g.msgs[i].artifact_rect = (RECT){ 0, 0, 0, 0 };
         MultiByteToWideChar(CP_UTF8, 0, g.msgs[i].text, -1, wbuf, CHAT_TEXT_CAP);
         RECT mr = { 0, 0, maxTextW, 0 };
         DrawTextW(hdc, wbuf, -1, &mr, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
-        int tw = mr.right;
-        int th = mr.bottom;
+        int tw = mr.right + S(8);
+        int th = mr.bottom + S(8);
+        if (tw > maxTextW) tw = maxTextW;
         if (tw < S(24)) tw = S(24);
         if (th < S(16)) th = S(16);
+        int extra_art = g.msgs[i].artifact_name[0] ? S(30) : 0;
+        if (extra_art && tw < S(150)) tw = S(150);
         b_widths[i]  = tw + padX * 2;
-        b_heights[i] = th + padY * 2;
+        b_heights[i] = th + padY * 2 + extra_art;
         total_h += b_heights[i] + S(10);
     }
     total_h += padOuter;
@@ -2277,22 +2761,37 @@ static void paint_conversation_bubbles(HDC hdc, GpGraphics *gr) {
 
     for (int i = 0; i < g.msg_count; ++i) {
         int bw = b_widths[i], bh = b_heights[i];
+        int is_user = (g.msgs[i].kind == 1);
+        int bx = is_user ? (rc.right - padOuter - bw) : (rc.left + padOuter);
         if (y + bh >= rc.top && y <= rc.bottom) {
-            int is_user = (g.msgs[i].kind == 1);
             int is_warn = (g.msgs[i].kind == 2);
             GpARGB col = is_warn ? GP_ARGB(255, 97, 49, 53)
                        : is_user ? GP_ARGB(255, 132, 126, 245)
-                                 : GP_ARGB(255, 30, 35, 46);
-            int bx = is_user ? (rc.right - padOuter - bw) : (rc.left + padOuter);
+                                 : (g.msgs[i].highlighted ? GP_ARGB(255, 52, 46, 30) : GP_ARGB(255, 30, 35, 46));
+            GpARGB brd = g.msgs[i].highlighted ? GP_ARGB(190, 255, 198, 92) : 0;
             lila_fill_rounded_box(&g.gp, gr, (float)bx, (float)y, (float)bw, (float)bh,
-                                  14.0f * g.dpi_scale, col, 0, 0.0f);
-            wchar_t wbuf[CHAT_TEXT_CAP];
+                                  14.0f * g.dpi_scale, col, brd, g.msgs[i].highlighted ? 1.4f : 0.0f);
+            g.msgs[i].bubble_rect = (RECT){ bx, y, bx + bw, y + bh };
             MultiByteToWideChar(CP_UTF8, 0, g.msgs[i].text, -1, wbuf, CHAT_TEXT_CAP);
-            RECT tr = { bx + padX, y + padY, bx + bw - padX, y + bh - padY };
+            int art_h = g.msgs[i].artifact_name[0] ? S(30) : 0;
+            RECT tr = { bx + padX, y + padY, bx + bw - padX, y + bh - padY - art_h };
+            SetTextColor(hdc, RGB(245, 247, 250));
             DrawTextW(hdc, wbuf, -1, &tr, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
+            if (g.msgs[i].artifact_name[0]) {
+                RECT pr = { bx + padX, y + bh - padY - S(24), bx + bw - padX, y + bh - padY };
+                lila_fill_rounded_box(&g.gp, gr, (float)pr.left, (float)pr.top,
+                                      (float)(pr.right - pr.left), (float)(pr.bottom - pr.top),
+                                      8.0f * g.dpi_scale, GP_ARGB(255, 36, 48, 72), GP_ARGB(140, 124, 156, 255), 1.0f);
+                g.msgs[i].artifact_rect = pr;
+                wchar_t apill[160];
+                _snwprintf(apill, 160, L"Open %hs", g.msgs[i].artifact_name);
+                SetTextColor(hdc, RGB(170, 200, 255));
+                DrawTextW(hdc, apill, -1, &pr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            }
         }
         y += bh + S(10);
     }
+    free(wbuf);
 
     RestoreDC(hdc, saved_dc);
     g.gp.ResetClip(gr);
@@ -2569,6 +3068,44 @@ static void handle_menu_cmd(int id) {
             InvalidateRect(g.hwnd_main, NULL, FALSE);
             break;
         case IDM_EXIT:        PostQuitMessage(0); break;
+        case IDM_BUBBLE_COPY:
+            if (g.ctx_msg_idx >= 0 && g.ctx_msg_idx < g.msg_count && OpenClipboard(g.hwnd_main)) {
+                EmptyClipboard();
+                int wlen = MultiByteToWideChar(CP_UTF8, 0, g.msgs[g.ctx_msg_idx].text, -1, NULL, 0);
+                HGLOBAL hg = GlobalAlloc(GMEM_MOVEABLE, (size_t)wlen * sizeof(wchar_t));
+                if (hg) {
+                    wchar_t *dst = (wchar_t *)GlobalLock(hg);
+                    if (dst) {
+                        MultiByteToWideChar(CP_UTF8, 0, g.msgs[g.ctx_msg_idx].text, -1, dst, wlen);
+                        GlobalUnlock(hg);
+                        SetClipboardData(CF_UNICODETEXT, hg);
+                    }
+                }
+                CloseClipboard();
+            }
+            break;
+        case IDM_BUBBLE_REPLY:
+            if (g.ctx_msg_idx >= 0 && g.ctx_msg_idx < g.msg_count && g.hwnd_edit) {
+                char qbuf[220];
+                snprintf(qbuf, sizeof(qbuf), "> %.120s\r\n", g.msgs[g.ctx_msg_idx].text);
+                for (char *p = qbuf; *p; ++p) if (*p == '\n' && p > qbuf && p[-1] != '\r') *p = ' ';
+                SetWindowTextA(g.hwnd_edit, qbuf);
+                SetFocus(g.hwnd_edit);
+                SendMessageW(g.hwnd_edit, EM_SETSEL, (WPARAM)-1, (LPARAM)-1);
+            }
+            break;
+        case IDM_BUBBLE_FORWARD:
+            if (g.ctx_msg_idx >= 0 && g.ctx_msg_idx < g.msg_count && g.hwnd_edit) {
+                SetWindowTextA(g.hwnd_edit, g.msgs[g.ctx_msg_idx].text);
+                SetFocus(g.hwnd_edit);
+            }
+            break;
+        case IDM_BUBBLE_HIGHLIGHT:
+            if (g.ctx_msg_idx >= 0 && g.ctx_msg_idx < g.msg_count) {
+                g.msgs[g.ctx_msg_idx].highlighted = !g.msgs[g.ctx_msg_idx].highlighted;
+                InvalidateRect(g.hwnd_main, NULL, FALSE);
+            }
+            break;
     }
 }
 
@@ -2844,13 +3381,43 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 }
                 else if (hit == HIT_SEND) trigger_send_or_stop();
             }
+            if (g.expanded && !g.tucked) {
+                POINT pt = { x, y };
+                for (int i = 0; i < g.msg_count; ++i) {
+                    if (g.msgs[i].artifact_winpath[0] && PtInRect(&g.msgs[i].artifact_rect, pt)) {
+                        wchar_t wp[512];
+                        MultiByteToWideChar(CP_UTF8, 0, g.msgs[i].artifact_winpath, -1, wp, 512);
+                        ShellExecuteW(NULL, L"open", wp, NULL, NULL, SW_SHOWNORMAL);
+                        return 0;
+                    }
+                }
+            }
             InvalidateRect(hwnd, NULL, FALSE);
             return 0;
         }
 
         case WM_RBUTTONUP: {
-            POINT pt; GetCursorPos(&pt);
-            show_overflow_menu(hwnd, pt.x, pt.y);
+            int x = GET_X_LPARAM(lp), y = GET_Y_LPARAM(lp);
+            POINT pt_cli = { x, y };
+            POINT pt_scr; GetCursorPos(&pt_scr);
+            if (g.expanded && !g.tucked) {
+                for (int i = 0; i < g.msg_count; ++i) {
+                    if (PtInRect(&g.msgs[i].bubble_rect, pt_cli)) {
+                        g.ctx_msg_idx = i;
+                        HMENU bm = CreatePopupMenu();
+                        AppendMenuW(bm, MF_STRING, IDM_BUBBLE_COPY, L"Copy");
+                        AppendMenuW(bm, MF_STRING, IDM_BUBBLE_REPLY, L"Reply to this");
+                        AppendMenuW(bm, MF_STRING, IDM_BUBBLE_FORWARD, L"Forward to composer");
+                        AppendMenuW(bm, MF_STRING, IDM_BUBBLE_HIGHLIGHT,
+                                    g.msgs[i].highlighted ? L"Remove highlight" : L"Highlight");
+                        SetForegroundWindow(hwnd);
+                        TrackPopupMenu(bm, TPM_RIGHTBUTTON, pt_scr.x, pt_scr.y, 0, hwnd, NULL);
+                        DestroyMenu(bm);
+                        return 0;
+                    }
+                }
+            }
+            show_overflow_menu(hwnd, pt_scr.x, pt_scr.y);
             return 0;
         }
 
@@ -2885,6 +3452,10 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     g.visual_state = g.is_muted ? LILA_VIS_MUTED : LILA_VIS_IDLE;
                     snprintf(g.status_text, sizeof(g.status_text), "Ready");
                 }
+                if (!g.history_loaded) {
+                    g.history_loaded = 1;
+                    CreateThread(NULL, 0, history_load_worker, NULL, 0, NULL);
+                }
             } else {
                 g.is_ready = 0;
                 if (!g.chat_busy) {
@@ -2909,11 +3480,61 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             return 0;
         }
 
+        case WM_LILA_HISTORY: {
+            char *resp = (char *)lp;
+            if (wp == 1 && resp && g.msg_count == 0) {
+                const char *tp = strstr(resp, "\"turns\"");
+                if (tp) {
+                    while ((tp = strstr(tp, "{\"role\":\"")) != NULL && g.msg_count < MAX_CHAT_ITEMS) {
+                        char role[16] = {0};
+                        char *txt = (char *)calloc(1, CHAT_TEXT_CAP);
+                        if (!txt) break;
+                        json_extract_str(tp, "role", role, sizeof(role));
+                        json_extract_str(tp, "text", txt, CHAT_TEXT_CAP);
+                        if (txt[0]) append_chat_msg((strcmp(role, "user") == 0) ? 1 : 0, txt);
+                        free(txt);
+                        tp += 9;
+                    }
+                    g.scroll_y = 999999;
+                }
+            }
+            free(resp);
+            InvalidateRect(hwnd, NULL, FALSE);
+            return 0;
+        }
+
+        case WM_LILA_ARTIFACT: {
+            ArtifactPost *ap = (ArtifactPost *)lp;
+            if (ap) {
+                if (g.streaming_idx >= 0 && g.streaming_idx < g.msg_count) {
+                    snprintf(g.msgs[g.streaming_idx].artifact_name, sizeof(g.msgs[0].artifact_name), "%s", ap->name);
+                    snprintf(g.msgs[g.streaming_idx].artifact_winpath, sizeof(g.msgs[0].artifact_winpath), "%s", ap->win_path);
+                } else if (g.msg_count > 0) {
+                    snprintf(g.msgs[g.msg_count - 1].artifact_name, sizeof(g.msgs[0].artifact_name), "%s", ap->name);
+                    snprintf(g.msgs[g.msg_count - 1].artifact_winpath, sizeof(g.msgs[0].artifact_winpath), "%s", ap->win_path);
+                }
+                free(ap);
+                InvalidateRect(hwnd, NULL, FALSE);
+            }
+            return 0;
+        }
+
         case WM_LILA_CHAT_DELTA: {
             char *delta = (char *)lp;
             if (delta && g.streaming_idx >= 0 && g.streaming_idx < g.msg_count) {
                 size_t cur = strlen(g.msgs[g.streaming_idx].text);
                 if (cur + strlen(delta) + 1 < CHAT_TEXT_CAP) strcat(g.msgs[g.streaming_idx].text, delta);
+                if (g.tts_replies_enabled && !g.is_muted) {
+                    size_t ac = strlen(g.speak_accum);
+                    if (ac + strlen(delta) + 1 < sizeof(g.speak_accum)) strcat(g.speak_accum, delta);
+                    size_t len = strlen(g.speak_accum);
+                    char last = (len > 0) ? g.speak_accum[len - 1] : '\0';
+                    if (last == '.' || last == '!' || last == '?' || last == '\n' || (last == ',' && len >= 40)) {
+                        enqueue_speak_clause(g.speak_accum);
+                        g.clauses_queued_this_turn++;
+                        g.speak_accum[0] = '\0';
+                    }
+                }
                 g.scroll_y = 999999;
                 InvalidateRect(hwnd, NULL, FALSE);
             }
@@ -2933,7 +3554,11 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 show_caption_overlay("Lila", reply);
                 if (!g.expanded || g.tucked) show_peek_popup(reply);
                 if (g.tts_replies_enabled && !g.is_muted) {
-                    speak_reply_async(reply);
+                    if (g.clauses_queued_this_turn > 0) {
+                        if (g.speak_accum[0]) enqueue_speak_clause(g.speak_accum);
+                    } else {
+                        speak_reply_async(reply);
+                    }
                     spoken = 1;
                 }
             } else if (reply && reply[0]) {
@@ -2944,6 +3569,8 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     append_chat_msg(2, reply);
                 }
             }
+            g.speak_accum[0] = '\0';
+            g.clauses_queued_this_turn = 0;
             g.streaming_idx = -1;
             if (!spoken) {
                 g.visual_state = g.always_active_voice ? LILA_VIS_LISTENING :
@@ -2981,6 +3608,35 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 submit_chat_text(spoken_txt);
             }
             free(spoken_txt);
+            return 0;
+        }
+
+        case WM_LILA_PTT_PARTIAL: {
+            char *ptxt = (char *)lp;
+            if (ptxt && ptxt[0] && g.voice_active) {
+                snprintf(g.dyn_sub, sizeof(g.dyn_sub), "%.120s", ptxt);
+                update_dynamic_island(1);
+                show_caption_overlay("You", ptxt);
+            }
+            free(ptxt);
+            return 0;
+        }
+
+        case WM_LILA_PTT_FINAL: {
+            char *ftxt = (char *)lp;
+            g.voice_busy = 0;
+            g.voice_active = 0;
+            if (ftxt && ftxt[0]) {
+                show_caption_overlay("You", ftxt);
+                submit_chat_text(ftxt);
+            } else {
+                g.visual_state = g.is_muted ? LILA_VIS_MUTED : (g.is_ready ? LILA_VIS_IDLE : LILA_VIS_DISCONNECTED);
+                snprintf(g.status_text, sizeof(g.status_text), "%s", g.is_ready ? "Ready" : "Checking Lila...");
+                g.dyn_title[0] = g.dyn_sub[0] = '\0';
+                update_dynamic_island(0);
+            }
+            free(ftxt);
+            InvalidateRect(hwnd, NULL, FALSE);
             return 0;
         }
 
@@ -3139,6 +3795,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow) {
     wc.lpfnWndProc = caption_proc;     wc.lpszClassName = L"LilaCaptionExactC11";  RegisterClassW(&wc);
     wc.lpfnWndProc = highlight_proc;   wc.lpszClassName = L"LilaHighlightExact";   RegisterClassW(&wc);
     wc.lpfnWndProc = enroll_proc;      wc.lpszClassName = L"LilaEnrollModalExact"; RegisterClassW(&wc);
+    wc.lpfnWndProc = pair_device_proc; wc.lpszClassName = L"LilaPairModalC11";     RegisterClassW(&wc);
 
     /* Paired frosted-glass DWM backdrop window */
     g.hwnd_backdrop = CreateWindowExW(
@@ -3162,7 +3819,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow) {
     );
     g.hwnd_drawer = CreateWindowExW(
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED,
-        L"LilaDrawerExactC11", L"System Info", WS_POPUP, 0, 0, 380, 560, NULL, NULL, hInst, NULL
+        L"LilaDrawerExactC11", L"System Info", WS_POPUP, 0, 0, 520, 600, NULL, NULL, hInst, NULL
     );
     if (g.hwnd_drawer) {
         SetLayeredWindowAttributes(g.hwnd_drawer, 0, 245, LWA_ALPHA);

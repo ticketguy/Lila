@@ -2,7 +2,7 @@
 
 ## What It Is (In Plain English)
 
-`LilaDaemon` (`source/src/daemon/service.py`) is Lila's Linux/WSL background service. It keeps one `LilaCore` instance alive, warms up the local Parakeet speech engine (`lila-asr-warmup`), runs background tasks & Sentinel triage, manages `VisualPerceptionBroker`, and serves the local encrypted API (`https://127.0.0.1:8765`) for the Windows Dynamic Island or any external client you connect.
+`lila-daemon-c11` (`source/native/lila_core/lila_daemon.c`) is Lila's Pure-C11 Linux/WSL background service. It loads `liblila_asi.so` (ASI v2.7 with prefix KV/SSM cache reuse), warms the persistent Kokoro-82M clause TTS server (`tts_server.py`), persists conversation history (`~/.local/share/lila/conversations/history.jsonl`), coordinates close/far paired devices (`lila_hub` + `lila-relay`), runs sandboxed tools (`sandbox_write`, `sandbox_run`, `artifact_create`), and serves the encrypted mTLS 1.2 API (`https://127.0.0.1:8765`).
 
 ---
 
