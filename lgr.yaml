@@ -1,0 +1,16 @@
+name: lila-c11-harness-validation
+harness:
+  command: python3
+  args: [integrations/lagrange-c11-harness/harness/main.py]
+instructions: ./integrations/lagrange-c11-harness/AGENTS.md
+files:
+  - native
+  - integrations/lagrange-c11-harness
+setup:
+  - make -C native lila-daemon-c11
+limits:
+  max_minutes: 5
+egress:
+  allow: []
+improvement:
+  mode: off
