@@ -1,0 +1,3 @@
+LILA_HARNESS_FIXTURE_V1
+This fixture is intentionally public test data.
+It contains no credentials, personal information, or secrets.
