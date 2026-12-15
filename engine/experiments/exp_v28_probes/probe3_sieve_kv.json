@@ -1,0 +1,73 @@
+{
+  "q4_0_full_kv_attn_cos": 0.99193,
+  "methods": {
+    "raw_1bit": {
+      "K=16": {
+        "top16_recall": 0.125,
+        "needle_recall": 1.0,
+        "attn_cos_q4": 0.8153
+      },
+      "K=32": {
+        "top16_recall": 0.1484,
+        "needle_recall": 1.0,
+        "attn_cos_q4": 0.8166
+      },
+      "K=64": {
+        "top16_recall": 0.1777,
+        "needle_recall": 1.0,
+        "attn_cos_q4": 0.8197
+      }
+    },
+    "hadamard_1bit": {
+      "K=16": {
+        "top16_recall": 0.4531,
+        "needle_recall": 1.0,
+        "attn_cos_q4": 0.9344
+      },
+      "K=32": {
+        "top16_recall": 0.6465,
+        "needle_recall": 1.0,
+        "attn_cos_q4": 0.9525
+      },
+      "K=64": {
+        "top16_recall": 0.8184,
+        "needle_recall": 1.0,
+        "attn_cos_q4": 0.9788
+      }
+    },
+    "page16_had_1bit": {
+      "K=16": {
+        "top16_recall": 0.0488,
+        "needle_recall": 0.0938,
+        "attn_cos_q4": 0.1807
+      },
+      "K=32": {
+        "top16_recall": 0.0781,
+        "needle_recall": 0.125,
+        "attn_cos_q4": 0.2164
+      },
+      "K=64": {
+        "top16_recall": 0.123,
+        "needle_recall": 0.2188,
+        "attn_cos_q4": 0.3218
+      }
+    },
+    "page16_had_1bit_sink4_win64": {
+      "K=16": {
+        "top16_recall": 0.0742,
+        "needle_recall": 0.0938,
+        "attn_cos_q4": 0.1957
+      },
+      "K=32": {
+        "top16_recall": 0.1035,
+        "needle_recall": 0.125,
+        "attn_cos_q4": 0.2271
+      },
+      "K=64": {
+        "top16_recall": 0.1484,
+        "needle_recall": 0.2188,
+        "attn_cos_q4": 0.332
+      }
+    }
+  }
+}

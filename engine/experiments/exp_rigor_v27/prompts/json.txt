@@ -1,0 +1,12 @@
+{
+  "service": "asi-inference-engine",
+  "version": "2.7.0",
+  "status": "ok",
+  "metrics": {
+    "throughput_tok_s": 12.4,
+    "cache_hit_pct": 89.2,
+    "active_nodes": 8
+  },
+  "endpoints": [
+    {"path": "/v1/generate", "method": "POST"},
+    {"path": "/v1/health", "method": "

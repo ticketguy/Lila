@@ -1,1 +1,1 @@
-"""Lila Core: model-backed conversation orchestration and tool routing."""
+"""Minimal Python compatibility helper (`private_storage`) while remaining modules port to C11."""

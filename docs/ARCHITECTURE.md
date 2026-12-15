@@ -1,14 +1,23 @@
-# Lila System Architecture
+# Lila System Architecture (Pure-C11 Unified Runtime)
 
-## Big Picture (In Plain English)
+## Overview
 
-**Lila** is built from independent, standalone-capable subsystems (ASI inference engine, `vTalks` voice ASR, Safety Harness, OIA identity vault, Windows Dynamic Island, and future standalone `Sensa` media intelligence) that compose cleanly together when running the full assistant — split across **Windows for human interaction** and **Linux/WSL for thinking, speech, security, and execution**:
+**Lila** is composed of independent, standalone-capable Pure-C11 engines connected together by **LilaHub (ABI v1)** with zero `.NET` and zero Python in the core daemon or desktop UI:
 
-1. **You interact on Windows** through the floating **Dynamic Island** (`Lila.Desktop.exe`) — typing messages, attaching photos or local videos, pressing `Right Ctrl` or `Pause` to speak, dragging to highlight a region of your screen, inspecting background tasks/world nodes/evals, or approving sensitive tool actions.
-2. **Every request travels over mutual-TLS HTTPS (`https://127.0.0.1:8765`)** with a local CA, leaf SHA-256 certificate pinning, and a Bearer token in Windows Credential Manager. No plain HTTP fallback exists, and nothing leaves to external APIs unless you run an explicit network tool.
-3. **The WSL Daemon (`lila.service` / `LilaDaemon`)** owns one long-lived `LilaCore` instance, keeps Parakeet voice ASR warm in RAM (`vTalks`), publishes live SSE updates (`/events/stream`, `/chat/stream`), runs scheduled jobs and timed reminders (`_monitor_loop` active in headless mode), hot-reloads promoted tools (`CapabilityPromotionService`) and `.asi` cartridges, and protects visual captures.
-4. **`LilaCore` (Standalone ASI v2.4 Native Engine — Zero `llama_cpp`)** loads `.asi` model cartridges (`liblila_asi.so`, no `llama-cpp-python`), handles prompt reasoning, clean token streaming, local image OCR + local video ingestion (`media_ingest.py`), and up to `8` tool rounds — **but never authorizes or runs tools itself**.
-5. **The Harness & OIA Kernel (`src/harness/` + `src/oia/`)** act as the safety bodyguard and executor: validating inputs, resolving canonical file/process/network/hardware/UI targets across `30` reviewed resolvers (while keeping `power_action` fail-closed), gating `computer_act` & `screen_capture` through `OiaComputerUseApprovalGate`, requiring cryptographic owner confirmation via Argon2id + AES-256-GCM + Step 4 HMAC proofs, running commands in bounded sandboxes, and verifying results independently.
+1. **Windows Desktop Presence (`native/lila_island/lila_island.exe`, `261 KB`, `~14 MB` RAM):**
+   - Translucent frosted-glass floating Island (collapsed `64×64` orb, tucked `22×56` hover-restoring edge tab, expanded `380×560` panel) + borderless floating Dynamic Island pill (`LWA_COLORKEY` transparency) + 4-tab **System Info & Harness Hub** (`480×580`).
+   - Connects over **persistent HTTP/1.1 Keep-Alive mTLS 1.2** (`lila_schannel.c` via native Windows Schannel + Credential Manager + `CurrentUser\MY` cert + constant-time SHA-256 server pin) with transparent auto-reconnect and a silent WSL2 keep-alive supervisor.
+   - Plays Lila's Kokoro-82M voice replies natively via Win32 `PlaySoundW` and toggles **Always-Active Voice Mode** with **`Fn+P` (`Pause`)** (plus push-to-talk `Right Ctrl` and instant `Esc` barge-in).
+2. **Headless Pure-C11 Daemon (`native/lila-daemon-c11`, `122 KB`):**
+   - Loads `engine/asi/liblila_asi.so` dynamically via `dlopen` (zero changes to `engine/asi/`) and serves persistent Keep-Alive mTLS REST + SSE streaming on `https://127.0.0.1:8765`.
+   - Exposes `lila-cli` (`84 KB`) for local terminal chat and `deploy/start-lila.sh` for Linux, macOS, and Raspberry Pi / Edge SBCs.
+3. **Strict Architectural Separation:**
+   - **`lila_hub` (`native/lila_hub/`):** Pure connector board (auto-discovers built-ins, drop-in `plugins/*/lila_plugin.json`, and remote Edge/MCU nodes over HTTP `/cmd`). Does **not** own capability logic.
+   - **`lila_capabilities` (`native/lila_capabilities/`):** Independent zero-`malloc` Capability Engine owning versioned skills/bundles, prompt-injection filtering, SHA-256 hash-chained audit ledger, task-scoped activation, Context Reclamation, and gap tracking. During chat, `lila-daemon-c11` automatically activates matching capabilities (`system.hardware`, `hub.systems`, `media.sensa`), injects live verified C11 telemetry into the turn context, and reclaims immediately after.
+   - **`lila_harness` + `lila_sandbox` + `lila_oia`:** Fail-closed policy enforcement (`lila_policy.c`), one-use Owner Approvals verified by PBKDF2-HMAC-SHA256 (`lila_oia.c`), scrubbed-env fixed-argv sandbox execution (`lila_sandbox.c`), and verified execution traces.
+   - **`lila_system` (`native/lila_system/`):** Read-only host hardware & performance telemetry (`lila-sentinel`: CPU model, cores, MHz, live CPU %, 1m load, RAM/Swap, Disk, Daemon RSS, uptime), one-shot CSPRNG gesture tokens (`lila-perception`), and workstation registry.
+   - **`lila_sensa` (`native/lila_sensa/` + `src/sensa/native/libsensa_native.so`):** Auto-loaded C11 adapter verifying 8 native vision, Hungarian tracking, and STFT/RNNoise audio kernels.
+   - **`vTalks` (`src/vtalks/`):** C11 DSP (`libvtalks_dsp.so`), C11 cross-OS audio (`libvtalks_audio.so`, `vtalks_audio.dll`), and Kokoro-82M neural TTS (`/voice/speak`).
 
 ---
 
@@ -16,61 +25,35 @@
 
 ```mermaid
 flowchart LR
-    Owner["Human Owner"] <--> Island["Windows Dynamic Island<br/>(Lila.Desktop.exe + Core)"]
-    Island <-->|"mTLS 1.2+ & Bearer Token<br/>https://127.0.0.1:8765 + SSE"| Daemon["WSL Daemon<br/>(LilaDaemon / lila.service)"]
-    Island -.->|"NamedPipe CLI Bridge<br/>--capture-screen / --input-action"| CU["Harness Computer-Use<br/>(NativeScreenCapture / NativeInput)"]
+    Owner["Human Owner"] <--> Island["Pure-C11 Lila Island<br/>(lila_island.exe | 261 KB | ~14 MB RAM)"]
+    Island <-->|"Persistent mTLS 1.2 Keep-Alive + SSE<br/>https://127.0.0.1:8765"| Daemon["Pure-C11 Daemon<br/>(lila-daemon-c11 | 122 KB)"]
 
-    subgraph WSL["WSL2 Local Runtime (Linux)"]
-        Daemon --> vTalks["vTalks ASR<br/>(parecord + libparakeet.so / parakeet-cli)"]
-        Daemon --> OIA["OIA Identity Vault<br/>(Argon2id + AES-256-GCM)"]
-        Daemon --> Core["LilaCore Brain<br/>(Standalone ASI v2.4 .asi, zero llama_cpp)"]
-        Daemon --> Events["VersionedEventStream +<br/>BackgroundTaskScheduler + Reminders"]
-        Core -->|"untrusted <tool_call>"| Harness["HarnessExecutor & Policy Kernel<br/>(50 active / 53 defined + 6 opt Workstation)"]
-        OIA -->|"Step 4 HMAC + OiaComputerUseApprovalGate"| Harness
-        Harness --> Orchestrator["BoundedTaskOrchestrator (M5)<br/>+ compose_workflow + delegate_subtasks<br/>+ Live CapabilityPromotionService (M10)"]
-        Harness --> World["EnvironmentalWorldModel<br/>(Host + USB / ADB / MCU + Win System32 Bridge)"]
-        Harness --> Perception["VisualPerceptionBroker (M7)<br/>+ Windows.Media.Ocr (stdin) / Tesseract + media_ingest"]
-        Harness --> Verify["BoundedProcessBroker (M3) +<br/>IndependentVerifierRegistry (M4)"]
+    subgraph Hub["LilaHub Connector Board (ABI v1 — Auto-Discovery)"]
+        Daemon --> ASI["lila-asi<br/>(liblila_asi.so via dlopen)"]
+        Daemon --> Caps["lila-capabilities<br/>(Standalone, SHA-256 Audit + Reclamation)"]
+        Daemon --> Harness["lila-harness + lila-sandbox<br/>(Fail-Closed Policy + One-Use Approvals)"]
+        Daemon --> OIA["lila-oia<br/>(PBKDF2-SHA256 + Lockout)"]
+        Daemon --> Sentinel["lila-sentinel + lila-perception<br/>(Live Hardware/Perf Telemetry)"]
+        Daemon --> Sensa["lila-sensa<br/>(8/8 Native C11 Vision & Audio Kernels)"]
+        Daemon --> VTalks["lila-vtalks<br/>(C11 DSP + Kokoro-82M Voice)"]
+        Daemon --> Plugins["Drop-in plugins/*/lila_plugin.json<br/>+ Edge/MCU HTTP /cmd Nodes"]
     end
 ```
 
 ---
 
-## Component Responsibilities
+## Live mTLS Endpoints (`https://127.0.0.1:8765`)
 
-| Component | Where It Lives | Plain-English Responsibility | Deep-Dive Doc |
-|---|---|---|---|
-| **Dynamic Island** | `source/windows/Lila.Desktop/` & `Lila.Desktop.Core/` | Floating Windows pill/panel, non-stealing overlay, screen highlighter, Raw Input shortcuts, Inspector tabs, NamedPipe OS bridge | [ISLAND.md](./ISLAND.md) |
-| **LilaCore & ASI v2.4** | `source/src/core/` | Standalone `.asi` inference (zero `llama_cpp`), live `.asi` reload, local OCR/video context extraction, streaming filters, 8-round tool loop, working-state compaction | [CORE.md](./CORE.md) |
-| **Harness** | `source/src/harness/` | Policy checks, sandboxed processes, file-descriptor target locks, DAG orchestration, `compose_workflow`, `delegate_subtasks`, live computer-use gate, USB/MCU + Win bridge, `media_ingest`, live tool hot-reload | [HARNESS.md](./HARNESS.md) |
-| **vTalks** | `source/src/vtalks/` | Local `parecord` capture, warm `libparakeet.so` streaming (`PulseStream` + `EdgeGuard` + `AnchorFlush`), private OIA voice capture | [VTALKS.md](./VTALKS.md) |
-| **OIA & Transport** | `source/src/oia/` & `src/daemon/oia_harness.py` | Encrypted owner secret, challenge-bound approval proofs, `30` reviewed resolvers + `OiaComputerUseApprovalGate`, `VerifiedFileHandle` anti-TOCTOU, mTLS + SHA-256 leaf pinning | [OIA.md](./OIA.md) |
-| **Daemon & Ops** | `source/src/daemon/` & `deploy/` | Systemd unit `lila.service`, provisioning scripts, HTTPS/SSE endpoints, headless `_monitor_loop` & timed reminders, live capability promotion events | [DAEMON_AND_OPERATIONS.md](./DAEMON_AND_OPERATIONS.md) |
-| **Standalone Reuse** | All modular packages above | How to embed any standalone subsystem (ASI, UI, vTalks, Harness, OIA, future Sensa, REST/SSE client) without locking into full Lila | [STANDALONE_INTEGRATION_GUIDE.md](./STANDALONE_INTEGRATION_GUIDE.md) |
-
----
-
-## Request Lifecycles at a Glance
-
-### Text or Media Chat (`POST /chat` or `/chat/stream`)
-1. Island sends prompt (plus optional highlighted region, local `images`/`image_paths`, or `video_paths`) -> `LilaDaemon` serializes via `_interaction_lock` -> `LilaCore.think()`.
-2. Because the native `.asi` C runtime (`v2.4`) is text-only today (no `llama_cpp`), attached images are extracted locally via OCR (`Windows.Media.Ocr` via stdin / Tesseract), and attached local videos (`.mp4`/`.mov`/`.mkv`/`.webm`/`.avi`/`.m4v`, `<= 250 MB`) are inspected via `media_ingest.py` (`ffprobe` metadata + `ffmpeg` keyframes -> OCR + optional `vTalks` Parakeet audio transcription).
-3. Text deltas stream cleanly through `IncrementalVisibleStreamFilter` (hiding internal `<think>` / `<tool_call>` tags and accidental secret patterns).
-4. Any `<tool_call>` passes through `HarnessExecutor`: auto-approved read/info/delegation calls run immediately (multi-call turns execute on `BoundedTaskOrchestrator`); approval-gated calls pause cleanly behind OIA challenges (`30` reviewed resolvers + `OiaComputerUseApprovalGate`, while unreviewed `power_action` fails closed); outcomes verify and write to `logs/harness/traces.jsonl` + `memory/experiences.jsonl`.
-
-### Push-to-Talk Voice (`Right Ctrl` / `Pause`)
-1. Windows Raw Input detects `Right Ctrl` hold or `Pause` toggle without swallowing desktop keys.
-2. `POST /voice/start` starts `parecord --raw` (`16 kHz` mono PCM); `vTalks-PulseStream` + `VTalksEdgeGuard` emit live `voice.transcript` SSE updates to the Island.
-3. `POST /voice/stop` finishes via `vTalks-AnchorFlush` (full-context pass for `<= 15s` utterances) and passes the unmodified transcript to `LilaCore.think()`.
-
----
-
-## Proof & System Verification Snapshot (Observed Live)
-
-- **`lila.service` (systemd user daemon):** Active (`active (running)`) on `https://127.0.0.1:8765`, booting `models/Qwen3.5-0.8B-heretic-Q4_K_M-imatrix.asi` via **`ASI v2.4 with Sieve [mode=fast] (speculative=on)`**, loading **`51` registered tools** (`54` defined Core+Harness including `sandbox_run` and `3` disabled memory tools; plus `6` optional Workstation tools). `LilaDaemon` defaults `lazy_tools=True` (`LILA_LAZY_TOOLS=1` + `LILA_N_CTX=6144` in `~/.config/lila/service.env`), with the tightened voice constitution + category-grouped lazy index and full **Phases 1–3** `CapabilityEngine` (`11` bundles, `11` skills, `50` active callable tools, immutable hash-chained audit ledger) wired live.
-- **Live mTLS REST Probes (`https://127.0.0.1:8765`):** Verified `200 OK` on `/status` (`MainPID=236017`, `ready: true`), `/capabilities/engine` (`bundles: 11`, `skills: 11`), `/capabilities/audit` (`integrity_ok: true`, `issues: []`), `/capabilities/gaps`, `POST /capabilities/discover`, plus `/health`, `/eval`, `/environment`, `/tasks`, `/traces`, `/capabilities/candidates`, and `/owner/status`, and verified live `POST /chat` execution through `lila.service` with zero `lila_asi_eval_batch(prefix)` errors (`turn-93cfde1d5765`).
-- **Harness, Capability Engine, OIA & Daemon Verification Suites (Observed after final edits):**
-  - Core Harness & Completion (`test_harness_completion`, `test_daemon_target_presentation`, `test_harness_computer_use_and_context`, `test_harness_world_and_composition`, `test_m10_capability_learning`, `test_daemon_m6_m8_http`, `test_m2_end_to_end_security`): **38/38 passed** (`21.451s`).
-  - Phase 1–4 Orchestration, Multi-Agent, Eval & Tools (`test_harness_frontier_phase1_3`, `test_harness_multi_agent_and_learning`, `test_harness_routing_and_eval`, `test_harness_workspace_and_tools`, `test_live_phase3_4_wiring`, `test_m5_durable_orchestration`): **35/35 passed** (`12.313s`).
-  - OIA, Manifests, Audit & Scheduler (`test_oia_approval_integration`, `test_oia_public_api`, `test_capability_manifests`, `test_approval_continuation`, `test_remaining_fixes_audit`, `test_daemon_background_scheduler`): **54/54 passed** (`2.514s`).
-  - Full Capability Engine (Phases 1–3) + Core + Harness + Daemon Combined Run (`test_capability_engine`, `test_capability_engine_phases2_3`, `test_phase1_core_intelligence`, `test_conversation_reliability`, `test_static_prefix_and_lazy_tools`, `test_harness_completion`, `test_service_voice_api`, `test_daemon_approvals`, `test_daemon_m6_m8_http`, `test_m10_capability_learning`, `test_capability_manifests`, `test_remaining_fixes_audit`): **123/123 passed** (`48.028s`).
+| Endpoint | Module | Purpose |
+|---|---|---|
+| `GET /health`, `/status` | `lila_daemon` | Runtime state, ASI model, decode `tok/s`, prefill `ms`, mTLS, OIA, uptime |
+| `POST /chat`, `POST /chat/cancel` | `lila_asi_bridge` | JSON or live SSE token streaming with automatic live capability/hardware telemetry |
+| `GET /hub/status` | `lila_hub` | Auto-discovered standalones, drop-in plugins, and Edge/MCU nodes |
+| `GET /sentinel/triage` | `lila_system` | Live CPU model/cores/MHz/%, load, RAM/Swap, Disk, Daemon RSS, uptime |
+| `GET /sensa/status` | `lila_sensa` | Verified native C11 Sensa vision & audio kernel status (`8/8`) |
+| `GET /capabilities/snapshot`, `/audit` | `lila_capabilities` | Registered/active skills, reclamations, gaps, SHA-256 audit chain integrity |
+| `POST /capabilities/activate`, `/reclaim`, `/register` | `lila_capabilities` | Task-scoped activation, Context Reclamation, injection-checked registration |
+| `POST /tools/invoke`, `GET /approvals`, `GET /traces` | `lila_harness` | Policy-checked tool invocation, pending approvals, verified execution traces |
+| `POST /owner/enroll`, `/owner/verify`, `/owner/approvals/<id>/decision` | `lila_oia` + `lila_harness` | Owner passphrase enrollment, verification, and one-use approval decisions |
+| `GET /sandbox/status` | `lila_sandbox` | Host isolation probe (`rlimit_broker` / `bwrap`) |
+| `POST /voice/speak`, `/voice/start`, `/voice/stop`, `/voice/cancel` | `vTalks` | Kokoro-82M 24 kHz WAV speech synthesis and voice session control |

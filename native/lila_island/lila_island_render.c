@@ -1,0 +1,994 @@
+/*
+ * lila_island_render.c — Pixel-for-Pixel Pure C11 GDI+ Renderer for Lila Island
+ */
+
+#ifdef _WIN32
+
+#include "lila_island_render.h"
+#include <math.h>
+#include <string.h>
+
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
+#define LILA_TAU ((float)(2.0 * M_PI))
+
+/* ------------------------------------------------------------------------- */
+/* 1. Dynamic GDI+ Flat API + DWM Frosted Glass Loader                       */
+/* ------------------------------------------------------------------------- */
+
+#define LOAD_GP(field, name) do { \
+    FARPROC _fp = GetProcAddress(gp->dll, (name)); \
+    if (!_fp) { lila_gdip_shutdown(gp); return -1; } \
+    memcpy(&gp->field, &_fp, sizeof(_fp)); \
+} while (0)
+
+int lila_gdip_init(LilaGdipApi *gp) {
+    if (!gp) return -1;
+    memset(gp, 0, sizeof(*gp));
+    gp->dll = LoadLibraryA("gdiplus.dll");
+    if (!gp->dll) return -1;
+
+    LOAD_GP(Startup,                "GdiplusStartup");
+    LOAD_GP(Shutdown,               "GdiplusShutdown");
+    LOAD_GP(CreateFromHDC,          "GdipCreateFromHDC");
+    LOAD_GP(DeleteGraphics,         "GdipDeleteGraphics");
+    LOAD_GP(GraphicsClear,          "GdipGraphicsClear");
+    LOAD_GP(SetSmoothingMode,       "GdipSetSmoothingMode");
+    LOAD_GP(SetPixelOffsetMode,     "GdipSetPixelOffsetMode");
+    LOAD_GP(SaveGraphics,           "GdipSaveGraphics");
+    LOAD_GP(RestoreGraphics,        "GdipRestoreGraphics");
+    LOAD_GP(SetClipPath,            "GdipSetClipPath");
+    LOAD_GP(ResetClip,              "GdipResetClip");
+    LOAD_GP(TranslateTransform,     "GdipTranslateWorldTransform");
+    LOAD_GP(ScaleTransform,         "GdipScaleWorldTransform");
+    LOAD_GP(ResetTransform,         "GdipResetWorldTransform");
+
+    LOAD_GP(CreatePath,             "GdipCreatePath");
+    LOAD_GP(DeletePath,             "GdipDeletePath");
+    LOAD_GP(AddPathArc,             "GdipAddPathArc");
+    LOAD_GP(AddPathLine,            "GdipAddPathLine");
+    LOAD_GP(AddPathEllipse,         "GdipAddPathEllipse");
+    LOAD_GP(AddPathRectangle,       "GdipAddPathRectangle");
+    LOAD_GP(ClosePathFigure,        "GdipClosePathFigure");
+
+    LOAD_GP(CreateSolidFill,        "GdipCreateSolidFill");
+    LOAD_GP(CreateLineBrush,        "GdipCreateLineBrushFromRectWithAngle");
+    LOAD_GP(CreatePathGradient,     "GdipCreatePathGradientFromPath");
+    LOAD_GP(SetPathGradCenter,      "GdipSetPathGradientCenterPoint");
+    LOAD_GP(SetPathGradCenterColor, "GdipSetPathGradientCenterColor");
+    LOAD_GP(SetPathGradSurround,    "GdipSetPathGradientSurroundColorsWithCount");
+    LOAD_GP(DeleteBrush,            "GdipDeleteBrush");
+
+    LOAD_GP(CreatePen1,             "GdipCreatePen1");
+    LOAD_GP(CreatePen2,             "GdipCreatePen2");
+    LOAD_GP(SetPenLineCap,          "GdipSetPenLineCap197819");
+    LOAD_GP(SetPenLineJoin,         "GdipSetPenLineJoin");
+    LOAD_GP(DeletePen,              "GdipDeletePen");
+
+    LOAD_GP(FillPath,               "GdipFillPath");
+    LOAD_GP(DrawPath,               "GdipDrawPath");
+    LOAD_GP(FillEllipse,            "GdipFillEllipse");
+    LOAD_GP(DrawEllipse,            "GdipDrawEllipse");
+    LOAD_GP(FillRectangle,          "GdipFillRectangle");
+    LOAD_GP(DrawLine,               "GdipDrawLine");
+    LOAD_GP(DrawLines,              "GdipDrawLines");
+    LOAD_GP(DrawArc,                "GdipDrawArc");
+    LOAD_GP(DrawClosedCurve2,       "GdipDrawClosedCurve2");
+
+    LOAD_GP(CreateRegionPath,       "GdipCreateRegionPath");
+    LOAD_GP(GetRegionHRgn,          "GdipGetRegionHRgn");
+    LOAD_GP(DeleteRegion,           "GdipDeleteRegion");
+
+    GdiplusStartupInput in = { 1, NULL, FALSE, FALSE };
+    if (gp->Startup(&gp->token, &in, NULL) != 0) {
+        FreeLibrary(gp->dll);
+        memset(gp, 0, sizeof(*gp));
+        return -1;
+    }
+    gp->ready = 1;
+    return 0;
+}
+
+void lila_gdip_shutdown(LilaGdipApi *gp) {
+    if (!gp) return;
+    if (gp->ready && gp->Shutdown) gp->Shutdown(gp->token);
+    if (gp->dll) FreeLibrary(gp->dll);
+    memset(gp, 0, sizeof(*gp));
+}
+
+typedef HRESULT (WINAPI *pfn_DwmSetWindowAttribute)(HWND, DWORD, LPCVOID, DWORD);
+typedef struct { int AccentState, AccentFlags, GradientColor, AnimationId; } LilaAccentPolicy;
+typedef struct { int Attribute; void *Data; int SizeOfData; } LilaWinCompAttrData;
+typedef BOOL (WINAPI *pfn_SetWindowCompositionAttribute)(HWND, LilaWinCompAttrData *);
+typedef LONG (WINAPI *pfn_RtlGetVersion)(OSVERSIONINFOW *);
+
+int lila_win_apply_glass_backdrop(HWND hwnd) {
+    if (!hwnd) return 0;
+    DWORD build = 0;
+    HMODULE ntdll = GetModuleHandleA("ntdll.dll");
+    if (ntdll) {
+        pfn_RtlGetVersion rtl_ver = NULL;
+        FARPROC fp = GetProcAddress(ntdll, "RtlGetVersion");
+        if (fp) {
+            memcpy(&rtl_ver, &fp, sizeof(fp));
+            OSVERSIONINFOW vi;
+            memset(&vi, 0, sizeof(vi));
+            vi.dwOSVersionInfoSize = sizeof(vi);
+            if (rtl_ver(&vi) == 0) build = vi.dwBuildNumber;
+        }
+    }
+
+    int glass_ok = 0;
+    HMODULE dwm = LoadLibraryA("dwmapi.dll");
+    if (dwm) {
+        pfn_DwmSetWindowAttribute set_attr = NULL;
+        FARPROC fp = GetProcAddress(dwm, "DwmSetWindowAttribute");
+        if (fp) {
+            memcpy(&set_attr, &fp, sizeof(fp));
+            int dark = 1;
+            set_attr(hwnd, 20, &dark, sizeof(dark));
+            if (build >= 22000) {
+                int corner = 2; /* DWMWCP_ROUND */
+                int backdrop = 3; /* DWMSBT_TRANSIENTWINDOW */
+                set_attr(hwnd, 33, &corner, sizeof(corner));
+                if (set_attr(hwnd, 38, &backdrop, sizeof(backdrop)) == 0) glass_ok = 1;
+            }
+        }
+        FreeLibrary(dwm);
+    }
+
+    if (!glass_ok && build >= 17134) {
+        HMODULE u32 = GetModuleHandleA("user32.dll");
+        if (u32) {
+            pfn_SetWindowCompositionAttribute set_wca = NULL;
+            FARPROC fp = GetProcAddress(u32, "SetWindowCompositionAttribute");
+            if (fp) {
+                memcpy(&set_wca, &fp, sizeof(fp));
+                LilaAccentPolicy pol = { 3, 2, (int)0x99121620u, 0 }; /* ACCENT_ENABLE_BLURBEHIND */
+                LilaWinCompAttrData data = { 19, &pol, (int)sizeof(pol) };
+                if (set_wca(hwnd, &data)) glass_ok = 1;
+            }
+        }
+    }
+    return glass_ok;
+}
+
+void lila_win_place_directly_behind(HWND behind, HWND front) {
+    if (!behind || !front) return;
+    SetWindowPos(behind, front, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+}
+
+/* ------------------------------------------------------------------------- */
+/* 2. Geometry Helpers                                                       */
+/* ------------------------------------------------------------------------- */
+
+GpPath *lila_make_rounded_rect(const LilaGdipApi *gp, float x, float y, float w, float h, float radius) {
+    GpPath *path = NULL;
+    if (gp->CreatePath(GP_FILL_ALTERNATE, &path) != 0 || !path) return NULL;
+    float d = radius * 2.0f;
+    if (d > w) d = w;
+    if (d > h) d = h;
+    if (d <= 0.5f) {
+        gp->AddPathRectangle(path, x, y, w, h);
+        return path;
+    }
+    gp->AddPathArc(path, x,         y,         d, d, 180.0f, 90.0f);
+    gp->AddPathArc(path, x + w - d, y,         d, d, 270.0f, 90.0f);
+    gp->AddPathArc(path, x + w - d, y + h - d, d, d,   0.0f, 90.0f);
+    gp->AddPathArc(path, x,         y + h - d, d, d,  90.0f, 90.0f);
+    gp->ClosePathFigure(path);
+    return path;
+}
+
+HRGN lila_make_rounded_hrgn(const LilaGdipApi *gp, HDC hdc, int w, int h, float radius) {
+    if (w <= 0 || h <= 0) return NULL;
+    GpPath *path = lila_make_rounded_rect(gp, 0.0f, 0.0f, (float)w, (float)h, radius);
+    if (!path) return CreateRoundRectRgn(0, 0, w + 1, h + 1, (int)(radius * 2), (int)(radius * 2));
+    GpRegion *reg = NULL;
+    GpGraphics *g = NULL;
+    HRGN hrgn = NULL;
+    if (gp->CreateRegionPath(path, &reg) == 0 && reg) {
+        if (gp->CreateFromHDC(hdc, &g) == 0 && g) {
+            gp->GetRegionHRgn(reg, g, &hrgn);
+            gp->DeleteGraphics(g);
+        }
+        gp->DeleteRegion(reg);
+    }
+    gp->DeletePath(path);
+    return hrgn ? hrgn : CreateRoundRectRgn(0, 0, w + 1, h + 1, (int)(radius * 2), (int)(radius * 2));
+}
+
+void lila_fill_rounded_box(
+    const LilaGdipApi *gp,
+    GpGraphics *g,
+    float x, float y, float w, float h,
+    float radius,
+    GpARGB fill_argb,
+    GpARGB border_argb,
+    float border_w
+) {
+    if (w < 2.0f || h < 2.0f) return;
+    GpPath *p = lila_make_rounded_rect(gp, x, y, w, h, radius);
+    if (!p) return;
+    if ((fill_argb >> 24) > 0) {
+        GpSolidFill *b = NULL;
+        if (gp->CreateSolidFill(fill_argb, &b) == 0 && b) {
+            gp->FillPath(g, b, p);
+            gp->DeleteBrush(b);
+        }
+    }
+    if ((border_argb >> 24) > 0 && border_w > 0.0f) {
+        GpPen *pen = NULL;
+        if (gp->CreatePen1(border_argb, border_w, GP_UNIT_WORLD, &pen) == 0 && pen) {
+            gp->DrawPath(g, pen, p);
+            gp->DeletePen(pen);
+        }
+    }
+    gp->DeletePath(p);
+}
+
+/* ------------------------------------------------------------------------- */
+/* 3. Exact Frosted-Glass Surface (MainForm.PaintIslandSurface 1:1)          */
+/* ------------------------------------------------------------------------- */
+
+void lila_draw_island_surface(
+    const LilaGdipApi *gp,
+    GpGraphics *g,
+    int w, int h,
+    float dpi_scale,
+    int expanded,
+    int tucked,
+    LilaVisualState visual_state,
+    float wash_phase
+) {
+    if (w < 4 || h < 4) return;
+    gp->SetSmoothingMode(g, GP_SMOOTHING_ANTIALIAS);
+    gp->SetPixelOffsetMode(g, GP_PIXEL_OFFSET_HIGHQUAL);
+
+    float radius = (tucked ? 14.0f : (expanded ? 16.0f : 18.0f)) * dpi_scale;
+    GpPath *path = lila_make_rounded_rect(gp, 1.0f, 1.0f, (float)w - 3.0f, (float)h - 3.0f, radius);
+    if (!path) return;
+
+    /* Base dark glass tint (#141820) */
+    GpSolidFill *base_fill = NULL;
+    if (gp->CreateSolidFill(GP_ARGB(255, 20, 24, 32), &base_fill) == 0 && base_fill) {
+        gp->FillPath(g, base_fill, path);
+        gp->DeleteBrush(base_fill);
+    }
+
+    /* Directional 35-deg state-reactive breathing wash */
+    float breath = 0.72f + 0.28f * (0.5f + 0.5f * sinf(wash_phase * LILA_TAU));
+    GpARGB wash_s, wash_e, bord_s, bord_e;
+    switch (visual_state) {
+        case LILA_VIS_LISTENING:
+            wash_s = GP_ARGB((int)(56.0f * breath), 124, 156, 255);
+            wash_e = GP_ARGB(10, 124, 156, 255);
+            bord_s = GP_ARGB(168, 124, 156, 255);
+            bord_e = GP_ARGB(72, 124, 156, 255);
+            break;
+        case LILA_VIS_SPEAKING:
+        case LILA_VIS_THINKING:
+            wash_s = GP_ARGB((int)(56.0f * breath), 176, 108, 255);
+            wash_e = GP_ARGB(10, 124, 156, 255);
+            bord_s = GP_ARGB(168, 176, 108, 255);
+            bord_e = GP_ARGB(72, 124, 156, 255);
+            break;
+        case LILA_VIS_ATTENTION:
+        case LILA_VIS_INTERRUPTED:
+            wash_s = GP_ARGB((int)(54.0f * breath), 255, 184, 107);
+            wash_e = GP_ARGB(8, 255, 184, 107);
+            bord_s = GP_ARGB(172, 255, 184, 107);
+            bord_e = GP_ARGB(68, 255, 184, 107);
+            break;
+        case LILA_VIS_MUTED:
+        case LILA_VIS_ERROR:
+            wash_s = GP_ARGB(30, 255, 93, 93);
+            wash_e = GP_ARGB(6, 255, 93, 93);
+            bord_s = GP_ARGB(115, 255, 93, 93);
+            bord_e = GP_ARGB(46, 255, 255, 255);
+            break;
+        default:
+            wash_s = GP_ARGB(22, 124, 156, 255);
+            wash_e = GP_ARGB(8, 176, 108, 255);
+            bord_s = GP_ARGB(58, 255, 255, 255);
+            bord_e = GP_ARGB(34, 255, 255, 255);
+            break;
+    }
+
+    GpRectF full_rf = { 0.0f, 0.0f, (float)w, (float)h };
+    GpLineGradient *wash = NULL;
+    if (gp->CreateLineBrush(&full_rf, wash_s, wash_e, 35.0f, FALSE, GP_WRAP_TILE_FLIP_XY, &wash) == 0 && wash) {
+        gp->FillPath(g, wash, path);
+        gp->DeleteBrush(wash);
+    }
+
+    /* Top 36% iOS frosted-glass specular sheen */
+    float sheen_h = (float)h * 0.36f;
+    if (sheen_h < 16.0f) sheen_h = 16.0f;
+    GpRectF sheen_rf = { 0.0f, 0.0f, (float)w, sheen_h };
+    GpLineGradient *sheen = NULL;
+    if (gp->CreateLineBrush(&sheen_rf, GP_ARGB(26, 255, 255, 255), GP_ARGB(0, 255, 255, 255),
+                            90.0f, FALSE, GP_WRAP_TILE_FLIP_XY, &sheen) == 0 && sheen) {
+        gp->SetClipPath(g, path, GP_COMBINE_REPLACE);
+        gp->FillRectangle(g, sheen, 0.0f, 0.0f, (float)w, sheen_h);
+        gp->ResetClip(g);
+        gp->DeleteBrush(sheen);
+    }
+
+    /* Crisp inner glass rim */
+    if (w > 8 && h > 8) {
+        float ir = radius - 1.0f;
+        if (ir < 4.0f) ir = 4.0f;
+        GpPath *inner_path = lila_make_rounded_rect(gp, 2.2f, 2.2f, (float)w - 5.4f, (float)h - 5.4f, ir);
+        if (inner_path) {
+            GpLineGradient *rim_b = NULL;
+            if (gp->CreateLineBrush(&full_rf, GP_ARGB(44, 255, 255, 255), GP_ARGB(10, 255, 255, 255),
+                                    90.0f, FALSE, GP_WRAP_TILE_FLIP_XY, &rim_b) == 0 && rim_b) {
+                GpPen *rim_p = NULL;
+                if (gp->CreatePen2(rim_b, 1.0f, GP_UNIT_WORLD, &rim_p) == 0 && rim_p) {
+                    gp->DrawPath(g, rim_p, inner_path);
+                    gp->DeletePen(rim_p);
+                }
+                gp->DeleteBrush(rim_b);
+            }
+            gp->DeletePath(inner_path);
+        }
+    }
+
+    /* Outer 35-deg gradient border */
+    GpLineGradient *bord_b = NULL;
+    if (gp->CreateLineBrush(&full_rf, bord_s, bord_e, 35.0f, FALSE, GP_WRAP_TILE_FLIP_XY, &bord_b) == 0 && bord_b) {
+        float bw = 1.5f * dpi_scale;
+        if (bw < 1.3f) bw = 1.3f;
+        GpPen *bord_p = NULL;
+        if (gp->CreatePen2(bord_b, bw, GP_UNIT_WORLD, &bord_p) == 0 && bord_p) {
+            gp->DrawPath(g, bord_p, path);
+            gp->DeletePen(bord_p);
+        }
+        gp->DeleteBrush(bord_b);
+    }
+
+    gp->DeletePath(path);
+}
+
+/* ------------------------------------------------------------------------- */
+/* 4. Exact Plasma Orb Avatar (IslandAvatarControl.OnPaint 1:1)              */
+/* ------------------------------------------------------------------------- */
+
+static GpARGB avatar_accent(LilaVisualState st) {
+    switch (st) {
+        case LILA_VIS_LISTENING:    return GP_ARGB(255,  70, 225, 255);
+        case LILA_VIS_SPEAKING:     return GP_ARGB(255, 255, 105, 200);
+        case LILA_VIS_ATTENTION:
+        case LILA_VIS_INTERRUPTED:  return GP_ARGB(255, 255, 184, 107);
+        case LILA_VIS_THINKING:     return GP_ARGB(255, 176, 108, 255);
+        case LILA_VIS_MUTED:
+        case LILA_VIS_ERROR:        return GP_ARGB(255, 255, 100, 100);
+        case LILA_VIS_DISCONNECTED: return GP_ARGB(255, 125, 132, 145);
+        default:                    return GP_ARGB(255, 124, 156, 255);
+    }
+}
+
+static float avatar_amp(LilaVisualState st) {
+    switch (st) {
+        case LILA_VIS_LISTENING:   return 0.60f;
+        case LILA_VIS_THINKING:    return 0.28f;
+        case LILA_VIS_SPEAKING:    return 0.75f;
+        case LILA_VIS_ATTENTION:
+        case LILA_VIS_INTERRUPTED: return 0.55f;
+        default:                   return 0.14f;
+    }
+}
+
+static GpARGB with_alpha(uint8_t a, GpARGB rgb) {
+    return (((GpARGB)a) << 24) | (rgb & 0x00FFFFFFu);
+}
+
+void lila_draw_avatar(
+    const LilaGdipApi *gp,
+    GpGraphics *g,
+    float x, float y, float w, float h,
+    LilaVisualState state,
+    int is_muted,
+    float phase,
+    int flashing_mute,
+    float flash_t
+) {
+    float sz = (w < h) ? w : h;
+    float scale = sz / 48.0f;
+    if (scale <= 0.0f) return;
+
+    gp->SetSmoothingMode(g, GP_SMOOTHING_ANTIALIAS);
+    gp->SetPixelOffsetMode(g, GP_PIXEL_OFFSET_HIGHQUAL);
+
+    float ox = x + (w - 48.0f * scale) * 0.5f;
+    float oy = y + (h - 48.0f * scale) * 0.5f;
+    float cx = ox + 24.0f * scale;
+    float cy = oy + 24.0f * scale;
+    float core_r = 13.0f * scale;
+    GpARGB accent = avatar_accent(state);
+    float t = phase * LILA_TAU;
+    float amp = avatar_amp(state);
+    float lvl = 0.55f + 0.45f * sinf(t * 2.0f) * sinf(t + 1.0f);
+
+    /* 1. Soft outer ambient halo */
+    {
+        float halo_r = 23.2f * scale;
+        GpPath *hp = NULL;
+        if (gp->CreatePath(GP_FILL_ALTERNATE, &hp) == 0 && hp) {
+            gp->AddPathEllipse(hp, cx - halo_r, cy - halo_r, halo_r * 2.0f, halo_r * 2.0f);
+            GpPathGradient *hb = NULL;
+            if (gp->CreatePathGradient(hp, &hb) == 0 && hb) {
+                GpPointF cp = { cx, cy };
+                GpARGB surr = with_alpha(0, accent);
+                int cnt = 1;
+                gp->SetPathGradCenter(hb, &cp);
+                gp->SetPathGradCenterColor(hb, with_alpha((uint8_t)(95 + (int)(65.0f * amp)), accent));
+                gp->SetPathGradSurround(hb, &surr, &cnt);
+                gp->FillEllipse(g, hb, cx - halo_r, cy - halo_r, halo_r * 2.0f, halo_r * 2.0f);
+                gp->DeleteBrush(hb);
+            }
+            gp->DeletePath(hp);
+        }
+    }
+
+    /* 2. Clipped obsidian inner sphere + 4 orbiting luminous plasma blobs */
+    {
+        UINT saved = 0;
+        gp->SaveGraphics(g, &saved);
+        GpPath *clip = NULL;
+        if (gp->CreatePath(GP_FILL_ALTERNATE, &clip) == 0 && clip) {
+            gp->AddPathEllipse(clip, cx - core_r, cy - core_r, core_r * 2.0f, core_r * 2.0f);
+            gp->SetClipPath(g, clip, GP_COMBINE_REPLACE);
+            gp->DeletePath(clip);
+        }
+
+        GpSolidFill *core_fill = NULL;
+        if (gp->CreateSolidFill(GP_ARGB(240, 6, 8, 18), &core_fill) == 0 && core_fill) {
+            gp->FillEllipse(g, core_fill, cx - core_r, cy - core_r, core_r * 2.0f, core_r * 2.0f);
+            gp->DeleteBrush(core_fill);
+        }
+
+        for (int i = 0; i < 4; ++i) {
+            float angle = t * (0.8f + i * 0.25f) + i * 1.7f;
+            float blob_r = core_r * (0.62f + 0.14f * sinf(t * 1.4f + (float)i));
+            float orbit_k = 0.40f * (1.0f + amp * lvl * 0.55f);
+            float bx = cx + cosf(angle) * core_r * orbit_k;
+            float by = cy + sinf(angle * 1.2f) * core_r * orbit_k;
+            GpARGB bcol = (i % 2 == 1) ? with_alpha(205, accent) : GP_ARGB(165, 255, 255, 255);
+
+            GpPath *bp = NULL;
+            if (gp->CreatePath(GP_FILL_ALTERNATE, &bp) == 0 && bp) {
+                gp->AddPathEllipse(bp, bx - blob_r, by - blob_r, blob_r * 2.0f, blob_r * 2.0f);
+                GpPathGradient *bb = NULL;
+                if (gp->CreatePathGradient(bp, &bb) == 0 && bb) {
+                    GpPointF cp = { bx, by };
+                    GpARGB surr = with_alpha(0, accent);
+                    int cnt = 1;
+                    gp->SetPathGradCenter(bb, &cp);
+                    gp->SetPathGradCenterColor(bb, bcol);
+                    gp->SetPathGradSurround(bb, &surr, &cnt);
+                    gp->FillEllipse(g, bb, bx - blob_r, by - blob_r, blob_r * 2.0f, blob_r * 2.0f);
+                    gp->DeleteBrush(bb);
+                }
+                gp->DeletePath(bp);
+            }
+        }
+        gp->RestoreGraphics(g, saved);
+    }
+
+    /* 3. Undulating 64-point organic wave ring */
+    {
+        GpPointF pts[64];
+        for (int i = 0; i < 64; ++i) {
+            float a = ((float)i / 64.0f) * LILA_TAU;
+            float wave = sinf(a * 5.0f + t * 3.0f) * sinf(a * 3.0f - t * 2.2f)
+                       + 0.4f * sinf(a * 9.0f + t * 5.0f);
+            float dist = core_r * 1.24f + wave * core_r * 0.22f * amp * (0.45f + lvl);
+            pts[i].X = cx + cosf(a) * dist;
+            pts[i].Y = cy + sinf(a) * dist;
+        }
+        float pw = 1.8f * scale;
+        if (pw < 1.6f) pw = 1.6f;
+        GpPen *wpen = NULL;
+        if (gp->CreatePen1(with_alpha(238, accent), pw, GP_UNIT_WORLD, &wpen) == 0 && wpen) {
+            gp->DrawClosedCurve2(g, wpen, pts, 64, 0.35f);
+            gp->DeletePen(wpen);
+        }
+    }
+
+    /* 4. Thin outer orbital track + 14-dot Thinking comet trail */
+    {
+        float orbit_r = core_r * 1.50f;
+        float tw = 1.0f * scale;
+        if (tw < 1.0f) tw = 1.0f;
+        GpPen *tpen = NULL;
+        if (gp->CreatePen1(with_alpha(75, accent), tw, GP_UNIT_WORLD, &tpen) == 0 && tpen) {
+            gp->DrawEllipse(g, tpen, cx - orbit_r, cy - orbit_r, orbit_r * 2.0f, orbit_r * 2.0f);
+            gp->DeletePen(tpen);
+        }
+
+        if (state == LILA_VIS_THINKING) {
+            for (int i = 0; i < 14; ++i) {
+                float da = t * 2.4f - i * 0.22f;
+                int al = (int)((1.0f - i * 0.068f) * 255.0f);
+                if (al < 10) al = 10;
+                if (al > 255) al = 255;
+                float dr = (1.85f - i * 0.09f) * scale;
+                if (dr < 0.9f * scale) dr = 0.9f * scale;
+                float dx = cx + cosf(da) * orbit_r;
+                float dy = cy + sinf(da) * orbit_r;
+                GpSolidFill *db = NULL;
+                if (gp->CreateSolidFill(with_alpha((uint8_t)al, accent), &db) == 0 && db) {
+                    gp->FillEllipse(g, db, dx - dr, dy - dr, dr * 2.0f, dr * 2.0f);
+                    gp->DeleteBrush(db);
+                }
+            }
+        }
+    }
+
+    /* 5. Mute badge (#FF5D5D bottom-right circle + white minus bar) */
+    if (is_muted || state == LILA_VIS_MUTED) {
+        float ff = flashing_mute ? (1.0f + 0.8f * sinf(flash_t * (float)M_PI)) : 1.0f;
+        float bsz = 15.5f * scale * ff;
+        float bcx = ox + 39.5f * scale;
+        float bcy = oy + 39.5f * scale;
+        float bx = bcx - bsz * 0.5f;
+        float by = bcy - bsz * 0.5f;
+
+        if (flashing_mute) {
+            float inf = 3.5f * scale;
+            GpSolidFill *fg = NULL;
+            if (gp->CreateSolidFill(GP_ARGB(110, 255, 93, 93), &fg) == 0 && fg) {
+                gp->FillEllipse(g, fg, bx - inf, by - inf, bsz + inf * 2.0f, bsz + inf * 2.0f);
+                gp->DeleteBrush(fg);
+            }
+        }
+        GpSolidFill *bf = NULL;
+        if (gp->CreateSolidFill(GP_ARGB(255, 255, 93, 93), &bf) == 0 && bf) {
+            gp->FillEllipse(g, bf, bx, by, bsz, bsz);
+            gp->DeleteBrush(bf);
+        }
+        GpPen *bb = NULL;
+        if (gp->CreatePen1(GP_ARGB(190, 18, 22, 30), 1.6f * scale, GP_UNIT_WORLD, &bb) == 0 && bb) {
+            gp->DrawEllipse(g, bb, bx, by, bsz, bsz);
+            gp->DeletePen(bb);
+        }
+        float half_w = 3.2f * scale * ff;
+        float lw = 1.8f * scale * ff;
+        if (lw < 1.6f) lw = 1.6f;
+        GpPen *mp = NULL;
+        if (gp->CreatePen1(GP_ARGB(255, 255, 255, 255), lw, GP_UNIT_WORLD, &mp) == 0 && mp) {
+            gp->SetPenLineCap(mp, GP_LINECAP_ROUND, GP_LINECAP_ROUND, 0);
+            gp->DrawLine(g, mp, bcx - half_w, bcy, bcx + half_w, bcy);
+            gp->DeletePen(mp);
+        }
+    }
+}
+
+/* ------------------------------------------------------------------------- */
+/* 5. Exact 5-Bar Voice Equalizer (IslandEqualizerControl.OnPaint 1:1)       */
+/* ------------------------------------------------------------------------- */
+
+void lila_draw_equalizer(
+    const LilaGdipApi *gp,
+    GpGraphics *g,
+    float x, float y, float w, float h,
+    LilaVisualState state,
+    float phase
+) {
+    if (state != LILA_VIS_LISTENING && state != LILA_VIS_SPEAKING) return;
+    gp->SetSmoothingMode(g, GP_SMOOTHING_ANTIALIAS);
+    float scale = h / 14.0f;
+    if (scale < 1.0f) scale = 1.0f;
+    float bw = 2.5f * scale;
+    float gap = 2.0f * scale;
+    float total_w = 5.0f * bw + 4.0f * gap;
+    float start_x = x + (w - total_w) * 0.5f;
+    float cy = y + h * 0.5f;
+    GpARGB col = (state == LILA_VIS_SPEAKING) ? GP_ARGB(255, 207, 163, 255) : GP_ARGB(255, 165, 188, 255);
+
+    GpSolidFill *br = NULL;
+    if (gp->CreateSolidFill(col, &br) != 0 || !br) return;
+    for (int i = 0; i < 5; ++i) {
+        float wave = 0.5f + 0.5f * sinf((phase + i * 0.14f) * LILA_TAU);
+        float bh = (3.2f + 9.8f * wave) * scale;
+        float bx = start_x + i * (bw + gap);
+        float by = cy - bh * 0.5f;
+        float r = (bw < bh) ? bw : bh;
+        GpPath *p = lila_make_rounded_rect(gp, bx, by, bw, bh, r * 0.5f);
+        if (p) {
+            gp->FillPath(g, br, p);
+            gp->DeletePath(p);
+        }
+    }
+    gp->DeleteBrush(br);
+}
+
+/* ------------------------------------------------------------------------- */
+/* 6. Exact Circular Icon Button + Edge Tab (IslandIconButton.OnPaint 1:1)   */
+/* ------------------------------------------------------------------------- */
+
+static void draw_vector_icon(const LilaGdipApi *gp, GpGraphics *g, GpPen *pen, GpARGB fill_col, LilaIslandIcon icon) {
+    GpSolidFill *dot = NULL;
+    switch (icon) {
+        case LILA_ICON_SETTINGS:
+            gp->DrawEllipse(g, pen, 8.5f, 8.5f, 7.0f, 7.0f);
+            for (int i = 0; i < 8; ++i) {
+                float a = i * (float)M_PI / 4.0f;
+                gp->DrawLine(g, pen, 12.0f + cosf(a) * 6.2f, 12.0f + sinf(a) * 6.2f,
+                                     12.0f + cosf(a) * 9.2f, 12.0f + sinf(a) * 9.2f);
+            }
+            break;
+        case LILA_ICON_MORE_HORIZONTAL:
+            if (gp->CreateSolidFill(fill_col, &dot) == 0 && dot) {
+                gp->FillEllipse(g, dot,  4.2f, 10.2f, 3.6f, 3.6f);
+                gp->FillEllipse(g, dot, 10.2f, 10.2f, 3.6f, 3.6f);
+                gp->FillEllipse(g, dot, 16.2f, 10.2f, 3.6f, 3.6f);
+                gp->DeleteBrush(dot);
+            }
+            break;
+        case LILA_ICON_ARROW_LEFT: {
+            GpPointF pts[3] = { {11, 6}, {5, 12}, {11, 18} };
+            gp->DrawLine(g, pen, 19, 12, 5, 12);
+            gp->DrawLines(g, pen, pts, 3);
+            break;
+        }
+        case LILA_ICON_CHEVRON_LEFT: {
+            GpPointF pts[3] = { {15, 5}, {8, 12}, {15, 19} };
+            gp->DrawLines(g, pen, pts, 3);
+            break;
+        }
+        case LILA_ICON_CHEVRON_RIGHT: {
+            GpPointF pts[3] = { {9, 5}, {16, 12}, {9, 19} };
+            gp->DrawLines(g, pen, pts, 3);
+            break;
+        }
+        case LILA_ICON_MICROPHONE: {
+            GpPath *mic = lila_make_rounded_rect(gp, 9.0f, 3.0f, 6.0f, 11.0f, 3.0f);
+            if (mic) { gp->DrawPath(g, pen, mic); gp->DeletePath(mic); }
+            gp->DrawArc(g, pen, 5.0f, 6.0f, 14.0f, 13.0f, 0.0f, 180.0f);
+            gp->DrawLine(g, pen, 12.0f, 19.0f, 12.0f, 22.0f);
+            break;
+        }
+        case LILA_ICON_SEND: {
+            GpPointF pts[3] = { {6, 11}, {12, 5}, {18, 11} };
+            gp->DrawLine(g, pen, 12.0f, 19.0f, 12.0f, 5.0f);
+            gp->DrawLines(g, pen, pts, 3);
+            break;
+        }
+        case LILA_ICON_STOP: {
+            GpPath *sp = lila_make_rounded_rect(gp, 6.5f, 6.5f, 11.0f, 11.0f, 2.2f);
+            if (sp && gp->CreateSolidFill(fill_col, &dot) == 0 && dot) {
+                gp->FillPath(g, dot, sp);
+                gp->DeleteBrush(dot);
+            }
+            if (sp) gp->DeletePath(sp);
+            break;
+        }
+        case LILA_ICON_ATTACH:
+            gp->DrawArc(g, pen, 7.0f,  3.5f, 10.0f, 10.0f, 180.0f, 180.0f);
+            gp->DrawLine(g, pen, 17.0f, 8.5f, 17.0f, 16.0f);
+            gp->DrawArc(g, pen, 9.0f, 11.5f,  8.0f,  8.0f,   0.0f, 180.0f);
+            gp->DrawLine(g, pen,  9.0f, 15.5f,  9.0f,  7.5f);
+            gp->DrawArc(g, pen, 9.0f,  5.5f,  5.0f,  5.0f, 180.0f, 180.0f);
+            gp->DrawLine(g, pen, 14.0f,  8.0f, 14.0f, 15.0f);
+            break;
+        case LILA_ICON_CLOSE:
+            gp->DrawLine(g, pen,  6.0f,  6.0f, 18.0f, 18.0f);
+            gp->DrawLine(g, pen, 18.0f,  6.0f,  6.0f, 18.0f);
+            break;
+        case LILA_ICON_SCREEN_HIGHLIGHT: {
+            GpPointF c1[3] = { {4, 9}, {4, 4}, {9, 4} };
+            GpPointF c2[3] = { {15, 4}, {20, 4}, {20, 9} };
+            GpPointF c3[3] = { {20, 15}, {20, 20}, {15, 20} };
+            GpPointF c4[3] = { {9, 20}, {4, 20}, {4, 15} };
+            gp->DrawLines(g, pen, c1, 3);
+            gp->DrawLines(g, pen, c2, 3);
+            gp->DrawLines(g, pen, c3, 3);
+            gp->DrawLines(g, pen, c4, 3);
+            if (gp->CreateSolidFill(fill_col, &dot) == 0 && dot) {
+                gp->FillEllipse(g, dot, 10.2f, 10.2f, 3.6f, 3.6f);
+                gp->DeleteBrush(dot);
+            }
+            break;
+        }
+    }
+}
+
+void lila_draw_icon_button(
+    const LilaGdipApi *gp,
+    GpGraphics *g,
+    float x, float y, float w, float h,
+    const LilaIconBtnStyle *st
+) {
+    if (!st || w < 4.0f || h < 4.0f) return;
+    gp->SetSmoothingMode(g, GP_SMOOTHING_ANTIALIAS);
+    gp->SetPixelOffsetMode(g, GP_PIXEL_OFFSET_HIGHQUAL);
+
+    float min_wh = (w < h) ? w : h;
+    float scale = min_wh / 24.0f;
+    if (scale < 0.65f) scale = 0.65f;
+
+    /* Shape path */
+    GpPath *shape = NULL;
+    if (gp->CreatePath(GP_FILL_ALTERNATE, &shape) != 0 || !shape) return;
+    float bx = x + 1.0f, by = y + 1.0f, bw = w - 2.0f, bh = h - 2.0f;
+    if (st->is_edge_tab) {
+        float ds = h / 56.0f;
+        if (ds < 1.0f) ds = 1.0f;
+        float rad = 14.0f * ds;
+        if (rad > bw - 2.0f) rad = bw - 2.0f;
+        if (rad < 2.0f) rad = 2.0f;
+        if (!st->is_docked_right) {
+            gp->AddPathLine(shape, bx, by, bx + bw - rad, by);
+            gp->AddPathArc(shape, bx + bw - rad * 2.0f, by, rad * 2.0f, rad * 2.0f, 270.0f, 90.0f);
+            gp->AddPathLine(shape, bx + bw, by + rad, bx + bw, by + bh - rad);
+            gp->AddPathArc(shape, bx + bw - rad * 2.0f, by + bh - rad * 2.0f, rad * 2.0f, rad * 2.0f, 0.0f, 90.0f);
+            gp->AddPathLine(shape, bx + bw - rad, by + bh, bx, by + bh);
+            gp->AddPathLine(shape, bx, by + bh, bx, by);
+        } else {
+            gp->AddPathLine(shape, bx + rad, by, bx + bw, by);
+            gp->AddPathLine(shape, bx + bw, by, bx + bw, by + bh);
+            gp->AddPathLine(shape, bx + bw, by + bh, bx + rad, by + bh);
+            gp->AddPathArc(shape, bx, by + bh - rad * 2.0f, rad * 2.0f, rad * 2.0f, 90.0f, 90.0f);
+            gp->AddPathLine(shape, bx, by + bh - rad, bx, by + rad);
+            gp->AddPathArc(shape, bx, by, rad * 2.0f, rad * 2.0f, 180.0f, 90.0f);
+        }
+        gp->ClosePathFigure(shape);
+    } else {
+        gp->AddPathEllipse(shape, bx, by, bw, bh);
+    }
+
+    /* Background fill */
+    int active_grad = st->enabled && !st->is_edge_tab &&
+        (st->is_primary || st->activity_state == LILA_VIS_LISTENING ||
+         st->activity_state == LILA_VIS_SPEAKING || st->activity_state == LILA_VIS_THINKING);
+    if (active_grad) {
+        GpRectF rf = { x, y, w, h };
+        GpLineGradient *lg = NULL;
+        if (gp->CreateLineBrush(&rf, GP_ARGB(255, 124, 156, 255), GP_ARGB(255, 176, 108, 255),
+                                35.0f, FALSE, GP_WRAP_TILE_FLIP_XY, &lg) == 0 && lg) {
+            gp->FillPath(g, lg, shape);
+            gp->DeleteBrush(lg);
+        }
+    } else {
+        GpARGB bg;
+        if (st->is_edge_tab) {
+            bg = GP_ARGB((st->is_dimmed && !st->hovered) ? 115 : 225, 20, 24, 32);
+        } else if (!st->enabled) {
+            bg = GP_ARGB(18, 255, 255, 255);
+        } else if (st->is_muted || st->activity_state == LILA_VIS_MUTED || st->activity_state == LILA_VIS_ERROR) {
+            bg = GP_ARGB(46, 255, 93, 93);
+        } else if (st->activity_state == LILA_VIS_ATTENTION) {
+            bg = GP_ARGB(50, 255, 184, 107);
+        } else if (st->pressed) {
+            bg = GP_ARGB(65, 255, 255, 255);
+        } else if (st->hovered) {
+            bg = GP_ARGB(40, 255, 255, 255);
+        } else {
+            bg = GP_ARGB(20, 255, 255, 255);
+        }
+        GpSolidFill *sb = NULL;
+        if (gp->CreateSolidFill(bg, &sb) == 0 && sb) {
+            gp->FillPath(g, sb, shape);
+            gp->DeleteBrush(sb);
+        }
+    }
+
+    /* Border */
+    GpARGB bcol = 0;
+    if (st->is_edge_tab) {
+        if (st->activity_state == LILA_VIS_ATTENTION) bcol = GP_ARGB(180, 255, 184, 107);
+        else if (st->activity_state == LILA_VIS_LISTENING) bcol = GP_ARGB(180, 124, 156, 255);
+        else if (st->activity_state == LILA_VIS_SPEAKING || st->activity_state == LILA_VIS_THINKING)
+            bcol = GP_ARGB(180, 176, 108, 255);
+        else bcol = GP_ARGB(60, 255, 255, 255);
+    } else {
+        if (st->activity_state == LILA_VIS_ATTENTION) bcol = GP_ARGB(180, 255, 184, 107);
+        else if (st->is_muted || st->activity_state == LILA_VIS_MUTED || st->activity_state == LILA_VIS_ERROR)
+            bcol = GP_ARGB(170, 255, 93, 93);
+        else if (!st->is_primary) bcol = GP_ARGB(38, 255, 255, 255);
+    }
+    if (bcol != 0) {
+        float penw = scale * 0.7f;
+        if (penw < 1.0f) penw = 1.0f;
+        GpPen *bp = NULL;
+        if (gp->CreatePen1(bcol, penw, GP_UNIT_WORLD, &bp) == 0 && bp) {
+            gp->DrawPath(g, bp, shape);
+            gp->DeletePen(bp);
+        }
+    }
+    gp->DeletePath(shape);
+
+    uint8_t alpha = (uint8_t)((st->is_edge_tab && st->is_dimmed && !st->hovered) ? 115 : (st->enabled ? 245 : 105));
+    GpARGB icon_col = (!st->is_edge_tab && (st->is_muted || st->activity_state == LILA_VIS_MUTED))
+        ? GP_ARGB(alpha, 255, 142, 142) : GP_ARGB(alpha, 255, 255, 255);
+
+    if (st->is_edge_tab) {
+        float ds = h / 56.0f;
+        if (ds < 1.0f) ds = 1.0f;
+        if (st->is_muted || st->activity_state == LILA_VIS_MUTED) {
+            float dsz = 7.0f * ds;
+            float dx = x + (w - dsz) * 0.5f, dy = y + 7.0f * ds;
+            GpSolidFill *gb = NULL, *db = NULL;
+            if (gp->CreateSolidFill(GP_ARGB(100, 255, 93, 93), &gb) == 0 && gb) {
+                gp->FillEllipse(g, gb, dx - 2.5f * ds, dy - 2.5f * ds, dsz + 5.0f * ds, dsz + 5.0f * ds);
+                gp->DeleteBrush(gb);
+            }
+            if (gp->CreateSolidFill(GP_ARGB(255, 255, 93, 93), &db) == 0 && db) {
+                gp->FillEllipse(g, db, dx, dy, dsz, dsz);
+                gp->DeleteBrush(db);
+            }
+        }
+        float csz = 13.0f * ds;
+        if (csz > w * 0.62f) csz = w * 0.62f;
+        UINT saved = 0;
+        gp->SaveGraphics(g, &saved);
+        gp->TranslateTransform(g, x + (w - csz) * 0.5f, y + (h - csz) * 0.5f, GP_MATRIX_PREPEND);
+        gp->ScaleTransform(g, csz / 24.0f, csz / 24.0f, GP_MATRIX_PREPEND);
+        GpPen *cp = NULL;
+        if (gp->CreatePen1(icon_col, 2.2f, GP_UNIT_WORLD, &cp) == 0 && cp) {
+            gp->SetPenLineCap(cp, GP_LINECAP_ROUND, GP_LINECAP_ROUND, 0);
+            gp->SetPenLineJoin(cp, GP_LINEJOIN_ROUND);
+            draw_vector_icon(gp, g, cp, icon_col, st->icon);
+            gp->DeletePen(cp);
+        }
+        gp->RestoreGraphics(g, saved);
+
+        if (st->activity_state == LILA_VIS_LISTENING || st->activity_state == LILA_VIS_SPEAKING) {
+            GpARGB bc = (st->activity_state == LILA_VIS_SPEAKING) ? GP_ARGB(255, 207, 163, 255) : GP_ARGB(255, 165, 188, 255);
+            GpSolidFill *bb = NULL;
+            if (gp->CreateSolidFill(bc, &bb) == 0 && bb) {
+                float mw = 2.0f * ds, mg = 2.0f * ds;
+                float sx = x + (w - (3.0f * mw + 2.0f * mg)) * 0.5f;
+                float by2 = y + h - 6.0f * ds;
+                for (int i = 0; i < 3; ++i) {
+                    float wv = 0.5f + 0.5f * sinf((st->tab_phase + i * 0.22f) * LILA_TAU);
+                    float mh = (3.0f + 6.0f * wv) * ds;
+                    gp->FillRectangle(g, bb, sx + i * (mw + mg), by2 - mh, mw, mh);
+                }
+                gp->DeleteBrush(bb);
+            }
+        }
+        return;
+    }
+
+    float isz = 16.5f * scale;
+    UINT saved = 0;
+    gp->SaveGraphics(g, &saved);
+    gp->TranslateTransform(g, x + (w - isz) * 0.5f, y + (h - isz) * 0.5f, GP_MATRIX_PREPEND);
+    gp->ScaleTransform(g, isz / 24.0f, isz / 24.0f, GP_MATRIX_PREPEND);
+    GpPen *ip = NULL;
+    if (gp->CreatePen1(icon_col, 2.0f, GP_UNIT_WORLD, &ip) == 0 && ip) {
+        gp->SetPenLineCap(ip, GP_LINECAP_ROUND, GP_LINECAP_ROUND, 0);
+        gp->SetPenLineJoin(ip, GP_LINEJOIN_ROUND);
+        draw_vector_icon(gp, g, ip, icon_col, st->icon);
+        gp->DeletePen(ip);
+    }
+    if (st->is_muted && st->icon == LILA_ICON_MICROPHONE) {
+        GpPen *mp = NULL;
+        if (gp->CreatePen1(GP_ARGB(255, 255, 93, 93), 2.1f, GP_UNIT_WORLD, &mp) == 0 && mp) {
+            gp->SetPenLineCap(mp, GP_LINECAP_ROUND, GP_LINECAP_ROUND, 0);
+            gp->DrawLine(g, mp, 4.0f, 4.0f, 20.0f, 20.0f);
+            gp->DeletePen(mp);
+        }
+    }
+    gp->RestoreGraphics(g, saved);
+}
+
+/* ------------------------------------------------------------------------- */
+/* 7. Exact Composer Input Pill (MainForm.PaintInputPill 1:1)                */
+/* ------------------------------------------------------------------------- */
+
+void lila_draw_input_pill(
+    const LilaGdipApi *gp,
+    GpGraphics *g,
+    float x, float y, float w, float h,
+    float dpi_scale,
+    int focused
+) {
+    if (w < 4.0f || h < 4.0f) return;
+    gp->SetSmoothingMode(g, GP_SMOOTHING_ANTIALIAS);
+    GpARGB border = focused ? GP_ARGB(185, 124, 156, 255) : GP_ARGB(52, 255, 255, 255);
+    float bw = dpi_scale;
+    if (bw < 1.0f) bw = 1.0f;
+    lila_fill_rounded_box(gp, g, x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, 17.0f * dpi_scale,
+                          GP_ARGB(255, 20, 24, 34), border, bw);
+}
+
+/* ------------------------------------------------------------------------- */
+/* 8. Exact Bottom-Center Dynamic Island Pill (LilaScreenOverlayForm 1:1)    */
+/* ------------------------------------------------------------------------- */
+
+void lila_draw_dynamic_island_pill(
+    const LilaGdipApi *gp,
+    GpGraphics *g,
+    float x, float y, float w, float h,
+    float dpi_scale,
+    LilaVisualState state,
+    int is_idle_chip,
+    float anim_phase
+) {
+    if (w < 20.0f || h < 20.0f) return;
+    gp->SetSmoothingMode(g, GP_SMOOTHING_ANTIALIAS);
+    gp->SetPixelOffsetMode(g, GP_PIXEL_OFFSET_HIGHQUAL);
+
+    GpARGB accent = avatar_accent(state);
+    float px = x + 1.0f;
+    float py = y + 1.0f;
+    float pw = w - 2.0f;
+    float ph = h - 2.0f;
+    float radius = ph * 0.5f;
+
+    /* 1. Crisp opaque dark glass pill fill (#141820) + top 50% specular sheen (no outer box halo) */
+    GpPath *path = lila_make_rounded_rect(gp, px, py, pw, ph, radius);
+    if (!path) return;
+    GpSolidFill *fill = NULL;
+    if (gp->CreateSolidFill(GP_ARGB(255, 20, 24, 32), &fill) == 0 && fill) {
+        gp->FillPath(g, fill, path);
+        gp->DeleteBrush(fill);
+    }
+
+    GpRectF sheen_rf = { px, py, pw, ph * 0.5f };
+    GpLineGradient *sheen = NULL;
+    if (gp->CreateLineBrush(&sheen_rf, GP_ARGB(28, 255, 255, 255), GP_ARGB(0, 255, 255, 255),
+                            90.0f, FALSE, GP_WRAP_TILE_FLIP_XY, &sheen) == 0 && sheen) {
+        gp->SetClipPath(g, path, GP_COMBINE_REPLACE);
+        gp->FillRectangle(g, sheen, px, py, pw, ph * 0.5f);
+        gp->ResetClip(g);
+        gp->DeleteBrush(sheen);
+    }
+
+    /* 2. 35-deg accent -> white gradient border cleanly hugging the capsule */
+    GpRectF pill_rf = { px, py, pw, ph };
+    GpLineGradient *bord = NULL;
+    if (gp->CreateLineBrush(&pill_rf, accent, GP_ARGB(65, 255, 255, 255),
+                            35.0f, FALSE, GP_WRAP_TILE_FLIP_XY, &bord) == 0 && bord) {
+        float bw = 1.4f * dpi_scale;
+        if (bw < 1.3f) bw = 1.3f;
+        GpPen *pen = NULL;
+        if (gp->CreatePen2(bord, bw, GP_UNIT_WORLD, &pen) == 0 && pen) {
+            gp->DrawPath(g, pen, path);
+            gp->DeletePen(pen);
+        }
+        gp->DeleteBrush(bord);
+    }
+    gp->DeletePath(path);
+
+    /* 4. Left avatar badge (36x36 active / 30x30 idle) */
+    float ava_sz = (is_idle_chip ? 30.0f : 36.0f) * dpi_scale;
+    float ax = x + 8.0f * dpi_scale;
+    float ay = y + (h - ava_sz) * 0.5f;
+    lila_draw_avatar(gp, g, ax, ay, ava_sz, ava_sz, state, (state == LILA_VIS_MUTED), anim_phase, 0, 0.0f);
+
+    /* 5. Right 7-bar animated gradient equalizer when active */
+    if (!is_idle_chip) {
+        int bar_count = 7;
+        float bar_w = 3.0f * dpi_scale;
+        float bar_gap = 3.0f * dpi_scale;
+        float total_w = bar_count * bar_w + (bar_count - 1) * bar_gap;
+        float start_x = (x + w) - 16.0f * dpi_scale - total_w;
+        float max_bh = 20.0f * dpi_scale;
+        int active = (state == LILA_VIS_LISTENING || state == LILA_VIS_SPEAKING);
+        GpSolidFill *bb = NULL;
+        if (gp->CreateSolidFill(accent, &bb) == 0 && bb) {
+            for (int i = 0; i < bar_count; ++i) {
+                float lvl = active ? (0.28f + 0.72f * (0.5f + 0.5f * sinf(anim_phase * LILA_TAU + i * 0.85f))) : 0.22f;
+                float bh = max_bh * lvl;
+                if (bh < 4.0f * dpi_scale) bh = 4.0f * dpi_scale;
+                float bx = start_x + i * (bar_w + bar_gap);
+                float by = y + (h - bh) * 0.5f;
+                GpPath *bp = lila_make_rounded_rect(gp, bx, by, bar_w, bh, bar_w * 0.5f);
+                if (bp) {
+                    gp->FillPath(g, bb, bp);
+                    gp->DeletePath(bp);
+                }
+            }
+            gp->DeleteBrush(bb);
+        }
+    }
+}
+
+#endif /* _WIN32 */

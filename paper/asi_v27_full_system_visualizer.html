@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ASI v2.7 Full System Visualizer</title>
+  <style>
+    :root {
+      --bg: #0d1117;
+      --card: #161b22;
+      --inset: #0d1117;
+      --border: #30363d;
+      --fg: #e6edf3;
+      --muted: #8b949e;
+      --primary: #3b82f6;
+      --primary-fg: #ffffff;
+      --success: #22c55e;
+      --warning: #f59e0b;
+    }
+    body.light {
+      --bg: #f6f8fa;
+      --card: #ffffff;
+      --inset: #f0f3f6;
+      --border: #d0d7de;
+      --fg: #1f2328;
+      --muted: #656d76;
+      --primary: #2563eb;
+      --primary-fg: #ffffff;
+      --success: #16a34a;
+      --warning: #d97706;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 13px;
+      line-height: 1.45;
+    }
+    .container { max-width: 1240px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
+    .inset { background: var(--inset); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+    .row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+    .grid-6 { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+    .grid-8 { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 5px; }
+    .grid-12 { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 14px; }
+    .col-5 { grid-column: span 5; }
+    .col-7 { grid-column: span 7; }
+    @media (max-width: 960px) {
+      .grid-2, .grid-4, .grid-12 { grid-template-columns: 1fr; }
+      .grid-6 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .col-5, .col-7 { grid-column: span 1; }
+    }
+    h1 { margin: 0; font-size: 16px; font-weight: 600; }
+    .muted { color: var(--muted); font-size: 12px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .badge {
+      display: inline-block; padding: 2px 8px; border-radius: 6px;
+      font-size: 11px; font-weight: 600; color: var(--primary-fg);
+    }
+    .badge-ok { background: var(--success); }
+    .badge-warn { background: var(--warning); }
+    button, select {
+      background: var(--inset); color: var(--fg); border: 1px solid var(--border);
+      border-radius: 8px; padding: 6px 10px; font-size: 12px; cursor: pointer;
+    }
+    button.active, button.primary {
+      background: var(--primary); color: var(--primary-fg); border-color: var(--primary); font-weight: 600;
+    }
+    .btn-group { display: flex; gap: 6px; }
+    .btn-group button { flex: 1; }
+    .divider { border-top: 1px solid var(--border); padding-top: 10px; margin-top: 10px; }
+    .pill {
+      display: inline-block; padding: 2px 6px; border-radius: 5px;
+      background: var(--inset); border: 1px solid var(--border); color: var(--muted); font-size: 11px;
+    }
+    .tile {
+      border: 1px solid var(--border); border-radius: 6px; padding: 4px 2px;
+      text-align: center; font-size: 11px; transition: all 0.2s ease;
+    }
+    .tile-hot { border-color: var(--success); color: var(--success); }
+    .tile-comp { border-color: var(--primary); background: var(--primary); color: var(--primary-fg); font-weight: 600; }
+    .tile-pf { border-color: var(--warning); background: var(--warning); color: var(--primary-fg); font-weight: 600; }
+    .tile-off { opacity: 0.45; text-decoration: line-through; }
+    .bar-wrap {
+      width: 100%; height: 22px; border-radius: 8px; background: var(--inset);
+      border: 1px solid var(--border); overflow: hidden; display: flex; font-size: 11px; font-weight: 600;
+    }
+    .bar-seg { display: flex; align-items: center; justify-content: center; color: #fff; white-space: nowrap; overflow: hidden; transition: width 0.25s ease; }
+    .legend-dot { width: 10px; height: 10px; border-radius: 2px; display: inline-block; margin-right: 5px; }
+    .kpi-val { font-size: 15px; font-weight: 700; margin-top: 3px; }
+    input[type="range"] { width: 100%; accent-color: var(--primary); margin-top: 6px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+
+    <!-- Header & Controls -->
+    <div class="card">
+      <div class="row">
+        <div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <h1>ASI v2.7 Full System Visualizer</h1>
+            <span id="badge-status" class="badge badge-warn mono">PROJECTED (S1/S2/C1)</span>
+          </div>
+          <div class="muted" style="margin-top:2px;">
+            End-to-end prompt → routing → skipping (MoE + Sieve) → Die-Bing → Read / Process / Overlap timing → reply
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button onclick="togglePlay()" id="btn-play" class="primary">Pause</button>
+          <button onclick="stepOnce()">Step Token</button>
+          <button onclick="resetSim()">Reset</button>
+          <button onclick="document.body.classList.toggle('light')" id="btn-theme">Light / Dark</button>
+        </div>
+      </div>
+
+      <div class="grid-4 divider">
+        <div>
+          <div class="muted" style="margin-bottom:4px;">Model &amp; Workload</div>
+          <select id="sel-preset" onchange="onControlChange()" class="mono" style="width:100%;">
+            <option value="m08">Qwen3.5-0.8B Q4R (In-RAM) [MEASURED]</option>
+            <option value="m27" selected>Qwen3.8-27B Dense Q4R (13.9G) [PROJECTED]</option>
+            <option value="moe">26.4B / 3.4B-Active Looped MoE [PROJECTED]</option>
+          </select>
+        </div>
+
+        <div>
+          <div class="muted" style="margin-bottom:4px;">Die-Bing Batch (Shared Wafer)</div>
+          <div class="btn-group">
+            <button onclick="setBatch(1)" id="btn-b1" class="mono">B=1</button>
+            <button onclick="setBatch(2)" id="btn-b2" class="mono active">B=2</button>
+            <button onclick="setBatch(4)" id="btn-b4" class="mono">B=4</button>
+          </div>
+        </div>
+
+        <div>
+          <div class="row" style="margin-bottom:2px;">
+            <span class="muted">Quartz RAM Budget</span>
+            <span id="lbl-ram" class="mono" style="font-weight:600;">2.00 GiB</span>
+          </div>
+          <input id="rng-ram" type="range" min="0.5" max="3.0" step="0.25" value="2.0" oninput="onControlChange()" />
+        </div>
+
+        <div>
+          <div class="muted" style="margin-bottom:4px;">Reply Length (Output Tokens)</div>
+          <div class="btn-group">
+            <button onclick="setReplyLen(16)" id="len-16" class="mono">16 tok</button>
+            <button onclick="setReplyLen(32)" id="len-32" class="mono active">32 tok</button>
+            <button onclick="setReplyLen(64)" id="len-64" class="mono">64 tok</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Input & Output -->
+    <div class="grid-2">
+      <div class="card">
+        <div class="row" style="margin-bottom:8px;">
+          <strong>1. Input Prompt &amp; C11 Hash-BPE Tokenizer</strong>
+          <span id="lbl-prefill" class="mono" style="color:var(--primary);">12 tokens · Prefill TTFT: --</span>
+        </div>
+        <div class="inset mono" style="font-size:12px;">
+          <span class="muted">&gt; </span>Explain in two clear sentences how CPU caches speed up programs:
+        </div>
+        <div id="prompt-tokens" style="display:flex;flex-wrap:wrap;gap:5px;margin-top:8px;" class="mono"></div>
+      </div>
+
+      <div class="card">
+        <div class="row" style="margin-bottom:8px;">
+          <strong>2. Generated Output Stream (Live Reply)</strong>
+          <span id="lbl-gen-progress" class="mono" style="color:var(--success);">0 / 32 tokens</span>
+        </div>
+        <div id="output-stream" class="inset" style="min-height:66px;font-size:12.5px;"></div>
+        <div class="row muted" style="margin-top:8px;">
+          <span><span class="legend-dot" style="background:var(--primary);"></span>Base verified token</span>
+          <span><span class="legend-dot" style="background:var(--success);"></span>Die-Bing accepted draft</span>
+          <span id="lbl-accept" class="mono" style="color:var(--fg);">Accept: 67.9%</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Layer Routing & Skipping -->
+    <div class="grid-12">
+      <div class="card col-5">
+        <div class="row" style="margin-bottom:6px;">
+          <strong>3. Layer-by-Layer Routing (ASIG0002 Graph)</strong>
+          <span id="lbl-layer-summary" class="mono muted">64 Layers</span>
+        </div>
+        <div class="muted" style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:8px;">
+          <span><span class="legend-dot" style="background:var(--success);"></span>Quartz RAM Hit</span>
+          <span><span class="legend-dot" style="background:var(--warning);"></span>Wafer-Stream Reading</span>
+          <span><span class="legend-dot" style="background:var(--primary);"></span>CPU Computing</span>
+        </div>
+        <div id="layer-grid" class="grid-8 mono"></div>
+        <div id="lbl-active-op" class="muted mono divider">Active: L0</div>
+      </div>
+
+      <div class="col-7 grid-2">
+        <div class="card">
+          <div class="row" style="margin-bottom:8px;">
+            <strong>4A. Skipping (MoE + Sieve Head)</strong>
+            <span id="lbl-skip-pct" class="mono" style="color:var(--success);">99.18% vocab skipped</span>
+          </div>
+          <div class="row muted" style="margin-bottom:6px;">
+            <span>FFN Expert Routing (TOPK_ROUTER)</span>
+            <span id="lbl-moe-note" class="mono">Dense 100%</span>
+          </div>
+          <div id="expert-grid" style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;" class="mono"></div>
+
+          <div class="divider">
+            <div class="row" style="margin-bottom:5px;">
+              <span class="muted">Sieve LM Head (248,320 words)</span>
+              <span class="mono" style="color:var(--primary);">2,048 scored (0.82%)</span>
+            </div>
+            <div class="bar-wrap" style="height:12px;">
+              <div class="bar-seg" style="width:4%;background:var(--primary);"></div>
+              <div class="bar-seg" style="width:96%;background:var(--success);opacity:0.4;"></div>
+            </div>
+            <div class="row muted mono" style="margin-top:4px;font-size:11px;">
+              <span>Stage 1: 1-bit FWHT screen</span>
+              <span>246,272 skipped</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="row" style="margin-bottom:8px;">
+            <strong>4B. Wafer-Stream Ring + Quartz</strong>
+            <span class="mono" style="color:var(--warning);">32 MiB Fixed Ring</span>
+          </div>
+          <div id="ring-slots" class="grid-8 mono"></div>
+          <div class="divider mono" style="font-size:12px;display:flex;flex-direction:column;gap:6px;">
+            <div class="row"><span class="muted">Quartz RAM Hit Rate:</span><span id="lbl-qhit" style="color:var(--success);font-weight:700;">--</span></div>
+            <div class="row"><span class="muted">OS Page Cache (mincore):</span><span style="color:var(--success);font-weight:700;">0.0% (0 MajFlt)</span></div>
+            <div class="row"><span class="muted">Sustained SSD Read:</span><span id="lbl-ssd-bw">--</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Timing Waterfall & KPIs -->
+    <div class="card">
+      <div class="row" style="margin-bottom:8px;">
+        <strong>5. Per-Token &amp; Total Reply Timing Breakdown</strong>
+        <span id="lbl-total-summary" class="mono" style="color:var(--primary);font-weight:700;">Total Reply: --</span>
+      </div>
+
+      <div class="bar-wrap">
+        <div id="bar-read" class="bar-seg mono" style="width:30%;background:var(--warning);">SSD Read</div>
+        <div id="bar-proc" class="bar-seg mono" style="width:55%;background:var(--primary);">CPU Process</div>
+        <div id="bar-sieve" class="bar-seg mono" style="width:15%;background:var(--success);">Sieve</div>
+      </div>
+
+      <div class="row muted mono" style="margin-top:8px;font-size:11.5px;">
+        <span id="lbl-read-ms">SSD Read (Exposed): 0 ms</span>
+        <span id="lbl-overlap-ms">Hidden by Async Overlap: 0 ms</span>
+        <span id="lbl-proc-ms">CPU Compute: 0 ms</span>
+        <span id="lbl-sieve-ms">Sieve Head: 0 ms</span>
+        <span id="lbl-net-ms" style="color:var(--fg);font-weight:700;">Net Wall / Token: 0 ms</span>
+      </div>
+
+      <div class="grid-6 divider">
+        <div class="inset">
+          <div class="muted">TTFT (Prefill)</div>
+          <div id="kpi-ttft" class="kpi-val mono">--</div>
+        </div>
+        <div class="inset">
+          <div class="muted">Net Decode Speed</div>
+          <div id="kpi-tps" class="kpi-val mono" style="color:var(--primary);">--</div>
+        </div>
+        <div class="inset">
+          <div class="muted">Total Reply Time</div>
+          <div id="kpi-total" class="kpi-val mono" style="color:var(--success);">--</div>
+        </div>
+        <div class="inset">
+          <div class="muted">Active Bytes / Token</div>
+          <div id="kpi-bytes" class="kpi-val mono">--</div>
+        </div>
+        <div class="inset">
+          <div class="muted">Peak RSS (RAM)</div>
+          <div id="kpi-rss" class="kpi-val mono">--</div>
+        </div>
+        <div class="inset">
+          <div class="muted">vs Baseline</div>
+          <div id="kpi-speedup" class="kpi-val mono" style="color:var(--success);">--</div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    const PROMPT_TOKS = ["Explain", "in", "two", "clear", "sentences", "how", "CPU", "caches", "speed", "up", "programs", ":"];
+    const REPLY_WORDS = (
+      "CPU caches keep a tiny copy of frequently used instructions and data right next to the processor cores so they do not wait on slow main RAM. " +
+      "By serving repeated reads in nanoseconds instead of hundreds of cycles, caches eliminate memory stalls and keep arithmetic pipelines busy. " +
+      "When paired with aligned streaming tiles and shared-weight batching, even larger-than-RAM models stay predictable with zero OS page-cache bloat."
+    ).split(" ");
+
+    let preset = "m27", batch = 2, ramBudget = 2.0, replyLen = 32, playing = true;
+    let curTok = 0, curLayer = 0, ringPos = 0;
+
+    function computeMetrics() {
+      const hasMoE = (preset === "moe");
+      const totalLayers = preset === "m08" ? 24 : 64;
+      const fileGiB = preset === "m08" ? 0.50 : (preset === "m27" ? 13.90 : 14.10);
+      const activeMB = preset === "m08" ? 298.4 : (preset === "m27" ? 13900 : 1850);
+      const hotCapMB = Math.max(256, ramBudget * 1024 - 220);
+      const perLayerMB = preset === "m08" ? 12.0 : (preset === "m27" ? 210.0 : 52.0);
+      let hotLayers = preset === "m08" ? 24 : Math.min(totalLayers, Math.floor(hotCapMB / (preset === "m27" ? 210 : 140)));
+      if (preset === "m08" && ramBudget < 0.75) hotLayers = Math.floor(hotCapMB / 18);
+
+      const coldLayers = Math.max(0, totalLayers - hotLayers);
+      const coldReadMB = coldLayers * perLayerMB;
+      const ssdRate = batch === 1 ? 265 : (batch === 2 ? 367 : 444);
+
+      const ssdRawMs = coldReadMB > 0 ? (coldReadMB / ssdRate) * 1000 : 0;
+      const cpuPassMs = preset === "m08"
+        ? (batch === 1 ? 116.7 : (batch === 2 ? 120.0 : 210.0))
+        : (preset === "m27" ? (batch === 1 ? 2200 : (batch === 2 ? 2550 : 4100)) : (batch === 1 ? 410 : (batch === 2 ? 490 : 780)));
+      const sieveMs = preset === "m08" ? 6.5 : 18.0;
+
+      let hiddenMs = coldReadMB > 0 ? Math.min(ssdRawMs, cpuPassMs) * 0.82 : 0;
+      let exposedSsdMs = Math.max(0, ssdRawMs - hiddenMs);
+      const passWallMs = exposedSsdMs + cpuPassMs + sieveMs;
+
+      const acceptRate = batch === 1 ? 0 : (batch === 2 ? 0.6786 : 0.56);
+      const effTokPerPass = batch === 1 ? 1.0 : (batch === 2 ? 1.0 + acceptRate : 2.85);
+      let netMsPerTok = passWallMs / effTokPerPass;
+
+      if (preset === "m08") {
+        netMsPerTok = batch === 1 ? 123.2 : (batch === 2 ? 63.1 : 72.0);
+        exposedSsdMs = 0; hiddenMs = 0;
+      }
+
+      const tps = 1000 / netMsPerTok;
+      const ttftMs = preset === "m08" ? 397 : (preset === "m27" ? (coldReadMB > 0 ? 4800 : 1900) : 1650);
+      const totalReplySec = (ttftMs + replyLen * netMsPerTok) / 1000;
+      let qHitPct = (hotLayers / totalLayers) * 100;
+      if (hasMoE) qHitPct = Math.min(96, qHitPct + 28);
+
+      const peakRss = preset === "m08" ? 559 : Math.round(Math.min(ramBudget * 1024, fileGiB * 1024) + 64);
+      const speedupTxt = preset === "m08"
+        ? (batch === 2 ? "+40.2% vs v2.6" : (batch === 1 ? "+34.0% vs v2.6" : "1.98× Anchor"))
+        : (batch === 1 ? "0% cache bloat" : (batch === 2 ? "2.77× vs B=1" : "3.52× vs B=1"));
+
+      return {
+        hasMoE, totalLayers, hotLayers, coldLayers, activeMB,
+        exposedSsdMs, hiddenMs, cpuMs: cpuPassMs / effTokPerPass, sieveMs: sieveMs / effTokPerPass,
+        netMsPerTok, tps, ttftMs, totalReplySec, qHitPct, peakRss,
+        ssdRate: coldReadMB > 0 ? ssdRate : 0, acceptRate, speedupTxt
+      };
+    }
+
+    function setBatch(b) {
+      batch = b;
+      [1, 2, 4].forEach(k => document.getElementById("btn-b" + k).classList.toggle("active", k === b));
+      render();
+    }
+
+    function setReplyLen(n) {
+      replyLen = n;
+      [16, 32, 64].forEach(k => document.getElementById("len-" + k).classList.toggle("active", k === n));
+      if (curTok > replyLen) curTok = replyLen;
+      render();
+    }
+
+    function onControlChange() {
+      preset = document.getElementById("sel-preset").value;
+      ramBudget = parseFloat(document.getElementById("rng-ram").value);
+      document.getElementById("lbl-ram").textContent = ramBudget.toFixed(2) + " GiB";
+      curLayer = 0;
+      render();
+    }
+
+    function togglePlay() {
+      playing = !playing;
+      document.getElementById("btn-play").textContent = playing ? "Pause" : "Play";
+    }
+
+    function stepOnce() {
+      curTok = (curTok + 1) % (replyLen + 1);
+      curLayer = (curLayer + 8) % computeMetrics().totalLayers;
+      ringPos = (ringPos + 2) % 16;
+      render();
+    }
+
+    function resetSim() { curTok = 0; curLayer = 0; ringPos = 0; render(); }
+
+    function render() {
+      const m = computeMetrics();
+      const badge = document.getElementById("badge-status");
+      if (preset === "m08") {
+        badge.textContent = "MEASURED v2.7";
+        badge.className = "badge badge-ok mono";
+      } else {
+        badge.textContent = "PROJECTED (S1/S2/C1)";
+        badge.className = "badge badge-warn mono";
+      }
+
+      document.getElementById("prompt-tokens").innerHTML = PROMPT_TOKS.map(t => `<span class="pill">${t}</span>`).join("");
+      document.getElementById("lbl-prefill").textContent = `${PROMPT_TOKS.length} tokens · Prefill TTFT: ${m.ttftMs.toFixed(0)} ms`;
+
+      let outHtml = "";
+      for (let i = 0; i < curTok; i++) {
+        const w = REPLY_WORDS[i % REPLY_WORDS.length];
+        const isDraft = (batch > 1) && (i % batch !== 0);
+        outHtml += `<span style="color:${isDraft ? "var(--success)" : "var(--fg)"};font-weight:${isDraft ? 600 : 400};">${w} </span>`;
+      }
+      document.getElementById("output-stream").innerHTML = curTok === 0 ? `<span class="muted">Waiting for prefill → first token...</span>` : outHtml;
+
+      const elapsedSec = ((m.ttftMs + curTok * m.netMsPerTok) / 1000).toFixed(2);
+      document.getElementById("lbl-gen-progress").textContent = `${curTok} / ${replyLen} tokens · ${elapsedSec} s elapsed`;
+      document.getElementById("lbl-accept").textContent = batch === 1 ? "Accept: N/A (B=1)" : `Accept: ${(m.acceptRate * 100).toFixed(1)}%`;
+
+      const visCount = m.totalLayers === 24 ? 24 : 32;
+      const scale = m.totalLayers / visCount;
+      const activeVis = Math.floor(curLayer / scale);
+      const pfVis = (activeVis + 1) % visCount;
+      let lHtml = "";
+      for (let i = 0; i < visCount; i++) {
+        const realL = Math.floor(i * scale);
+        const isHot = realL < m.hotLayers;
+        let cls = isHot ? "tile tile-hot" : "tile muted";
+        if (i === activeVis) cls = "tile tile-comp";
+        else if (i === pfVis && !isHot) cls = "tile tile-pf";
+        lHtml += `<div class="${cls}">L${realL}</div>`;
+      }
+      document.getElementById("layer-grid").innerHTML = lHtml;
+      document.getElementById("lbl-layer-summary").textContent = `${m.hotLayers} Hot RAM · ${m.coldLayers} Cold SSD`;
+      document.getElementById("lbl-active-op").textContent = `Active: L${curLayer} (${curLayer < m.hotLayers ? "Quartz RAM" : "Wafer-Stream"}) · Op: ${curLayer % 4 === 3 ? "KV_GQA_ATTN" : "MATVEC_FUSED"}`;
+
+      const expA = (curTok + curLayer) % 8, expB = (expA + 3) % 8;
+      let expHtml = "";
+      for (let e = 0; e < 8; e++) {
+        if (!m.hasMoE) expHtml += `<div class="tile" style="border-color:var(--primary);color:var(--primary);">E${e}</div>`;
+        else expHtml += (e === expA || e === expB)
+          ? `<div class="tile tile-comp">E${e} ON</div>`
+          : `<div class="tile tile-off muted">E${e}</div>`;
+      }
+      document.getElementById("expert-grid").innerHTML = expHtml;
+      document.getElementById("lbl-moe-note").textContent = m.hasMoE ? "Top-2/8 (75% SSD skipped)" : "Dense (0% FFN skipped)";
+      document.getElementById("lbl-skip-pct").textContent = m.hasMoE ? "75% FFN + 99.2% Vocab skipped" : "99.18% Vocab skipped";
+
+      let rHtml = "";
+      for (let i = 0; i < 16; i++) {
+        let cls = "tile muted";
+        if (m.coldLayers > 0) {
+          if (i === ringPos) cls = "tile tile-comp";
+          else if (i === (ringPos + 1) % 16 || i === (ringPos + 2) % 16) cls = "tile tile-pf";
+          else if (i === (ringPos + 15) % 16) cls = "tile tile-hot";
+        }
+        rHtml += `<div class="${cls}">${i}</div>`;
+      }
+      document.getElementById("ring-slots").innerHTML = rHtml;
+      document.getElementById("lbl-qhit").textContent = m.qHitPct.toFixed(1) + "%";
+      document.getElementById("lbl-ssd-bw").textContent = m.ssdRate > 0 ? `${m.ssdRate} MB/s (O_DIRECT)` : "0 MB/s (100% RAM)";
+
+      const tot = m.netMsPerTok;
+      const pRead = Math.max(0, (m.exposedSsdMs / tot) * 100);
+      const pSieve = Math.max(4, (m.sieveMs / tot) * 100);
+      const pProc = Math.max(10, 100 - pRead - pSieve);
+      document.getElementById("bar-read").style.width = pRead.toFixed(1) + "%";
+      document.getElementById("bar-read").style.display = pRead < 1 ? "none" : "flex";
+      document.getElementById("bar-proc").style.width = pProc.toFixed(1) + "%";
+      document.getElementById("bar-sieve").style.width = pSieve.toFixed(1) + "%";
+
+      document.getElementById("lbl-read-ms").textContent = `SSD Read (Exposed): ${m.exposedSsdMs.toFixed(1)} ms`;
+      document.getElementById("lbl-overlap-ms").textContent = `Hidden by Overlap: ${m.hiddenMs.toFixed(1)} ms`;
+      document.getElementById("lbl-proc-ms").textContent = `CPU Compute: ${m.cpuMs.toFixed(1)} ms`;
+      document.getElementById("lbl-sieve-ms").textContent = `Sieve Head: ${m.sieveMs.toFixed(1)} ms`;
+      document.getElementById("lbl-net-ms").textContent = `Net Wall / Token: ${m.netMsPerTok.toFixed(1)} ms`;
+      document.getElementById("lbl-total-summary").textContent = `Total Reply (${replyLen} tok): ${m.totalReplySec.toFixed(2)} s`;
+
+      document.getElementById("kpi-ttft").textContent = m.ttftMs >= 1000 ? (m.ttftMs / 1000).toFixed(2) + " s" : m.ttftMs.toFixed(0) + " ms";
+      document.getElementById("kpi-tps").textContent = m.tps.toFixed(2) + " tok/s";
+      document.getElementById("kpi-total").textContent = m.totalReplySec.toFixed(2) + " s";
+      document.getElementById("kpi-bytes").textContent = m.activeMB >= 1024 ? (m.activeMB / 1024).toFixed(2) + " GiB" : m.activeMB.toFixed(0) + " MB";
+      document.getElementById("kpi-rss").textContent = m.peakRss + " MiB";
+      document.getElementById("kpi-speedup").textContent = m.speedupTxt;
+    }
+
+    render();
+    setInterval(() => {
+      if (!playing) return;
+      const m = computeMetrics();
+      curLayer += Math.max(2, Math.floor(m.totalLayers / 8));
+      ringPos = (ringPos + 1) % 16;
+      if (curLayer >= m.totalLayers) {
+        curLayer = 0;
+        curTok = curTok >= replyLen ? 0 : Math.min(replyLen, curTok + (batch === 1 ? 1 : 2));
+      }
+      render();
+    }, 650);
+  </script>
+</body>
+</html>

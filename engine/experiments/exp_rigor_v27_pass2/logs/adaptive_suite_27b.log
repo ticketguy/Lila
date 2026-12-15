@@ -1,0 +1,47 @@
+=== Stage 0: Prepare Exact Matched 27B Weights (Q4_0 GGUF -> Lossless Path A Q4_0x2) ===
+Reusing /tmp/p2_27b_q4_0.gguf
+Reusing /tmp/p2_27b_patha_q4_0x2.asi
+Prepared matched weights: Q4_0_GGUF=14.637 GiB (bpw=4.5987), ASI_PATHA_Q4X2=15.301 GiB
+=== Stage 1: Multi-Budget & Pressure Safety Verification (--pin-mode auto, n=1) ===
+  3G: rc=0 oom=0 cg_peak=2344.8MiB (headroom=727.2MiB) pinned=700.6MiB tok=318 parity=True
+    PLANNER_DECISION mode=auto plan=LARGER_THAN_RAM host_avail_mb=5410.6 cg_limit_mb=3072.0 cg_cur_mb=6.8 psi_avg10=0.00 eff_avail_mb=3065.2 est_overhead_mb=1850.1 reserve_mb=512.0 pin_budget_mb=703.1 pinned_mb=700.6 reason="mode=auto (eff_avail 3065 - overhead 1850 - reserve 512)"
+  4G: rc=0 oom=0 cg_peak=3372.6MiB (headroom=723.4MiB) pinned=1727.1MiB tok=318 parity=True
+    PLANNER_DECISION mode=auto plan=LARGER_THAN_RAM host_avail_mb=5403.5 cg_limit_mb=4096.0 cg_cur_mb=5.9 psi_avg10=0.00 eff_avail_mb=4090.1 est_overhead_mb=1850.1 reserve_mb=512.0 pin_budget_mb=1728.0 pinned_mb=1727.1 reason="mode=auto (eff_avail 4090 - overhead 1850 - reserve 512)"
+  5G: rc=0 oom=0 cg_peak=4314.9MiB (headroom=805.1MiB) pinned=2649.6MiB tok=318 parity=True
+    PLANNER_DECISION mode=auto plan=LARGER_THAN_RAM host_avail_mb=5396.3 cg_limit_mb=5120.0 cg_cur_mb=5.6 psi_avg10=0.00 eff_avail_mb=5114.4 est_overhead_mb=1850.1 reserve_mb=614.4 pin_budget_mb=2649.9 pinned_mb=2649.6 reason="mode=auto (eff_avail 5114 - overhead 1850 - reserve 614)"
+  5G_hog1536M: rc=0 oom=0 cg_peak=4070.5MiB (headroom=1049.5MiB) pinned=849.6MiB tok=318 parity=True
+    PLANNER_DECISION mode=auto plan=LARGER_THAN_RAM host_avail_mb=3857.0 cg_limit_mb=5120.0 cg_cur_mb=1549.1 psi_avg10=0.18 eff_avail_mb=3570.9 est_overhead_mb=1850.1 reserve_mb=870.4 pin_budget_mb=850.4 pinned_mb=849.6 reason="mode=auto (eff_avail 3571 - overhead 1850 - reserve 870)"
+=== Stage 2A: Short One-Shot (n_gen=1, 3 counterbalanced rounds, 5G cgroup) ===
+  R1 (llama,asi_off,asi_auto): llama=113.33s (dec=N/A, rb=26.56GB) | off=164.72s (dec=0.02822t/s, rb=42.34GB) | auto=153.56s (dec=0.03434t/s, rb=36.79GB) parity=True
+  R2 (asi_off,asi_auto,llama): llama=123.68s (dec=N/A, rb=26.63GB) | off=154.29s (dec=0.03210t/s, rb=42.34GB) | auto=151.95s (dec=0.03652t/s, rb=36.78GB) parity=True
+  R3 (asi_auto,llama,asi_off): llama=102.74s (dec=N/A, rb=26.22GB) | off=161.16s (dec=0.02736t/s, rb=42.34GB) | auto=162.25s (dec=0.03408t/s, rb=36.79GB) parity=True
+=== Stage 2B: Long-Running Generation (n_gen=32, 3 counterbalanced rounds, 5G cgroup) ===
+  R1 (llama,asi_off,asi_auto): llama=1091.29s (dec=0.03093t/s, rb=414.08GB) | off=1220.29s (dec=0.02934t/s, rb=467.30GB) | auto=999.85s (dec=0.03786t/s, rb=375.69GB) parity=True
+  R2 (asi_off,asi_auto,llama): llama=1173.61s (dec=0.03014t/s, rb=376.12GB) | off=1158.28s (dec=0.03121t/s, rb=467.30GB) | auto=1004.84s (dec=0.03604t/s, rb=375.59GB) parity=True
+  R3 (asi_auto,llama,asi_off): llama=1314.29s (dec=0.02693t/s, rb=385.09GB) | off=1251.23s (dec=0.02819t/s, rb=467.30GB) | auto=1035.77s (dec=0.03685t/s, rb=375.69GB) parity=True
+=== SUITE_27B_SUMMARY ===
+{
+  "multi_budget_all_pass": true,
+  "oneshot_n1_total_s_median": {
+    "llama": 113.32983726300154,
+    "asi_off": 161.15996017499856,
+    "asi_auto": 153.55611199599662
+  },
+  "longrun_n32_total_s_median": {
+    "llama": 1173.6064954870017,
+    "asi_off": 1220.2948777540005,
+    "asi_auto": 1004.8355919360038
+  },
+  "longrun_n32_decode_tps_median": {
+    "llama": 0.030142317828727887,
+    "asi_off": 0.029338,
+    "asi_auto": 0.036852
+  },
+  "startup_plus_prefill_s_median": {
+    "asi_off": 129.341497,
+    "asi_auto": 153.606887
+  },
+  "amortization_breakeven_tokens_auto_vs_off": 3.491464670161117,
+  "parity_n32_all": true
+}
+ADAPTIVE_SUITE_27B_COMPLETE

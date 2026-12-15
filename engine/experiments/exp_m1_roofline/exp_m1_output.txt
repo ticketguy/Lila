@@ -1,0 +1,89 @@
+Exp M1 Profiler | CPU: x86_64 compiled=avx2-fma-f16c host_avx2_fma_f16c=yes | warmup=8 | iters=24
+
+=== STEP 2: B=1 OPERATOR ROOFLINE (threads=2, mean over 24 warm tokens) ===
+Operator                         | Format (Q6 vs Q4R) |  MB/tok(Q6) | MB/tok(Q4R) |    ms(Q6) |   ms(Q4R) |   GB/s(Q6) |  GB/s(Q4R)
+---------------------------------------------------------------------------------------------------------------------------------
+token_embd (1 row)               | Q6_K vs Q6_K       |       0.001 |       0.001 |     0.004 |     0.005 |       0.22 |       0.18
+rmsnorm (49 calls)               | F32 vs F32         |       0.201 |       0.201 |     0.070 |     0.083 |       2.86 |       2.41
+DN qkv+gate+a+b (quant)          | Q8_K vs Q8_64      |       0.000 |       0.000 |     0.022 |     0.131 |       0.00 |       0.00
+DN qkv+gate+a+b (matvec)         | Q6_K vs Q4_REPACK  |     124.347 |      80.529 |    17.699 |    17.254 |       7.03 |       4.67
+DN conv1d (18L)                  | F32 wt+state R+W   |       4.424 |       4.424 |     0.667 |     0.532 |       6.63 |       8.32
+DN ssm recurrence (18L)          | F32 state (37.75MB) |      37.749 |      37.749 |     2.877 |     3.449 |      13.12 |      10.95
+DN ssm_out (quant)               | Q8_K vs Q8_64      |       0.000 |       0.000 |     0.060 |     0.167 |       0.00 |       0.00
+DN ssm_out (matvec)              | Q6_K vs Q4_REPACK  |      30.966 |      20.054 |     4.120 |     4.363 |       7.52 |       4.60
+FA q+k+v (quant)                 | Q8_K vs Q8_64      |       0.000 |       0.000 |     0.005 |     0.090 |       0.00 |       0.00
+FA q+k+v (matvec)                | Q6_K vs Q4_REPACK  |      25.805 |      16.712 |     3.514 |     3.648 |       7.34 |       4.58
+FA kv_prep + gqa (6L)            | F16 KV cache       |       0.000 |       0.000 |     0.241 |     0.579 |       0.00 |       0.00
+FA attn_output (quant)           | Q8_K vs Q8_64      |       0.000 |       0.000 |     0.010 |     0.035 |       0.00 |       0.00
+FA attn_output (matvec)          | Q6_K vs Q4_REPACK  |      10.322 |       6.685 |     1.373 |     1.342 |       7.52 |       4.98
+FFN gate+up+SiLU*up (quant)      | Q8_K vs Q8_64      |       0.000 |       0.000 |     0.022 |     0.232 |       0.00 |       0.00
+FFN gate+up+SiLU*up (matvec)     | Q6_K vs Q4_REPACK  |     144.507 |      93.585 |    20.502 |    19.860 |       7.05 |       4.71
+FFN down (quant / topk_select)   | Q8_K vs topk50%    |       0.000 |       0.000 |     0.063 |     0.887 |       0.00 |       0.00
+FFN down (matvec / axpy 50%)     | Q6_K vs Q4R_COL_50% |      72.253 |      23.396 |     8.730 |    13.775 |       8.28 |       1.70
+Residual adds (48x1024)          | F32 vs F32         |       0.000 |       0.000 |     0.063 |     0.076 |       0.00 |       0.00
+lm_head Sieve Stage-1 (1bit1024) | Sketch (32.28 MB)  |      32.282 |      32.282 |     5.767 |     5.718 |       5.60 |       5.65
+lm_head Sieve Stage-2 (K=2048)   | Q6_K rows (1.72 MB) |       1.720 |       1.720 |     0.873 |     0.694 |       1.97 |       2.48
+lm_head Exact (ref only)         | Q6_K (208.59 MB)   |     208.589 |     208.589 |    38.421 |    27.022 |       5.43 |       7.72
+---------------------------------------------------------------------------------------------------------------------------------
+TOTAL B=1 Decode (with Sieve)    | End-to-End         |     442.202 |     274.963 |    66.791 |    73.058 |       6.62 |       3.76
+Throughput: Q6_K = 14.97 tok/s | Q4_REPACK = 13.69 tok/s
+
+=== STEP 3 AUDIT (threads=2) ===
+[M4] 140x asi_pool_run barriers: median=0.034 ms (min=0.033, 0.25 us/barrier)
+[M3] quantize_vec_q8k (48x1024 + 24x2048): median=0.032 ms | +24x3584=0.028 ms (total=0.060 ms)
+[M3] quantize_vec_q8_64 (48x1024 + 24x2048): median=0.214 ms
+[M1] 65 MB DRAM_RO (_mm256_load): median=5.35 ms -> 12.25 GB/s (best=15.73 GB/s)
+[M1] 65.5 MB Q6_K dot2 (78K x 1024): median=7.28 ms -> 9.00 GB/s, 21.94 GFLOP/s (best=11.08 GB/s)
+[M1] 65.3 MB Q4_REPACK dot2 (120K x 1024, +0B pf): median=9.31 ms -> 7.01 GB/s, 26.40 GFLOP/s (best=7.83 GB/s)
+[M1] 65.3 MB Q4_REPACK dot2 (120K x 1024, full-row pf): median=7.58 ms -> 8.61 GB/s, 32.42 GFLOP/s (best=12.81 GB/s)
+[M2] 24x ffn_down (real weights, mean active_cols=1792/3584):
+     Q6_K dense row-major dot2   (68.91 MiB): median=8.16 ms (best=6.43 ms) -> 8.85 GB/s
+     Q4_REPACK col-major 50% prod  (22.31 MiB): median=13.93 ms (topk=0.75 + axpy=13.20, best=12.77 ms) -> 1.68 GB/s
+     Q4_REPACK col-major 100% prod (44.62 MiB): median=22.55 ms (best=20.94 ms) -> 2.07 GB/s
+     Q4_REPACK col-major 50% c=512 (22.31 MiB): median=7.76 ms axpy (best=6.41 ms) -> 3.01 GB/s
+     Q4_REPACK col-major 50% seq   (22.31 MiB): median=10.67 ms axpy (best=9.90 ms) -> 2.19 GB/s
+     Q4_REPACK row-major 100% dot2 (44.62 MiB): median=8.17 ms (best=6.98 ms) -> 5.73 GB/s
+
+=== STEP 2: B=1 OPERATOR ROOFLINE (threads=4, mean over 24 warm tokens) ===
+Operator                         | Format (Q6 vs Q4R) |  MB/tok(Q6) | MB/tok(Q4R) |    ms(Q6) |   ms(Q4R) |   GB/s(Q6) |  GB/s(Q4R)
+---------------------------------------------------------------------------------------------------------------------------------
+token_embd (1 row)               | Q6_K vs Q6_K       |       0.001 |       0.001 |     0.005 |     0.011 |       0.17 |       0.08
+rmsnorm (49 calls)               | F32 vs F32         |       0.201 |       0.201 |     0.103 |     0.104 |       1.94 |       1.92
+DN qkv+gate+a+b (quant)          | Q8_K vs Q8_64      |       0.000 |       0.000 |     0.022 |     0.153 |       0.00 |       0.00
+DN qkv+gate+a+b (matvec)         | Q6_K vs Q4_REPACK  |     124.347 |      80.529 |    25.848 |    19.417 |       4.81 |       4.15
+DN conv1d (18L)                  | F32 wt+state R+W   |       4.424 |       4.424 |     4.028 |     3.586 |       1.10 |       1.23
+DN ssm recurrence (18L)          | F32 state (37.75MB) |      37.749 |      37.749 |     6.439 |     6.596 |       5.86 |       5.72
+DN ssm_out (quant)               | Q8_K vs Q8_64      |       0.000 |       0.000 |     0.038 |     0.178 |       0.00 |       0.00
+DN ssm_out (matvec)              | Q6_K vs Q4_REPACK  |      30.966 |      20.054 |     6.892 |     6.492 |       4.49 |       3.09
+FA q+k+v (quant)                 | Q8_K vs Q8_64      |       0.000 |       0.000 |     0.009 |     0.050 |       0.00 |       0.00
+FA q+k+v (matvec)                | Q6_K vs Q4_REPACK  |      25.805 |      16.712 |     5.240 |     4.072 |       4.92 |       4.10
+FA kv_prep + gqa (6L)            | F16 KV cache       |       0.000 |       0.000 |     1.444 |     1.158 |       0.00 |       0.00
+FA attn_output (quant)           | Q8_K vs Q8_64      |       0.000 |       0.000 |     0.012 |     0.047 |       0.00 |       0.00
+FA attn_output (matvec)          | Q6_K vs Q4_REPACK  |      10.322 |       6.685 |     2.527 |     2.382 |       4.09 |       2.81
+FFN gate+up+SiLU*up (quant)      | Q8_K vs Q8_64      |       0.000 |       0.000 |     0.037 |     0.180 |       0.00 |       0.00
+FFN gate+up+SiLU*up (matvec)     | Q6_K vs Q4_REPACK  |     144.507 |      93.585 |    25.393 |    22.781 |       5.69 |       4.11
+FFN down (quant / topk_select)   | Q8_K vs topk50%    |       0.000 |       0.000 |     0.078 |     1.387 |       0.00 |       0.00
+FFN down (matvec / axpy 50%)     | Q6_K vs Q4R_COL_50% |      72.253 |      23.396 |    14.876 |    18.110 |       4.86 |       1.29
+Residual adds (48x1024)          | F32 vs F32         |       0.000 |       0.000 |     0.073 |     0.066 |       0.00 |       0.00
+lm_head Sieve Stage-1 (1bit1024) | Sketch (32.28 MB)  |      32.282 |      32.282 |     8.790 |     6.959 |       3.67 |       4.64
+lm_head Sieve Stage-2 (K=2048)   | Q6_K rows (1.72 MB) |       1.720 |       1.720 |     1.082 |     1.337 |       1.59 |       1.29
+lm_head Exact (ref only)         | Q6_K (208.59 MB)   |     208.589 |     208.589 |    24.488 |    48.107 |       8.52 |       4.34
+---------------------------------------------------------------------------------------------------------------------------------
+TOTAL B=1 Decode (with Sieve)    | End-to-End         |     442.202 |     274.963 |   103.119 |    95.206 |       4.29 |       2.89
+Throughput: Q6_K = 9.70 tok/s | Q4_REPACK = 10.50 tok/s
+
+=== STEP 3 AUDIT (threads=4) ===
+[M4] 140x asi_pool_run barriers: median=0.125 ms (min=0.041, 0.89 us/barrier)
+[M3] quantize_vec_q8k (48x1024 + 24x2048): median=0.041 ms | +24x3584=0.037 ms (total=0.079 ms)
+[M3] quantize_vec_q8_64 (48x1024 + 24x2048): median=0.334 ms
+[M1] 65 MB DRAM_RO (_mm256_load): median=8.15 ms -> 8.04 GB/s (best=15.73 GB/s)
+[M1] 65.5 MB Q6_K dot2 (78K x 1024): median=12.14 ms -> 5.40 GB/s, 13.16 GFLOP/s (best=7.10 GB/s)
+[M1] 65.3 MB Q4_REPACK dot2 (120K x 1024, +0B pf): median=15.82 ms -> 4.13 GB/s, 15.53 GFLOP/s (best=4.67 GB/s)
+[M1] 65.3 MB Q4_REPACK dot2 (120K x 1024, full-row pf): median=12.45 ms -> 5.24 GB/s, 19.74 GFLOP/s (best=7.54 GB/s)
+[M2] 24x ffn_down (real weights, mean active_cols=1792/3584):
+     Q6_K dense row-major dot2   (68.91 MiB): median=17.43 ms (best=12.71 ms) -> 4.14 GB/s
+     Q4_REPACK col-major 50% prod  (22.31 MiB): median=24.20 ms (topk=1.01 + axpy=23.20, best=18.97 ms) -> 0.97 GB/s
+     Q4_REPACK col-major 100% prod (44.62 MiB): median=38.88 ms (best=22.38 ms) -> 1.20 GB/s
+     Q4_REPACK col-major 50% c=512 (22.31 MiB): median=23.18 ms axpy (best=13.10 ms) -> 1.01 GB/s
+     Q4_REPACK col-major 50% seq   (22.31 MiB): median=22.64 ms axpy (best=17.63 ms) -> 1.03 GB/s
+     Q4_REPACK row-major 100% dot2 (44.62 MiB): median=18.15 ms (best=13.02 ms) -> 2.58 GB/s

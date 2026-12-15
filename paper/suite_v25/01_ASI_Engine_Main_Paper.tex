@@ -1,0 +1,309 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=0.95in]{geometry}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{microtype}
+\usepackage[colorlinks=true,linkcolor=blue!60!black,urlcolor=blue!60!black,citecolor=blue!60!black]{hyperref}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  breaklines=true,
+  frame=single,
+  rulecolor=\color{black!20},
+  backgroundcolor=\color{black!3},
+  columns=fullflexible
+}
+
+\title{\textbf{ASI: A Portable \texttt{.asi}/\texttt{.asiv} CPU Inference Runtime,\\
+Universal Multimodal Execution Engine, and Hardware-Roofline\\
+Optimization Beyond \texttt{llama.cpp} and \texttt{llm.asm}}}
+
+\author{Lila / ASI Systems Research Group\\
+\small Repository Suite: \texttt{source/paper/suite\_v25/} \quad---\quad Compiled 2026-11-26 (Updated 2026-11-27 for \texttt{v2.6.0} \& \texttt{E08})}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Deploying local multimodal language agents on commodity dual-core x86-64 laptops exposes two hardware bottlenecks: a startup-and-output-projection wall (where a $248{,}320$-entry quantized vocabulary head consumes $\approx 200$\,MiB of DRAM traffic per generated token), and a sustained memory-bandwidth and FMA-utilization wall across transformer decode, prefill, and Vision Transformer (ViT) encoding. We present \textbf{ASI}, a pure C11 CPU inference runtime and portable binary cartridge architecture spanning \texttt{v2.0}--\texttt{v2.6.0} (\texttt{Sieve} \texttt{E03}, \texttt{Anchor} \texttt{E06}, \texttt{Torrent} \texttt{E07}, \texttt{V1--V8}) alongside isolated \texttt{Exp E08} (\texttt{28B/100B/1TB} \& multi-arch) prototypes. Across this suite we strictly distinguish \texttt{[PROMOTED]}, \texttt{[IMPLEMENTED \& VERIFIED]}, \texttt{[ISOLATED PROTOTYPE]}, \texttt{[THEORY / TOY VERIFIED]}, \texttt{[NEGATIVE / DISCARDED]}, and \texttt{[DESIGN ONLY]} artifacts.
+
+ASI eliminates Python/GGUF deserialization overhead via $4096$\,B page-aligned \texttt{.asi} v2 and standalone \texttt{.asiv} v1 (\texttt{ASIV0001}) mmap cartridges protected by CRC-64 ECMA-182 and optional Ed25519 signatures (\texttt{ASI\_SEC\_SIGNATURE}), atomic \texttt{ASIPFX02} RAM/disk prefix snapshots ($10{,}679.8\times$ RAM and $544.85\times$ disk speedup over cold $4{,}825$-token prefill with $0.0$ logit divergence), and an SMT-aware persistent thread pool (\texttt{asi\_pool.h}) enforcing bit-identical \texttt{1T} vs.\ \texttt{2T} execution. On \texttt{ASI v2.4} (\texttt{Sieve}, \texttt{Q4\_K\_M-imatrix}), an AVX2 Walsh-Hadamard \texttt{1bit1024} Sieve ($K=2048$) beats pinned C++ \texttt{llama.cpp} ($15.227 \to 20.573$\,tok/s, $+35.1\%$, Mann-Whitney U $p = 1.22 \times 10^{-4}$) while lowering RSS by $30.3\%$ ($924.8 \to 644.9$\,MiB) and preserving $99.9605\%$ top-1 agreement ($5{,}060 / 5{,}062$). Dense transformer support (\texttt{E04}) spans \texttt{Llama}, \texttt{Gemma/Gemma2}, \texttt{Qwen2}, and \texttt{Qwen3} across eight quantization formats (\texttt{F32}--\texttt{BF16}).
+
+In \texttt{ASI v2.5} (\texttt{V1--V8}), zero-RSS multimodal execution pairs a declarative bytecode DAG (\texttt{ASI\_SEC\_GRAPH}, $9$ ops) with a Broadwell L2-blocked $6 \times 2$ \texttt{Q8\_0}$\times$\texttt{FP32} fast path (\texttt{asi\_kernels.c}), decoupled \texttt{kv\_pos}/3D M-RoPE (\texttt{lila\_asi\_eval\_embd}), and immutable \texttt{ASIP0001} bridges ($10/10$ Python tests in $109.2$\,s; $758.0$\,ms \texttt{FAST 2T} / $799.1$\,ms \texttt{GRAPH 2T} at $224 \times 224$, $0.00\times 10^{0}$ diff, $0$ sanitizer leaks). In \texttt{ASI v2.6.0} (\texttt{Anchor} + \texttt{Torrent}, \texttt{liblila\_asi.so} \texttt{24ed8d0f...}), promoted \texttt{MADV\_HUGEPAGE}, BLIS $6 \times 16$ ($\ge 96$ tokens), \texttt{Q4\_REPACK} ($491.37$\,MiB, $571.8$\,MiB RSS vs.\ $739.2$\,MiB \texttt{Q6\_K}), col-major $50\%$ sparse \texttt{ffn\_down} (\texttt{AVX2+ARM NEON+Scalar C11}), $B \le 2$ spec cap, M-RoPE preservation across \texttt{ASIPFX02}/\texttt{Anchor}, \texttt{DenseSession} $-1$ fail-closed guards, and a 44-file portable bundle reach $22.89$\,tok/s (\texttt{Q6\_K} \texttt{fast}) / $19.25$--$23.14$\,tok/s (\texttt{Q4\_REPACK}, $254/256=99.2\%$ top-1, $16/16$ Scalar==AVX2), while real prefill shows sequential \texttt{CHUNKWY=0} ($49.2$--$58.6$\,tok/s) outperforms opt-in \texttt{ChunkWY-32} ($\cos=1.00000000$). Isolated \texttt{Exp E08} further proves \texttt{28B/100B/1TB} \texttt{O\_DIRECT}+\texttt{MADV\_DONTNEED} streaming inside $<102$\,MiB PeakRSS.
+\end{abstract}
+
+\section*{Plain-English Overview: How ASI Works Without Jargon}
+In everyday terms, ASI is a self-contained C11 AI engine built from scratch so laptops and phones can run assistants fast without bloated Python overhead:
+\begin{itemize}
+  \item \textbf{Single Portable File (\texttt{.asi} \& \texttt{.asiv}):} Packs weights into a page-aligned file that opens in milliseconds; images live in a separate \texttt{.asiv} sidecar so text chats spend zero RAM on vision weights.
+  \item \textbf{\texttt{Sieve} (\texttt{E03}, Fast Word-Picker):} Uses a compact $1$-bit map (\texttt{1bit1024}) to filter out unlikely words and runs exact math on only the top $2{,}048$ candidates ($99.96\%$ identical output, much faster).
+  \item \textbf{\texttt{Anchor} (\texttt{E06}) \& \texttt{Torrent} (\texttt{E07}):} Adds 16-branch copy-on-write conversation checkpoints, crash recovery, $491.37$\,MiB $4$-bit \texttt{Q4\_REPACK} packing, $50\%$ sparse FFN down-projection, and register-safe $B \le 2$ verification.
+  \item \textbf{Smart Auto-RAM Streaming (\texttt{E08-E}):} Checks available RAM (or \texttt{LILA\_ASI\_RAM\_BUDGET\_MB}) at open; small models stay resident for full speed, while large models ($>70\%$ of free RAM) automatically preload layer $l+1$ and drop finished layer $l$ pages from RAM ($626.8 \to 232.9$\,MiB on \texttt{Qwen3.5-0.8B} under a $256$\,MiB budget, $0.0$ logit diff).
+  \item \textbf{Native C11 Fast Word-Splitter (\texttt{asi\_tokenizer.c}):} Replaces Python's $248{,}320$-entry tokenizer dict with a compact C arena inside \texttt{liblila\_asi.so}, delivering $2.19\times$ faster startup ($432.59 \to 197.21$\,ms), $4.02\times$ smaller RSS ($137.88 \to 34.31$\,MiB, $-103.6$\,MiB), $7.73\times$--$8.05\times$ faster encode ($5.36$--$5.93$\,Mtok/s), and $15/15$ exact token parity.
+  \item \textbf{Long-Conversation Rulers (\texttt{E08-D} \& \texttt{Exp 8F}):} Scales position frequencies (\texttt{Standard}, \texttt{Linear}, \texttt{NTK}, \texttt{YaRN}, \texttt{Llama-3.1}, \texttt{LongRoPE}, \texttt{Dynamic-NTK}, \texttt{Dynamic-YaRN}, \texttt{Dynamic-Llama3}) so non-Qwen models keep word order clear past training limits while keeping short chats exact ($1.0000$).
+  \item \textbf{Compressed Paged Chat Memory (\texttt{Exp 8A} / Wave 2B, \texttt{LILA\_ASI\_KV\_QUANT}):} Stores dense KV cache in $32$-token lazy pages allocated only on write ($128$\,KiB for $64$ tokens inside \texttt{max\_ctx=4096}); \texttt{q8\_0} ($\cos=0.999986$) shrinks KV RAM $1.88\times$ and \texttt{q4\_0} ($\cos=0.996408$) shrinks it $3.66\times$ while default \texttt{fp16} stays bit-identical.
+  \item \textbf{Universal Sieve \& SentencePiece (\texttt{Exp 8B} / Wave 2B):} Extends Sieve to $H \in [256,8192]$ ($1024..4096$ verified $7.90\times$--$10.83\times$ faster, $100\%$ Top-1) with bit-exact $H=1024$ fast-path, and adds SentencePiece Unigram Viterbi (\texttt{U+2581} + \texttt{<0xNN>}) to \texttt{asi\_tokenizer.c}.
+  \item \textbf{Universal C++17 Converter (\texttt{asi-convert}, Wave 2B):} Standalone zero-Python packer ($43.0$\,MiB peak RSS, $<128$\,MiB limit) converting GGUF, HuggingFace Safetensors (single/sharded/\texttt{BF16}), and Raw \texttt{.npy}/\texttt{.bin} manifests directly into CRC-64 \texttt{.asi} v2.
+\end{itemize}
+
+\section{Introduction, Problem Statement, and Contributions}
+\label{sec:intro}
+
+Running local multimodal agents on resource-constrained dual-core laptops such as our reference host---Intel Core i5-5300U (Broadwell, $2$ physical cores / $4$ logical CPUs at $2.30$\,GHz, AVX2+FMA+F16C, $32$\,KiB L1d / $256$\,KiB L2 per core, $3$\,MiB shared L3, dual-channel DDR3L, $5{,}864.54$\,MiB RAM, Ubuntu 24.04 under WSL2)---confronts four structural bottlenecks:
+\begin{enumerate}
+  \item \textbf{Startup and Vocabulary-Head Memory Wall:} Recomputing binary sketches at boot incurs $1.04$--$2.38$\,s latency, while exhaustive evaluation of Qwen3.5's $V=248{,}320$ \texttt{lm\_head} tensor ($198.9$\,MiB in \texttt{Q6\_K}) dominates single-token DRAM traffic.
+  \item \textbf{Multimodal Isolation vs.\ Resident Bloat:} Loading a $110.5$\,MiB ViT sidecar inside the text daemon steals precious laptop RAM during ordinary conversation.
+  \item \textbf{ISA and Format Fragmentation:} Supporting both hybrid recurrent-attention (\texttt{Qwen3.5} DeltaNet+GQA) and dense transformers (\texttt{Llama}, \texttt{Gemma}, \texttt{Qwen2}, \texttt{Qwen3}) across eight GGML quantization layouts without BLAS or Rust bloat requires unified pure-C11 dispatch.
+  \item \textbf{Microarchitectural Cache and Register Cliffs:} Broadwell possesses only $16$ AVX2 \texttt{YMM} registers, $32$\,KiB L1d, and $7.81$\,GB/s baseline 4K DRAM bandwidth; naive multi-token speculation ($B=4$) or unblocked matmuls suffer severe register spills and L1 misses.
+\end{enumerate}
+
+\begin{table}[htbp]
+\centering
+\caption{ASI Subsystem Maturity Classification (Verified on Disk 2026-11-26).}
+\label{tab:contributions}
+\small
+\begin{tabularx}{\textwidth}{@{}lXc@{}}
+\toprule
+\textbf{Component} & \textbf{Scope \& Key Verified Outcome} & \textbf{Status} \\
+\midrule
+\texttt{.asi} v2, \texttt{asi\_pool.h}, \texttt{ASIPFX02} & $4$\,KiB mmap sections, CRC-64, SMT core pinning, $10{,}679.8\times$ RAM / $544.85\times$ disk restore ($0.0$ diff) & \texttt{[PROMOTED]} \\
+\texttt{ASI v2.4} (\texttt{E03} + \texttt{E04}) & \texttt{1bit1024} Hadamard Sieve ($20.573$ vs.\ $15.227$\,tok/s), $5{,}060/5{,}062$ accuracy, Dense 4-arch & \texttt{[PROMOTED]} \\
+Phase 6 Signing, Portable, 8-Quant & Ed25519 \texttt{ASI\_SEC\_SIGNATURE}, $0$-YMM scalar parity, unified \texttt{F32}--\texttt{BF16} kernels/Sieve & \texttt{[IMPLEMENTED \& VERIFIED]} \\
+\texttt{E05} \& \texttt{E06} Agent Core & $<\!\text{tool\_call}\!>$ DFA ($72.9\%$ FF, $85\%$ held-out), 16-slot CoW \texttt{ASITREE1} + $20/20$ SIGKILL WAL & \texttt{[PROMOTED]} (opt-in) \\
+\texttt{ASI v2.5} (\texttt{V1--V8}) Vision & \texttt{.asiv} v1 ($110.59$\,MiB), dual \texttt{ASI\_SEC\_GRAPH} + L2 \texttt{6x2} fast path, M-RoPE \texttt{eval\_embd}, \texttt{ASIP0001} & \texttt{[IMPLEMENTED \& VERIFIED]} \\
+\texttt{ASI v2.6.0} (\texttt{Anchor} + \texttt{Torrent}) & \texttt{MADV\_HUGEPAGE}, \texttt{BLIS>=96}, \texttt{Q4\_REPACK} ($491.37$\,MiB), col-major $0.5$ \texttt{ffn\_down} (\texttt{AVX2+NEON+Scalar}), $B\le 2$, opt-in \texttt{ChunkWY-32}, Gap \#3/\#7 closed & \texttt{[PROMOTED]} \\
+\texttt{Exp E08} \& \texttt{Exp E09} & \texttt{Exp 8A/8B/8D/8F/8G} promoted; \texttt{8C} MoE, \texttt{8E} \texttt{O\_DIRECT}, \& \texttt{E09} bare-metal \texttt{BOOTX64.EFI}/\texttt{ELF64} & \texttt{[PROMOTED / PROTOTYPE]} \\
+Post-Mortems / Negative & \texttt{v2.3-proto}, \texttt{E01/E02}, margin Gear-Shifter, gate-first ($0.912$), $B=4$ spill ($4.59\times$), \texttt{FAST\_Q8=1}, old heap \texttt{ChunkWY-32} slowdown & \texttt{[NEGATIVE / DISCARDED]} \\
+Layers 2--3, \texttt{Sentinel}, \texttt{Sensa} & Perceptual World Engine, \texttt{Sentinel} (system awareness via \texttt{Harness}), \texttt{lila-sensa} (\emph{Design Only --- Not Started}), 2-bit QAT LUT & \texttt{[DESIGN ONLY]} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Prior Art Attribution vs.\ Original ASI Contributions}
+To maintain strict academic integrity, ASI distinguishes adopted prior art from ASI's original designs and engineering refinements: (1) \textbf{Chunkwise WY DeltaNet} derives from Yang et al.\ (NeurIPS 2024, \texttt{arXiv:2406.06484}) and Yang et al.\ (ICLR 2025, \texttt{arXiv:2412.06464}) building on Bischof \& Van Loan (1987), with ASI contributing the zero-alloc $28.31$\,KiB L1-fused $C=16$ CPU tiling (\texttt{Exp 8G}); (2) \textbf{BLIS $6\times 16$ GEMM} derives from Van Zee \& van de Geijn (ACM TOMS 2015); (3) \textbf{Paged KV \& Quant Formats} draw on Kwon et al.\ (SOSP 2023) and Gerganov et al.\ (\texttt{ggml}), refined into $32$-token lazy pages (\texttt{LILA\_ASI\_KV\_QUANT}) and \texttt{Q4\_REPACK}/\texttt{Q3\_SPLITLUT}; (4) \textbf{RoPE Scaling} draws on Su et al., Chen et al., bloc97, Peng et al.\ (YaRN), Meta (Llama-3.1), and Ding et al.\ (LongRoPE); (5) \textbf{BPE, SentencePiece Viterbi, \& Ed25519} follow Sennrich et al.\ (2016), Kudo (2018), and Bernstein et al.\ (2012) in zero-dep C11; and (6) \textbf{Original ASI Contributions} encompass the \texttt{.asi} v2/\texttt{.asiv} v1 formats, \texttt{Sieve} (\texttt{E03}+\texttt{8B}), \texttt{Anchor} (\texttt{E06}), \texttt{E05} DFA+sparse head, \texttt{V1--V8} graph+\texttt{ASIP0001} pairing, \texttt{E08-E} Auto-RAM, \texttt{asi-convert}, and \texttt{Exp E09} bare-metal UEFI/Multiboot2.
+
+\section{\texttt{.asi} v2 and \texttt{.asiv} v1 Portable Cartridge Format}
+\label{sec:format}
+
+\subsection{Outer Container and Integrity Model \texttt{[PROMOTED]}}
+Defined in \texttt{engine/asi/asi\_v2.h}, both \texttt{.asi} and \texttt{.asiv} files begin with a $64$-byte \texttt{AsiV2Header} (\texttt{magic = 0x32495341} \texttt{"ASI2"}, \texttt{version = 2}, \texttt{arch\_id}, \texttt{flags}, \texttt{n\_sections} $\le 64$, \texttt{total\_size}, \texttt{section\_table\_offset}, and $24$-byte \texttt{identity\_hash}) followed by an array of $32$-byte \texttt{AsiV2SectionEntry} descriptors aligned strictly to $4096$-byte pages (\texttt{ASI\_V2\_PAGE\_SIZE}). At \texttt{open()}, metadata sections (\texttt{MODEL\_CONFIG} \texttt{0x01}, \texttt{TOKENIZER} \texttt{0x03}, \texttt{METADATA} \texttt{0x04}, \texttt{SIGNATURE} \texttt{0x09}, \texttt{GRAPH} \texttt{0x0B}, \texttt{PAIRING} \texttt{0x0D}) undergo unconditional CRC-64 ECMA-182 verification, whereas bulk weight sections (\texttt{WEIGHTS} \texttt{0x02}, \texttt{VISION} \texttt{0x0A}, \texttt{AUDIO} \texttt{0x0C}) rely on lazy \texttt{mmap(MAP\_PRIVATE)} demand paging unless \texttt{LILA\_ASI\_VERIFY\_CRC=1} forces eager full-file verification (\texttt{asi\_vision.c:741--758}).
+
+\subsection{Ed25519 Signing, Scalar Portability, and 8-Quant Dispatch \texttt{[IMPLEMENTED \& VERIFIED]}}
+Phase 6 (\texttt{asi\_ed25519.c}, verified by \texttt{test\_phase6\_portable\_and\_signing.py}) embeds pure-C11 RFC~8032 Ed25519 + SHA-256 verification into \texttt{libasi\_v2.so} ($46{,}560$\,B). Setting \texttt{LILA\_ASI\_REQUIRE\_SIGNATURE=1} rejects unsigned cartridges and any single-bit tamper in header, weights, metadata, or signature bytes while leaving \texttt{SEC\_WEIGHTS} digests invariant. Portable compilation yields \texttt{liblila\_asi\_portable\_avx2.so} ($668{,}912$\,B) and \texttt{liblila\_asi\_portable\_scalar.so} ($435{,}784$\,B); disassembly confirms $0$ \texttt{\%ymm} registers in the scalar binary alongside identical greedy tokens on \texttt{lila\_qwen35\_08b\_trained.asi}. Across runtime kernels, Sieve, and E05, \texttt{lila\_quant\_is\_supported()} dispatches uniformly over eight GGML types: \texttt{F32} ($0$), \texttt{F16} ($1$), \texttt{Q4\_0} ($2$), \texttt{Q8\_0} ($8$), \texttt{Q4\_K} ($12$), \texttt{Q5\_K} ($13$), \texttt{Q6\_K} ($14$), and \texttt{BF16} ($30$), verified at $0.00\times 10^{0}$ dequantization error and $\le 4.88\times 10^{-4}$ dot parity in \texttt{test\_multi\_quant.c} and \texttt{test\_sieve\_e05\_multi\_quant.c}.
+
+\subsection{Standalone \texttt{.asiv} v1 Sidecar, \texttt{ASIG0001}, and \texttt{ASIP0001} \texttt{[IMPLEMENTED \& VERIFIED]}}
+To guarantee zero RAM impact on text chats, vision weights reside in an independent sidecar such as \texttt{mmproj-Qwen3.5-0.8B-heretic-Q8\_0.asiv} ($115{,}957{,}760$\,B $= 110.59$\,MiB, SHA-256 \texttt{d1d9b520...}). Inside \texttt{ASI\_SEC\_VISION}, a $128$-byte \texttt{AsiV2VisionHeader} (\texttt{ASIV0001}, \texttt{format\_version=1}) stores ViT geometry ($12$ layers, $H=768$, $12$ heads, $d_h=64$, $\text{FFN}=3072$, patch $16$, spatial merge $2 \times 2$, $\text{proj\_dim}=1024$, $\epsilon=10^{-6}$), LLM targets, and the $32$-byte \texttt{source\_fingerprint} SHA-256 over the $154$ GGUF tensors ($104$ \texttt{F32}, $50$ \texttt{Q8\_0}). Optional \texttt{ASI\_SEC\_GRAPH} (\texttt{ASIG0001}, $64$-byte header + $64$-byte \texttt{AsiGraphNode} entries) encodes a declarative DAG, and optional \texttt{ASI\_SEC\_PAIRING} (\texttt{ASIP0001}, $192$-byte \texttt{AsiPairingHeader}) attaches an immutable projection bridge without altering \texttt{ASI\_SEC\_VISION}.
+
+\section{Core C11 Runtime, SMT-Aware Pool, and \texttt{ASIPFX02} Snapshots}
+\label{sec:core}
+
+\subsection{SMT-Aware Thread Pool (\texttt{asi\_pool.h}) \texttt{[PROMOTED]}}
+On $2$-core/$4$-thread Hyper-Threaded CPUs, OpenMP thread pools introduce jitter and sibling contention. \texttt{asi\_pool.h} allocates up to $16$ persistent \texttt{pthread} workers, reads \texttt{/sys/devices/system/cpu/cpu\%u/topology/thread\_siblings\_list} to pin worker threads strictly across distinct physical cores when \texttt{n\_threads} $\le N_{\text{phys}}$, and spins for \texttt{ASI\_POOL\_SPIN\_ITERS = 128} \texttt{\_mm\_pause()} cycles before condvar sleep. Static contiguous index partitioning via \texttt{asi\_pool\_run\_range()} ensures identical FP reduction order across runs and thread counts (\texttt{batch\_vs\_token = 0.000000}, \texttt{1T\_vs\_2T = 0.000000}, speculative parity $54/54$ \texttt{max\_diff = 0.000000} in \texttt{make test-v2}).
+
+\subsection{Hybrid DeltaNet+GQA Architecture and Decoupled M-RoPE}
+\texttt{Qwen3.5-0.8B} combines $18$ Gated DeltaNet recurrent layers---occupying a constant $19.266$\,MiB ($20{,}201{,}472$\,B) state independent of \texttt{n\_ctx}---with $6$ Full GQA layers ($\{3,7,11,15,19,23\}$) costing $12{,}288$--$12{,}296$\,B/token in FP16 K/V + history/scores. For multimodal inputs, \texttt{lila\_asi\_eval\_embd()} ingests raw \texttt{FP32} patch embeddings and separates linear KV sequence offset (\texttt{kv\_pos}) from 3D spatio-temporal M-RoPE coordinates (\texttt{sections=[11,11,10,0]}, supporting both \texttt{INTERLEAVED} and \texttt{CHUNKED} packing), exposing \texttt{lila\_asi\_session\_get\_rope\_delta()}.
+
+\subsection{\texttt{ASIPFX02} Snapshots and 20K Context Scaling \texttt{[IMPLEMENTED \& VERIFIED]}}
+\texttt{ASIPFX02} writes atomic (\texttt{tmp} $\to$ \texttt{fsync} $\to$ \texttt{rename}) RAM/disk checkpoints pinned to \texttt{LILA\_ASI\_NUMERICS\_VERSION}, cartridge identity hash, and CRC-64. Table~\ref{tab:ctx20k} summarizes empirical Broadwell $2\text{T}$ scaling measurements from \texttt{09\_asi\_context\_scaling\_empirical.json} (\texttt{/tmp/qwen35\_0.8b.asi}, $526.3$\,MB).
+
+\begin{table}[htbp]
+\centering
+\caption{Empirical Context Scaling and \texttt{ASIPFX02} Prefix Restoration on Broadwell \texttt{2T} (\texttt{Q4\_K\_M-imatrix}).}
+\label{tab:ctx20k}
+\small
+\begin{tabularx}{\textwidth}{@{}lrrrX@{}}
+\toprule
+\textbf{Experiment / Regime} & \textbf{Prefill} & \textbf{Decode / Restore} & \textbf{RSS / HWM (MiB)} & \textbf{Parity \& Notes} \\
+\midrule
+\texttt{ASIPFX02} ($4{,}825$ tok, \texttt{n\_ctx=20K}) & $176.66$\,s ($27.31$\,t/s) & RAM $16.54$\,ms ($10{,}679.8\times$); Disk $324.24$\,ms ($544.85\times$) & $.asip=75.81$\,MiB; RSS $950.6$ & $0.0$ probe logit diff; $8/8$ exact tokens \\
+Chunked Prefill (\texttt{512}$\to$\texttt{20480}) & Cum.\ $18.33$\,t/s ($1{,}117.6$\,s) & $14.55$ (@512) $\to$ $8.14$\,t/s (@20480) & $1{,}011.8 \to 1{,}278.0$ & Ckpt save $18.4\text{--}243.8$\,ms; load $4.9\text{--}51.9$\,ms \\
+20K Needle ($19{,}960$ tok prompt) & $16.01$\,t/s ($1{,}246.6$\,s) & $7.414$\,t/s ($134.88$\,ms/t) & $874.3$ / $875.3$ & \texttt{recalled\_exact=false}: budget ($96$ tok) exhausted in \texttt{<think>} \\
+Max Context Sweep (\texttt{4K}--\texttt{262K}) & $22.1$--$41.3$\,t/s & $4.79$--$17.80$\,t/s & $678.8$ (\texttt{4K}) $\to 3{,}700.6$ (\texttt{262K}) & Identical $32$-token output at all 6 \texttt{n\_ctx} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Evaluation Methodology: Roofline, \texttt{G0}, and \texttt{G1} Gates}
+\label{sec:methodology}
+
+\begin{enumerate}
+  \item \textbf{Broadwell Empirical Hardware Roofline (\texttt{roofline\_probe.c}):} Measured ceilings establish $\approx 121$\,GB/s L1d, $\approx 63$\,GB/s L2, $\approx 37$\,GB/s L3, $7.81$\,GB/s 4K DDR3L vs.\ $\mathbf{11.39}$\,\textbf{GB/s} \texttt{MADV\_HUGEPAGE} THP ($+45.8\%$), $\mathbf{88.64}$\,\textbf{GFLOP/s} FP32 FMA ($4\text{T}$, $45.2$\,GF/s $2\text{T}$), and $147.0$\,GOP/s integer \texttt{vpmaddubsw} ($4\text{T}$). Under THP, the Broadwell ridge point is $\text{AI}^* = 88.64 / 11.39 = 7.78$\,FLOP/B.
+  \item \textbf{Monotonic Clock \& Isolation Hygiene:} After discovering a $1.831$\,s backward jump in \texttt{llama-bench} caused by \texttt{std::chrono::high\_resolution\_clock}, all ASI harnesses use \texttt{CLOCK\_MONOTONIC}, randomized interleaved ABBA/rotated blocks, and \texttt{/proc/stat} steal/CPU monitoring (\texttt{lila.service} idle checks).
+  \item \textbf{\texttt{G0}, \texttt{G1}, and \texttt{P10} Statistical Claim Gates:} \texttt{G0} requires $100\%$ \texttt{batch\_vs\_token} match ($\ge 320$ positions, $\text{max\_rel\_l2}=0.0$), $\ge 98\%$ teacher-forced match, \texttt{FP32-Ref} ratio $\le 1.05$, and $5/5$ determinism across $1\text{T}/2\text{T}$. Both exact (\texttt{07\_integrated\_g0\_gate.log}) and shipped-default (\texttt{07\_integrated\_g0\_shipped\_default.log}) suites PASS ($320/320$, $315/320=98.44\%$ TF, ratio $1.0027$/$1.0001$). \texttt{G1} requires $N \ge 15$ paired blocks against pinned C++ \texttt{llama.cpp} (\texttt{d998c676ff463b1b8ad94ad7c0b905e281422fad}, \texttt{-DLLAMA\_BLAS -march=native -frepack}) with non-overlapping bootstrap $95\%$ CIs and Mann-Whitney U $p < 0.05$.
+\end{enumerate}
+
+\section{\texttt{ASI v2.4}: Sieve LM-Head (\texttt{E03}) and Dense Transformers (\texttt{E04})}
+\label{sec:v24}
+
+\subsection{\texttt{Exp E03}: Walsh-Hadamard Bit-Tiled Sieve \texttt{[PROMOTED]}}
+ASI \texttt{v2.3} (\texttt{bf85dbe}) lost to native C++ \texttt{llama.cpp} on decode ($10.602$ vs.\ $11.624$\,tok/s, \texttt{DOES\_NOT\_BEAT}) because computing \texttt{lm\_head} across $V = 248{,}320$ rows in \texttt{Q6\_K} streamed $198.9$\,MiB per token. \texttt{lila\_lm\_head\_candidate.c} replaces exhaustive matvec with a two-stage Hadamard filter:
+\begin{itemize}
+  \item \textbf{Stage 1 Screening:} Offline cartridge loading rotates every row $w_v \in \mathbb{R}^{1024}$ by an orthogonal signed Walsh-Hadamard transform $H w_v$ and quantizes it into a cache-blocked $64$-bit sign table (\texttt{1bit1024}: $30.79$\,MiB, $128$\,B/row; or \texttt{2bit1024}: $61.10$\,MiB combining sign $(w>0)$ and magnitude $(|w|>\tau)$). At decode, only activation $x_t$ undergoes $O(D \log D)$ Hadamard transformation; AVX2 XOR/popcount screens all $248{,}320$ rows and outputs top-$K=2{,}048$ survivors ($121.25\times$ pruning).
+  \item \textbf{Stage 2 Exact Re-Scoring \& Speculative Batching:} Only the $K$ survivor rows run exact quantized dot products across any of the 8 supported quant formats, while \texttt{LILA\_ASI\_SPEC\_GATE=1} shares Stage-1 screening across $B \in \{2..4\}$ speculative tokens ($11/11$ $64/64$ exact parity).
+\end{itemize}
+
+\begin{table}[htbp]
+\centering
+\caption{\texttt{ASI v2.4} (\texttt{E03 1bit1024, K=2048}) vs.\ Pinned C++ \texttt{llama.cpp} ($N=15$, \texttt{Q4\_K\_M-imatrix}, $2\text{T}$).}
+\label{tab:v24}
+\small
+\begin{tabular}{@{}lrrl@{}}
+\toprule
+\textbf{Metric} & \textbf{\texttt{ASI v2.4}} & \textbf{\texttt{llama.cpp} C++} & \textbf{Paired / Audit Verdict} \\
+\midrule
+\texttt{t1\_dec} (Turn-1 Decode) & \textbf{20.573 tok/s} & 15.227 tok/s & \textbf{$+35.1\%$} ($p = 1.22\times 10^{-4}$, \texttt{BEATS}) \\
+\texttt{t2\_dec} (Turn-2 Decode) & \textbf{19.797 tok/s} & 14.676 tok/s & \textbf{$+34.9\%$} ($p = 1.83\times 10^{-4}$, \texttt{BEATS}) \\
+Resident Memory (\texttt{VmRSS}) & \textbf{644.910 MiB} & 924.812 MiB & \textbf{$-30.3\%$} ($-279.9$\,MiB savings) \\
+Load + Init (\texttt{load\_s}) & \textbf{0.685 s} & 1.044 s & \textbf{$-34.4\%$} ($1.52\times$ faster) \\
+5,062-Pos 7-Lang Agreement & \textbf{5,060 / 5,062} & Exact ASI / FP32 & $99.9605\%$ top-1, KL $=0.0200$, $\text{PPL ratio}=0.9815$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{\texttt{Exp E04}: Universal Dense Transformer Family \texttt{[PROMOTED]}}
+\texttt{asi\_dense.c} (\texttt{g\_asi\_arch\_dense\_transformer}) resolves seven \texttt{gguf\_to\_asi\_v2.py} GGUF discrepancies (quantization enum mapping, omitted \texttt{rope\_dim} and \texttt{n\_kv\_heads}, decoupled $q_{\text{dim}} \neq H$, Gemma $\sqrt{H}$ embedding scaling + sandwich post-norms, 39-byte name limits) to support \texttt{Llama} (\texttt{1}), \texttt{Gemma/Gemma2} (\texttt{3}), \texttt{Qwen2} (\texttt{4}), and \texttt{Qwen3} (\texttt{5}). Across all four architectures under ASan+UBSan (\texttt{test\_dense\_transformer\_san.log}), \texttt{FP32-Ref} vs.\ naive oracle achieves $12/12$ argmax ($\text{max\_rel\_l2} \le 6.23\times 10^{-6}$), quantized \texttt{Q4\_K/Q6\_K} vs.\ \texttt{FP32-Ref} holds $\text{max\_rel\_l2} \in [0.0103, 0.0167]$, \texttt{batch\_vs\_token}, \texttt{1T\_vs\_2T}, and \texttt{ASIPFX02} round-trips are bitwise identical ($\text{memcmp}=0$), and the \texttt{AsiDenseLmHeadHook} achieves $\text{rel\_l2} = 2.48\times 10^{-7}$.
+
+\section{\texttt{ASI v2.5} (\texttt{V1--V8}): Universal Vision Engine and Immutable Pairing}
+\label{sec:v25}
+
+\subsection{Two-Tier Architecture and Broadwell Kernels \texttt{[IMPLEMENTED \& VERIFIED]}}
+\texttt{ASI v2.5} (\texttt{V1--V7}) partitions multimodal encoding between a universal declarative graph interpreter (\texttt{ASI\_SEC\_GRAPH} / \texttt{ASIG0001} in \texttt{asi\_graph.c}, supporting nine topological primitives and executing cleanly even when \texttt{adapter\_id=0}) and a specialized ViT fast path (\texttt{g\_asi\_vision\_qwen35\_vit} in \texttt{asi\_vision.c}). Both paths share the \texttt{asi\_kernels.c} micro-kernel library: L2-blocked $6 \times 2$ AVX2 \texttt{Q8\_0}$\times$\texttt{FP32} GEMM (pinning $12$ \texttt{YMM} accumulators inside Broadwell's $16$ registers), tiled online-softmax Flash-style SDPA ($B_C=64$), fused bias+GELU/SiLU+residual, depthwise/spatial Conv2D, and 2D spatial interleaved M-RoPE ($16$ pairs/head). Corrupted graphs (\texttt{op\_code=9999} or \texttt{weight\_idx=9999} even with valid CRC) fail closed at \texttt{open()}. Conversely, setting \texttt{LILA\_ASI\_VISION\_FAST\_Q8=1} enables dynamic \texttt{Q8\_0} activation quantization, which fails \texttt{test\_asi\_vision\_v7.c:123}'s strict $10^{-5}$ FP32 tolerance test; the default \texttt{EXACT L2-blocked 6x2} path preserves exactness.
+
+\begin{table}[htbp]
+\centering
+\caption{Live Broadwell \texttt{V7} Vision Timings (\texttt{/tmp/test\_asi\_vision\_v7}, \texttt{mmproj-Qwen3.5-0.8B-heretic-Q8\_0.asiv}, \texttt{-O3}, \texttt{EXACT 6x2}).}
+\label{tab:v7bench}
+\small
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+\textbf{Input Size (Patches / Tok)} & \textbf{\texttt{FAST 1T}} & \textbf{\texttt{FAST 2T}} & \textbf{\texttt{GRAPH 2T}} & \textbf{2T Stage Breakdown (ms): patch / ln / lin\_q8 / rope / sdpa / merge} \\
+\midrule
+$224 \times 224$ ($196$ / $49$) & $1{,}601.1$\,ms & \textbf{758.0\,ms} & \textbf{799.1\,ms} & $17.0$ / $3.0$ / \textbf{678.3 (89.5\%)} / $1.6$ / $35.2$ / $22.1$ \\
+$320 \times 320$ ($400$ / $100$) & $2{,}730.0$\,ms & \textbf{1,725.3\,ms} & \textbf{2,131.9\,ms} & $41.6$ / $6.5$ / \textbf{1,484.4 (86.0\%)} / $3.7$ / $141.4$ / $46.4$ \\
+$448 \times 448$ ($784$ / $196$) & $7{,}196.7$\,ms & \textbf{4,796.7\,ms} & \textbf{7,212.2\,ms} & $76.3$ / $15.2$ / \textbf{3,823.3 (79.7\%)} / $8.3$ / $660.2$ / $209.5$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+*(Integrity Clarification: Pre-optimization \texttt{V6} baseline timing JSONs were not archived on disk; therefore earlier relative \texttt{V6}$\to$\texttt{V7} speedup ratios noted in session logs, $3.09$--$3.70\times$ at $224\times 224$ and $10.83$--$11.97\times$ at $448\times 448$, are treated as unarchived external notes and omitted from Table~\ref{tab:v7bench}.)*
+
+Full Python + C11 multimodal suites (\texttt{tests.test\_asi\_vision\_v8}, \texttt{v7}, \texttt{v6\_e2e}, \texttt{v25}) pass $10/10$ in $187.151$\,s: \texttt{FAST\_vs\_GRAPH = 0.00e+00}, golden NumPy ViT $\cos = 1.000000000$, live \texttt{Qwen3.5-0.8B} Red/Blue and sequential multi-image ($\Delta = -84$) M-RoPE grounding, and zero text-chat RSS retention via \texttt{lila\_asi\_vision\_evict()} / \texttt{close()}.
+
+\subsection{Immutable Neural Pairing (\texttt{ASI\_SEC\_PAIRING}) \texttt{[IMPLEMENTED \& VERIFIED]}}
+V8 (\texttt{asi\_pairing.h/.c} and Python tooling) pairs frozen \texttt{.asiv} encoders ($\text{proj\_dim}=1024$) to non-native LLMs (e.g., \texttt{DENSE\_LLAMA} $512$) via an independent $192$-byte \texttt{ASIP0001} header and validated 2-layer MLP bridge managed under a 7-state registry (\texttt{CANDIDATE}, \texttt{TRAINING}, \texttt{PAUSED}, \texttt{VALIDATING}, \texttt{APPROVED}, \texttt{REJECTED}, \texttt{SEALED}), Priority~1/2/3 host preemption, and optional Colab GPU export/import. Only \texttt{APPROVED} bridges with \texttt{val\_passed=1} and exact source/target SHA-256 digests may seal into \texttt{ASI\_SEC\_PAIRING}, preserving \texttt{ASI\_SEC\_VISION} bit-for-bit. \texttt{test\_asi\_vision\_v8.c} passes under both \texttt{-O3} and ASan+UBSan+LSan ($0$ leaks): \texttt{1T} vs.\ \texttt{2T} \texttt{max\_abs\_diff = 0.00e+00}, C11 vs.\ Python reference $7.15\times 10^{-7}$ ($\cos = 1.000000000$), and all five fail-closed tamper checks (\texttt{state=TRAINING}, \texttt{val\_passed=0}, bad vision SHA-256, \texttt{NaN} weight, 1-bit CRC flip) reject at \texttt{open()}.
+
+\section{\texttt{ASI v2.6.0} (\texttt{Anchor} + \texttt{Torrent} + \texttt{E08 Phase 1} + \texttt{Wave 2A/2B} \texttt{[PROMOTED]}) and \texttt{Exp 8G} \texttt{[ISOLATED PROTOTYPE]}}
+\label{sec:e07}
+
+\texttt{ASI v2.6.0} + \texttt{E08 Phase 1} + \texttt{Wave 2A/2B} (\texttt{liblila\_asi.so}, $997{,}032$\,B, \texttt{cef22668...}) promotes \texttt{Anchor} (\texttt{E06} CoW tree, M-RoPE \texttt{rope\_delta} preservation across \texttt{ASIPFX02}/\texttt{Anchor}, \texttt{DenseSession} fail-closed $-1$ guards, Python SDK fork/restore), \texttt{Torrent} (\texttt{E07} \texttt{MADV\_HUGEPAGE}, BLIS $6\times 16$ $\ge 96$ tokens, \texttt{Q4\_REPACK} $491.37$\,MiB cartridge \texttt{lila\_qwen35\_08b\_v26\_r4.asi}, outer-column col-major $50\%$ \texttt{ffn\_down} with AVX2+ARM NEON+Scalar C11 dispatch, $B \le 2$ spec cap, opt-in \texttt{Q3\_SPLITLUT} and \texttt{ChunkWY-32}), Gap \#3/\#7 closures (\texttt{image\_url}, \texttt{adaptive=True} ROI loop, sibling \texttt{.asiv} auto-attach, \texttt{--max-ctx}/\texttt{--mmproj}, 44-file bundle), \texttt{E08 Phase 1} (\texttt{LILA\_ASI\_STREAM\_EVICT=auto|0|1}, \texttt{E08-D}/\texttt{8F} 9 RoPE modes), \texttt{Wave 2A} Native C11 Hash-BPE Tokenizer (\texttt{asi\_tokenizer.c}: $15/15$ parity, $2.19\times$ init, $-103.6$\,MiB RSS, $7.73\times$--$8.05\times$ encode), and four \textbf{Wave 2B} upgrades: (1) \textbf{\texttt{Exp 8A} Lazy Paged + Quantized KV (\texttt{LILA\_ASI\_KV\_QUANT=fp16|q8\_0|q4\_0}):} $32$-token lazy pages in \texttt{asi\_dense.c} (\texttt{fp16} $0.0$ drift, \texttt{q8\_0} $\cos=0.999986$ at $1.88\times$ smaller KV, \texttt{q4\_0} $\cos=0.996408$ at $3.66\times$ smaller KV, $128$\,KiB lazy growth for $64$ tokens in \texttt{max\_ctx=4096}, Scalar \& ASan+UBSan PASS); (2) \textbf{\texttt{Exp 8B} Universal Sieve ($H \in [256,8192]$):} $16/16$ ($100\%$) Top-1 recall across $H=1024,2048,2560,3072,4096$, $7.90\times$--$10.83\times$ speedup over exact \texttt{Q8\_0} LM-head, $0$ scalar build warnings, bit-exact $H=1024$ fast-path; (3) \textbf{Universal C++17 Packer (\texttt{asi-convert}, $191{,}376$\,B, \texttt{699ef4b3...}):} streams GGUF v2/v3, single/sharded/\texttt{BF16} Safetensors, and Raw \texttt{.npy}/\texttt{.bin} manifests at $43.0$\,MiB peak RSS ($<128$\,MiB) with all $10$ outputs verified live in \texttt{liblila\_asi.so}; and (4) \textbf{SentencePiece Unigram Viterbi (\texttt{asi\_tokenizer.c}):} exact \texttt{U+2581} + \texttt{<0xNN>} byte fallback with zero BPE regression. Broadwell \texttt{2T} \texttt{fast} Beat-or-Match passes on both \texttt{Q6\_K} ($54.04$\,tok/s pf32, $23.39$\,tok/s dec32, $695{,}040$\,KiB RSS) and \texttt{Q4\_REPACK} ($22.87$\,tok/s dec32, $554{,}644$\,KiB RSS), with \texttt{verify\_v26\_suite.py} PASS ($16/16$ Scalar==AVX2 via \texttt{liblila\_asi\_portable\_avx2.so} \texttt{4c35dfc3...} and \texttt{liblila\_asi\_portable\_scalar.so} \texttt{30825264...}). Moreover, \texttt{Exp 8G} \texttt{ChunkWY-16} L1-fused ($28.31$\,KiB $<32$\,KiB L1d; prior art Yang et al.\ NeurIPS 2024 / ICLR 2025) is promoted as \texttt{LILA\_ASI\_CHUNKWY=auto} default ON for DeltaNet $B\ge 16$ (\texttt{test\_v26\_torrent} PASS AVX2/Scalar/ASan $\cos=1.00000000$; live \texttt{Q6\_K} $69.7/66.4$\,tok/s vs.\ $67.9/65.5$\,tok/s \texttt{0}), while isolated \textbf{\texttt{Exp E09}} (\texttt{e09\_bare\_metal}) verifies zero-OS \texttt{BOOTX64.EFI} ($18{,}944$\,B) and \texttt{asi\_bare\_metal.elf} ($78{,}944$\,B) with $0$ OS/heap symbols ($1.262$\,ms physical-arena p50, $3.27$\,$\mu$s \texttt{Anchor} snapshot).
+
+In parallel, \texttt{E07} prototypes (\texttt{BENCHMARK\_REPORT.md}) establish Broadwell ceilings ($0.042$\,ms Sieve load, $66.33$\,GF/s BLIS, $27.19$--$34.04$\,tok/s 4T THP vs.\ \texttt{llama.cpp} $11.62$ and \texttt{llm.asm} $10.05$--$12.50$\,tok/s), while \texttt{Exp E08} (\texttt{E08\_EXPERIMENT\_REPORT.md}, \texttt{[ISOLATED PROTOTYPE]}) validates non-Qwen transformers/MoE, bounded-RAM streaming, and 11 long-context rulers across AVX2, Portable Scalar C11, and ASan+UBSan: $3.56\times$ \texttt{Q4\_0}/$1.88\times$ \texttt{Q8\_0} Paged KV ($\cos=0.99969$ outlier \texttt{Q8\_0}), $H=1024..4096$ Sieve ($2.19\times$--$8.41\times$, $100\%$ top-1), Mixtral-47B MoE grouped prefill ($33.02\times$ Qwen3-MoE, $2.23\times$ 47B), SentencePiece Viterbi ($3.487$\,Mtok/s), \texttt{O\_DIRECT}+\texttt{MADV\_DONTNEED} streaming ($<102$\,MiB PeakRSS), and 11-ruler \texttt{Exp 8F} showing \texttt{Dynamic-YaRN} ($1.0000$ short, $0.9867$ local, $3/3$ needles at $0.322$\,$\mu$s/L) and \texttt{Dynamic-Llama3} ($1.0000$ short, $0.9997$ local, $3/3$ needles at $0.313$\,$\mu$s/L) alongside \texttt{LongRoPE} ($3/3$), \texttt{ASI-AnchorBand} ($1.0000$/$0.9646$/$2/3$), and \texttt{ALiBi} ($1/3$ recency decay).
+
+\section{Negative Results and Discarded Designs \texttt{[NEGATIVE / DISCARDED]}}
+\label{sec:negative}
+
+Nine prior tracks plus one \texttt{v2.6.0} prefill finding produced crucial negative or opt-in decisions:
+(1) \texttt{ASI v2.3-proto} failed \texttt{G1} stability checks and was discarded;
+(2) \texttt{Exp E01/E02} standalone n-gram speculation cancelled $23.37\%$ of \texttt{lm\_head} work yet slowed decode ($11.249$ vs.\ $11.838$\,tok/s) because $B=4$ verification on non-repetitive prose multiplied transformer trunk sweeps ($21$ drafted, only $8$ accepted);
+(3) \texttt{E07} gate-first SwiGLU pruning failed accuracy ($\cos=0.9125$ at $50\%$ drop, $0.7705$ at $65\%$) because near-zero gates multiply large \texttt{up} channels;
+(4) \texttt{E07} $B=4$ 4-bit GEMV spilled Broadwell's $16$ \texttt{YMM} registers ($4.59\times$ cliff);
+(5) \texttt{E07} DeltaNet $C=64$ exceeded $32$\,KiB L1d ($1.02\times$ vs.\ $1.49\times$);
+(6) E06's margin-based Gear-Shifter (\texttt{margin=0.691}) recovered $2/2$ Sieve misses at $27.65\%$ fallback cost and was dropped after audit (\texttt{asi\_state\_centric.h:11}) in favor of a zero-storage calibrated residual bound ($z_{\text{cal}}=6.0$, $0.92\%$ theoretical fallback, not yet in C);
+(7) \texttt{LILA\_ASI\_VISION\_FAST\_Q8=1} failed V7's $10^{-5}$ tolerance test;
+(8) \texttt{E05 v1} semantic drops traced to disabled-tool omissions ($12/21$), missing XML specials in \texttt{AsiBpeTokenizer}, and prompt copying, all resolved in \texttt{E05 v2};
+(9) early \texttt{04\_e03\_g0\_gate.log} $-10^{30}$ mask mismatch was resolved in \texttt{07\_integrated\_g0\_shipped\_default.log}; and
+(10) enabling \texttt{ChunkWY-32} by default slowed real full-model \texttt{2T} prefill by $23\%$--$55\%$ on \texttt{Q6\_K}/\texttt{Q4\_REPACK} vs.\ \texttt{v2.3} AVX2 sequential DeltaNet, so \texttt{ChunkWY-32} is kept opt-in (\texttt{LILA\_ASI\_CHUNKWY=1}).
+
+\section{Threats to Validity and Open External Validations}
+\label{sec:threats}
+
+\begin{enumerate}
+  \item \textbf{Single Hardware Host:} Measurements come from one i5-5300U WSL2 environment ($5.73$\,GiB RAM); bare-metal Linux servers, ARM NEON, and AVX-512 systems remain unbenchmarked physically.
+  \item \textbf{Primary Real-Model Concentration:} Large-scale \texttt{G1}, 5,062-pos, 20K, \texttt{E05/E06}, and \texttt{V6--V8} runs center on \texttt{Qwen3.5-0.8B} + \texttt{mmproj-0.8B}; \texttt{Llama}/\texttt{Gemma}/\texttt{Qwen2}/\texttt{Qwen3} are verified by synthetic/unit \texttt{G0} tests.
+  \item \textbf{Daemon Interference in Earlier Runs:} Windows client wakeups triggered \texttt{lila.service} during unattended \texttt{07\_integrated\_ab\_n15\_quiet} and \texttt{P10} blocks, motivating conservative \texttt{RETAIN\_WORKING} decisions and strict \texttt{07\_integrated\_p10\_e05\_disabled} ($0.249\%$ CPU) isolation.
+  \item \textbf{Promotion Boundaries:} \texttt{Torrent} (\texttt{E07}) and \texttt{E08 Phase 1} (\texttt{E08-E} streaming eviction + \texttt{E08-D} unified RoPE) are \texttt{[PROMOTED]}; remaining \texttt{E08 Phase 2} modules (\texttt{Exp 8A} Paged KV, \texttt{Exp 8B} Univ Sieve, \texttt{Exp 8C} MoE, \texttt{Exp 8D} Hash-BPE/Viterbi, \texttt{Exp 8E} \texttt{O\_DIRECT}) and pure \texttt{E07} microbenchmarks remain \texttt{[ISOLATED PROTOTYPE]}; \texttt{ACNA} remains \texttt{[THEORY / TOY VERIFIED]}; Layers 2--3 and \texttt{Sensa} (\emph{Design Only --- Not Started}) stay strictly \texttt{[DESIGN ONLY]}.
+\end{enumerate}
+
+\section{Reproducibility Appendix and Runtime Switches Reference}
+\label{sec:repro}
+
+All $43$ \texttt{LILA\_ASI\_*} runtime environment switches ($36$ C11 + $7$ Python) are documented inline at their read sites and centrally in \texttt{lila\_asi.h} (all default safely when unset):
+
+\begin{center}
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{Environment Switch} & \textbf{Values / Default} & \textbf{Effect and Promoted Behavior} \\
+\midrule
+\texttt{LILA\_ASI\_MODE} & \texttt{fast} (def) / \texttt{balanced} / \texttt{exact} & High-level preset (Sieve, spec, \texttt{ffn\_sparse\_keep}) \\
+\texttt{LILA\_ASI\_LMHEAD\_MODE} & \texttt{off} / \texttt{1bit512} / \texttt{1bit1024} / \texttt{2bit1024} & Override Stage-1 Sieve sketch mode \\
+\texttt{LILA\_ASI\_LMHEAD\_K} & int (\texttt{2048} fast / \texttt{1024} bal) & Stage-2 exact shortlist candidate count \\
+\texttt{LILA\_ASI\_LMHEAD\_PREFILL} & \texttt{0} (def) / \texttt{1} & Apply Sieve to last prefill logits \\
+\texttt{LILA\_ASI\_LMHEAD\_STATS} & \texttt{0} (def) / \texttt{1} & Print Sieve timing/recall stats to \texttt{stderr} \\
+\texttt{LILA\_ASI\_DISABLE\_E05} & \texttt{0} (def) / \texttt{1} & Opt out of \texttt{E05} \texttt{<tool\_call>} DFA + sparse LM-head \\
+\texttt{LILA\_ASI\_CHUNKWY} & \texttt{auto} (def) / \texttt{0} / \texttt{1} & \texttt{ChunkWY-16} L1-fused prefill (\texttt{auto} ON $B\ge 16$, Yang et al.) \\
+\texttt{LILA\_ASI\_BLIS\_PREFILL} & \texttt{1} (def) / \texttt{0} & Enable L1-blocked BLIS $6\times 16$ prefill GEMM \\
+\texttt{LILA\_ASI\_BLIS\_MIN\_TOKENS} & int (\texttt{96} def) & Minimum tokens $B$ to engage BLIS $6\times 16$ \\
+\texttt{LILA\_ASI\_FFN\_SPARSE\_KEEP} & float $(0,1]$ (\texttt{0.5} fast / \texttt{1.0}) & Col-major \texttt{Q4\_REPACK} \texttt{ffn\_down} active fraction \\
+\texttt{LILA\_ASI\_SPECULATIVE} & \texttt{1} (def) / \texttt{0} & Toggle self-speculative multi-token decode \\
+\texttt{LILA\_ASI\_SPEC\_GATE} & \texttt{1} (def) / \texttt{0} & Adaptive failure-hash + cooldown spec gate \\
+\texttt{LILA\_ASI\_SPEC\_DRAFT\_LEN} & $1..K_{\max}$ (\texttt{3} def, \texttt{2} r4) & Draft horizon ($\le 2$ avoids YMM spills) \\
+\texttt{LILA\_ASI\_SPEC\_STATS} & \texttt{0} (def) / \texttt{1} & Print speculative accept telemetry to \texttt{stderr} \\
+\texttt{LILA\_ASI\_Q6K\_DOT2} / \texttt{Q4K\_DOT2} & \texttt{1} (def) / \texttt{0} & Paired 2-row \texttt{Q6\_K}/\texttt{Q4\_K} $\times$ \texttt{Q8\_K} SIMD matvec \\
+\texttt{LILA\_ASI\_MATVEC\_CHUNK} & int (\texttt{64} def) & Row chunk per worker in 2D matvecs \\
+\texttt{LILA\_ASI\_LMHEAD\_CHUNK} & int (\texttt{512} def) & Vocab row chunk per worker in LM head \\
+\texttt{LILA\_ASI\_FUSED\_CHUNK} & int (\texttt{32} def) & Row chunk per worker in fused projections \\
+\texttt{LILA\_ASI\_BATCH\_CHUNK\_MAX} & int (\texttt{512} def) & Max tokens per prefill batch chunk \\
+\texttt{LILA\_ASI\_STREAM\_EVICT} & \texttt{auto} (def) / \texttt{0} / \texttt{1} & \texttt{E08-E} prefetch + \texttt{MADV\_DONTNEED} if weights $>70\%$ free RAM \\
+\texttt{LILA\_ASI\_RAM\_BUDGET\_MB} & int MiB (unset = OS free) & Optional MiB RAM ceiling for \texttt{STREAM\_EVICT=auto} \\
+\texttt{LILA\_ASI\_ROPE\_SCALE\_MODE} & \texttt{standard}|\texttt{linear}|\texttt{ntk}|\texttt{yarn}|\texttt{llama3}|\texttt{longrope}|\texttt{dynamic\_*} & \texttt{E08-D}/\texttt{8F} dense RoPE (\texttt{dynamic\_\{ntk,yarn,llama3\}} stay $1\times$ $\le \text{orig\_ctx}$) \\
+\texttt{LILA\_ASI\_ROPE\_SCALE\_FACTOR} & float (\texttt{1.0} def) & RoPE context extension multiplier \\
+\texttt{LILA\_ASI\_ROPE\_ORIG\_CTX} & int (\texttt{max\_seq\_len} / \texttt{4096}) & Original context window for YaRN / Llama-3.1 \\
+\texttt{LILA\_ASI\_KV\_QUANT} & \texttt{fp16} (def) / \texttt{q8\_0} / \texttt{q4\_0} & Wave 2B 32-tok paged KV quant (\texttt{q8\_0} $1.88\times$, \texttt{q4\_0} $3.66\times$) \\
+\texttt{LILA\_ASI\_FP32\_REF} & \texttt{0} (def) / \texttt{1} & Unquantized FP32 reference matmuls for golden parity \\
+\texttt{LILA\_ASI\_VERIFY\_CRC} & \texttt{0} (def) / \texttt{1} & Force eager startup CRC-64 check over weight blobs \\
+\texttt{LILA\_ASI\_NO\_HUGEPAGE} & \texttt{0} (def) / \texttt{1} & Disable \texttt{MADV\_HUGEPAGE} THP hint on weight \texttt{mmap} \\
+\texttt{LILA\_ASI\_REQUIRE\_SIGNATURE} & \texttt{0} (def) / \texttt{1} & Fail closed in open unless Ed25519 signature valid \\
+\texttt{LILA\_ASI\_TRUSTED\_PUBKEY} & \texttt{<64 hex>} & Expected publisher Ed25519 key for verify \\
+\texttt{LILA\_ASI\_VISION\_EXEC} & \texttt{auto} (def) / \texttt{fast} / \texttt{graph} & Select ViT fast path vs.\ \texttt{ASIG0001} graph DAG \\
+\texttt{LILA\_ASI\_VISION\_FAST\_Q8} & \texttt{0} (def) / \texttt{1} & Experimental ViT Q8xQ8 kernel (off; fails $10^{-5}$) \\
+\texttt{LILA\_ASI\_SPIN\_LIMIT} & int (\texttt{2048}/\texttt{64} def) & Thread-pool pause spin limit before futex sleep \\
+\texttt{LILA\_ASI\_PROFILE} & \texttt{0} (def) / \texttt{1} & Print per-stage latency breakdown to \texttt{stderr} \\
+\texttt{LILA\_ASI\_DEBUG\_TOKENS} & \texttt{0} (def) / \texttt{1} & Print CLI tokenizer diagnostics \\
+\texttt{LILA\_ASI\_PATH} / \texttt{LILA\_ASI\_LIB} & file path & Python model path / native library override \\
+\texttt{LILA\_ASI\_ARCH} & \texttt{avx2} / \texttt{scalar} & Select portable library variant in \texttt{AsiRuntime} \\
+\texttt{LILA\_ASI\_DISABLE\_DISK\_PREFIX} & \texttt{0} (def) / \texttt{1} & Disable \texttt{ASIPFX02} disk prefix caching in Python \\
+\texttt{LILA\_ASI\_PREFIX\_CACHE\_DIR} & dir path & Override \texttt{ASIPFX02} snapshot cache directory \\
+\texttt{LILA\_ASI\_PREFIX\_CACHE\_MAX\_FILES} & int (\texttt{32} def) & LRU retention limit for cached \texttt{.asipfx} files \\
+\texttt{LILA\_ASI\_REPEAT\_PENALTY} & float (\texttt{1.12} def) & Default repetition penalty in \texttt{AsiRuntime} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{lstlisting}[language=bash,caption={Exact Primary Verification Commands (Read-Only from \texttt{/home/ticket/workspaces/lila/source}).}]
+# 1. Core ASI v2 container, parity, ASIPFX02 round-trip, & speculative tests
+make -C /home/ticket/workspaces/lila/source/engine liblila-asi lila-asi-cli portable test-v2
+
+# 2. E08 Phase 1 live engine suite (-O3 -Werror & ASan+UBSan: EVICT=0/1 + 5-mode RoPE)
+/tmp/test_e08_live_phase1 /home/ticket/workspaces/lila/models/lila_qwen35_08b_trained.asi /tmp/test_e08_dense_64m.asi
+
+# 3. Universal 8-quant, Sieve+E05, Ed25519, & Phase 6 portable scalar vs AVX2 parity
+/tmp/test_multi_quant_opt && /tmp/test_sieve_opt && /tmp/test_ed25519
+python3 -m unittest engine/tests/test_phase6_portable_and_signing.py
+
+# 4. ASI v2.5 V7 Vision + Broadwell latency benchmark (-O3)
+/tmp/test_asi_vision_v7 /home/ticket/workspaces/lila/models/mmproj-Qwen3.5-0.8B-heretic-Q8_0.asiv
+
+# 5. ASI v2.5 V8 Pairing C11 ASan + UBSan + LSan + O3 & Python V2.5-V8 E2E (10/10)
+cd /home/ticket/workspaces/lila/source && \
+python3 -m unittest tests.test_asi_vision_v8 tests.test_asi_vision_v7 tests.test_asi_vision_v6_e2e tests.test_asi_vision_v25 -v
+\end{lstlisting}
+
+\end{document}

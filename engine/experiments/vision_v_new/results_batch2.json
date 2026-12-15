@@ -1,0 +1,430 @@
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+          "gray square": 1
+        },
+        "yolox_labels": [],
+        "text": "<think>\n1. Core: The corner object is a square whose visible face contains the OCR glyph 'CODE H'. Its bounding box and color metadata are consistent with this geometry, while",
+        "pass": false
+      }
+    },
+    {
+      "name": "sparse_bottom_left",
+      "cat": "sparse_1024",
+      "control": {
+        "name": "sparse_bottom_left",
+        "cat": "sparse_1024",
+        "latency_ms": 25183.3,
+        "text": "The target is a red circle with a yellow square inside it. It is located in the bottom-left corner of the image.",
+        "pass": true
+      },
+      "v_new4a": {
+        "wht_ms": 27.91,
+        "total_ms": 11505.1,
+        "roi_xyxy": [
+          48,
+          768,
+          288,
+          960
+        ],
+        "text": "The target is a red oval with a yellow rectangle inside it. It is located in the center of the image.",
+        "pass": false
+      },
+      "v_new3": {
+        "vis_ms": 1476.9,
+        "total_ms": 19861.6,
+        "ocr_text": "",
+        "shape_counts": {
+          "red circle": 1
+        },
+        "yolox_labels": [],
+        "text": "<think>\n\n</think>\n\nThe red circle is located at the bottom-left corner of the ROI.",
+        "pass": false
+      }
+    },
+    {
+      "name": "sparse_center_badge",
+      "cat": "sparse_1024",
+      "control": {
+        "name": "sparse_center_badge",
+        "cat": "sparse_1024",
+        "latency_ms": 37027.9,
+        "text": "The badge in the image says **L.A.K.**",
+        "pass": false
+      },
+      "v_new4a": {
+        "wht_ms": 48.81,
+        "total_ms": 12000.4,
+        "roi_xyxy": [
+          400,
+          400,
+          624,
+          624
+        ],
+        "text": "The badge in the image says **LILAOK**.",
+        "pass": true
+      },
+      "v_new3": {
+        "vis_ms": 859.0,
+        "total_ms": 18849.1,
+        "ocr_text": "LIMOK",
+        "shape_counts": {
+          "green square": 1
+        },
+        "yolox_labels": [],
+        "text": "<think>\n1. Core: The caption explicitly names the badge as a \"C11\" and supplies its visible text, including an embedded code reference. It does not establish a",
+        "pass": false
+      }
+    },
+    {
+      "name": "ui_receipt",
+      "cat": "ui_ocr_1024",
+      "control": {
+        "name": "ui_receipt",
+        "cat": "ui_ocr_1024",
+        "latency_ms": 40295.2,
+        "text": "48.50",
+        "pass": true
+      },
+      "v_new4a": {
+        "wht_ms": 26.89,
+        "total_ms": 16290.5,
+        "roi_xyxy": [
+          592,
+          96,
+          976,
+          288
+        ],
+        "text": "48.50",
+        "pass": true
+      },
+      "v_new3": {
+        "vis_ms": 989.9,
+        "total_ms": 35855.0,
+        "ocr_text": "TOTAL 48 50",
+        "shape_counts": {
+          "gray region": 8,
+          "gray circle": 2
+        },
+        "yolox_labels": [],
+        "text": "<think>\n\n</think>\n\n1024",
+        "pass": false
+      }
+    },
+    {
+      "name": "ui_status_panel",
+      "cat": "ui_ocr_1024",
+      "control": {
+        "name": "ui_status_panel",
+        "cat": "ui_ocr_1024",
+        "latency_ms": 32448.0,
+        "text": "CPU 92 OK",
+        "pass": true
+      },
+      "v_new4a": {
+        "wht_ms": 55.19,
+        "total_ms": 15106.3,
+        "roi_xyxy": [
+          64,
+          656,
+          448,
+          848
+        ],
+        "text": "CPU 92 OK",
+        "pass": true
+      },
+      "v_new3": {
+        "vis_ms": 1025.8,
+        "total_ms": 16066.9,
+        "ocr_text": "CPU 92 OK",
+        "shape_counts": {
+          "gray horizontal bar": 1
+        },
+        "yolox_labels": [],
+        "text": "<think>\n\n</think>\n\nCPU: 92, Status: OK",
+        "pass": true
+      }
+    },
+    {
+      "name": "ui_invoice_code",
+      "cat": "ui_ocr_1024",
+      "control": {
+        "name": "ui_invoice_code",
+        "cat": "ui_ocr_1024",
+        "latency_ms": 29542.4,
+        "text": "83921",
+        "pass": true
+      },
+      "v_new4a": {
+        "wht_ms": 29.52,
+        "total_ms": 12346.9,
+        "roi_xyxy": [
+          336,
+          384,
+          688,
+          560
+        ],
+        "text": "83921",
+        "pass": true
+      },
+      "v_new3": {
+        "vis_ms": 906.1,
+        "total_ms": 14378.9,
+        "ocr_text": "ID 83921",
+        "shape_counts": {
+          "blue rectangle": 1
+        },
+        "yolox_labels": [],
+        "text": "<think>\n\n</think>\n\n83921",
+        "pass": true
+      }
+    }
+  ]
+}

@@ -21,6 +21,11 @@ import numpy as np
 
 from .asr import ParakeetTranscriber, VTalksToken
 from .capture import AudioCapture
+try:
+    from .native import VTalksDspConfigC, VTalksDspNative
+except Exception:  # pragma: no cover - optional native shared library fallback
+    VTalksDspConfigC = None  # type: ignore[assignment]
+    VTalksDspNative = None  # type: ignore[assignment]
 from .contracts import (
     AudioCaptureTimeoutError, MicrophoneError, Transcriber, TranscriptionError,
     VoiceConfig, VoiceInputError, VoiceSessionBusyError, VoiceSessionCancelled,
@@ -169,6 +174,12 @@ class _LiveVoiceStream:
         silence_seconds: float,
         rms_threshold: float,
         on_transcript: Callable[[str, str, bool], None] | None,
+        use_native_dsp: bool = True,
+        dsp_denoise: bool = True,
+        dsp_agc: bool = True,
+        dsp_aec: bool = True,
+        on_dsp_frame: Callable[[dict], None] | None = None,
+        aec_ref_provider: Callable[[int], np.ndarray | None] | None = None,
     ) -> None:
         self._process = process
         self._audio_path = audio_path
@@ -181,6 +192,22 @@ class _LiveVoiceStream:
         self._silence_frames_limit = max(2, int(round(silence_seconds / self._FRAME_SECONDS)))
         self._rms_threshold = rms_threshold
         self._on_transcript = on_transcript
+        self._on_dsp_frame = on_dsp_frame
+        self._aec_ref_provider = aec_ref_provider
+        self._dsp: VTalksDspNative | None = None
+        self._dsp_lock = threading.Lock()
+        self._latest_dsp_telemetry: dict | None = None
+        if use_native_dsp and sample_rate == 16_000 and VTalksDspNative is not None:
+            try:
+                dsp = VTalksDspNative()
+                dsp.config.enable_denoise = 1 if dsp_denoise else 0
+                dsp.config.enable_agc = 1 if dsp_agc else 0
+                dsp.config.enable_aec = 1 if dsp_aec else 0
+                # Recreate state with the configured toggles cleanly
+                dsp.close()
+                self._dsp = VTalksDspNative(config=dsp.config)
+            except Exception:
+                self._dsp = None
         self._frame_bytes = int(sample_rate * self._FRAME_SECONDS) * 2
         self._asr_queue: queue.Queue[tuple[np.ndarray, int, bool] | None] = queue.Queue()
         self._cancelled = threading.Event()
@@ -196,6 +223,19 @@ class _LiveVoiceStream:
         self._asr_thread = threading.Thread(
             target=self._asr_loop, name="vtalks-live-asr", daemon=True
         )
+
+    @property
+    def native_dsp_active(self) -> bool:
+        return self._dsp is not None
+
+    def get_dsp_telemetry(self) -> dict | None:
+        with self._dsp_lock:
+            return dict(self._latest_dsp_telemetry) if self._latest_dsp_telemetry is not None else None
+
+    def set_assistant_speaking(self, speaking: bool) -> None:
+        with self._dsp_lock:
+            if self._dsp is not None:
+                self._dsp.set_assistant_speaking(speaking)
 
     def start(self) -> None:
         self._reader_thread.start()
@@ -245,16 +285,67 @@ class _LiveVoiceStream:
                     if even_len <= 0:
                         continue
                     pcm_bytes = raw[:even_len]
-                    wav.writeframes(pcm_bytes)
-                    samples = (
+                    raw_samples = (
                         np.frombuffer(pcm_bytes, dtype=np.int16).astype(np.float32)
                         / 32768.0
                     )
-                    frame_ms = int(round((len(samples) / self._sample_rate) * 1000))
-                    rms = float(np.sqrt(np.mean(samples * samples)))
+                    frame_ms = int(round((len(raw_samples) / self._sample_rate) * 1000))
+
+                    # Stage order when native C11 DSP is active:
+                    #   AEC (if ref active) -> Causal Denoise -> Hybrid VAD -> Speech-Gated AGC
+                    # Pre-AGC loudness (in_rms_db) is preserved in telemetry for whisper/loudness prosody.
+                    if self._dsp is not None and len(raw_samples) >= 160:
+                        ref_pcm = None
+                        if self._aec_ref_provider is not None:
+                            try:
+                                ref_pcm = self._aec_ref_provider(len(raw_samples))
+                            except Exception:
+                                ref_pcm = None
+                        with self._dsp_lock:
+                            clean_samples, dsp_results = self._dsp.process_stream_f32(
+                                raw_samples, ref_pcm=ref_pcm
+                            )
+                        samples = clean_samples
+                        clean_i16 = np.clip(
+                            np.round(samples * 32767.0), -32768, 32767
+                        ).astype("<i2")
+                        wav.writeframes(clean_i16.tobytes())
+                        speech_active = any(r.vad_active == 1 for r in dsp_results)
+                        if dsp_results:
+                            last_r = dsp_results[-1]
+                            voiced_f0s = [r.f0_hz for r in dsp_results if r.f0_hz > 0.0]
+                            telemetry = {
+                                "vad_active": bool(speech_active),
+                                "turn_code": int(last_r.turn_code),
+                                "voice_quality": int(last_r.voice_quality),
+                                "burst_ms": int(last_r.burst_ms),
+                                "trailing_sil_ms": int(last_r.trailing_sil_ms),
+                                "in_rms_db": float(last_r.in_rms_db),
+                                "out_rms_db": float(last_r.out_rms_db),
+                                "noise_floor_db": float(last_r.noise_floor_db),
+                                "frame_snr_db": float(last_r.frame_snr_db),
+                                "f0_hz": float(np.median(voiced_f0s)) if voiced_f0s else 0.0,
+                                "f0_slope_st_s": float(last_r.f0_slope_st_s),
+                                "eou_prob": float(last_r.eou_prob),
+                                "agc_gain_db": float(last_r.agc_gain_db),
+                                "aec_erle_db": float(last_r.aec_erle_db),
+                                "aec_double_talk": bool(last_r.aec_double_talk),
+                            }
+                            with self._dsp_lock:
+                                self._latest_dsp_telemetry = telemetry
+                            if self._on_dsp_frame is not None:
+                                try:
+                                    self._on_dsp_frame(telemetry)
+                                except Exception:
+                                    pass
+                    else:
+                        wav.writeframes(pcm_bytes)
+                        samples = raw_samples
+                        rms = float(np.sqrt(np.mean(samples * samples)))
+                        speech_active = rms >= self._rms_threshold
 
                     if self._use_pulse:
-                        if rms >= self._rms_threshold:
+                        if speech_active:
                             if not in_speech:
                                 if rolling_pcm.size == 0 and pre_roll:
                                     pre = np.concatenate(list(pre_roll))
@@ -300,7 +391,7 @@ class _LiveVoiceStream:
                         total_ms += frame_ms
                         continue
 
-                    if rms >= self._rms_threshold:
+                    if speech_active:
                         if not in_speech:
                             speech_frames.extend(pre_roll)
                             pre_roll.clear()
@@ -333,6 +424,10 @@ class _LiveVoiceStream:
                 tail = np.concatenate(speech_frames)
                 if len(tail) >= int(self._sample_rate * 0.2):
                     self._asr_queue.put((tail, 0, True))
+            with self._dsp_lock:
+                if self._dsp is not None:
+                    self._dsp.close()
+                    self._dsp = None
             self._asr_queue.put(None)
 
     def _asr_loop(self) -> None:
@@ -465,13 +560,124 @@ class LilaVoice:
         self._session_private = False
         self._live_stream: _LiveVoiceStream | None = None
         self._live_on_transcript: Callable[[str, str, bool], None] | None = None
+        self._live_on_dsp_frame: Callable[[dict], None] | None = None
+        self._aec_ref_provider: Callable[[int], np.ndarray | None] | None = None
+        self._assistant_speaking = False
+        self._tts_engine = None
+        self._tts_lock = threading.Lock()
+
+    def set_assistant_speaking(self, speaking: bool) -> None:
+        """Inform active C11 DSP whether Lila is currently speaking (enables barge-in vs backchannel)."""
+        self._assistant_speaking = bool(speaking)
+        with self._session_lock:
+            if self._live_stream is not None:
+                self._live_stream.set_assistant_speaking(self._assistant_speaking)
+
+    def set_aec_reference_provider(
+        self,
+        provider: Callable[[int], np.ndarray | None] | None,
+    ) -> None:
+        """Attach an optional playback-PCM provider for live C11 MDF Acoustic Echo Cancellation."""
+        self._aec_ref_provider = provider
+
+    def get_dsp_telemetry(self) -> dict | None:
+        """Return latest pre-AGC prosody, SNR, pitch, EOU, and AEC metrics for the active stream."""
+        with self._session_lock:
+            if self._live_stream is not None:
+                return self._live_stream.get_dsp_telemetry()
+        return None
 
     def _open_private_text(self, path: Path, mode: str):
         return open_private_text(path, mode)
 
-    def speak(self, text: str) -> None:
-        """Print the response; speech synthesis is not implemented."""
-        print(f"🌸 Lila: {text}")
+    def _get_tts_engine(self):
+        with self._tts_lock:
+            if self._tts_engine is not None:
+                return self._tts_engine
+            from .speak import ChatterboxTurboEngine, KokoroStyleEngine, default_vtalks_models_dir
+
+            models_dir = default_vtalks_models_dir()
+            choice = (self.config.tts_model or "chatterbox_q4").strip().lower()
+            if choice in {"chatterbox", "chatterbox_q4", "default"}:
+                cb_dir = models_dir / "chatterbox_turbo_q4"
+                vb_path = models_dir / "voices" / "lila_multimood_voice_bank.npz"
+                if (cb_dir / "tokenizer.json").is_file() and vb_path.is_file():
+                    tts_threads = int(os.environ.get("LILA_VOICE_TTS_THREADS", "1") or "1")
+                    self._tts_engine = ChatterboxTurboEngine(
+                        cb_dir, vb_path, threads=max(1, tts_threads)
+                    )
+                    return self._tts_engine
+            kokoro_onnx = models_dir / "kokoro-v1.0.int8.onnx"
+            kokoro_voices = models_dir / "voices-v1.0.bin"
+            if kokoro_onnx.is_file() and kokoro_voices.is_file():
+                self._tts_engine = KokoroStyleEngine(kokoro_onnx, kokoro_voices)
+                return self._tts_engine
+            return None
+
+    @staticmethod
+    def _play_wav_file(wav_path: Path) -> bool:
+        """Play a WAV file live to host speakers (Windows SoundPlayer on WSL, or aplay/paplay on Linux)."""
+        import shutil
+        import subprocess as _sp
+
+        if shutil.which("powershell.exe") and shutil.which("wslpath"):
+            win_path = _sp.check_output(["wslpath", "-w", str(wav_path)], text=True).strip()
+            ps_cmd = f"(New-Object Media.SoundPlayer '{win_path}').PlaySync()"
+            _sp.run(["powershell.exe", "-NoProfile", "-Command", ps_cmd], check=False, stdout=_sp.DEVNULL, stderr=_sp.DEVNULL)
+            return True
+        for player in ("paplay", "aplay"):
+            if shutil.which(player):
+                _sp.run([player, str(wav_path)], check=False, stdout=_sp.DEVNULL, stderr=_sp.DEVNULL)
+                return True
+        return False
+
+    def speak(
+        self,
+        text: str,
+        *,
+        user_voice_quality: str | None = None,
+        play_audio: bool | None = None,
+        save_wav_path: Path | None = None,
+    ) -> Path | None:
+        """Print Lila's reply and synthesize/play expressive audio when TTS is enabled."""
+        print(f"🌸 Lila: {text}", flush=True)
+        want_tts = self.config.tts_enabled if play_audio is None else bool(play_audio)
+        if not want_tts or not str(text or "").strip():
+            return None
+        try:
+            engine = self._get_tts_engine()
+            if engine is None:
+                return None
+            from .speak import save_wav
+
+            chunks: list[np.ndarray] = []
+            sr_out = 24000
+            for syn in engine.stream_speak(text, user_voice_quality=user_voice_quality):
+                sr_out = syn.sample_rate
+                if syn.clause.pause_before_ms > 0:
+                    chunks.append(np.zeros(int(sr_out * syn.clause.pause_before_ms / 1000), dtype=np.float32))
+                chunks.append(syn.pcm_f32)
+                if syn.clause.pause_after_ms > 0:
+                    chunks.append(np.zeros(int(sr_out * syn.clause.pause_after_ms / 1000), dtype=np.float32))
+            if not chunks:
+                return None
+            pcm = np.concatenate(chunks)
+            out_wav = Path(save_wav_path) if save_wav_path is not None else (Path("/tmp") / f"lila_speak_{uuid.uuid4().hex[:8]}.wav")
+            save_wav(out_wav, pcm, sr_out)
+            self.set_assistant_speaking(True)
+            try:
+                self._play_wav_file(out_wav)
+            finally:
+                self.set_assistant_speaking(False)
+                if save_wav_path is None:
+                    try:
+                        out_wav.unlink()
+                    except OSError:
+                        pass
+            return out_wav if save_wav_path is not None else None
+        except Exception as exc:
+            print(f"   (vTalks audio playback skipped: {exc})", flush=True)
+            return None
 
     @property
     def private_asr_available(self) -> bool:
@@ -534,9 +740,14 @@ class LilaVoice:
     def start_session(
         self,
         on_transcript: Callable[[str, str, bool], None] | None = None,
+        on_dsp_frame: Callable[[dict], None] | None = None,
     ) -> dict:
         """Start one API-controlled recording without reading terminal input."""
-        return self._start_session(private=False, on_transcript=on_transcript)
+        return self._start_session(
+            private=False,
+            on_transcript=on_transcript,
+            on_dsp_frame=on_dsp_frame,
+        )
 
     def start_private_session(self) -> dict:
         """Start a capture reserved for a private caller-managed workflow."""
@@ -547,6 +758,7 @@ class LilaVoice:
         *,
         private: bool,
         on_transcript: Callable[[str, str, bool], None] | None = None,
+        on_dsp_frame: Callable[[dict], None] | None = None,
     ) -> dict:
         with self._session_lock:
             if self._session_state in {"recording", "transcribing", "cancelling", "timed_out"}:
@@ -608,6 +820,7 @@ class LilaVoice:
             self._session_cancel_requested = False
             self._session_private = private
             self._live_on_transcript = on_transcript if use_streaming else None
+            self._live_on_dsp_frame = on_dsp_frame if use_streaming else None
             if use_streaming:
                 live_stream = _LiveVoiceStream(
                     process=process,
@@ -618,7 +831,14 @@ class LilaVoice:
                     silence_seconds=getattr(self.config, "live_silence_seconds", 0.6),
                     rms_threshold=getattr(self.config, "live_rms_threshold", 0.015),
                     on_transcript=on_transcript,
+                    use_native_dsp=bool(getattr(self.config, "use_native_dsp", True)),
+                    dsp_denoise=bool(getattr(self.config, "native_dsp_denoise", True)),
+                    dsp_agc=bool(getattr(self.config, "native_dsp_agc", True)),
+                    dsp_aec=bool(getattr(self.config, "native_dsp_aec", True)),
+                    on_dsp_frame=on_dsp_frame,
+                    aec_ref_provider=self._aec_ref_provider,
                 )
+                live_stream.set_assistant_speaking(self._assistant_speaking)
                 self._live_stream = live_stream
                 live_stream.start()
             else:

@@ -1,0 +1,906 @@
+#include "asi_planner.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "engine_v27/asi/asi_cpu.h"
+#include "engine_v27/asi/asi_v2.h"
+
+#define WAFER_RING_SLOTS     16u
+#define WAFER_RING_SLOT_SIZE (2u * 1024u * 1024u) /* 16 * 2 MiB = 32 MiB */
+#define WAFER_OD_ALIGN       4096u
+#define EMBED_CACHE_ROWS     1024u
+
+typedef struct {
+    int32_t  weight_idx;
+    uint8_t *buf;         /* 4096-aligned base */
+    size_t   buf_cap;
+    const uint8_t *ptr;   /* buf + alignment_slop */
+    int      ready;       /* 1 if loaded, 0 if pending/empty */
+    int      in_flight;   /* 1 if worker is reading */
+    int      pin_count;
+    uint64_t lru_tick;
+} WaferSlot;
+
+typedef struct {
+    int32_t  token_id;
+    uint8_t *row_data;
+    uint64_t lru_tick;
+    int      valid;
+} EmbedCacheEntry;
+
+struct AsiPlanner {
+    char           *asi_path;
+    AsiV2Cartridge  cart;
+    int             owns_meta_bufs; /* 1 in Larger-than-RAM mode (no full-file mmap) */
+    uint8_t        *meta_blob;      /* Holds non-weight sections (tokenizer, graph, sieve) */
+    size_t          meta_blob_size;
+    AsiV2TensorEntry *tensors_copy;
+    AsiV2SectionEntry *sections_copy;
+
+    AsiPlannerStats stats;
+    AsiGraphVM     *vm;
+    int             mmap_stream;
+
+    /* Quartz Runner: pinned buffers per tensor (NULL if cold) */
+    uint8_t       **pinned_ptrs;
+    int32_t         embed_tensor_idx;
+
+    /* Small Quartz token_embd row cache (for Larger-than-RAM) */
+    EmbedCacheEntry *embed_cache;
+    size_t           embed_row_bytes;
+    uint8_t         *embed_od_tmp;
+    size_t           embed_od_tmp_cap;
+    uint64_t         embed_tick;
+    pthread_mutex_t  embed_mu;
+
+    /* Wafer-Stream: O_DIRECT fd + QD=16 <=32 MiB ring buffer + async worker */
+    int              direct_fd;
+    uint64_t         weights_file_base; /* file offset of weights_data */
+    WaferSlot        ring[WAFER_RING_SLOTS];
+    struct {
+        uint8_t *buf;
+        size_t   cap;
+        int32_t  widx;
+        int      pin_count;
+        uint64_t lru_tick;
+    } large_slots[4];                   /* staging buffers for cold tensors > 2 MiB */
+    uint64_t         ring_tick;
+
+    /* Async prefetch queue (QD=16) */
+    int32_t          pq[WAFER_RING_SLOTS];
+    uint32_t         pq_head;
+    uint32_t         pq_tail;
+    uint32_t         pq_count;
+    int              io_stop;
+    pthread_t        io_thread;
+    int              io_thread_started;
+    pthread_mutex_t  io_mu;
+    pthread_cond_t   io_cv;
+    pthread_cond_t   io_done_cv;
+    AsiTelBus       *tel_bus;
+    uint32_t         tel_session_id;
+};
+
+#include "asi_telemetry.h"
+
+static void planner_emit_storage(AsiPlanner *p, uint32_t op, uint64_t dur_ns)
+{
+    if (!p || !asi_tel_wants(p->tel_bus, ASI_TEL_CAT_STORAGE)) return;
+    AsiTelEvent ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.dur_ns = dur_ns;
+    ev.session_id = p->tel_session_id;
+    ev.token_idx = -1;
+    ev.layer_idx = -1;
+    ev.event_type = ASI_TEL_EVT_STORAGE_EVENT;
+    ev.category = ASI_TEL_CAT_STORAGE;
+    ev.level = ASI_TEL_DETAILED;
+    ev.provenance = ASI_SIG_MEASURED;
+    ev.data.storage.op = op;
+    ev.data.storage.plan_mode = (uint32_t)p->stats.mode;
+    ev.data.storage.o_direct_active = p->stats.o_direct_active;
+    ev.data.storage.n_tensors_pinned = p->stats.n_tensors_pinned;
+    ev.data.storage.n_tensors_cold = p->stats.n_tensors_cold;
+    ev.data.storage.recommended_batch = p->stats.recommended_batch;
+    ev.data.storage.quartz_pinned_bytes = p->stats.quartz_pinned_bytes;
+    ev.data.storage.wafer_ring_bytes = p->stats.wafer_ring_bytes;
+    ev.data.storage.ssd_bytes_read = p->stats.ssd_bytes_read;
+    ev.data.storage.ssd_read_ns = p->stats.ssd_read_ns;
+    ev.data.storage.wafer_reads = p->stats.wafer_reads;
+    ev.data.storage.quartz_hits = p->stats.quartz_hits;
+    ev.data.storage.quartz_lookups = p->stats.quartz_lookups;
+    ev.data.storage.cold_pagecache_pct = p->stats.cold_pagecache_pct;
+    asi_tel_emit(p->tel_bus, &ev);
+}
+
+void asi_planner_set_telemetry(AsiPlanner *p, AsiTelBus *bus, uint32_t session_id)
+{
+    if (!p) return;
+    p->tel_bus = bus;
+    p->tel_session_id = session_id;
+    if (p->vm) asi_graph_vm_set_telemetry(p->vm, bus, session_id);
+    planner_emit_storage(p, ASI_TEL_STOR_PLANNER_INIT, 0ULL);
+}
+
+static uint64_t read_host_mem_available_bytes(void)
+{
+    FILE *f = fopen("/proc/meminfo", "r");
+    if (!f) return 4ULL * 1024ULL * 1024ULL * 1024ULL;
+    char line[256];
+    uint64_t avail_kb = 0;
+    while (fgets(line, sizeof(line), f)) {
+        if (sscanf(line, "MemAvailable: %llu kB", (unsigned long long *)&avail_kb) == 1) {
+            break;
+        }
+    }
+    fclose(f);
+    return (avail_kb > 0) ? (avail_kb * 1024ULL) : (4ULL * 1024ULL * 1024ULL * 1024ULL);
+}
+
+static void *planner_aligned_alloc(size_t align, size_t size)
+{
+    if (size == 0) size = align;
+    void *p = NULL;
+    if (posix_memalign(&p, align, size) != 0) return NULL;
+    memset(p, 0, size);
+    return p;
+}
+
+static int pread_exact(int fd, void *buf, size_t len, uint64_t off)
+{
+    uint8_t *p = (uint8_t *)buf;
+    size_t got = 0;
+    while (got < len) {
+        ssize_t n = pread(fd, p + got, len - got, (off_t)(off + got));
+        if (n <= 0) {
+            if (n < 0 && errno == EINTR) continue;
+            return -1;
+        }
+        got += (size_t)n;
+    }
+    return 0;
+}
+
+/* Read [file_off, file_off + len) via O_DIRECT into 4096-aligned dst (must have >= len + 8192). */
+static const uint8_t *odirect_read_aligned(AsiPlanner *p,
+                                           uint8_t *dst,
+                                           size_t dst_cap,
+                                           uint64_t file_off,
+                                           size_t len)
+{
+    uint64_t align_off = file_off & ~((uint64_t)WAFER_OD_ALIGN - 1ULL);
+    size_t slop = (size_t)(file_off - align_off);
+    size_t read_len = ((slop + len + WAFER_OD_ALIGN - 1u) / WAFER_OD_ALIGN) * WAFER_OD_ALIGN;
+    if (read_len > dst_cap) return NULL;
+
+    struct timespec ts0, ts1;
+    clock_gettime(CLOCK_MONOTONIC, &ts0);
+    size_t got = 0;
+    while (got < read_len) {
+        ssize_t n = pread(p->direct_fd, dst + got, read_len - got, (off_t)(align_off + got));
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return NULL;
+        }
+        if (n == 0) break; /* EOF on last partial block */
+        got += (size_t)n;
+    }
+    clock_gettime(CLOCK_MONOTONIC, &ts1);
+    uint64_t dt_ns = (uint64_t)(ts1.tv_sec - ts0.tv_sec) * 1000000000ULL +
+                     (uint64_t)(ts1.tv_nsec - ts0.tv_nsec);
+    if (got < slop + len) return NULL;
+    __sync_fetch_and_add(&p->stats.ssd_bytes_read, (uint64_t)read_len);
+    __sync_fetch_and_add(&p->stats.ssd_read_ns, dt_ns);
+    uint64_t wr = __sync_add_and_fetch(&p->stats.wafer_reads, 1ULL);
+    if ((wr & 15ULL) == 1ULL) planner_emit_storage(p, ASI_TEL_STOR_WAFER_READ, dt_ns);
+    return dst + slop;
+}
+
+static int wafer_find_slot_locked(AsiPlanner *p, int32_t widx)
+{
+    for (uint32_t i = 0; i < WAFER_RING_SLOTS; ++i) {
+        if (p->ring[i].weight_idx == widx && (p->ring[i].ready || p->ring[i].in_flight)) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+static int wafer_pick_victim_locked(AsiPlanner *p)
+{
+    int best = -1;
+    uint64_t best_tick = UINT64_MAX;
+    for (uint32_t i = 0; i < WAFER_RING_SLOTS; ++i) {
+        if (p->ring[i].in_flight || p->ring[i].pin_count > 0) continue;
+        if (p->ring[i].weight_idx < 0) return (int)i;
+        if (p->ring[i].lru_tick < best_tick) {
+            best_tick = p->ring[i].lru_tick;
+            best = (int)i;
+        }
+    }
+    return best;
+}
+
+static void *wafer_io_worker(void *arg)
+{
+    AsiPlanner *p = (AsiPlanner *)arg;
+    for (;;) {
+        pthread_mutex_lock(&p->io_mu);
+        while (p->pq_count == 0 && !p->io_stop) {
+            pthread_cond_wait(&p->io_cv, &p->io_mu);
+        }
+        if (p->io_stop) {
+            pthread_mutex_unlock(&p->io_mu);
+            break;
+        }
+        int32_t widx = p->pq[p->pq_head];
+        p->pq_head = (p->pq_head + 1u) % WAFER_RING_SLOTS;
+        p->pq_count--;
+
+        if (widx < 0 || (uint32_t)widx >= p->cart.n_tensors || p->pinned_ptrs[widx] != NULL) {
+            pthread_mutex_unlock(&p->io_mu);
+            continue;
+        }
+        const AsiV2TensorEntry *t = &p->cart.tensors[widx];
+        if (t->data_size + 2u * WAFER_OD_ALIGN > WAFER_RING_SLOT_SIZE) {
+            pthread_mutex_unlock(&p->io_mu);
+            continue;
+        }
+        if (wafer_find_slot_locked(p, widx) >= 0) {
+            pthread_mutex_unlock(&p->io_mu);
+            continue;
+        }
+        int slot = wafer_pick_victim_locked(p);
+        if (slot < 0) {
+            pthread_mutex_unlock(&p->io_mu);
+            continue;
+        }
+        p->ring[slot].weight_idx = widx;
+        p->ring[slot].ready = 0;
+        p->ring[slot].in_flight = 1;
+        p->ring[slot].lru_tick = ++p->ring_tick;
+        uint8_t *buf = p->ring[slot].buf;
+        size_t cap = p->ring[slot].buf_cap;
+        uint64_t foff = p->weights_file_base + t->data_offset;
+        size_t dsize = (size_t)t->data_size;
+        pthread_mutex_unlock(&p->io_mu);
+
+        const uint8_t *ptr = odirect_read_aligned(p, buf, cap, foff, dsize);
+
+        pthread_mutex_lock(&p->io_mu);
+        p->ring[slot].ptr = ptr;
+        p->ring[slot].ready = (ptr != NULL) ? 1 : 0;
+        p->ring[slot].in_flight = 0;
+        if (!ptr) p->ring[slot].weight_idx = -1;
+        pthread_cond_broadcast(&p->io_done_cv);
+        pthread_mutex_unlock(&p->io_mu);
+    }
+    return NULL;
+}
+
+static void mmap_advise_tensor(AsiPlanner *p, int32_t widx, int advice)
+{
+    if (!p || widx < 0 || (uint32_t)widx >= p->cart.n_tensors || !p->cart.weights_data) return;
+    const AsiV2TensorEntry *t = &p->cart.tensors[widx];
+    if (t->data_size <= 512ULL * 1024ULL) return;
+    uintptr_t start = (uintptr_t)(p->cart.weights_data + t->data_offset);
+    uintptr_t end = start + (uintptr_t)t->data_size;
+    uintptr_t p_start = (advice == MADV_DONTNEED) ? ((start + 4095ULL) & ~4095ULL) : (start & ~4095ULL);
+    uintptr_t p_end = (advice == MADV_DONTNEED) ? (end & ~4095ULL) : ((end + 4095ULL) & ~4095ULL);
+    if (p_end > p_start) {
+        madvise((void *)p_start, (size_t)(p_end - p_start), advice);
+    }
+}
+
+static void mmap_prefetch_node(void *ctx, uint32_t node_idx, const AsiGraphV2Node *nodes, uint32_t n_nodes)
+{
+    AsiPlanner *p = (AsiPlanner *)ctx;
+    uint32_t lookahead = node_idx + 2u;
+    if (lookahead > n_nodes) lookahead = n_nodes;
+    for (uint32_t i = node_idx + 1u; i < lookahead; ++i) {
+        for (int k = 0; k < 4; ++k) {
+            if (nodes[i].weight_idx[k] >= 0) mmap_advise_tensor(p, nodes[i].weight_idx[k], MADV_WILLNEED);
+        }
+    }
+}
+
+static void mmap_release_weight(void *ctx, int32_t weight_idx)
+{
+    mmap_advise_tensor((AsiPlanner *)ctx, weight_idx, MADV_DONTNEED);
+}
+
+static const uint8_t *planner_resolve_weight(void *ctx, int32_t weight_idx)
+{
+    AsiPlanner *p = (AsiPlanner *)ctx;
+    if (weight_idx < 0 || (uint32_t)weight_idx >= p->cart.n_tensors) return NULL;
+    __sync_fetch_and_add(&p->stats.quartz_lookups, 1ULL);
+    if (p->pinned_ptrs[weight_idx]) {
+        __sync_fetch_and_add(&p->stats.quartz_hits, 1ULL);
+        return p->pinned_ptrs[weight_idx];
+    }
+
+    const AsiV2TensorEntry *t = &p->cart.tensors[weight_idx];
+    uint64_t foff = p->weights_file_base + t->data_offset;
+    size_t dsize = (size_t)t->data_size;
+
+    /* Large tensor fallback (> 2 MiB slot): up to 4 concurrent pinned tensors per node */
+    if (dsize + 2u * WAFER_OD_ALIGN > WAFER_RING_SLOT_SIZE) {
+        pthread_mutex_lock(&p->io_mu);
+        for (int s = 0; s < 4; ++s) {
+            if (p->large_slots[s].widx == weight_idx && p->large_slots[s].buf) {
+                __sync_fetch_and_add(&p->stats.quartz_hits, 1ULL);
+                p->large_slots[s].pin_count++;
+                p->large_slots[s].lru_tick = ++p->ring_tick;
+                uint64_t align_off = foff & ~((uint64_t)WAFER_OD_ALIGN - 1ULL);
+                const uint8_t *res = p->large_slots[s].buf + (size_t)(foff - align_off);
+                pthread_mutex_unlock(&p->io_mu);
+                return res;
+            }
+        }
+        int best = -1;
+        uint64_t best_tick = UINT64_MAX;
+        for (int s = 0; s < 4; ++s) {
+            if (p->large_slots[s].pin_count > 0) continue;
+            if (p->large_slots[s].widx < 0) { best = s; break; }
+            if (p->large_slots[s].lru_tick < best_tick) {
+                best_tick = p->large_slots[s].lru_tick;
+                best = s;
+            }
+        }
+        if (best < 0) {
+            pthread_mutex_unlock(&p->io_mu);
+            return NULL;
+        }
+        size_t need = dsize + 2u * WAFER_OD_ALIGN;
+        if (need > p->large_slots[best].cap) {
+            free(p->large_slots[best].buf);
+            p->large_slots[best].buf = (uint8_t *)planner_aligned_alloc(WAFER_OD_ALIGN, need);
+            if (!p->large_slots[best].buf) {
+                p->large_slots[best].cap = 0;
+                p->large_slots[best].widx = -1;
+                pthread_mutex_unlock(&p->io_mu);
+                return NULL;
+            }
+            p->large_slots[best].cap = need;
+        }
+        p->large_slots[best].widx = weight_idx;
+        p->large_slots[best].pin_count = 1;
+        p->large_slots[best].lru_tick = ++p->ring_tick;
+        uint8_t *lbuf = p->large_slots[best].buf;
+        size_t lcap = p->large_slots[best].cap;
+        pthread_mutex_unlock(&p->io_mu);
+        const uint8_t *res = odirect_read_aligned(p, lbuf, lcap, foff, dsize);
+        if (!res) {
+            pthread_mutex_lock(&p->io_mu);
+            p->large_slots[best].widx = -1;
+            p->large_slots[best].pin_count = 0;
+            pthread_mutex_unlock(&p->io_mu);
+        }
+        return res;
+    }
+
+    pthread_mutex_lock(&p->io_mu);
+    for (;;) {
+        int slot = wafer_find_slot_locked(p, weight_idx);
+        if (slot >= 0) {
+            if (p->ring[slot].in_flight) {
+                pthread_cond_wait(&p->io_done_cv, &p->io_mu);
+                continue;
+            }
+            __sync_fetch_and_add(&p->stats.quartz_hits, 1ULL);
+            p->ring[slot].pin_count++;
+            p->ring[slot].lru_tick = ++p->ring_tick;
+            const uint8_t *ptr = p->ring[slot].ptr;
+            pthread_mutex_unlock(&p->io_mu);
+            return ptr;
+        }
+        /* Not in ring: allocate a slot and read synchronously */
+        slot = wafer_pick_victim_locked(p);
+        if (slot < 0) {
+            pthread_cond_wait(&p->io_done_cv, &p->io_mu);
+            continue;
+        }
+        p->ring[slot].weight_idx = weight_idx;
+        p->ring[slot].ready = 0;
+        p->ring[slot].in_flight = 1;
+        p->ring[slot].pin_count = 1;
+        p->ring[slot].lru_tick = ++p->ring_tick;
+        uint8_t *buf = p->ring[slot].buf;
+        size_t cap = p->ring[slot].buf_cap;
+        pthread_mutex_unlock(&p->io_mu);
+
+        const uint8_t *ptr = odirect_read_aligned(p, buf, cap, foff, dsize);
+
+        pthread_mutex_lock(&p->io_mu);
+        p->ring[slot].ptr = ptr;
+        p->ring[slot].ready = (ptr != NULL) ? 1 : 0;
+        p->ring[slot].in_flight = 0;
+        if (!ptr) {
+            p->ring[slot].weight_idx = -1;
+            p->ring[slot].pin_count = 0;
+        }
+        pthread_cond_broadcast(&p->io_done_cv);
+        pthread_mutex_unlock(&p->io_mu);
+        return ptr;
+    }
+}
+
+static void planner_release_weight(void *ctx, int32_t weight_idx)
+{
+    AsiPlanner *p = (AsiPlanner *)ctx;
+    if (weight_idx < 0 || (uint32_t)weight_idx >= p->cart.n_tensors) return;
+    if (p->pinned_ptrs[weight_idx]) return;
+
+    pthread_mutex_lock(&p->io_mu);
+    for (int s = 0; s < 4; ++s) {
+        if (p->large_slots[s].widx == weight_idx && p->large_slots[s].pin_count > 0) {
+            p->large_slots[s].pin_count--;
+            pthread_mutex_unlock(&p->io_mu);
+            return;
+        }
+    }
+    int slot = wafer_find_slot_locked(p, weight_idx);
+    if (slot >= 0 && p->ring[slot].pin_count > 0) {
+        p->ring[slot].pin_count--;
+    }
+    pthread_mutex_unlock(&p->io_mu);
+}
+
+static void planner_prefetch_node(void *ctx, uint32_t node_idx, const AsiGraphV2Node *nodes, uint32_t n_nodes)
+{
+    AsiPlanner *p = (AsiPlanner *)ctx;
+    if (!p->io_thread_started) return;
+
+    pthread_mutex_lock(&p->io_mu);
+    uint32_t lookahead = node_idx + 8u;
+    if (lookahead > n_nodes) lookahead = n_nodes;
+    for (uint32_t i = node_idx + 1u; i < lookahead && p->pq_count < WAFER_RING_SLOTS; ++i) {
+        for (int k = 0; k < 4; ++k) {
+            int32_t widx = nodes[i].weight_idx[k];
+            if (widx < 0 || (uint32_t)widx >= p->cart.n_tensors) continue;
+            if (p->pinned_ptrs[widx]) continue;
+            if (p->cart.tensors[widx].data_size + 2u * WAFER_OD_ALIGN > WAFER_RING_SLOT_SIZE) continue;
+            if (wafer_find_slot_locked(p, widx) >= 0) continue;
+            int queued = 0;
+            for (uint32_t q = 0; q < p->pq_count; ++q) {
+                if (p->pq[(p->pq_head + q) % WAFER_RING_SLOTS] == widx) { queued = 1; break; }
+            }
+            if (!queued && p->pq_count < WAFER_RING_SLOTS) {
+                p->pq[p->pq_tail] = widx;
+                p->pq_tail = (p->pq_tail + 1u) % WAFER_RING_SLOTS;
+                p->pq_count++;
+            }
+        }
+    }
+    if (p->pq_count > 0) pthread_cond_signal(&p->io_cv);
+    pthread_mutex_unlock(&p->io_mu);
+}
+
+static const uint8_t *planner_resolve_embed_row(void *ctx, int32_t weight_idx, int32_t token_id, size_t row_bytes)
+{
+    AsiPlanner *p = (AsiPlanner *)ctx;
+    if (weight_idx < 0 || (uint32_t)weight_idx >= p->cart.n_tensors) return NULL;
+    if (p->pinned_ptrs[weight_idx]) {
+        return p->pinned_ptrs[weight_idx] + (size_t)token_id * row_bytes;
+    }
+
+    pthread_mutex_lock(&p->embed_mu);
+    if (!p->embed_cache) {
+        p->embed_row_bytes = row_bytes;
+        p->embed_cache = (EmbedCacheEntry *)calloc(EMBED_CACHE_ROWS, sizeof(EmbedCacheEntry));
+        size_t tmp_cap = row_bytes + 2u * WAFER_OD_ALIGN;
+        p->embed_od_tmp = (uint8_t *)planner_aligned_alloc(WAFER_OD_ALIGN, tmp_cap);
+        p->embed_od_tmp_cap = tmp_cap;
+        if (!p->embed_cache || !p->embed_od_tmp) {
+            pthread_mutex_unlock(&p->embed_mu);
+            return NULL;
+        }
+    }
+
+    uint32_t idx = (uint32_t)token_id % EMBED_CACHE_ROWS;
+    if (p->embed_cache[idx].valid && p->embed_cache[idx].token_id == token_id) {
+        p->embed_cache[idx].lru_tick = ++p->embed_tick;
+        const uint8_t *res = p->embed_cache[idx].row_data;
+        pthread_mutex_unlock(&p->embed_mu);
+        return res;
+    }
+
+    if (!p->embed_cache[idx].row_data) {
+        p->embed_cache[idx].row_data = (uint8_t *)malloc(row_bytes);
+        if (!p->embed_cache[idx].row_data) {
+            pthread_mutex_unlock(&p->embed_mu);
+            return NULL;
+        }
+    }
+
+    const AsiV2TensorEntry *t = &p->cart.tensors[weight_idx];
+    uint64_t foff = p->weights_file_base + t->data_offset + (uint64_t)token_id * row_bytes;
+    const uint8_t *ptr = odirect_read_aligned(p, p->embed_od_tmp, p->embed_od_tmp_cap, foff, row_bytes);
+    if (!ptr) {
+        pthread_mutex_unlock(&p->embed_mu);
+        return NULL;
+    }
+    memcpy(p->embed_cache[idx].row_data, ptr, row_bytes);
+    p->embed_cache[idx].token_id = token_id;
+    p->embed_cache[idx].valid = 1;
+    p->embed_cache[idx].lru_tick = ++p->embed_tick;
+    const uint8_t *res = p->embed_cache[idx].row_data;
+    pthread_mutex_unlock(&p->embed_mu);
+    return res;
+}
+
+/* Open metadata-only without mmap-ing cold weights! */
+static int open_cartridge_metadata_only(const char *path, AsiPlanner *p, char *err_buf, size_t err_cap)
+{
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) {
+        if (err_buf && err_cap) snprintf(err_buf, err_cap, "cannot open %s", path);
+        return -1;
+    }
+    struct stat st;
+    if (fstat(fd, &st) != 0) { close(fd); return -1; }
+    p->cart.file_size = (size_t)st.st_size;
+
+    if (pread_exact(fd, &p->cart.header, sizeof(AsiV2Header), 0) != 0) { close(fd); return -1; }
+    if (p->cart.header.magic != ASI_V2_MAGIC || p->cart.header.version != ASI_V2_VERSION) {
+        if (err_buf && err_cap) snprintf(err_buf, err_cap, "invalid ASI v2 header");
+        close(fd);
+        return -1;
+    }
+    uint32_t ns = p->cart.header.n_sections;
+    if (ns == 0 || ns > 64) { close(fd); return -1; }
+
+    p->sections_copy = (AsiV2SectionEntry *)calloc(ns, sizeof(AsiV2SectionEntry));
+    if (!p->sections_copy) { close(fd); return -1; }
+    if (pread_exact(fd, p->sections_copy, (size_t)ns * sizeof(AsiV2SectionEntry), p->cart.header.section_table_offset) != 0) {
+        close(fd);
+        return -1;
+    }
+    p->cart.sections = p->sections_copy;
+
+    const AsiV2SectionEntry *cfg_sec = asi_v2_find_section(&p->cart, ASI_SEC_MODEL_CONFIG);
+    if (!cfg_sec || cfg_sec->size < sizeof(AsiV2ModelConfig)) { close(fd); return -1; }
+    if (pread_exact(fd, &p->cart.config, sizeof(AsiV2ModelConfig), cfg_sec->offset) != 0) { close(fd); return -1; }
+
+    const AsiV2SectionEntry *w_sec = asi_v2_find_section(&p->cart, ASI_SEC_WEIGHTS);
+    if (!w_sec || w_sec->size < sizeof(AsiV2WeightsHeader)) { close(fd); return -1; }
+    AsiV2WeightsHeader wh;
+    if (pread_exact(fd, &wh, sizeof(wh), w_sec->offset) != 0) { close(fd); return -1; }
+    p->cart.n_tensors = wh.n_tensors;
+    p->tensors_copy = (AsiV2TensorEntry *)calloc(wh.n_tensors, sizeof(AsiV2TensorEntry));
+    if (!p->tensors_copy) { close(fd); return -1; }
+    if (pread_exact(fd, p->tensors_copy, (size_t)wh.n_tensors * sizeof(AsiV2TensorEntry),
+                    w_sec->offset + sizeof(AsiV2WeightsHeader)) != 0) {
+        close(fd);
+        return -1;
+    }
+    p->cart.tensors = p->tensors_copy;
+    p->weights_file_base = w_sec->offset + wh.data_offset;
+    p->cart.weights_data_size = (size_t)(w_sec->size - wh.data_offset);
+
+    /* Read non-weight sections (GRAPH, SIEVE_SKETCH, TOKENIZER) into a compact heap buffer so cart.base works
+     * even when sections are appended after WEIGHTS in multi-GB cartridges. */
+    uint64_t total_meta_bytes = 0;
+    for (uint32_t i = 0; i < ns; ++i) {
+        const AsiV2SectionEntry *s = &p->sections_copy[i];
+        if (s->type == ASI_SEC_WEIGHTS || s->type == ASI_SEC_VISION || s->type == ASI_SEC_AUDIO) continue;
+        total_meta_bytes += ((s->size + 15ULL) & ~15ULL);
+    }
+    if (total_meta_bytes > 0) {
+        p->meta_blob = (uint8_t *)malloc((size_t)total_meta_bytes);
+        p->meta_blob_size = (size_t)total_meta_bytes;
+        if (p->meta_blob) {
+            uint64_t cur_off = 0;
+            for (uint32_t i = 0; i < ns; ++i) {
+                AsiV2SectionEntry *s = &p->sections_copy[i];
+                if (s->type == ASI_SEC_WEIGHTS || s->type == ASI_SEC_VISION || s->type == ASI_SEC_AUDIO) continue;
+                if (s->size > 0 && pread_exact(fd, p->meta_blob + cur_off, (size_t)s->size, s->offset) != 0) {
+                    close(fd);
+                    return -1;
+                }
+                s->offset = cur_off;
+                cur_off += ((s->size + 15ULL) & ~15ULL);
+            }
+            p->cart.base = p->meta_blob;
+        }
+    }
+
+    posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
+    close(fd);
+    p->owns_meta_bufs = 1;
+    return 0;
+}
+
+AsiPlanner *asi_planner_create(const char *asi_path,
+                               uint64_t ram_budget_mb,
+                               uint32_t max_ctx,
+                               uint32_t force_batch,
+                               uint32_t n_threads,
+                               char *err_buf,
+                               size_t err_cap)
+{
+    return asi_planner_create_ex(asi_path, ram_budget_mb, max_ctx, force_batch, n_threads, 0, err_buf, err_cap);
+}
+
+AsiPlanner *asi_planner_create_ex(const char *asi_path,
+                                  uint64_t ram_budget_mb,
+                                  uint32_t max_ctx,
+                                  uint32_t force_batch,
+                                  uint32_t n_threads,
+                                  int mmap_stream,
+                                  char *err_buf,
+                                  size_t err_cap)
+{
+    if (!asi_path) return NULL;
+    AsiPlanner *p = (AsiPlanner *)calloc(1, sizeof(AsiPlanner));
+    if (!p) return NULL;
+    p->asi_path = strdup(asi_path);
+    p->mmap_stream = mmap_stream ? 1 : 0;
+    p->direct_fd = -1;
+    for (int s = 0; s < 4; ++s) p->large_slots[s].widx = -1;
+    p->embed_tensor_idx = -1;
+    pthread_mutex_init(&p->embed_mu, NULL);
+    pthread_mutex_init(&p->io_mu, NULL);
+    pthread_cond_init(&p->io_cv, NULL);
+    pthread_cond_init(&p->io_done_cv, NULL);
+
+    for (uint32_t i = 0; i < WAFER_RING_SLOTS; ++i) {
+        p->ring[i].weight_idx = -1;
+    }
+
+    p->stats.host_mem_avail_bytes = read_host_mem_available_bytes();
+    p->stats.ram_budget_bytes = (ram_budget_mb > 0)
+        ? (ram_budget_mb * 1024ULL * 1024ULL)
+        : p->stats.host_mem_avail_bytes;
+    p->stats.physical_cores = (uint32_t)(asi_num_procs() > 1 ? asi_num_procs() / 2 : 1);
+
+    /* Quick metadata probe to decide In-RAM vs Larger-than-RAM BEFORE mmap-ing weights */
+    if (open_cartridge_metadata_only(asi_path, p, err_buf, err_cap) != 0) {
+        asi_planner_free(p);
+        return NULL;
+    }
+
+    uint64_t total_w = 0;
+    uint32_t q4r_cnt = 0, q6k_cnt = 0;
+    for (uint32_t i = 0; i < p->cart.n_tensors; ++i) {
+        total_w += p->cart.tensors[i].data_size;
+        if (p->cart.tensors[i].quant_type == ASI_QUANT_Q4_REPACK) q4r_cnt++;
+        else if (p->cart.tensors[i].quant_type == 14) q6k_cnt++;
+    }
+    p->stats.total_weights_bytes = total_w;
+    p->stats.n_tensors_total = p->cart.n_tensors;
+
+    uint64_t threshold_70 = (p->stats.ram_budget_bytes * 70ULL) / 100ULL;
+    if (p->mmap_stream || total_w <= threshold_70) {
+        p->stats.mode = p->mmap_stream ? ASI_PLAN_LARGER_THAN_RAM : ASI_PLAN_IN_RAM;
+        /* Close metadata-only and open via standard mmap cartridge for zero-copy In-RAM */
+        free(p->meta_blob); p->meta_blob = NULL;
+        free(p->tensors_copy); p->tensors_copy = NULL;
+        free(p->sections_copy); p->sections_copy = NULL;
+        p->owns_meta_bufs = 0;
+        memset(&p->cart, 0, sizeof(p->cart));
+        if (asi_v2_open(asi_path, &p->cart, err_buf, err_cap) != 0) {
+            asi_planner_free(p);
+            return NULL;
+        }
+        p->pinned_ptrs = (uint8_t **)calloc(p->cart.n_tensors, sizeof(uint8_t *));
+        for (uint32_t i = 0; i < p->cart.n_tensors; ++i) {
+            p->pinned_ptrs[i] = (uint8_t *)(p->cart.weights_data + p->cart.tensors[i].data_offset);
+        }
+        p->stats.quartz_pinned_bytes = total_w;
+        p->stats.n_tensors_pinned = p->cart.n_tensors;
+        p->stats.n_tensors_cold = 0;
+        p->stats.recommended_batch = force_batch > 0 ? force_batch : ((q4r_cnt >= q6k_cnt) ? 2u : 3u);
+    } else {
+        p->stats.mode = ASI_PLAN_LARGER_THAN_RAM;
+        p->direct_fd = open(asi_path, O_RDONLY | O_DIRECT);
+        if (p->direct_fd < 0) {
+            if (err_buf && err_cap) snprintf(err_buf, err_cap, "O_DIRECT open failed on %s: %s", asi_path, strerror(errno));
+            asi_planner_free(p);
+            return NULL;
+        }
+        p->stats.o_direct_active = 1;
+
+        /* Allocate Wafer-Stream <= 32 MiB ring buffer */
+        for (uint32_t i = 0; i < WAFER_RING_SLOTS; ++i) {
+            p->ring[i].buf = (uint8_t *)planner_aligned_alloc(WAFER_OD_ALIGN, WAFER_RING_SLOT_SIZE);
+            p->ring[i].buf_cap = WAFER_RING_SLOT_SIZE;
+            if (!p->ring[i].buf) { asi_planner_free(p); return NULL; }
+        }
+        p->stats.wafer_ring_bytes = (uint64_t)WAFER_RING_SLOTS * WAFER_RING_SLOT_SIZE;
+
+        /* Quartz Runner: pin hot tensors up to remaining RAM budget */
+        uint64_t quartz_budget = (threshold_70 > p->stats.wafer_ring_bytes + 32ULL * 1024ULL * 1024ULL)
+            ? (threshold_70 - p->stats.wafer_ring_bytes - 32ULL * 1024ULL * 1024ULL)
+            : (threshold_70 / 2ULL);
+
+        p->pinned_ptrs = (uint8_t **)calloc(p->cart.n_tensors, sizeof(uint8_t *));
+        uint64_t pinned_bytes = 0;
+        uint32_t pinned_cnt = 0;
+
+        /* Pass 1: Pin all 1D / small tensors (<= 512 KiB, norms, conv1d, routers, biases) */
+        uint8_t *od_stage = (uint8_t *)planner_aligned_alloc(WAFER_OD_ALIGN, 2u * 1024u * 1024u);
+        for (uint32_t i = 0; i < p->cart.n_tensors; ++i) {
+            const AsiV2TensorEntry *t = &p->cart.tensors[i];
+            if (t->data_size <= 512ULL * 1024ULL && pinned_bytes + t->data_size <= quartz_budget) {
+                uint8_t *buf = (uint8_t *)planner_aligned_alloc(64, (size_t)t->data_size);
+                const uint8_t *rd = odirect_read_aligned(p, od_stage, 2u * 1024u * 1024u,
+                                                         p->weights_file_base + t->data_offset, (size_t)t->data_size);
+                if (buf && rd) {
+                    memcpy(buf, rd, (size_t)t->data_size);
+                    p->pinned_ptrs[i] = buf;
+                    pinned_bytes += t->data_size;
+                    pinned_cnt++;
+                } else {
+                    free(buf);
+                }
+            }
+        }
+        free(od_stage);
+
+        /* Pass 2: Pin remaining non-embedding tensors up to quartz_budget */
+        for (uint32_t i = 0; i < p->cart.n_tensors; ++i) {
+            if (p->pinned_ptrs[i]) continue;
+            const AsiV2TensorEntry *t = &p->cart.tensors[i];
+            if (strcmp(t->name, "token_embd.weight") == 0) {
+                p->embed_tensor_idx = (int32_t)i;
+                continue; /* Use Quartz row cache for token_embd */
+            }
+            if (t->data_size + 2u * WAFER_OD_ALIGN <= WAFER_RING_SLOT_SIZE &&
+                pinned_bytes + t->data_size <= quartz_budget) {
+                size_t stage_cap = (size_t)t->data_size + 2u * WAFER_OD_ALIGN;
+                uint8_t *stage = (uint8_t *)planner_aligned_alloc(WAFER_OD_ALIGN, stage_cap);
+                uint8_t *buf = (uint8_t *)planner_aligned_alloc(64, (size_t)t->data_size);
+                const uint8_t *rd = stage ? odirect_read_aligned(p, stage, stage_cap,
+                                                                 p->weights_file_base + t->data_offset, (size_t)t->data_size)
+                                          : NULL;
+                if (buf && rd) {
+                    memcpy(buf, rd, (size_t)t->data_size);
+                    p->pinned_ptrs[i] = buf;
+                    pinned_bytes += t->data_size;
+                    pinned_cnt++;
+                } else {
+                    free(buf);
+                }
+                free(stage);
+            }
+        }
+
+        p->stats.quartz_pinned_bytes = pinned_bytes;
+        p->stats.n_tensors_pinned = pinned_cnt;
+        p->stats.n_tensors_cold = p->cart.n_tensors - pinned_cnt;
+        p->stats.recommended_batch = force_batch > 0 ? force_batch : 2u;
+
+        /* Start async QD=16 Wafer-Stream worker */
+        if (pthread_create(&p->io_thread, NULL, wafer_io_worker, p) == 0) {
+            p->io_thread_started = 1;
+        }
+    }
+
+    AsiVmWeightProvider prov;
+    memset(&prov, 0, sizeof(prov));
+    prov.provider_ctx = p;
+    prov.resolve_weight = planner_resolve_weight;
+    if (p->mmap_stream) {
+        prov.prefetch_node = mmap_prefetch_node;
+        prov.release_weight = mmap_release_weight;
+    } else if (p->stats.mode == ASI_PLAN_LARGER_THAN_RAM) {
+        prov.resolve_embed_row = planner_resolve_embed_row;
+        prov.prefetch_node = planner_prefetch_node;
+        prov.release_weight = planner_release_weight;
+    }
+
+    uint32_t max_b = p->stats.recommended_batch > 4u ? p->stats.recommended_batch : 4u;
+    p->vm = asi_graph_vm_create(&p->cart, max_ctx, max_b, n_threads, &prov, err_buf, err_cap);
+    if (!p->vm) {
+        asi_planner_free(p);
+        return NULL;
+    }
+    p->stats.file_size_bytes = (uint64_t)p->cart.file_size;
+    p->stats.active_bytes_per_token = total_w;
+
+    return p;
+}
+
+void asi_planner_free(AsiPlanner *p)
+{
+    if (!p) return;
+    if (p->io_thread_started) {
+        pthread_mutex_lock(&p->io_mu);
+        p->io_stop = 1;
+        pthread_cond_broadcast(&p->io_cv);
+        pthread_mutex_unlock(&p->io_mu);
+        pthread_join(p->io_thread, NULL);
+    }
+    if (p->vm) asi_graph_vm_free(p->vm);
+
+    if (p->stats.mode == ASI_PLAN_LARGER_THAN_RAM && !p->mmap_stream && p->pinned_ptrs) {
+        for (uint32_t i = 0; i < p->cart.n_tensors; ++i) free(p->pinned_ptrs[i]);
+    }
+    free(p->pinned_ptrs);
+
+    if (p->embed_cache) {
+        for (uint32_t i = 0; i < EMBED_CACHE_ROWS; ++i) free(p->embed_cache[i].row_data);
+        free(p->embed_cache);
+    }
+    free(p->embed_od_tmp);
+    for (int s = 0; s < 4; ++s) free(p->large_slots[s].buf);
+    for (uint32_t i = 0; i < WAFER_RING_SLOTS; ++i) free(p->ring[i].buf);
+    if (p->direct_fd >= 0) close(p->direct_fd);
+
+    if (p->owns_meta_bufs) {
+        free(p->meta_blob);
+        free(p->tensors_copy);
+        free(p->sections_copy);
+    } else {
+        asi_v2_close(&p->cart);
+    }
+    free(p->asi_path);
+    pthread_mutex_destroy(&p->embed_mu);
+    pthread_mutex_destroy(&p->io_mu);
+    pthread_cond_destroy(&p->io_cv);
+    pthread_cond_destroy(&p->io_done_cv);
+    free(p);
+}
+
+const AsiV2Cartridge *asi_planner_cartridge(const AsiPlanner *p) { return p ? &p->cart : NULL; }
+AsiGraphVM           *asi_planner_vm(AsiPlanner *p) { return p ? p->vm : NULL; }
+
+void asi_planner_get_stats(const AsiPlanner *p, AsiPlannerStats *out)
+{
+    if (!p || !out) return;
+    *out = p->stats;
+}
+
+double asi_planner_measure_cold_pagecache(AsiPlanner *p)
+{
+    if (!p || p->stats.mode != ASI_PLAN_LARGER_THAN_RAM || !p->asi_path) return 0.0;
+    int fd = open(p->asi_path, O_RDONLY);
+    if (fd < 0) return -1.0;
+
+    long ps = sysconf(_SC_PAGESIZE);
+    size_t page_sz = (ps > 0) ? (size_t)ps : 4096u;
+    uint64_t total_pages = 0;
+    uint64_t resident_pages = 0;
+
+    void *map = mmap(NULL, p->cart.file_size, PROT_READ, MAP_SHARED, fd, 0);
+    if (map == MAP_FAILED) { close(fd); return -1.0; }
+
+    for (uint32_t i = 0; i < p->cart.n_tensors; ++i) {
+        if (!p->mmap_stream && p->pinned_ptrs[i]) continue;
+        const AsiV2TensorEntry *t = &p->cart.tensors[i];
+        if (p->mmap_stream && t->data_size <= 512ULL * 1024ULL) continue;
+        uint64_t start = p->weights_file_base + t->data_offset;
+        uint64_t end = start + t->data_size;
+        uint64_t p_start = (start / page_sz) * page_sz;
+        uint64_t p_end = ((end + page_sz - 1u) / page_sz) * page_sz;
+        if (p_end > p->cart.file_size) p_end = p->cart.file_size;
+        if (p_end <= p_start) continue;
+        size_t len = (size_t)(p_end - p_start);
+        size_t np = (len + page_sz - 1u) / page_sz;
+        unsigned char *vec = (unsigned char *)malloc(np);
+        if (!vec) continue;
+        if (mincore((uint8_t *)map + p_start, len, vec) == 0) {
+            for (size_t k = 0; k < np; ++k) {
+                total_pages++;
+                if (vec[k] & 1u) resident_pages++;
+            }
+        }
+        free(vec);
+    }
+
+    munmap(map, p->cart.file_size);
+    close(fd);
+    p->stats.cold_pagecache_pct = (total_pages > 0) ? (100.0 * (double)resident_pages / (double)total_pages) : 0.0;
+    planner_emit_storage(p, ASI_TEL_STOR_MINCORE_PROBE, 0ULL);
+    return p->stats.cold_pagecache_pct;
+}

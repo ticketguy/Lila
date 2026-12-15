@@ -887,7 +887,12 @@ def build_package(dist_dir: Path = DEFAULT_DIST_DIR) -> Path:
 
     # 6. Populate standalone Python package (`python/lila_asi/`)
     (py_pkg_dir / "__init__.py").write_text(LILA_ASI_INIT_PY, encoding="utf-8")
-    shutil.copy2(CORE_DIR / "asi_backend.py", py_pkg_dir / "asi_backend.py")
+    asi_backend_src = (
+        CORE_DIR / "asi_backend.py"
+        if (CORE_DIR / "asi_backend.py").is_file()
+        else Path(__file__).resolve().parent / "asi_backend.py"
+    )
+    shutil.copy2(asi_backend_src, py_pkg_dir / "asi_backend.py")
     shutil.copy2(CORE_DIR / "private_storage.py", py_pkg_dir / "private_storage.py")
     py_helpers = (
         "asi_v2.py",

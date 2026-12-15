@@ -1,0 +1,11 @@
+GATE_K1 max_abs_diff=0.000000000 staging_mib=1.016
+{
+  "gate_k1_max_abs_diff": 0.000000000,
+  "matrix_bytes": 264241152,
+  "rounds_per_tile": 5,
+  "sweeps": [
+    {"tile_kib": 512, "staging_mib": 1.016, "n_tiles": 512, "seq_wall_ms": 1374.89, "seq_io_ms": 1294.08, "seq_comp_ms": 80.62, "kestrel_wall_ms": 1576.46, "kestrel_io_ms": 1403.12, "kestrel_comp_ms": 500.79, "speedup_x": 0.872},
+    {"tile_kib": 1024, "staging_mib": 2.016, "n_tiles": 256, "seq_wall_ms": 1348.17, "seq_io_ms": 1286.40, "seq_comp_ms": 53.59, "kestrel_wall_ms": 1118.69, "kestrel_io_ms": 1033.11, "kestrel_comp_ms": 226.15, "speedup_x": 1.205},
+    {"tile_kib": 2048, "staging_mib": 4.016, "n_tiles": 127, "seq_wall_ms": 1166.82, "seq_io_ms": 1121.99, "seq_comp_ms": 48.06, "kestrel_wall_ms": 1122.16, "kestrel_io_ms": 1093.73, "kestrel_comp_ms": 112.10, "speedup_x": 1.040}
+  ]
+}

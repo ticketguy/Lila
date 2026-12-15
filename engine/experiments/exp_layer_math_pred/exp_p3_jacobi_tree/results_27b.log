@@ -1,0 +1,6 @@
+
+=== DOMAIN=custom prompt_tokens=38 n_gen=12 k_sweet=8 ===
+P3_RESULT domain=custom method=1_B1_baseline k=1 n_gen=12 sweeps=12 gen_s=359.8112 prefill_s=222.7022 acc_tok_s=0.0334 eff_tok_sweep=1.0000 dedup_ratio=1.0000 quartz_hit=0.1477% ring_hit=17.2650% ssd_mb=147900.01 ssd_mb_s=443.3 vmhwm_mb=1859.2 majflt=0 cold_pct=0.00% parity_mismatch=0
+OUTPUT_M1[custom]: GET"}, {"path": "/v1/queue", "
+P3_RESULT domain=custom method=3_SetTree k=8 n_gen=12 sweeps=5 gen_s=219.7890 prefill_s=232.0470 acc_tok_s=0.0546 speedup=1.637x eff_tok_sweep=2.4000 dedup_ratio=1.5667 raw_toks=47 uniq_nodes=30 quartz_hit=0.1477% ring_hit=17.2650% ssd_mb=61625.00 ssd_mb_s=424.4 vmhwm_mb=3061.9 majflt=2 cold_pct=0.00% parity_mismatch=0
+OUTPUT_M3[custom]: GET"}, {"path": "/v1/queue", "

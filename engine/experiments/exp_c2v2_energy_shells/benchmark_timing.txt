@@ -1,0 +1,30 @@
+=== Exp C2-v2: Universal Energy-Shell Permutation + Mean-Field Energy Sharing ===
+Date: 2026-12-01T20:24:12Z
+Pinned physical cores: 0,2
+Loadavg before: 2.08 2.24 2.24 3/232 81762
+
+=========================================================================================================
+MODEL: Qwen3.5-0.8B Q6_K (/home/ticket/workspaces/lila/models/lila_qwen35_08b_trained.asi) | threads=2
+=========================================================================================================
+Tokenized prompts: cal_tok=173 (using 8 warmup + 96 cal), test_tok=114 (using 8 warmup + 64 test)
+Tensors L0: gate quant=14 col_major=0 (3010560 B), down quant=14 col_major=0 (3010560 B)
+
+=========================================================================================================
+MODEL: Qwen3.5-0.8B Q4_REPACK (/home/ticket/workspaces/lila/models/lila_qwen35_08b_v26_r4.asi) | threads=2
+=========================================================================================================
+Tokenized prompts: cal_tok=173 (using 8 warmup + 96 cal), test_tok=114 (using 8 warmup + 64 test)
+Tensors L0: gate quant=100 col_major=0 (1949696 B), down quant=100 col_major=1 (1949696 B)
+
+[Timed 24-Layer FFN Benchmarks (Q4_REPACK, warmup=3, runs=9, pinned 2 cores)]
+  1. Dense Baseline (Col-Major ffn_down)     | median= 77.81 ms/tok (min= 50.75, max=202.29)
+  2. Dense Row-Major Q4_REPACK ffn_down      | median= 88.02 ms/tok (min= 39.01, max=159.84)
+  3a. ffn_down ONLY (Col-Major Q4_REPACK)    | median= 26.36 ms/tok (min= 24.44, max= 39.90)
+  3b. ffn_down ONLY (Row-Major Q4_REPACK)    | median= 11.23 ms/tok (min=  5.89, max= 16.63)
+  k=25% (896 ch) Plain                       | median= 32.46 ms/tok (min= 24.92, max= 59.27)
+  k=40% (1434 ch) Plain                      | median= 43.00 ms/tok (min= 24.61, max= 78.19)
+  k=50% (1792 ch) Plain                      | median= 47.66 ms/tok (min= 29.68, max= 60.76)
+  k=50% (1792 ch) + Linear MF r=16           | median= 44.04 ms/tok (min= 32.40, max= 63.49)
+  k=50% (1792 ch) + Linear MF r=32           | median= 37.61 ms/tok (min= 31.26, max= 51.95)
+  Shell Early Exit (T=64, eps=0.02)          | median= 35.44 ms/tok (min= 28.75, max= 47.63)
+  Shell Early Exit (T=64, eps=0.05)          | median= 33.16 ms/tok (min= 24.88, max=120.05)
+Loadavg after: 2.32 2.28 2.26 1/233 81846

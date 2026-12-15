@@ -1,71 +1,50 @@
-# Lila
+# Lila — Pure-C11 Local-First AI Assistant & Modular Ecosystem
 
-Lila is a private, local-first personal and family AI assistant with configurable local model backends (`GGUF` via `llama-cpp-python` and local Hugging Face directories via `transformers`), a centralized capability authorization and execution kernel (`Harness vNext`), challenge-bound Owner Identity & Authentication (`OIA`), push-to-talk speech capture and Parakeet transcription (`vTalks`), and a translucent Windows desktop presence (`Lila Island`) connected over mutual TLS.
+Lila is a private, local-first personal AI assistant engineered in **Pure C11** for desktop, mobile, edge SBCs, and bare-metal microcontrollers — built from independent, standalone-capable TicketLabs engines connected through **LilaHub (ABI v1)**:
 
----
-
-## 1. Canonical Project Records (`docs/project/`)
-
-Start here for how Lila is designed to behave, how she behaves right now, the planned vs. current architecture, and milestone acceptance status:
-
-- **[Project Overview & Principles](docs/project/PROJECT_OVERVIEW.md)** — How we want Lila to behave, core security invariants, and the **Reusable Infrastructure Principle** (`Harness vNext`, `vTalks`, `OIA`, `Lila Island`).
-- **[Architecture (Target vs. Current)](docs/project/ARCHITECTURE.md)** — Planned `M0–M10` system architecture side-by-side with the current implemented runtime (mTLS transport, OIA phrase/spoken auth, `VerifiedFileHandle`).
-- **[Feature & 42-Tool Inventory (Code Truth)](docs/project/FEATURES.md)** — Verified runtime behavior across every subsystem, all 14 daemon mTLS endpoints, and all 42 registered tools with their live policy dispositions and target resolvers.
-- **[Development Roadmap & Acceptance Review](docs/project/ROADMAP.md)** — `M0–M10` milestones and `M2B Steps 1–8` with side-by-side comparison of specification, code implementation, test evidence, and actual runtime behavior.
-- **[Requirements Register](docs/project/REQUIREMENTS.md)** — Traceable `REQ-*` requirements and measurable acceptance criteria.
-- **[Subsystem Workstreams](docs/project/WORKSTREAMS.md)** — `WP-*` work packages, dependencies, and stop conditions.
-- **[Agent Engineering Record](docs/project/AGENT_ENGINEERING_RECORD.md)** — Persistent engineering findings, reconciled doc contradictions, bug root causes, and multi-agent alignment notes.
-- **[Session Summary](docs/project/SESSION_SUMMARY.md)** & **[Implementation Notes](docs/project/IMPLEMENTATION_NOTES.md)** — Chronological handover and batch verification logs.
+- **ASI v2.6 / v2.7 Native Inference Engine** (`engine/asi/`, untouched) — runs `.asi` model cartridges locally on CPU (`~22 tok/s` on 2-core Broadwell AVX2) with Sieve, Rail, Anchor, Torrent, and ChunkWY-16.
+- **Pure-C11 Headless Daemon & CLI** (`native/lila-daemon-c11`, `122 KB` | `native/lila-cli`, `84 KB`) — persistent HTTP/1.1 Keep-Alive mTLS 1.2 server (`https://127.0.0.1:8765`), zero Python in core runtime, `~1 s` cold boot.
+- **Standalone C11 Capability Engine** (`native/lila_capabilities/`, zero `malloc`, MCU-ready) — strictly separate from `lila_hub`; owns versioned skills & bundles, prompt-injection filtering, SHA-256 hash-chained audit ledger with tamper detection, task-scoped activation, and Context Reclamation.
+- **Standalone C11 Harness & Sandbox** (`native/lila_harness/`, `native/lila_sandbox/`, `native/lila_core/lila_policy.c`) — fail-closed tool authorization, one-use Owner Approvals verified via OIA PBKDF2-SHA256, scrubbed-env fixed-argv `fork`/`execve`/`setrlimit`/bubblewrap isolation, and verified trace logs.
+- **Standalone C11 OIA** (`native/lila_core/lila_oia.c`) — RFC 6234 SHA-256 + PBKDF2-HMAC-SHA256 (`60,000` rounds), compact 64-byte `LOIA` profile, lockout protection.
+- **Standalone C11 LilaHub Connector Board** (`native/lila_hub/`, `-DLILA_HUB_BAREMETAL` MCU-ready) — auto-discovers built-in standalones, drop-in `plugins/*/lila_plugin.json`, and remote Edge/MCU nodes (ESP32 / Pico W / Raspberry Pi) with zero manual config.
+- **Standalone C11 Sensa** (`native/lila_sensa/` + `src/sensa/native/libsensa_native.so`) — 8 compiled C11 vision, Hungarian tracking, and STFT/RNNoise audio kernels auto-loaded on `lila_hub`.
+- **vTalks Full-Duplex Voice** (`src/vtalks/`) — Pure-C11 DSP (`libvtalks_dsp.so`, `190×` RT) + cross-OS audio (`libvtalks_audio.so`, `vtalks_audio.dll`) + Kokoro-82M neural speech synthesis (`/voice/speak`) + Always-Active Voice Mode (`Fn+P` / `Pause`).
+- **Pure-C11 Windows Floating Island** (`native/lila_island/`, `261 KB` EXE, `~14 MB` RAM, zero `.NET`) — pixel-exact frosted-glass Island, native Windows Schannel mTLS with persistent Keep-Alive & auto-reconnect, borderless floating Dynamic Island, 4-tab **System Info & Harness Hub** (live CPU/RAM/Disk progress bars, Hub Systems, interactive Capabilities, Sandbox/Approvals/Traces), silent WSL2 keep-alive, and Kokoro voice playback.
 
 ---
 
-## 2. Subsystem & Operations Guides (`docs/`)
+## Quick Start
 
-- **[Lila Island UI/UX & Infrastructure Specification](docs/LILA_ISLAND_SPEC.md)** — Complete specification for the Windows desktop presence matching [lila-island-preview.html](docs/design/island-reference/lila-island-preview.html), resolved design decisions (`⋯` menu, in-panel Settings sheet, separate pill composer), and reusable UI architecture.
-- **[Harness vNext Architecture Specification](docs/HARNESS_VNEXT_ARCHITECTURE.md)** — Detailed `M0–M10` security and capability kernel specification.
-- **[Owner Identity & Authentication (`OIA`)](docs/OIA.md)** — Local owner enrollment, Argon2id + AES-256-GCM credentials, challenge-bound HMAC proofs, mTLS transport, and `VerifiedFileHandle`.
-- **[vTalks Voice Subsystem](docs/VTALKS.md)** & **[Voice Architecture](docs/LILA_VOICE_ARCHITECTURE.md)** — `src/vtalks/` audio capture (`parecord`), CPU Parakeet ASR (`parakeet-cli`), private OIA voice sessions, and [Voice Research Roadmap](docs/LILA_VOICE_RESEARCH_ROADMAP.md).
-- **[Codebase Guide](docs/LILA_CODEBASE_GUIDE.md)** & **[System Overview](docs/LILA_ARCHITECTURE.md)** — Package layout, runtime entry points, and data paths.
-- **[Service Operations](docs/LILA_SERVICE_OPERATIONS.md)**, **[Windows Client Integration](docs/WINDOWS_CLIENT_INTEGRATION.md)**, and **[Portable Voice Setup](docs/voice-input/README.md)** — `systemd --user` setup, mTLS provisioning (`Setup-Lila.ps1` / `provision-mtls.sh`), and Windows `.NET 10` client operations.
-
----
-
-## 3. Quick Start & Verification
-
-### Run in WSL (from `/home/ticket/workspaces/lila/source`)
-
+### Linux / macOS / Raspberry Pi / Edge SBCs
 ```bash
-# Startup self-check
-../environment/.venv/bin/python lila.py --check
-
-# Interactive terminal conversation (or --voice for terminal push-to-talk)
-../environment/.venv/bin/python lila.py
-../environment/.venv/bin/python lila.py --voice
-
-# Enroll or inspect local OIA owner profile (TTY required for enrollment)
-../environment/.venv/bin/python -m src.oia.cli status
-../environment/.venv/bin/python -m src.oia.cli enroll
-
-# Run the headless mTLS daemon (requires LILA_API_TOKEN and LILA_TLS_* env vars)
-../environment/.venv/bin/python -m src.daemon.service --headless --port 8765
+./deploy/start-lila.sh
+./native/lila-cli
 ```
 
-### Run Automated Test Suites
-
+### Build & Verify All Pure-C11 Modules + ASan/UBSan/LeakSanitizer
 ```bash
-# Full Python test suite in WSL (353 tests)
-../environment/.venv/bin/python -m unittest discover -s tests
+make -C native all
+make -C native test
+make -C native asan
+make -C native win32     # Cross-compiles native/lila_island.exe via Zig 0.13.0
+python3 deploy/check_repo_health.py
+```
 
-# Windows .NET 10 unit test suite (68 tests: 66 unit + 2 opt-in live mTLS)
-dotnet test windows/Lila.Desktop.Tests/Lila.Desktop.Tests.csproj
+### Repackage & Sync All Standalones
+```bash
+python3 deploy/package_standalones.py --target all
+python3 deploy/sync_standalones.py --target public --dry-run
 ```
 
 ---
 
-## 4. Core Runtime Boundaries
+## Documentation Index
 
-- **Single Execution Authority:** Every model tool call passes through `HarnessExecutor`, schema validation, and `PermissionManager`.
-- **Mandatory Mutual TLS on Daemon API:** The headless daemon (`127.0.0.1:8765`) enforces TLS 1.2+ with `CERT_REQUIRED`, SHA-256 client certificate pinning (`LILA_TLS_ALLOWED_CLIENT_SHA256`), and Bearer token authentication. There is no plain-HTTP fallback.
-- **Local-Only Default:** Remote Hugging Face model downloads are blocked unless both `--model <id>` and `--allow-remote-model` are specified.
-- **Optional Workstation Extension:** Enable read-only Command Center registry tools with `LILA_WORKSTATION_ENABLED=1` (disabled by default).
-- **Separate C/ASM Engine:** The experimental C/assembly engine under `engine/` is a standalone subproject and is not loaded by `LilaCore`.
+- **[System Architecture](docs/ARCHITECTURE.md)** — Pure-C11 topology, LilaHub separation, live chat capability telemetry, and request lifecycles.
+- **[Lila Island Specification](docs/ISLAND.md)** — Pure-C11 Win32 + GDI+ + Schannel Island, 4-tab System Info & Harness Hub, Dynamic Island, and `Fn+P` Always-Active Voice.
+- **[Daemon & Operations](docs/DAEMON_AND_OPERATIONS.md)** — Persistent mTLS Keep-Alive endpoints, systemd service, and cross-OS POSIX boot.
+- **[Capability Engine Spec](docs/CAPABILITY_ENGINE_SPEC.md)** — Standalone capability ownership, Context Reclamation, and SHA-256 audit chain.
+- **[Harness & Security](docs/HARNESS.md)** & **[OIA](docs/OIA.md)** — Fail-closed policies, one-use owner approvals, and rlimit/bwrap sandboxing.
+- **[Sensa](docs/SENSA.md)** & **[vTalks](docs/VTALKS.md)** — Native C11 vision/audio kernels and bidirectional voice architecture.
+- **[Standalone Integration Guide](docs/STANDALONE_INTEGRATION_GUIDE.md)** — Embedding any standalone package independently.

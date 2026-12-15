@@ -1,0 +1,160 @@
+--- a/engine/asi/asi_arch.c
++++ b/engine/asi/asi_arch.c
+@@ -193,6 +193,7 @@
+     Qwen35AttnKVState *kv_states;
+     Qwen35Scratch scratch;
+     AsiThreadPool *pool;
++    AsiThreadPool *prefill_pool;
+     uint32_t prefix_len;
+     float *prefix_conv;
+     float *prefix_ssm;
+@@ -1039,31 +1040,20 @@
+     int cols;
+     const uint32_t *active_cols;
+     int n_active;
+-    _Alignas(64) atomic_int next_row;
+ } AsiQ4ColMajorCtx;
+ 
+ static void asi_q4_col_major_worker(int tid, int n_threads, void *vctx)
+ {
+-    (void)tid;
+     AsiQ4ColMajorCtx *ctx = (AsiQ4ColMajorCtx *)vctx;
+-    if (n_threads <= 1)
+-    {
+-        q4_repack_col_major_matvec_range(ctx->out, ctx->w, ctx->in, 0, ctx->total_rows,
+-                                         ctx->total_rows, ctx->cols,
+-                                         ctx->active_cols, ctx->n_active);
+-        return;
+-    }
+-    int chunk = Q4_REPACK_GROUP_SIZE * 2;
+-    for (;;)
+-    {
+-        int start = atomic_fetch_add_explicit(&ctx->next_row, chunk, memory_order_relaxed);
+-        if (start >= ctx->total_rows) break;
+-        int end = start + chunk;
+-        if (end > ctx->total_rows) end = ctx->total_rows;
+-        q4_repack_col_major_matvec_range(ctx->out, ctx->w, ctx->in, start, end,
+-                                         ctx->total_rows, ctx->cols,
+-                                         ctx->active_cols, ctx->n_active);
+-    }
++    const int group = Q4_REPACK_GROUP_SIZE;
++    int blocks = 1 + (ctx->total_rows - 1) / group;
++    int start = (int)((int64_t)blocks * tid / n_threads);
++    int end = (int)((int64_t)blocks * (tid + 1) / n_threads);
++    if (start == end) return;
++    q4_repack_col_major_matvec_range(ctx->out, ctx->w, ctx->in, start * group,
++                                     end == blocks ? ctx->total_rows : end * group,
++                                     ctx->total_rows, ctx->cols,
++                                     ctx->active_cols, ctx->n_active);
+ }
+ 
+ static int matvec_q4_col_major_pool(AsiThreadPool *pool,
+@@ -1097,7 +1087,6 @@
+     ctx.cols = cols;
+     ctx.active_cols = active_cols;
+     ctx.n_active = n_active;
+-    atomic_init(&ctx.next_row, 0);
+     if (pool && rows >= Q4_REPACK_GROUP_SIZE * 2)
+         asi_pool_run(pool, asi_q4_col_major_worker, &ctx);
+     else
+@@ -2461,6 +2450,7 @@
+     }
+     lila_lhc_workspace_free(s->lmhead_ws);
+     lila_lhc_free(s->lmhead_idx);
++    asi_pool_destroy(s->prefill_pool);
+     asi_pool_destroy(s->pool);
+     free(s->prefix_conv);
+     free(s->prefix_ssm);
+@@ -2635,7 +2625,8 @@
+     if (!s) return -1;
+     s->cart = cart;
+     s->max_ctx = max_ctx > 0 ? max_ctx : 2048;
+-    s->n_threads = n_threads > 0 ? n_threads : 1;
++    (void)asi_cpu_has_avx2_fma_f16c();
++    s->n_threads = n_threads ? n_threads : (uint32_t)asi_decode_threads();
+     /* LILA_ASI_FP32_REF: Dequantize weights to FP32 before matvec for golden reference parity (1=on, 0=off [default]). */
+     const char *fp32_env = getenv("LILA_ASI_FP32_REF");
+     s->fp32_ref = (fp32_env && atoi(fp32_env) != 0);
+@@ -2652,7 +2643,7 @@
+     /* Wave 2B / Exp 8B: Universal Sieve supports H in [256, 8192] with H % 64 == 0.
+      * H == 1024 (Qwen3.5-0.8B) keeps the exact same bit-identical fast path as v2.6. */
+     const uint32_t lhc_h = cart->config.hidden_size;
+-    const int lhc_h_ok = (lhc_h >= LILA_LHC_MIN_HIDDEN && lhc_h <= LILA_LHC_MAX_HIDDEN && (lhc_h % 64u) == 0u);
++    const int lhc_h_ok = lila_lhc_supports_hidden(LILA_LHC_MODE_1BIT_1024, lhc_h);
+     LilaLhcMode preset_lhm = (!s->fp32_ref && cart->config.vocab_size > 4096u && lhc_h_ok)
+                                  ? LILA_LHC_MODE_1BIT_1024
+                                  : LILA_LHC_MODE_OFF;
+@@ -2715,6 +2706,11 @@
+     s->stream_evict = asi_resolve_stream_evict(cart->owns_mmap, cart->weights_data_size);
+     s->fail_gen = 1;
+     s->pool = asi_pool_create((int)s->n_threads);
++    if (!n_threads && asi_num_procs() > (int)s->n_threads)
++        s->prefill_pool = asi_pool_create(asi_num_procs());
++    uint32_t workspace_threads = s->pool ? (uint32_t)s->pool->n_threads : 1u;
++    if (s->prefill_pool && (uint32_t)s->prefill_pool->n_threads > workspace_threads)
++        workspace_threads = (uint32_t)s->prefill_pool->n_threads;
+ 
+     s->token_embd = req_tensor(cart, "token_embd.weight", err_buf, err_cap);
+     s->output_norm = req_tensor(cart, "output_norm.weight", err_buf, err_cap);
+@@ -2758,7 +2754,7 @@
+         if (n_rep_max < 4u) n_rep_max = 4u;
+         s->scratch.thread_scores_cap = (size_t)4u * n_rep_max * s->max_ctx;
+         s->scratch.thread_scores_blk = (float *)calloc(
+-            (size_t)s->n_threads * s->scratch.thread_scores_cap, sizeof(float));
++            (size_t)workspace_threads * s->scratch.thread_scores_cap, sizeof(float));
+     }
+     if (c->rope_dim >= 2)
+     {
+@@ -2888,7 +2884,7 @@
+     {
+         const AsiV2TensorEntry *lm_head = s->output_weight ? s->output_weight : s->token_embd;
+         if (lm_head && lila_quant_is_supported(lm_head->quant_type) &&
+-            c->hidden_size == 1024u && c->vocab_size > 0u)
++            lila_lhc_supports_hidden(s->lmhead_mode, c->hidden_size) && c->vocab_size > 0u)
+         {
+             int lm_repacked = (lm_head->layout_flags & ASI_TENSOR_LAYOUT_AVX2_REPACK) ? 1 : 0;
+             if (s->lmhead_k > c->vocab_size) s->lmhead_k = c->vocab_size;
+@@ -2902,15 +2898,16 @@
+             }
+             if (!s->lmhead_idx)
+             {
+-                asi_pool_begin(s->pool);
++                AsiThreadPool *pool = s->prefill_pool ? s->prefill_pool : s->pool;
++                asi_pool_begin(pool);
+                 s->lmhead_idx = lila_lhc_build_quant_pool(
+                     s->lmhead_mode, tensor_data(cart, lm_head), lm_head->quant_type, lm_repacked,
+                     c->vocab_size, c->hidden_size,
+-                    (const float *)tensor_data(cart, s->output_norm), lhc_asi_dispatch, s->pool);
+-                asi_pool_end(s->pool);
++                    (const float *)tensor_data(cart, s->output_norm), lhc_asi_dispatch, pool);
++                asi_pool_end(pool);
+             }
+             s->lmhead_ws = lila_lhc_workspace_create(
+-                c->vocab_size, s->lmhead_k, s->n_threads, 1u + ASI_SPEC_MAX_K);
++                c->vocab_size, s->lmhead_k, workspace_threads, 1u + ASI_SPEC_MAX_K);
+             if (!s->lmhead_idx || !s->lmhead_ws)
+             {
+                 snprintf(err_buf, err_cap, "failed to build lm_head_candidate index");
+@@ -5057,6 +5054,7 @@
+ }
+ 
+ static int qwen35_forward_chunk_ex(AsiArchSession *s,
++                                   AsiThreadPool *pool,
+                                    const int32_t *token_ids,
+                                    uint32_t B,
+                                    uint32_t pos_start,
+@@ -5113,8 +5111,8 @@
+         size_t embd_rb = lila_quant_row_bytes(s->token_embd->quant_type, (int)H, is_embd_repacked);
+         if (embd_rb == 0) return -1;
+         AsiEmbdBatchCtx ectx = {embd_base, token_ids, xb, B, H, embd_rb, s->token_embd->quant_type, is_embd_repacked};
+-        if (s->pool && B >= 16)
+-            asi_pool_run(s->pool, asi_embd_batch_worker, &ectx);
++        if (pool && B >= 16)
++            asi_pool_run(pool, asi_embd_batch_worker, &ectx);
+         else
+             asi_embd_batch_worker(0, 1, &ectx);
+     }
+@@ -5131,7 +5129,7 @@
+                                            : s->layers[0].attn_q;
+         int need_q8 = (!s->fp32_ref && asi_tensor_needs_q8k(l0_t) &&
+                        !(use_blis && asi_tensor_blis_supported(l0_t)));

@@ -1,0 +1,8 @@
+=== Stage 0: Prepare 27B Q4_0 GGUF & Lossless Path A Q4_0x2 ===
+=== Stage 2A: 2 Additional 5G Counterbalanced Rounds (n=32) ===
+  5G R4: llama=2096.01s (rc=0) | off=1403.82s (rc=0) | auto=1425.31s (rc=0)
+  5G R5: llama=2724.60s (rc=0) | off=1261.84s (rc=0) | auto=1136.24s (rc=0)
+=== Stage 2B: 2 Counterbalanced Rounds at 4G (n=32, graceful OOM handling) ===
+  4G R1: llama=rc=0,pk=4096.0M | off=rc=0,pk=1637.35M | auto=rc=0,pk=3373.53M
+  4G R2: llama=rc=0,pk=4096.0M | off=rc=0,pk=1636.48M | auto=rc=0,pk=3373.18M
+ADAPTIVE_SUITE_27B_EXPANDED_COMPLETE

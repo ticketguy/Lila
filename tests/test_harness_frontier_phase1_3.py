@@ -198,6 +198,74 @@ class HarnessFrontierPhase1To3Tests(unittest.TestCase):
                     server.shutdown()
                     server.server_close()
 
+    def test_compact_working_messages_preserves_cached_prefix_and_compacts_newest_first(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            core = self._make_core(tmp)
+            core.n_ctx = 1024
+            core.max_tokens = 256
+
+            # (a) When cached_prefix_count is given and uncached tail is oversized,
+            # compacting the uncached tail brings total under safe_budget so the
+            # entire cached prefix stays byte-identical.
+            core.n_ctx = 1280
+            core.max_tokens = 256
+            prefix_user = "U0 " + ("p" * 900)
+            prefix_asst = "A0 " + ("q" * 900)
+            messages_a = [
+                {"role": "system", "content": "sys"},
+                {"role": "user", "content": prefix_user},
+                {"role": "assistant", "content": prefix_asst},
+                {"role": "user", "content": "TAIL " + ("t" * 2400)},
+            ]
+            core._compact_working_messages_in_place(messages_a, cached_prefix_count=3)
+            self.assertEqual(messages_a[1]["content"], prefix_user)
+            self.assertEqual(messages_a[2]["content"], prefix_asst)
+            self.assertIn("...[truncated ", messages_a[3]["content"])
+
+            # (b) When no uncached tail exists, Stage 1 compacts newer messages before older prefix ones.
+            core.n_ctx = 1280
+            messages_b = [
+                {"role": "system", "content": "sys"},
+                {"role": "user", "content": prefix_user},
+                {"role": "assistant", "content": prefix_asst},
+                {"role": "user", "content": "NEWER " + ("n" * 1600)},
+                {"role": "assistant", "content": "latest asst"},
+                {"role": "user", "content": "latest user"},
+            ]
+            core._compact_working_messages_in_place(messages_b)
+            self.assertEqual(messages_b[1]["content"], prefix_user)
+            self.assertEqual(messages_b[2]["content"], prefix_asst)
+            self.assertIn("...[truncated ", messages_b[3]["content"])
+
+    def test_trimmed_history_sticky_watermark_preserves_prefix_across_turns(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            core = self._make_core(tmp)
+            core.n_ctx = 700
+            core.max_tokens = 128
+            core._working_state["objective"] = "Verify prefix-preserving compaction"
+            for idx in range(8):
+                core._conversation_history.append({"role": "user", "content": f"U{idx} " + ("a" * 180)})
+                core._conversation_history.append({"role": "assistant", "content": f"A{idx} " + ("b" * 180)})
+
+            trimmed_1 = core._trimmed_history("system prompt", "next")
+            self.assertGreater(core._history_trim_start, 0)
+            self.assertTrue(trimmed_1[0]["content"].startswith("[Working state preserved across compaction]"))
+            prefix_len = len(trimmed_1)
+
+            # Appending one small turn must stay within the 25% headroom without shifting the front watermark
+            # or rewriting the frozen compaction note.
+            core._working_state["modified_files"].append("src/core/lilacore.py")
+            core._conversation_history.append({"role": "user", "content": "short follow-up"})
+            core._conversation_history.append({"role": "assistant", "content": "short answer"})
+            trim_start_after = core._history_trim_start
+            trimmed_2 = core._trimmed_history("system prompt", "next 2")
+            self.assertEqual(trim_start_after, core._history_trim_start)
+            self.assertEqual(trimmed_2[:prefix_len], trimmed_1)
+
+            core.reset_session()
+            self.assertEqual(core._history_trim_start, 0)
+            self.assertIsNone(core._history_compaction_note)
+
 
 if __name__ == "__main__":
     unittest.main()

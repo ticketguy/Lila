@@ -1,0 +1,960 @@
+--- SYS [PHASE3B_START] ts=2026-12-08T00:55:07+01:00 loadavg=1.88 0.57 0.20 5/190 778 pswpout=0 sdd_sec=1429610 mhz=2295,2295,2295,2295, ---
+=== Stage 0: Prepare 27B Q4_0 GGUF & ASI Path B Q4_0x2 ===
+version: 1.1.0-dev (build 1, commit 59b7165)
+built with GNU 13.3.0 for Linux x86_64
+llama_quantize: quantizing '/mnt/c/Workstation/AI-Models/Language/Qwen/AtomicChat-Qwen3.8-27B-Uncensored/Qwen3.8-27B-Uncensored-Q8_0.gguf' to '/tmp/p2_27b_q4_0.gguf' as Q4_0 using 2 threads
+llama_model_loader: loaded meta data with 53 key-value pairs and 866 tensors from /mnt/c/Workstation/AI-Models/Language/Qwen/AtomicChat-Qwen3.8-27B-Uncensored/Qwen3.8-27B-Uncensored-Q8_0.gguf (version GGUF V3 (latest))
+llama_model_loader: Dumping metadata keys/values. Note: KV overrides do not apply in this output.
+llama_model_loader: - kv   0:                       general.architecture str              = qwen35
+llama_model_loader: - kv   1:                               general.type str              = model
+llama_model_loader: - kv   2:                     general.sampling.top_k i32              = 20
+llama_model_loader: - kv   3:                     general.sampling.top_p f32              = 0.950000
+llama_model_loader: - kv   4:                      general.sampling.temp f32              = 1.000000
+llama_model_loader: - kv   5:                         general.size_label str              = 27B
+llama_model_loader: - kv   6:                            general.license str              = apache-2.0
+llama_model_loader: - kv   7:                               general.tags arr[str,1]       = ["image-text-to-text"]
+llama_model_loader: - kv   8:                         qwen35.block_count u32              = 65
+llama_model_loader: - kv   9:                      qwen35.context_length u32              = 262144
+llama_model_loader: - kv  10:                    qwen35.embedding_length u32              = 5120
+llama_model_loader: - kv  11:                 qwen35.feed_forward_length u32              = 17408
+llama_model_loader: - kv  12:                qwen35.attention.head_count u32              = 24
+llama_model_loader: - kv  13:             qwen35.attention.head_count_kv u32              = 4
+llama_model_loader: - kv  14:             qwen35.rope.dimension_sections arr[i32,4]       = [11, 11, 10, 0]
+llama_model_loader: - kv  15:                      qwen35.rope.freq_base f32              = 10000000.000000
+llama_model_loader: - kv  16:    qwen35.attention.layer_norm_rms_epsilon f32              = 0.000001
+llama_model_loader: - kv  17:                qwen35.attention.key_length u32              = 256
+llama_model_loader: - kv  18:              qwen35.attention.value_length u32              = 256
+llama_model_loader: - kv  19:                qwen35.nextn_predict_layers u32              = 1
+llama_model_loader: - kv  20:                     qwen35.ssm.conv_kernel u32              = 4
+llama_model_loader: - kv  21:                      qwen35.ssm.state_size u32              = 128
+llama_model_loader: - kv  22:                     qwen35.ssm.group_count u32              = 16
+llama_model_loader: - kv  23:                  qwen35.ssm.time_step_rank u32              = 48
+llama_model_loader: - kv  24:                      qwen35.ssm.inner_size u32              = 6144
+llama_model_loader: - kv  25:          qwen35.attention.recurrent_layers arr[bool,65]     = [true, true, true, false, true, true,...
+llama_model_loader: - kv  26:             qwen35.full_attention_interval u32              = 4
+llama_model_loader: - kv  27:                qwen35.rope.dimension_count u32              = 64
+llama_model_loader: - kv  28:                       tokenizer.ggml.model str              = gpt2
+llama_model_loader: - kv  29:                         tokenizer.ggml.pre str              = qwen35
+llama_model_loader: - kv  30:                      tokenizer.ggml.tokens arr[str,248320]  = ["!", "\"", "#", "$", "%", "&", "'", ...
+llama_model_loader: - kv  31:                  tokenizer.ggml.token_type arr[i32,248320]  = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, ...
+llama_model_loader: - kv  32:                      tokenizer.ggml.merges arr[str,247587]  = ["Ġ Ġ", "ĠĠ ĠĠ", "i n", "Ġ t",...
+llama_model_loader: - kv  33:                tokenizer.ggml.eos_token_id u32              = 248046
+llama_model_loader: - kv  34:            tokenizer.ggml.padding_token_id u32              = 248044
+llama_model_loader: - kv  35:                tokenizer.ggml.bos_token_id u32              = 248044
+llama_model_loader: - kv  36:               tokenizer.ggml.add_bos_token bool             = false
+llama_model_loader: - kv  37:               tokenizer.ggml.add_eos_token bool             = false
+llama_model_loader: - kv  38:                    tokenizer.chat_template str              = {%- set image_count = namespace(value...
+llama_model_loader: - kv  39:                               general.name str              = Qwen3.8-27B-Uncensored
+llama_model_loader: - kv  40:                     atomic.abliterate.sets str              = ["enru"]
+llama_model_loader: - kv  41:                      atomic.abliterate.row str              = 39
+llama_model_loader: - kv  42:                atomic.abliterate.per_layer str              = true
+llama_model_loader: - kv  43:                  atomic.abliterate.writers str              = all
+llama_model_loader: - kv  44:                   atomic.abliterate.layers str              = all
+llama_model_loader: - kv  45:        atomic.abliterate.directions_sha256 str              = e682f219fe58ff86f937953925fac4ff04303...
+llama_model_loader: - kv  46:                    atomic.abliterate.scale str              = 1.0
+llama_model_loader: - kv  47:               general.quantization_version u32              = 2
+llama_model_loader: - kv  48:                          general.file_type u32              = 7
+llama_model_loader: - kv  49:                      quantize.imatrix.file str              = /work/Qwen3.8-27B-Uncensored/ablit-b/...
+llama_model_loader: - kv  50:                   quantize.imatrix.dataset str              = /eval/calib_train.txt
+llama_model_loader: - kv  51:             quantize.imatrix.entries_count u32              = 496
+llama_model_loader: - kv  52:              quantize.imatrix.chunks_count u32              = 10027
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[ 856/ 866] blk.64.attn_q.weight                 - [  5120,  12288,      1,      1], type =   q5_K, converting to    q4_0 size = 41.25 MiB -> 33.75 MiB
+[ 857/ 866] blk.64.attn_q_norm.weight            - [   256,      1,      1,      1], type =    f32, size = 0.00 MiB
+[ 858/ 866] blk.64.attn_v.weight                 - [  5120,   1024,      1,      1], type =   q5_K, converting to    q4_0 size = 3.44 MiB -> 2.81 MiB
+[ 859/ 866] blk.64.ffn_down.weight               - [ 17408,   5120,      1,      1], type =   q5_K, converting to    q4_0 size = 58.44 MiB -> 47.81 MiB
+[ 860/ 866] blk.64.ffn_gate.weight               - [  5120,  17408,      1,      1], type =   q5_K, converting to    q4_0 size = 58.44 MiB -> 47.81 MiB
+[ 861/ 866] blk.64.ffn_up.weight                 - [  5120,  17408,      1,      1], type =   q5_K, converting to    q4_0 size = 58.44 MiB -> 47.81 MiB
+[ 862/ 866] blk.64.nextn.eh_proj.weight          - [ 10240,   5120,      1,      1], type =   q5_K, converting to    q4_0 size = 34.38 MiB -> 28.12 MiB
+[ 863/ 866] blk.64.nextn.enorm.weight            - [  5120,      1,      1,      1], type =    f32, size = 0.02 MiB
+[ 864/ 866] blk.64.nextn.hnorm.weight            - [  5120,      1,      1,      1], type =    f32, size = 0.02 MiB
+[ 865/ 866] blk.64.nextn.shared_head_norm.weight - [  5120,      1,      1,      1], type =    f32, size = 0.02 MiB
+[ 866/ 866] blk.64.post_attention_norm.weight    - [  5120,      1,      1,      1], type =    f32, size = 0.02 MiB
+llama_model_quantize_impl: model size  = 27539.10 MiB ( 8.4557 BPW)
+llama_model_quantize_impl: quant size  = 14977.32 MiB ( 4.5987 BPW)
+
+llama_quantize: quantize time = 1290535.33 ms
+llama_quantize:    total time = 1290535.33 ms
+Converted /mnt/c/Workstation/AI-Models/Language/Qwen/AtomicChat-Qwen3.8-27B-Uncensored/Qwen3.8-27B-Uncensored-Q8_0.gguf (GGUF v3, arch=hybrid_qwen35, 851 tensors) -> /tmp/p2_27b_pathb_q4_0x2.asi (15961.54 MiB)
+-rw-r--r-- 1 ticket ticket 16G Dec  8 01:29 /tmp/p2_27b_pathb_q4_0x2.asi
+-rw-r--r-- 1 ticket ticket 15G Dec  8 01:16 /tmp/p2_27b_q4_0.gguf
+--- SYS [STAGE0_DONE] ts=2026-12-08T01:29:41+01:00 loadavg=1.50 1.55 1.41 1/184 3728 pswpout=1810632 sdd_sec=5770794 mhz=2295,2295,2295,2295, ---
+=== Task 2: 27B Cold & Warm TTFT (N=3, process start -> 1st token, 5G cgroup) ===
+Running as unit: run-r2b883a39513245279ec14942b1a0ca01.scope; invocation ID: f12f2e8cda6a45009346e53f315c44fa
+INIT done in 12.462s: pinned=510/851 (3198.22 MiB / 3.123 GiB), init_ssd=3198.93 MiB, proc_rb=3359.05 MiB, sdd=3366.24 MiB, vmhwm=3720.9 MiB
+  decode step 1/1: tok=13 elapsed=26.556s
+QUARTZ_RESULT model=/tmp/p2_27b_pathb_q4_0x2.asi ram_budget_mb=5120 pin_mb=3200 pinned_bytes=3353573376 pinned_tensors=510/851 load_s=12.462 prefill_s=29.832 decode_s=26.556 n_tokens=1 mean_s_tok=26.5558 med_s_tok=26.5557 min_s_tok=26.5557 max_s_tok=26.5557 tok_s=0.03766 internal_gb_tok=11.7169 proc_rb_gb_tok=11.7169 proc_rc_gb_tok=11.7169 sdd_gb_tok=11.7169 internal_gib_tok=10.9122 proc_rb_gib_tok=10.9122 sdd_gib_tok=10.9122 quartz_pinned_hit_gb=3.3536 wafer_prefetch_hits=333 eff_ssd_mb_s=441.2 pswpin_delta=0 pswpout_delta=0 vmhwm_mb=3913.6 cg_peak_mb=3920.2 majflt=3 cold_pct=0.00 tokens=13
+TASK2_TTFT arm=asi_pathb_q4_0x2 mode=cold rep=1 wall_ms=69629.3
+--- SYS [TASK2_ASI_cold_1] ts=2026-12-08T01:30:52+01:00 loadavg=1.30 1.50 1.41 1/185 3785 pswpout=1810632 sdd_sec=58436658 mhz=2295,2295,2295,2295, ---
+Running as unit: run-re3b9aeb39fac4d2d8fb923a1cba5b152.scope; invocation ID: 3d5e6a08a18f498cb278f88ce6bf04b0
+0.33.843.304 E ggml_aligned_malloc: insufficient memory (attempted to allocate 13062.66 MB)
+0.33.843.350 E ggml_backend_cpu_buffer_type_alloc_buffer: failed to allocate buffer of size 13697187840
+0.33.843.358 E ggml_backend_buft_alloc_buffer_n_default: failed to allocate CPU_REPACK buffer of size 13697187840
+0.33.988.270 E llama_model_load: error loading model: unable to allocate CPU_REPACK buffer
+0.33.988.333 E llama_model_load_from_file_impl: failed to load model
+0.33.988.359 E cmn  common_init_: failed to load model '/tmp/p2_27b_q4_0.gguf'
+0.33.988.387 E srv    load_model: failed to load model, '/tmp/p2_27b_q4_0.gguf'
+0.33.989.439 E srv  server_run_i: exiting due to model loading error
+llama_server exited with code 1
+
+
+Loading model... Error: the server exited before becoming ready
+LLAMA_TTFT_ERR

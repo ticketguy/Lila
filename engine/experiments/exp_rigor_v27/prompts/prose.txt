@@ -1,0 +1,3 @@
+Write a short technical summary explaining how solid-state drives use parallel flash channels and internal wear leveling to sustain high sequential read throughput over time:
+
+Solid-state drives

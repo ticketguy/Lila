@@ -1,28 +1,29 @@
-﻿<#
+<#
 .SYNOPSIS
-    One-script, non-destructive startup for the FULL Lila system (WSL ASI v2.7 + vTalks Daemon + Windows Lila Island).
+    One-script, non-destructive startup for the FULL Pure-C11 Lila system
+    (Pure C11 `lila-daemon-c11` + ASI v2.6 + mTLS + Pixel-Identical Pure-C11 `lila_island.exe`).
 .DESCRIPTION
     Safe to run every day — NEVER overwrites existing certificates, API credentials, settings, models, or code.
-      1. Runs a fast (<1s) Python & C# anti-truncation health check so broken files never silently break startup.
-      2. Verifies WSL `lila.service` is active on https://127.0.0.1:8765 (cleanly handing off any lingering CLI
-         `lila.py` runtime lock automatically so `DaemonAlreadyRunningError` never occurs).
+      1. Runs a fast (<1s) Pure-C11 binary & Python health check.
+      2. Verifies WSL `lila.service` (pure C11 `lila-daemon-c11`) is active on https://127.0.0.1:8765.
       3. Waits for the local HTTPS/mTLS daemon port to accept connections.
-      4. Optionally rebuilds/publishes Lila Island if `-RebuildIsland` is passed (or if the installed exe is missing).
-      5. Launches Windows Lila Island (`Lila.Desktop.exe`) if not already running.
+      4. Launches the pixel-identical Pure-C11 Win32 Lila Island (`lila_island.exe`).
 #>
 [CmdletBinding()]
 param(
     [string]$Distribution = 'Ubuntu-24.04',
     [switch]$RebuildIsland,
     [switch]$SkipHealthCheck,
-    [int]$WaitSeconds = 40
+    [int]$WaitSeconds = 30
 )
 
 $ErrorActionPreference = 'Stop'
 $linuxRepo = '/home/ticket/workspaces/lila/source'
-$exe = Join-Path $env:LOCALAPPDATA 'LilaDesktop\VoiceInput\app\Lila.Desktop.exe'
+$nativeSrc = "\\wsl.localhost\$Distribution\home\ticket\workspaces\lila\source\native\lila_island.exe"
+$nativeDir = Join-Path $env:LOCALAPPDATA 'LilaDesktop\NativeIsland'
+$nativeExe = Join-Path $nativeDir 'lila_island.exe'
 
-# 1. Fast anti-truncation & syntax integrity check (zero edits!)
+# 1. Fast integrity check (zero edits!)
 if (-not $SkipHealthCheck) {
     $healthOut = & wsl.exe -d $Distribution --exec python3 "$linuxRepo/deploy/check_repo_health.py" 2>&1
     if ($LASTEXITCODE -ne 0) {
@@ -36,18 +37,9 @@ if ($hasUnit -ne 'YES') {
     throw "Lila mTLS/systemd service is not provisioned yet in '$Distribution'. Run deploy\windows\Setup-Lila.ps1 once first."
 }
 
-# 3. Ensure WSL lila.service is active (cleanly hand over any stale CLI lila.py lock automatically)
+# 3. Ensure WSL lila.service (Pure C11 Daemon) is active
 $state = (& wsl.exe -d $Distribution --exec systemctl --user is-active lila.service 2>$null)
 if ($state -ne 'active') {
-    # If an interactive CLI lila.py owns lila-runtime.lock, politely close it so the daemon can start cleanly
-    $cliRunning = (& wsl.exe -d $Distribution --exec bash -c "pgrep -f 'python.*lila\.py' >/dev/null 2>&1 && echo YES || echo NO").Trim()
-    if ($cliRunning -eq 'YES') {
-        Write-Output "[INFO] Handing over workspace model lock from CLI lila.py to production lila.service..."
-        & wsl.exe -d $Distribution --exec pkill -INT -f "python.*lila\.py" 2>$null | Out-Null
-        Start-Sleep -Seconds 2
-        & wsl.exe -d $Distribution --exec pkill -TERM -f "python.*lila\.py" 2>$null | Out-Null
-        Start-Sleep -Seconds 1
-    }
     & wsl.exe -d $Distribution --exec systemctl --user reset-failed lila.service 2>$null | Out-Null
     & wsl.exe -d $Distribution --exec systemctl --user start lila.service
     if ($LASTEXITCODE -ne 0) {
@@ -69,29 +61,35 @@ while ((Get-Date) -lt $deadline) {
         $logs = & wsl.exe -d $Distribution --exec journalctl --user -u lila.service -n 15 --no-pager
         throw "WSL lila.service failed during startup:`n$($logs -join "`n")"
     }
-    Start-Sleep -Seconds 1
+    Start-Sleep -Milliseconds 300
 }
 if (-not $ready) {
     throw "Timed out waiting for Lila Daemon on 127.0.0.1:8765 after $WaitSeconds seconds."
 }
 
-# 5. Rebuild Island ONLY if missing or explicitly requested via -RebuildIsland (zero surprise overwrites!)
-if ($RebuildIsland -or -not (Test-Path -LiteralPath $exe -PathType Leaf)) {
-    $activate = Join-Path $PSScriptRoot 'Activate-Lila.ps1'
-    Write-Output "[INFO] Publishing Lila Island desktop app..."
-    & $activate -Distribution $Distribution
-    if (-not $?) { throw "Lila Island publish failed." }
+# 5. Launch Pixel-Identical Pure-C11 Lila Island
+if ($RebuildIsland -or -not (Test-Path -LiteralPath $nativeSrc -PathType Leaf)) {
+    Write-Output "[INFO] Building pixel-identical Pure-C11 Lila Island..."
+    & wsl.exe -d $Distribution --exec bash -c "cd $linuxRepo/native && make win32"
+    if ($LASTEXITCODE -ne 0) { throw "Failed to build lila_island.exe" }
 }
-
-# 6. Launch Windows Lila Island (if not already running)
-$running = Get-Process -Name 'Lila.Desktop' -ErrorAction SilentlyContinue
-if (-not $running) {
-    Start-Process -FilePath $exe
-    Start-Sleep -Seconds 2
-    $running = Get-Process -Name 'Lila.Desktop' -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force -Path $nativeDir | Out-Null
+$runningC11 = Get-Process -Name 'lila_island' -ErrorAction SilentlyContinue
+if (-not $runningC11 -and (Test-Path -LiteralPath $nativeSrc -PathType Leaf)) {
+    Copy-Item -LiteralPath $nativeSrc -Destination $nativeExe -Force
+} elseif ($RebuildIsland -and $runningC11) {
+    Stop-Process -Name 'lila_island' -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 300
+    Copy-Item -LiteralPath $nativeSrc -Destination $nativeExe -Force
+    $runningC11 = $null
 }
-
-Write-Output "[OK] Full Lila system is LIVE!"
-Write-Output "     Health Check : PASSED (Python + C# anti-truncation verified)"
-Write-Output "     WSL Daemon   : active (https://127.0.0.1:8765 | ASI v2.7 Quartz+Sieve+Q4_0x2 + 34 tools + vTalks TTS)"
-Write-Output "     Lila Island  : running (PID $(($running | Select-Object -First 1).Id))"
+if (-not $runningC11) {
+    Start-Process -FilePath $nativeExe
+    Start-Sleep -Seconds 1
+    $runningC11 = Get-Process -Name 'lila_island' -ErrorAction SilentlyContinue
+}
+$wsMb = if ($runningC11) { [math]::Round((($runningC11 | Select-Object -First 1).WorkingSet64 / 1MB), 2) } else { 0 }
+Write-Output "[OK] Full Pure-C11 Lila system is LIVE!"
+Write-Output "     Health Check : PASSED"
+Write-Output "     WSL Daemon   : active (https://127.0.0.1:8765 | Pure C11 lila-daemon-c11 + ASI v2.6 + mTLS)"
+Write-Output "     Lila Island  : Pure C11 pixel-identical design (PID $(($runningC11 | Select-Object -First 1).Id), $wsMb MB RAM)"

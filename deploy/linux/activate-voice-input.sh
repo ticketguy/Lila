@@ -110,8 +110,8 @@ asr_executable="${LILA_VOICE_ASR_EXECUTABLE:-$voice_home/whisper.cpp/build/bin/p
 asr_model="${LILA_VOICE_ASR_MODEL:-$voice_home/whisper.cpp/models/ggml-parakeet-tdt-0.6b-v3-q4_k.bin}"
 [[ -x "$asr_executable" ]] || { echo "Parakeet executable is missing or not executable: $asr_executable" >&2; exit 1; }
 [[ -f "$asr_model" ]] || { echo "Parakeet model is missing: $asr_model" >&2; exit 1; }
-"$python_path" -c 'import src.daemon.service, src.core.voice' >/dev/null || {
-  echo "Python dependencies are incomplete in $python_path." >&2
+[[ -x "$repo_root/native/lila-daemon-c11" ]] || {
+  echo "Pure C11 daemon binary is missing: $repo_root/native/lila-daemon-c11 (run 'make -C native')" >&2
   exit 1
 }
 if ((check_only)); then

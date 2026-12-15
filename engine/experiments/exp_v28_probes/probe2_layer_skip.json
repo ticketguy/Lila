@@ -1,0 +1,12 @@
+{
+  "model": "/home/ticketlabs/workspaces/lila/models/lila_qwen35_08b_v26_r4.asi",
+  "n_layers": 24,
+  "n_steps": 128,
+  "configs": [
+    {"name": "full_24_sanity", "kept_layers": 24, "top1": 128, "top5": 128, "alpha": 1.0000, "top5_rate": 1.0000, "expected_tok_per_sweep_g4": 5.000},
+    {"name": "bookend_strided_12", "kept_layers": 12, "top1": 23, "top5": 50, "alpha": 0.1797, "top5_rate": 0.3906, "expected_tok_per_sweep_g4": 1.219},
+    {"name": "bookend_strided_8", "kept_layers": 8, "top1": 14, "top5": 25, "alpha": 0.1094, "top5_rate": 0.1953, "expected_tok_per_sweep_g4": 1.123},
+    {"name": "bookend_only_6", "kept_layers": 6, "top1": 3, "top5": 11, "alpha": 0.0234, "top5_rate": 0.0859, "expected_tok_per_sweep_g4": 1.024},
+    {"name": "bookend_plus_fullattn_10", "kept_layers": 10, "top1": 16, "top5": 34, "alpha": 0.1250, "top5_rate": 0.2656, "expected_tok_per_sweep_g4": 1.143}
+  ]
+}

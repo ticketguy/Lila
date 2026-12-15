@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200112L
 #include "asi_v2.h"
 #include "lila_asi.h"
 #include <math.h>
@@ -610,260 +611,348 @@ fail_sessions:
     return 1;
 }
 
-static int32_t spec_argmax(const float *v, uint32_t n)
+static int32_t argmax_f32(const float *v, uint32_t n)
 {
-    uint32_t best = 0;
+    uint32_t best = 0u;
     float bv = v[0];
-    for (uint32_t i = 1; i < n; ++i)
+    for (uint32_t i = 1u; i < n; ++i)
     {
-        if (v[i] > bv)
-        {
-            bv = v[i];
-            best = i;
-        }
+        if (v[i] > bv) { bv = v[i]; best = i; }
     }
     return (int32_t)best;
 }
 
-static int run_speculative_parity_tests(const char *model_path)
+static int speculative_parity_check(const char *model_path)
 {
+    printf("Running speculative_parity_check on %s ...\n", model_path);
     char err[256] = {0};
     LilaAsiModel *model = lila_asi_open(model_path, err, sizeof(err));
     if (!model)
     {
-        fprintf(stderr, "FAIL: lila_asi_open(%s) failed in spec test: %s\n", model_path, err);
+        fprintf(stderr, "FAIL: lila_asi_open(%s) failed: %s\n", model_path, err);
         return 1;
     }
+
     AsiV2ModelConfig cfg;
     if (lila_asi_model_info(model, &cfg) != 0)
     {
+        fprintf(stderr, "FAIL: lila_asi_model_info failed\n");
         lila_asi_close(model);
         return 1;
     }
     uint32_t vocab = cfg.vocab_size;
+
     float *logits_ref = (float *)calloc(vocab, sizeof(float));
-    float *logits_spec = (float *)calloc(vocab, sizeof(float));
-    if (!logits_ref || !logits_spec)
+    float *logits_spc = (float *)calloc(vocab, sizeof(float));
+    if (!logits_ref || !logits_spc)
     {
-        free(logits_ref); free(logits_spec);
+        fprintf(stderr, "FAIL: OOM allocating speculative test logits\n");
+        free(logits_ref); free(logits_spc);
         lila_asi_close(model);
         return 1;
     }
 
-    const char *old_spec_env = getenv("LILA_ASI_SPECULATIVE");
-    char *saved_spec = old_spec_env ? strdup(old_spec_env) : NULL;
-    const char *old_dl_env = getenv("LILA_ASI_SPEC_DRAFT_LEN");
-    char *saved_dl = old_dl_env ? strdup(old_dl_env) : NULL;
+    int rc = 1;
+    LilaAsiSession *s_ref = NULL;
+    LilaAsiSession *s_spc = NULL;
+    LilaAsiSession *s_cold = NULL;
+    LilaAsiSession *s_short = NULL;
+    const char *cold_pfx_path = "/tmp/test_spec_cold_prefix.asipfx";
 
     setenv("LILA_ASI_SPECULATIVE", "0", 1);
-    LilaAsiSession *s_ref = lila_asi_session_create(model, 128, 2, err, sizeof(err));
+    unsetenv("LILA_ASI_SPEC_DRAFT_LEN");
+    setenv("LILA_ASI_LMHEAD_SHORTLIST", "0", 1);
+    s_ref = lila_asi_session_create(model, 64, 2, err, sizeof(err));
+
     setenv("LILA_ASI_SPECULATIVE", "1", 1);
     setenv("LILA_ASI_SPEC_DRAFT_LEN", "3", 1);
-    LilaAsiSession *s_spec = lila_asi_session_create(model, 128, 2, err, sizeof(err));
-
-    if (saved_spec) setenv("LILA_ASI_SPECULATIVE", saved_spec, 1); else unsetenv("LILA_ASI_SPECULATIVE");
-    if (saved_dl) setenv("LILA_ASI_SPEC_DRAFT_LEN", saved_dl, 1); else unsetenv("LILA_ASI_SPEC_DRAFT_LEN");
-    free(saved_spec);
-    free(saved_dl);
-
-    if (!s_ref || !s_spec)
+    setenv("LILA_ASI_LMHEAD_SHORTLIST", "0", 1);
+    s_spc = lila_asi_session_create(model, 64, 3, err, sizeof(err)); /* 3T exercises thread alignment */
+    if (!s_ref || !s_spc)
     {
-        fprintf(stderr, "FAIL: session_create failed in spec test: %s\n", err);
-        lila_asi_session_free(s_ref); lila_asi_session_free(s_spec);
-        free(logits_ref); free(logits_spec);
-        lila_asi_close(model);
-        return 1;
+        fprintf(stderr, "FAIL: session_create in speculative_parity_check: %s\n", err);
+        goto cleanup;
     }
 
-    float max_diff_all = 0.0f;
-    uint32_t total_steps = 0, argmax_matches = 0;
-
-    /* 1. Prompt with repeated L>=3, L==2 patterns + 28 greedy decode steps */
-    int32_t greedy_prompt[12] = {
-        1 % (int32_t)vocab, 5 % (int32_t)vocab, 17 % (int32_t)vocab, 9 % (int32_t)vocab,
-        1 % (int32_t)vocab, 5 % (int32_t)vocab, 17 % (int32_t)vocab, 9 % (int32_t)vocab,
-        1 % (int32_t)vocab, 5 % (int32_t)vocab, 17 % (int32_t)vocab,
-        (vocab == 248320u) ? 248068 : (9 % (int32_t)vocab)
+    /* A. Token-by-token prompt with repeats (2-gram / 1-gram) + greedy decode parity */
+    const int32_t seq_a[6] = {
+        (vocab > 300u) ? 260 : (int32_t)(10u % vocab),
+        (vocab > 300u) ? 261 : (int32_t)(11u % vocab),
+        (vocab > 300u) ? 262 : (int32_t)(12u % vocab),
+        (vocab > 300u) ? 263 : (int32_t)(13u % vocab),
+        (vocab > 300u) ? 260 : (int32_t)(10u % vocab),
+        (vocab > 300u) ? 261 : (int32_t)(11u % vocab)
     };
-    if (lila_asi_eval_batch(s_ref, greedy_prompt, 11, 0, logits_ref) != 0 ||
-        lila_asi_eval_batch(s_spec, greedy_prompt, 11, 0, logits_spec) != 0)
+    for (uint32_t p = 0; p < 6u; ++p)
     {
-        fprintf(stderr, "FAIL: spec test batch prefill failed\n");
-        goto fail_spec;
-    }
-    int32_t cur_tok = greedy_prompt[11];
-    for (uint32_t step = 0; step < 28; ++step)
-    {
-        uint32_t pos = 11u + step;
-        if (lila_asi_eval_token(s_ref, cur_tok, pos, logits_ref) != 0 ||
-            lila_asi_eval_token(s_spec, cur_tok, pos, logits_spec) != 0)
+        if (lila_asi_eval_token(s_ref, seq_a[p], p, logits_ref) != 0 ||
+            lila_asi_eval_token(s_spc, seq_a[p], p, logits_spc) != 0)
         {
-            fprintf(stderr, "FAIL: spec greedy step %u failed\n", step);
-            goto fail_spec;
+            fprintf(stderr, "FAIL: speculative_parity_check prompt A eval failed at %u\n", p);
+            goto cleanup;
         }
-        float d = max_abs_diff(logits_ref, logits_spec, vocab);
-        if (d > max_diff_all) max_diff_all = d;
-        int32_t ar = spec_argmax(logits_ref, vocab);
-        int32_t as = spec_argmax(logits_spec, vocab);
-        total_steps++;
-        if (ar == as) argmax_matches++;
-        if (d != 0.0f || ar != as)
+        float d = max_abs_diff(logits_ref, logits_spc, vocab);
+        if (d != 0.0f)
         {
-            fprintf(stderr, "FAIL: spec greedy parity mismatch at step=%u pos=%u diff=%.8g (%d vs %d)\n",
-                    step, pos, d, ar, as);
-            goto fail_spec;
+            fprintf(stderr, "FAIL: spec vs ref diff=%.8g at prompt A pos=%u\n", d, p);
+            goto cleanup;
         }
-        cur_tok = ar;
     }
 
-    /* 2. Scripted speculative misses (m=0), partial cache hits, mid-cache divergence, <think> */
+    int32_t cur = argmax_f32(logits_ref, vocab);
+    for (uint32_t p = 6u; p < 16u; ++p)
+    {
+        if (lila_asi_eval_token(s_ref, cur, p, logits_ref) != 0 ||
+            lila_asi_eval_token(s_spc, cur, p, logits_spc) != 0)
+        {
+            fprintf(stderr, "FAIL: decode A failed at %u\n", p);
+            goto cleanup;
+        }
+        float d = max_abs_diff(logits_ref, logits_spc, vocab);
+        int32_t next_r = argmax_f32(logits_ref, vocab);
+        int32_t next_s = argmax_f32(logits_spc, vocab);
+        if (d != 0.0f || next_r != next_s)
+        {
+            fprintf(stderr, "FAIL: greedy parity A mismatch at pos=%u diff=%.8g ref=%d spc=%d\n",
+                    p, d, next_r, next_s);
+            goto cleanup;
+        }
+        cur = next_r;
+    }
+
+    /* Replay a second pass repeating the already-seen tokens to guarantee multi-token hits */
     lila_asi_session_reset(s_ref);
-    lila_asi_session_reset(s_spec);
-    int32_t script[24] = {
-        2 % (int32_t)vocab, 3 % (int32_t)vocab, 4 % (int32_t)vocab,
-        8 % (int32_t)vocab, 9 % (int32_t)vocab, 10 % (int32_t)vocab,
-        12 % (int32_t)vocab, 13 % (int32_t)vocab, 14 % (int32_t)vocab,
-        15 % (int32_t)vocab, 16 % (int32_t)vocab, 17 % (int32_t)vocab,
-        2 % (int32_t)vocab, 3 % (int32_t)vocab, 4 % (int32_t)vocab, /* triggers L>=3 -> draft [8,9,10] */
-        11 % (int32_t)vocab, /* wrong at draft[0] (miss / step-0 divergence) */
-        12 % (int32_t)vocab, 13 % (int32_t)vocab, 14 % (int32_t)vocab, /* triggers L>=3 -> draft [15,16,17] */
-        15 % (int32_t)vocab, /* step 0 token */
-        19 % (int32_t)vocab, /* diverge after step 0 (mid-cache divergence if m>=1) */
-        (vocab == 248320u) ? 248068 : (21 % (int32_t)vocab),
-        271 % (int32_t)vocab, /* if <think>, consumes step 0 */
-        22 % (int32_t)vocab   /* diverge before </think> */
+    lila_asi_session_reset(s_spc);
+    {
+        int32_t rep[12];
+        int32_t g = (vocab > 300u) ? 280 : (int32_t)(3u % vocab);
+        for (int i = 0; i < 6; ++i)
+        {
+            if (lila_asi_eval_token(s_ref, g, (uint32_t)i, logits_ref) != 0 ||
+                lila_asi_eval_token(s_spc, g, (uint32_t)i, logits_spc) != 0)
+            {
+                fprintf(stderr, "FAIL: greedy warmup failed at %d\n", i);
+                goto cleanup;
+            }
+            if (max_abs_diff(logits_ref, logits_spc, vocab) != 0.0f)
+            {
+                fprintf(stderr, "FAIL: greedy warmup diff != 0 at %d\n", i);
+                goto cleanup;
+            }
+            rep[i] = g;
+            g = argmax_f32(logits_ref, vocab);
+        }
+        /* Re-feed exact first 6 generated tokens starting from reset? Better: feed them at pos=6..11
+         * so pos=6..11 matches pos=0..5 -> hits K=3 draft & exercises partial/full m acceptance! */
+        for (int i = 0; i < 6; ++i) rep[6 + i] = rep[i];
+        for (uint32_t p = 6u; p < 12u; ++p)
+        {
+            if (lila_asi_eval_token(s_ref, rep[p], p, logits_ref) != 0 ||
+                lila_asi_eval_token(s_spc, rep[p], p, logits_spc) != 0)
+            {
+                fprintf(stderr, "FAIL: repeat-hit pass failed at pos=%u\n", p);
+                goto cleanup;
+            }
+            float d = max_abs_diff(logits_ref, logits_spc, vocab);
+            if (d != 0.0f)
+            {
+                fprintf(stderr, "FAIL: repeat-hit diff=%.8g at pos=%u\n", d, p);
+                goto cleanup;
+            }
+        }
+    }
+
+    /* B. Prefill + forced repeat + non-greedy mid-cache divergence & DeltaNet rewind */
+    lila_asi_session_reset(s_ref);
+    lila_asi_session_reset(s_spc);
+
+    const int32_t batch_b[6] = {
+        (int32_t)(5u % vocab), (int32_t)(7u % vocab), (int32_t)(9u % vocab),
+        (int32_t)(11u % vocab), (int32_t)(13u % vocab), (int32_t)(15u % vocab)
     };
-    if (lila_asi_eval_batch(s_ref, script, 12, 0, logits_ref) != 0 ||
-        lila_asi_eval_batch(s_spec, script, 12, 0, logits_spec) != 0)
+    if (lila_asi_eval_batch(s_ref, batch_b, 6, 0, logits_ref) != 0 ||
+        lila_asi_eval_batch(s_spc, batch_b, 6, 0, logits_spc) != 0)
     {
-        goto fail_spec;
+        fprintf(stderr, "FAIL: eval_batch B failed\n");
+        goto cleanup;
     }
-    for (uint32_t p = 12; p < 24; ++p)
+    if (max_abs_diff(logits_ref, logits_spc, vocab) != 0.0f)
     {
-        if (lila_asi_eval_token(s_ref, script[p], p, logits_ref) != 0 ||
-            lila_asi_eval_token(s_spec, script[p], p, logits_spec) != 0)
-        {
-            fprintf(stderr, "FAIL: scripted eval_token failed at pos=%u\n", p);
-            goto fail_spec;
-        }
-        float d = max_abs_diff(logits_ref, logits_spec, vocab);
-        if (d > max_diff_all) max_diff_all = d;
-        int32_t ar = spec_argmax(logits_ref, vocab);
-        int32_t as = spec_argmax(logits_spec, vocab);
-        total_steps++;
-        if (ar == as) argmax_matches++;
-        if (d != 0.0f || ar != as)
-        {
-            fprintf(stderr, "FAIL: scripted divergence parity mismatch at pos=%u diff=%.8g (%d vs %d)\n",
-                    p, d, ar, as);
-            goto fail_spec;
-        }
+        fprintf(stderr, "FAIL: batch B parity diff != 0\n");
+        goto cleanup;
     }
 
-    /* 3. Prefix save/restore + disk load under SPEC=1 vs SPEC=0 */
-    lila_asi_session_reset(s_ref);
-    lila_asi_session_reset(s_spec);
-    int32_t pfx_toks[8] = {
-        3 % (int32_t)vocab, 7 % (int32_t)vocab, 11 % (int32_t)vocab, 13 % (int32_t)vocab,
-        3 % (int32_t)vocab, 7 % (int32_t)vocab, 11 % (int32_t)vocab, 13 % (int32_t)vocab
+    const int32_t tail_b[6] = {
+        batch_b[0], batch_b[1], (int32_t)((batch_b[2] + 1) % (int32_t)vocab),
+        batch_b[0], batch_b[1], batch_b[2]
     };
-    if (lila_asi_eval_batch(s_ref, pfx_toks, 8, 0, logits_ref) != 0 ||
-        lila_asi_eval_batch(s_spec, pfx_toks, 8, 0, logits_spec) != 0 ||
-        lila_asi_session_save_prefix(s_ref, 8) != 0 ||
-        lila_asi_session_save_prefix(s_spec, 8) != 0)
+    for (uint32_t i = 0; i < 6u; ++i)
     {
-        goto fail_spec;
-    }
-    const char *spec_pfx_path = "/tmp/test_asi_v2_spec_pfx.bin";
-    uint8_t key_hash[32];
-    for (size_t i = 0; i < 32; ++i) key_hash[i] = (uint8_t)(0x55u + i);
-    if (lila_asi_session_save_prefix_file(s_spec, key_hash, spec_pfx_path) != 0)
-    {
-        goto fail_spec;
-    }
-    /* Pollute state + speculative cache past prefix, then restore in-memory prefix */
-    for (uint32_t k = 0; k < 5; ++k)
-    {
-        int32_t t = pfx_toks[k % 4];
-        if (lila_asi_eval_token(s_ref, t, 8u + k, logits_ref) != 0 ||
-            lila_asi_eval_token(s_spec, t, 8u + k, logits_spec) != 0)
+        uint32_t pos = 6u + i;
+        if (lila_asi_eval_token(s_ref, tail_b[i], pos, logits_ref) != 0 ||
+            lila_asi_eval_token(s_spc, tail_b[i], pos, logits_spc) != 0)
         {
-            goto fail_spec;
+            fprintf(stderr, "FAIL: tail B eval failed at pos=%u\n", pos);
+            goto cleanup;
+        }
+        float d = max_abs_diff(logits_ref, logits_spc, vocab);
+        if (d != 0.0f)
+        {
+            fprintf(stderr, "FAIL: tail B diff=%.8g at pos=%u\n", d, pos);
+            goto cleanup;
         }
     }
-    uint32_t rn_ref = 0, rn_spec = 0;
-    if (lila_asi_session_restore_prefix(s_ref, &rn_ref) != 0 ||
-        lila_asi_session_restore_prefix(s_spec, &rn_spec) != 0 ||
-        rn_ref != 8u || rn_spec != 8u)
-    {
-        fprintf(stderr, "FAIL: restore_prefix failed in spec test\n");
-        goto fail_spec;
-    }
-    for (uint32_t k = 0; k < 8; ++k)
-    {
-        int32_t t = (k == 0) ? (3 % (int32_t)vocab) : (k == 1 ? (7 % (int32_t)vocab) : ((int32_t)(20u + k) % (int32_t)vocab));
-        if (lila_asi_eval_token(s_ref, t, 8u + k, logits_ref) != 0 ||
-            lila_asi_eval_token(s_spec, t, 8u + k, logits_spec) != 0)
-        {
-            goto fail_spec;
-        }
-        float d = max_abs_diff(logits_ref, logits_spec, vocab);
-        if (d > max_diff_all) max_diff_all = d;
-        int32_t ar = spec_argmax(logits_ref, vocab);
-        int32_t as = spec_argmax(logits_spec, vocab);
-        total_steps++;
-        if (ar == as) argmax_matches++;
-        if (d != 0.0f || ar != as)
-        {
-            fprintf(stderr, "FAIL: post-restore parity mismatch at k=%u diff=%.8g\n", k, d);
-            goto fail_spec;
-        }
-    }
-    /* Also verify load_prefix_file parity */
-    lila_asi_session_reset(s_ref);
-    lila_asi_session_reset(s_spec);
-    if (lila_asi_session_load_prefix_file(s_ref, key_hash, spec_pfx_path, &rn_ref) != 0 ||
-        lila_asi_session_load_prefix_file(s_spec, key_hash, spec_pfx_path, &rn_spec) != 0 ||
-        rn_ref != 8u || rn_spec != 8u)
-    {
-        fprintf(stderr, "FAIL: load_prefix_file failed in spec test\n");
-        goto fail_spec;
-    }
-    for (uint32_t k = 0; k < 6; ++k)
-    {
-        int32_t t = (vocab == 248320u && k == 1) ? 248068 : ((int32_t)(30u + (k % 3u)) % (int32_t)vocab);
-        if (lila_asi_eval_token(s_ref, t, 8u + k, logits_ref) != 0 ||
-            lila_asi_eval_token(s_spec, t, 8u + k, logits_spec) != 0)
-        {
-            goto fail_spec;
-        }
-        float d = max_abs_diff(logits_ref, logits_spec, vocab);
-        if (d > max_diff_all) max_diff_all = d;
-        int32_t ar = spec_argmax(logits_ref, vocab);
-        int32_t as = spec_argmax(logits_spec, vocab);
-        total_steps++;
-        if (ar == as) argmax_matches++;
-        if (d != 0.0f || ar != as)
-        {
-            fprintf(stderr, "FAIL: post-disk-load parity mismatch at k=%u diff=%.8g\n", k, d);
-            goto fail_spec;
-        }
-    }
-    unlink(spec_pfx_path);
 
-    printf("PASS: Speculative parity (%s): steps=%u argmax=%u/%u max_diff=%.6f\n",
-           model_path, total_steps, argmax_matches, total_steps, max_diff_all);
-    lila_asi_session_free(s_ref); lila_asi_session_free(s_spec);
-    free(logits_ref); free(logits_spec);
+    if (vocab == 248320u)
+    {
+        lila_asi_session_reset(s_ref);
+        lila_asi_session_reset(s_spc);
+        const int32_t th_seq[4] = {151644, 248068, 271, 198};
+        for (uint32_t p = 0; p < 4u; ++p)
+        {
+            if (lila_asi_eval_token(s_ref, th_seq[p], p, logits_ref) != 0 ||
+                lila_asi_eval_token(s_spc, th_seq[p], p, logits_spc) != 0)
+            {
+                fprintf(stderr, "FAIL: <think> check eval failed at %u\n", p);
+                goto cleanup;
+            }
+            float d = max_abs_diff(logits_ref, logits_spc, vocab);
+            if (d != 0.0f)
+            {
+                fprintf(stderr, "FAIL: <think> check diff=%.8g at pos=%u\n", d, p);
+                goto cleanup;
+            }
+        }
+    }
+
+    /* C. Prefix save/restore + cold disk prefix load (missing token_history must stay safe) */
+    lila_asi_session_reset(s_ref);
+    lila_asi_session_reset(s_spc);
+    const int32_t pfx_toks[4] = {
+        (int32_t)(2u % vocab), (int32_t)(4u % vocab), (int32_t)(6u % vocab), (int32_t)(8u % vocab)
+    };
+    if (lila_asi_eval_batch(s_ref, pfx_toks, 4, 0, logits_ref) != 0 ||
+        lila_asi_eval_batch(s_spc, pfx_toks, 4, 0, logits_spc) != 0 ||
+        lila_asi_session_save_prefix(s_spc, 4) != 0)
+    {
+        fprintf(stderr, "FAIL: prefix batch/save in spec test failed\n");
+        goto cleanup;
+    }
+
+    const uint8_t key_hash[32] = {0x42, 0x19, 0x88};
+    if (lila_asi_session_save_prefix_file(s_spc, key_hash, cold_pfx_path) != 0)
+    {
+        fprintf(stderr, "FAIL: prefix_save_file in spec test failed\n");
+        goto cleanup;
+    }
+
+    uint32_t rest_n = 0;
+    if (lila_asi_eval_token(s_spc, pfx_toks[0], 4, logits_spc) != 0 ||
+        lila_asi_eval_token(s_spc, pfx_toks[1], 5, logits_spc) != 0 ||
+        lila_asi_session_restore_prefix(s_spc, &rest_n) != 0 || rest_n != 4u)
+    {
+        fprintf(stderr, "FAIL: prefix restore in spec test failed\n");
+        goto cleanup;
+    }
+
+    setenv("LILA_ASI_SPECULATIVE", "1", 1);
+    setenv("LILA_ASI_SPEC_DRAFT_LEN", "7", 1); /* exercise max K=7 (B=8) */
+    s_cold = lila_asi_session_create(model, 64, 2, err, sizeof(err));
+    if (!s_cold)
+    {
+        fprintf(stderr, "FAIL: s_cold create failed: %s\n", err);
+        goto cleanup;
+    }
+    uint32_t cold_n = 0;
+    if (lila_asi_session_load_prefix_file(s_cold, key_hash, cold_pfx_path, &cold_n) != 0 || cold_n != 4u)
+    {
+        fprintf(stderr, "FAIL: prefix_load_file in spec test failed\n");
+        goto cleanup;
+    }
+
+    const int32_t post_pfx[5] = {
+        pfx_toks[0], pfx_toks[1], pfx_toks[0], pfx_toks[1], pfx_toks[2]
+    };
+    for (uint32_t i = 0; i < 5u; ++i)
+    {
+        uint32_t pos = 4u + i;
+        if (lila_asi_eval_token(s_ref,  post_pfx[i], pos, logits_ref) != 0 ||
+            lila_asi_eval_token(s_spc,  post_pfx[i], pos, logits_spc) != 0)
+        {
+            fprintf(stderr, "FAIL: post-restore eval failed at %u\n", pos);
+            goto cleanup;
+        }
+        if (max_abs_diff(logits_ref, logits_spc, vocab) != 0.0f)
+        {
+            fprintf(stderr, "FAIL: post-restore spec parity diff != 0 at pos=%u\n", pos);
+            goto cleanup;
+        }
+        if (lila_asi_eval_token(s_cold, post_pfx[i], pos, logits_spc) != 0 ||
+            max_abs_diff(logits_ref, logits_spc, vocab) != 0.0f)
+        {
+            fprintf(stderr, "FAIL: cold prefix load spec parity diff != 0 at pos=%u\n", pos);
+            goto cleanup;
+        }
+    }
+
+    /* D. LILA_ASI_LMHEAD_SHORTLIST=1 check (B=1 decode preserves argmax / falls back cleanly) */
+    setenv("LILA_ASI_SPECULATIVE", "0", 1);
+    setenv("LILA_ASI_SPEC_DRAFT_LEN", "0", 1); /* clamped 1..7 smoke check */
+    setenv("LILA_ASI_LMHEAD_SHORTLIST", "1", 1);
+    s_short = lila_asi_session_create(model, 64, 2, err, sizeof(err));
+    if (!s_short)
+    {
+        fprintf(stderr, "FAIL: s_short create failed: %s\n", err);
+        goto cleanup;
+    }
+    lila_asi_session_reset(s_ref);
+    if (lila_asi_eval_batch(s_ref,   pfx_toks, 4, 0, logits_ref) != 0 ||
+        lila_asi_eval_batch(s_short, pfx_toks, 4, 0, logits_spc) != 0)
+    {
+        fprintf(stderr, "FAIL: shortlist batch failed\n");
+        goto cleanup;
+    }
+    cur = argmax_f32(logits_ref, vocab);
+    for (uint32_t p = 4u; p < 7u; ++p)
+    {
+        if (lila_asi_eval_token(s_ref,   cur, p, logits_ref) != 0 ||
+            lila_asi_eval_token(s_short, cur, p, logits_spc) != 0)
+        {
+            fprintf(stderr, "FAIL: shortlist eval_token failed at %u\n", p);
+            goto cleanup;
+        }
+        int32_t r_id = argmax_f32(logits_ref, vocab);
+        int32_t s_id = argmax_f32(logits_spc, vocab);
+        if (r_id != s_id)
+        {
+            fprintf(stderr, "FAIL: shortlist argmax mismatch at pos=%u ref=%d short=%d\n",
+                    p, r_id, s_id);
+            goto cleanup;
+        }
+        if (vocab <= 256u && max_abs_diff(logits_ref, logits_spc, vocab) != 0.0f)
+        {
+            fprintf(stderr, "FAIL: shortlist synthetic vocab diff != 0 at pos=%u\n", p);
+            goto cleanup;
+        }
+        cur = r_id;
+    }
+
+    printf("PASS: speculative_parity_check (%s) passed (all diffs=0.000000, argmax=100%%)!\n", model_path);
+    rc = 0;
+
+cleanup:
+    unlink(cold_pfx_path);
+    unsetenv("LILA_ASI_SPECULATIVE");
+    unsetenv("LILA_ASI_SPEC_DRAFT_LEN");
+    unsetenv("LILA_ASI_LMHEAD_SHORTLIST");
+    lila_asi_session_free(s_ref);
+    lila_asi_session_free(s_spc);
+    lila_asi_session_free(s_cold);
+    lila_asi_session_free(s_short);
+    free(logits_ref);
+    free(logits_spc);
     lila_asi_close(model);
-    return 0;
-
-fail_spec:
-    unlink("/tmp/test_asi_v2_spec_pfx.bin");
-    lila_asi_session_free(s_ref); lila_asi_session_free(s_spec);
-    free(logits_ref); free(logits_spec);
-    lila_asi_close(model);
-    return 1;
+    return rc;
 }
 
 int main(int argc, char **argv)
@@ -904,7 +993,7 @@ int main(int argc, char **argv)
     }
 
     int rc = run_session_and_prefix_tests(synth_a, synth_b);
-    if (rc == 0) rc = run_speculative_parity_tests(synth_a);
+    if (rc == 0) rc = speculative_parity_check(synth_a);
     unlink(synth_a);
     unlink(synth_b);
     if (rc != 0) return rc;
@@ -912,7 +1001,8 @@ int main(int argc, char **argv)
     if (ext_session_path)
     {
         rc = run_session_and_prefix_tests(ext_session_path, NULL);
-        if (rc == 0) rc = run_speculative_parity_tests(ext_session_path);
+        if (rc != 0) return rc;
+        rc = speculative_parity_check(ext_session_path);
         if (rc != 0) return rc;
     }
 

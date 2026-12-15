@@ -190,14 +190,15 @@ def apply_2d_rope(x: np.ndarray, cos: np.ndarray, sin: np.ndarray) -> np.ndarray
     return np.concatenate([x1 * c - x2 * s, x1 * s + x2 * c], axis=-1)
 
 
-def encode_image_golden(
+def encode_image_golden_with_stages(
     mmproj_path: Path,
     rgb_u8: np.ndarray,
     *,
     max_pixels: int = 448 * 448,
+    min_pixels: int = 56 * 56,
     gelu_mode: str = "tanh",
-) -> Tuple[np.ndarray, Tuple[int, int, int]]:
-    """Run full FP32 golden forward pass of mmproj-Qwen3.5-0.8B on RGB24 HxWx3 image."""
+) -> Tuple[Dict[str, np.ndarray], Tuple[int, int, int]]:
+    """Run FP32 golden forward pass returning intermediate stage tensors for parity checks."""
     gguf = GgufFile(mmproj_path, skip_large_arrays=False)
     md = gguf.metadata
     patch_size = int(md["clip.vision.patch_size"])
@@ -216,13 +217,16 @@ def encode_image_golden(
             for t in gguf.tensors:
                 weights[t.name] = dequantize_tensor(mm, gguf, t)
 
+    stages: Dict[str, np.ndarray] = {}
     new_h, new_w = smart_resize(
         rgb_u8.shape[0],
         rgb_u8.shape[1],
         factor=patch_size * merge_size,
+        min_pixels=min_pixels,
         max_pixels=max_pixels,
     )
     img_f = (resize_rgb_bilinear(rgb_u8, new_h, new_w) / 255.0 - mean) / std  # (H', W', 3)
+    stages["resized_norm"] = img_f.astype(np.float32, copy=True)
     img_chw = img_f.transpose(2, 0, 1)  # (3, H', W')
 
     gh, gw = new_h // patch_size, new_w // patch_size
@@ -237,9 +241,11 @@ def encode_image_golden(
     w1 = weights["v.patch_embd.weight.1"].reshape(dim, -1)
     b_patch = weights["v.patch_embd.bias"]
     x = patches @ (w0 + w1).T + b_patch  # (N_p, 768)
+    stages["patch_embd"] = x.astype(np.float32, copy=True)
 
     pos_emb = interpolate_pos_embd(weights["v.position_embd.weight"], gh, gw, merge_size)
     x = x + pos_emb
+    stages["pos_added"] = x.astype(np.float32, copy=True)
 
     cos, sin = build_2d_vision_rope(gh, gw, head_dim=head_dim, merge_size=merge_size, theta=10000.0)
     scale = 1.0 / math.sqrt(float(head_dim))
@@ -268,12 +274,34 @@ def encode_image_golden(
         up = gelu(xn2 @ weights[p + "ffn_up.weight"].T + weights[p + "ffn_up.bias"], mode=gelu_mode)
         down = up @ weights[p + "ffn_down.weight"].T + weights[p + "ffn_down.bias"]
         x = x + down
+        stages[f"blk_{blk}"] = x.astype(np.float32, copy=True)
 
     x = layer_norm(x, weights["v.post_ln.weight"], weights["v.post_ln.bias"], eps)
+    stages["post_ln"] = x.astype(np.float32, copy=True)
     merged = x.reshape(hm * wm, merge_size * merge_size * dim)  # (N_m, 3072)
     h1 = gelu(merged @ weights["mm.0.weight"].T + weights["mm.0.bias"], mode=gelu_mode)
     out = h1 @ weights["mm.2.weight"].T + weights["mm.2.bias"]  # (N_m, 1024)
-    return out.astype(np.float32), (1, hm, wm)
+    stages["final_embds"] = out.astype(np.float32, copy=True)
+    return stages, (1, hm, wm)
+
+
+def encode_image_golden(
+    mmproj_path: Path,
+    rgb_u8: np.ndarray,
+    *,
+    max_pixels: int = 448 * 448,
+    min_pixels: int = 56 * 56,
+    gelu_mode: str = "tanh",
+) -> Tuple[np.ndarray, Tuple[int, int, int]]:
+    """Run full FP32 golden forward pass of mmproj-Qwen3.5-0.8B on RGB24 HxWx3 image."""
+    stages, grid_thw = encode_image_golden_with_stages(
+        mmproj_path,
+        rgb_u8,
+        max_pixels=max_pixels,
+        min_pixels=min_pixels,
+        gelu_mode=gelu_mode,
+    )
+    return stages["final_embds"], grid_thw
 
 
 def make_synthetic_test_image(height: int = 224, width: int = 224) -> np.ndarray:

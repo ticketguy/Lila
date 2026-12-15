@@ -1,0 +1,748 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ASI v2.7 Research &amp; Content Control Centre</title>
+  <style>
+    :root {
+      --bg: #0b0f16; --sidebar: #111621; --card: #161c28; --inset: #0d121b; --border: #2a3344;
+      --fg: #e6edf3; --muted: #8b949e; --primary: #3b82f6; --primary-fg: #ffffff;
+      --success: #22c55e; --warning: #f59e0b; --danger: #ef4444; --purple: #a855f7;
+    }
+    body.light {
+      --bg: #f4f6f9; --sidebar: #ffffff; --card: #ffffff; --inset: #f0f3f7; --border: #d0d7de;
+      --fg: #1f2328; --muted: #59636e; --primary: #2563eb; --primary-fg: #ffffff;
+      --success: #16a34a; --warning: #d97706; --danger: #dc2626; --purple: #9333ea;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--fg); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 13px; line-height: 1.45; }
+    .app { display: flex; min-height: 100vh; }
+    .sidebar { width: 235px; flex-shrink: 0; background: var(--sidebar); border-right: 1px solid var(--border); padding: 14px 12px; display: flex; flex-direction: column; gap: 10px; }
+    .main { flex: 1; padding: 16px 20px; overflow-x: hidden; display: flex; flex-direction: column; gap: 14px; }
+    body.recording .sidebar { display: none; }
+    body.recording .hide-rec { display: none !important; }
+    .nav-btn { width: 100%; text-align: left; padding: 8px 10px; border-radius: 8px; background: transparent; border: 1px solid transparent; color: var(--muted); cursor: pointer; font-size: 12.5px; display: flex; flex-direction: column; }
+    .nav-btn:hover { background: var(--inset); color: var(--fg); }
+    .nav-btn.active { background: var(--primary); color: #fff; font-weight: 600; }
+    .nav-sub { font-size: 10.5px; opacity: 0.78; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
+    .inset { background: var(--inset); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+    .row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+    .grid-6 { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+    .grid-8 { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 5px; }
+    @media (max-width: 1020px) { .app { flex-direction: column; } .sidebar { width: 100%; flex-direction: row; flex-wrap: wrap; } .grid-2, .grid-3, .grid-4 { grid-template-columns: 1fr; } .grid-6 { grid-template-columns: repeat(2, 1fr); } }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .muted { color: var(--muted); font-size: 12px; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 600; color: #fff; }
+    .bg-ok { background: var(--success); } .bg-warn { background: var(--warning); } .bg-pri { background: var(--primary); } .bg-err { background: var(--danger); }
+    button, select, textarea, input { background: var(--inset); color: var(--fg); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; font-size: 12.5px; font-family: inherit; }
+    textarea { width: 100%; resize: vertical; min-height: 58px; }
+    button { cursor: pointer; }
+    button.primary { background: var(--primary); color: #fff; border-color: var(--primary); font-weight: 600; }
+    button.danger { background: var(--danger); color: #fff; border-color: var(--danger); font-weight: 600; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .pill { display: inline-block; padding: 2px 6px; border-radius: 5px; background: var(--inset); border: 1px solid var(--border); font-size: 11px; }
+    .divider { border-top: 1px solid var(--border); padding-top: 10px; margin-top: 10px; }
+    .kpi-val { font-size: 16px; font-weight: 700; margin-top: 3px; }
+    .view { display: none; flex-direction: column; gap: 14px; }
+    .view.active { display: flex; }
+    .bar-wrap { width: 100%; height: 18px; border-radius: 7px; background: var(--inset); border: 1px solid var(--border); overflow: hidden; display: flex; font-size: 11px; font-weight: 600; }
+    .bar-seg { display: flex; align-items: center; justify-content: center; color: #fff; white-space: nowrap; overflow: hidden; transition: width 0.2s ease; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { padding: 7px 8px; border-bottom: 1px solid var(--border); text-align: left; }
+    th { color: var(--muted); font-weight: 600; }
+    .prob-row { display: grid; grid-template-columns: 110px 1fr 62px 58px; align-items: center; gap: 8px; font-size: 12px; }
+    .prob-bg { height: 10px; border-radius: 5px; background: var(--inset); border: 1px solid var(--border); overflow: hidden; }
+    .prob-fill { height: 100%; background: var(--primary); }
+    canvas { width: 100%; height: 110px; display: block; border-radius: 8px; background: var(--inset); border: 1px solid var(--border); }
+  </style>
+</head>
+<body>
+<div class="app">
+  <!-- Sidebar -->
+  <aside class="sidebar">
+    <div style="padding:4px 4px 8px;border-bottom:1px solid var(--border);">
+      <div style="display:flex;align-items:center;justify-content:space-between;">
+        <strong style="font-size:15px;">ASI v2.7</strong>
+        <span id="conn-badge" class="badge bg-ok mono">LIVE DATA</span>
+      </div>
+      <div class="muted" style="font-size:11px;margin-top:2px;">Research &amp; Content Centre</div>
+    </div>
+
+    <button class="nav-btn active" onclick="showView('live', this)">Live Inference<span class="nav-sub">Prompt, tokens &amp; sparklines</span></button>
+    <button class="nav-btn" onclick="showView('race', this)">Live Race A/B<span class="nav-sub">Split-screen engine race</span></button>
+    <button class="nav-btn" onclick="showView('layers', this)">Layers &amp; Profiler<span class="nav-sub">Stage breakdown &amp; KV/SSM</span></button>
+    <button class="nav-btn" onclick="showView('sieve', this)">Token &amp; Sieve Lab<span class="nav-sub">Top-50 &amp; Exact Verification</span></button>
+    <button class="nav-btn" onclick="showView('spec', this)">Die-Bing Speculation<span class="nav-sub">Drafts, hits &amp; acceptance</span></button>
+    <button class="nav-btn" onclick="showView('mem27', this)">Memory &amp; 27B Storage<span class="nav-sub">RSS, faults &amp; Wafer VM</span></button>
+    <button class="nav-btn" onclick="showView('exps', this)">Experiments &amp; Replay<span class="nav-sub">Saved EXP-### &amp; export</span></button>
+    <button class="nav-btn" onclick="showView('trace', this)">Execution Trace<span class="nav-sub">Raw NDJSON event log</span></button>
+
+    <div style="margin-top:auto;padding-top:10px;border-top:1px solid var(--border);" class="muted mono">
+      <div>ThinkPad T450s (2015)</div>
+      <div>i5-5300U · 2C · 5.73G RAM</div>
+    </div>
+  </aside>
+
+  <!-- Main Workspace -->
+  <main class="main">
+    <!-- Top Studio Header -->
+    <div class="card" style="padding:10px 14px;">
+      <div class="row">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span class="badge bg-pri mono">C11 ENGINE CONNECTED</span>
+          <span id="hw-line" class="muted mono">ThinkPad T450s · i5-5300U · AVX2+FMA+F16C · 5.73 GiB RAM</span>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <button onclick="toggleRecording()" id="btn-rec">Recording Mode</button>
+          <button onclick="document.body.classList.toggle('light')">Light / Dark</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- VIEW 1: LIVE INFERENCE -->
+    <section id="view-live" class="view active">
+      <div class="card">
+        <div class="grid-4" style="margin-bottom:10px;">
+          <div>
+            <div class="muted" style="margin-bottom:3px;">Model (.asi)</div>
+            <select id="sel-model" style="width:100%;" class="mono"></select>
+          </div>
+          <div>
+            <div class="muted" style="margin-bottom:3px;">Engine Build</div>
+            <select id="sel-engine" style="width:100%;" class="mono">
+              <option value="v2.7" selected>ASI v2.7-cand</option>
+              <option value="v2.6">ASI v2.6.0 (baseline)</option>
+            </select>
+          </div>
+          <div>
+            <div class="muted" style="margin-bottom:3px;">LM-Head Mode</div>
+            <select id="sel-mode" style="width:100%;" class="mono">
+              <option value="fast" selected>fast (Sieve 1-bit)</option>
+              <option value="balanced">balanced (Sieve 2-bit)</option>
+              <option value="exact">exact (Full 248K)</option>
+            </select>
+          </div>
+          <div>
+            <div class="muted" style="margin-bottom:3px;">Die-Bing / Max Tokens</div>
+            <div style="display:flex;gap:6px;">
+              <select id="sel-spec" style="flex:1;" class="mono"><option value="1" selected>Spec ON</option><option value="0">B=1 OFF</option></select>
+              <select id="sel-max" style="flex:1;" class="mono"><option value="16">16 tok</option><option value="32" selected>32 tok</option><option value="64">64 tok</option><option value="128">128 tok</option></select>
+            </div>
+          </div>
+        </div>
+
+        <div class="row" style="margin-bottom:6px;">
+          <strong>Prompt</strong>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;" class="hide-rec">
+            <button onclick="setPrompt('Explain in two clear sentences how CPU caches speed up programs.')">CPU Caches</button>
+            <button onclick="setPrompt('Write a short C function to compute factorial iteratively.')">C Factorial</button>
+            <button onclick="setPrompt('Return a valid JSON object with keys engine, status, and speed_tps.')">JSON</button>
+            <select id="sel-chat" class="mono"><option value="1" selected>Chat Template</option><option value="0">Raw</option></select>
+          </div>
+        </div>
+        <textarea id="txt-prompt" class="mono">Explain in two clear sentences how CPU caches speed up programs.</textarea>
+        <div class="row" style="margin-top:8px;">
+          <span id="live-meta" class="muted mono">Ready.</span>
+          <div style="display:flex;gap:8px;">
+            <button id="btn-run" class="primary" onclick="runSingle()">Run Live Inference</button>
+            <button id="btn-stop" class="danger" onclick="stopSingle()" disabled>Stop</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-6">
+        <div class="card inset"><div class="muted">TTFT (Prefill)</div><div id="kpi-ttft" class="kpi-val mono">--</div></div>
+        <div class="card inset"><div class="muted">Live Decode</div><div id="kpi-tps" class="kpi-val mono" style="color:var(--primary);">--</div></div>
+        <div class="card inset"><div class="muted">Total Reply</div><div id="kpi-total" class="kpi-val mono" style="color:var(--success);">--</div></div>
+        <div class="card inset"><div class="muted">VmRSS / Peak</div><div id="kpi-rss" class="kpi-val mono">--</div></div>
+        <div class="card inset"><div class="muted">Faults (Maj / Min)</div><div id="kpi-flt" class="kpi-val mono">--</div></div>
+        <div class="card inset"><div class="muted">Step Entropy</div><div id="kpi-ent" class="kpi-val mono">--</div></div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="row" style="margin-bottom:6px;"><strong>Live Generated Output</strong><span id="lbl-gen-cnt" class="mono" style="color:var(--success);">0 tokens</span></div>
+          <div id="live-out" class="inset" style="min-height:110px;white-space:pre-wrap;font-size:13.5px;"></div>
+          <div class="divider">
+            <div class="muted" style="margin-bottom:5px;">C11 Hash-BPE Prompt Tokens (<span id="lbl-tok-ms">--</span>)</div>
+            <div id="live-ptoks" style="display:flex;flex-wrap:wrap;gap:4px;" class="mono"></div>
+          </div>
+        </div>
+        <div class="card" style="display:flex;flex-direction:column;gap:10px;">
+          <div>
+            <div class="row" style="margin-bottom:4px;"><strong>Live Decode Speed (tok/s)</strong><span class="muted mono">per token</span></div>
+            <canvas id="cv-tps" width="460" height="110"></canvas>
+          </div>
+          <div>
+            <div class="row" style="margin-bottom:4px;"><strong>Live RAM (VmRSS vs VmSize MiB)</strong><span class="muted mono">procfs</span></div>
+            <canvas id="cv-ram" width="460" height="110"></canvas>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 2: LIVE RACE A/B -->
+    <section id="view-race" class="view">
+      <div class="card">
+        <div class="row">
+          <div><strong>Live Split-Screen Race (A vs B on Exact Same Prompt)</strong><div class="muted">Runs both engines back-to-back or simultaneously and compares real TTFT, tok/s, RSS &amp; total time</div></div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <select id="race-preset" class="mono">
+              <option value="v26_vs_v27" selected>ASI v2.6.0 vs ASI v2.7-cand</option>
+              <option value="exact_vs_sieve">Exact (248K) vs Sieve (99.18% skip)</option>
+              <option value="b1_vs_diebing">Pure B=1 vs Die-Bing SPEC=1</option>
+            </select>
+            <button class="primary" onclick="runRace()" id="btn-race">Start Live Race</button>
+          </div>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <div class="row"><strong id="race-a-title">Lane A (Baseline)</strong><span id="race-a-badge" class="badge bg-warn mono">READY</span></div>
+          <div class="grid-3 divider">
+            <div class="inset"><div class="muted">Decode</div><div id="race-a-tps" class="kpi-val mono">--</div></div>
+            <div class="inset"><div class="muted">Total</div><div id="race-a-tot" class="kpi-val mono">--</div></div>
+            <div class="inset"><div class="muted">Peak RSS</div><div id="race-a-rss" class="kpi-val mono">--</div></div>
+          </div>
+          <div id="race-a-out" class="inset divider" style="min-height:140px;white-space:pre-wrap;"></div>
+        </div>
+        <div class="card">
+          <div class="row"><strong id="race-b-title">Lane B (Candidate)</strong><span id="race-b-badge" class="badge bg-ok mono">READY</span></div>
+          <div class="grid-3 divider">
+            <div class="inset"><div class="muted">Decode</div><div id="race-b-tps" class="kpi-val mono" style="color:var(--primary);">--</div></div>
+            <div class="inset"><div class="muted">Total</div><div id="race-b-tot" class="kpi-val mono" style="color:var(--success);">--</div></div>
+            <div class="inset"><div class="muted">Peak RSS</div><div id="race-b-rss" class="kpi-val mono">--</div></div>
+          </div>
+          <div id="race-b-out" class="inset divider" style="min-height:140px;white-space:pre-wrap;"></div>
+        </div>
+      </div>
+      <div class="card row">
+        <strong>Race Verdict:</strong>
+        <span id="race-verdict" class="mono" style="font-size:14px;font-weight:700;color:var(--success);">Run a race to measure live delta.</span>
+      </div>
+    </section>
+
+    <!-- VIEW 3: LAYERS & PROFILER -->
+    <section id="view-layers" class="view">
+      <div class="grid-2">
+        <div class="card">
+          <div class="row" style="margin-bottom:8px;"><strong>Real Engine Stage Breakdown (Latest Token)</strong><span id="prof-pos" class="mono muted">LILA_ASI_PROFILE=1</span></div>
+          <div id="stage-bars" style="display:flex;flex-direction:column;gap:8px;" class="mono">
+            <div class="muted">Run inference in Live Inference tab to populate real stage timings.</div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="row" style="margin-bottom:8px;"><strong>Context &amp; State Intelligence (DeltaNet vs KV Cache)</strong><span class="mono muted">Separated State</span></div>
+          <div class="grid-2">
+            <div class="inset"><div class="muted">DeltaNet Recurrent State (Fixed)</div><div id="st-dn" class="kpi-val mono" style="color:var(--primary);">--</div></div>
+            <div class="inset"><div class="muted">Full-Attn KV Cache (Grows/tok)</div><div id="st-kv" class="kpi-val mono" style="color:var(--warning);">--</div></div>
+          </div>
+          <div class="divider muted mono" id="st-ctx-note">Max Context: 1024 · DeltaNet stays constant regardless of context length.</div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="row" style="margin-bottom:8px;"><strong>Layer Topology (Click any layer to inspect)</strong><span id="lbl-layer-meta" class="mono muted">--</span></div>
+        <div id="layer-grid" class="grid-8 mono"></div>
+        <div id="layer-detail" class="inset divider mono muted">Click a layer box above after loading a model.</div>
+      </div>
+    </section>
+
+    <!-- VIEW 4: TOKEN & SIEVE LAB -->
+    <section id="view-sieve" class="view">
+      <div class="card">
+        <div class="row">
+          <div>
+            <strong>Sieve Accuracy Laboratory — Exact Mode Verification</strong>
+            <div class="muted">Runs BOTH Sieve (99.18% vocab skipped) and Exact (248,320 vocab) side-by-side on the same prompt &amp; compares every logit.</div>
+          </div>
+          <button class="primary" id="btn-verify-sieve" onclick="runVerifySieve()">Run Exact Mode Verification (8 steps)</button>
+        </div>
+        <div id="sieve-verify-summary" class="grid-4 divider">
+          <div class="inset"><div class="muted">Top-1 Agreement</div><div id="sv-top1" class="kpi-val mono">--</div></div>
+          <div class="inset"><div class="muted">Recall@5 / Recall@10</div><div id="sv-rec" class="kpi-val mono">--</div></div>
+          <div class="inset"><div class="muted">Mean KL Divergence</div><div id="sv-kl" class="kpi-val mono">--</div></div>
+          <div class="inset"><div class="muted">Sieve vs Exact Latency</div><div id="sv-ms" class="kpi-val mono" style="color:var(--success);">--</div></div>
+        </div>
+        <div style="overflow-x:auto;margin-top:10px;">
+          <table>
+            <thead><tr><th>Step</th><th>Sieve Token</th><th>Exact Token</th><th>Top-1</th><th>Recall@5</th><th>Recall@10</th><th>KL Div</th><th>Max Logit Err</th><th>Sieve ms vs Exact ms</th></tr></thead>
+            <tbody id="sv-tbody" class="mono"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row" style="margin-bottom:8px;">
+          <strong>Probability Laboratory (Latest Step Candidates)</strong>
+          <div style="display:flex;gap:6px;">
+            <button onclick="setTopKView(5)">Top-5</button>
+            <button onclick="setTopKView(10)">Top-10</button>
+            <button onclick="setTopKView(50)">Top-50</button>
+          </div>
+        </div>
+        <div id="top50-box" style="display:flex;flex-direction:column;gap:5px;max-height:320px;overflow-y:auto;" class="mono"></div>
+      </div>
+    </section>
+
+    <!-- VIEW 5: DIE-BING SPECULATION -->
+    <section id="view-spec" class="view">
+      <div class="card">
+        <div class="row"><strong>Die-Bing Self-Speculation Telemetry (Real Engine Counters)</strong><span class="mono muted">LILA_ASI_SPEC_STATS=1</span></div>
+        <div class="grid-6 divider">
+          <div class="inset"><div class="muted">Eval Calls</div><div id="sp-calls" class="kpi-val mono">--</div></div>
+          <div class="inset"><div class="muted">Cache Hits</div><div id="sp-hits" class="kpi-val mono">--</div></div>
+          <div class="inset"><div class="muted">Verify Batches</div><div id="sp-batches" class="kpi-val mono">--</div></div>
+          <div class="inset"><div class="muted">Drafted / Accepted</div><div id="sp-acc" class="kpi-val mono" style="color:var(--success);">--</div></div>
+          <div class="inset"><div class="muted">Misses</div><div id="sp-miss" class="kpi-val mono" style="color:var(--danger);">--</div></div>
+          <div class="inset"><div class="muted">Acceptance Rate</div><div id="sp-pct" class="kpi-val mono" style="color:var(--primary);">--</div></div>
+        </div>
+        <div id="sp-visual" class="inset divider mono muted">Run inference with Spec ON to populate real draft/verify statistics.</div>
+      </div>
+    </section>
+
+    <!-- VIEW 6: MEMORY & 27B STORAGE -->
+    <section id="view-mem27" class="view">
+      <div class="card">
+        <div class="row">
+          <div>
+            <strong>27B &amp; Larger-Than-RAM Storage Runner (`ASIG0002` VM + `Quartz Runner` + `Wafer-Stream`)</strong>
+            <div class="muted">Runs <span class="mono">asi-v27-vm-cli</span> with strict RAM budget, <span class="mono">O_DIRECT</span> 256 KiB wafers &amp; <span class="mono">mincore()</span> page-cache check</div>
+          </div>
+          <button class="primary" id="btn-vm-run" onclick="runVm27()">Run VM + Storage Stream</button>
+        </div>
+        <div class="grid-4 divider">
+          <div>
+            <div class="muted" style="margin-bottom:3px;">Cartridge (ASIG0002)</div>
+            <select id="vm-model" style="width:100%;" class="mono"></select>
+          </div>
+          <div>
+            <div class="muted" style="margin-bottom:3px;">Quartz RAM Budget (MiB)</div>
+            <input id="vm-budget" type="number" value="2048" min="128" max="4096" step="128" style="width:100%;" class="mono" />
+          </div>
+          <div>
+            <div class="muted" style="margin-bottom:3px;">Die-Bing Batch (B)</div>
+            <select id="vm-batch" style="width:100%;" class="mono"><option value="1">B=1</option><option value="2" selected>B=2</option><option value="4">B=4</option></select>
+          </div>
+          <div>
+            <div class="muted" style="margin-bottom:3px;">Max Tokens</div>
+            <input id="vm-toks" type="number" value="8" min="2" max="32" style="width:100%;" class="mono" />
+          </div>
+        </div>
+        <div class="grid-6 divider">
+          <div class="inset"><div class="muted">Planner Mode</div><div id="vm-mode" class="kpi-val mono">--</div></div>
+          <div class="inset"><div class="muted">Quartz Hit Rate</div><div id="vm-qhit" class="kpi-val mono" style="color:var(--success);">--</div></div>
+          <div class="inset"><div class="muted">Cold Page Cache</div><div id="vm-pc" class="kpi-val mono" style="color:var(--success);">--</div></div>
+          <div class="inset"><div class="muted">Sustained SSD</div><div id="vm-ssd" class="kpi-val mono" style="color:var(--warning);">--</div></div>
+          <div class="inset"><div class="muted">Peak RSS (VmHWM)</div><div id="vm-rss" class="kpi-val mono">--</div></div>
+          <div class="inset"><div class="muted">Decode Speed</div><div id="vm-tps" class="kpi-val mono" style="color:var(--primary);">--</div></div>
+        </div>
+        <div id="vm-out" class="inset divider mono" style="min-height:90px;max-height:220px;overflow-y:auto;white-space:pre-wrap;">Ready to run ASIG0002 VM + Wafer-Stream.</div>
+      </div>
+    </section>
+
+    <!-- VIEW 7: EXPERIMENTS & REPLAY -->
+    <section id="view-exps" class="view">
+      <div class="card">
+        <div class="row" style="margin-bottom:10px;">
+          <div><strong>Experiment Manager (Auto-Saved Real Runs)</strong><div class="muted">Every live run is saved to disk with full telemetry for comparison &amp; B-roll replay.</div></div>
+          <button onclick="loadExperiments()">Refresh</button>
+        </div>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead><tr><th>ID</th><th>Engine</th><th>Model</th><th>Mode / Spec</th><th>Tokens</th><th>Decode tok/s</th><th>TTFT ms</th><th>Total s</th><th>Peak RSS</th><th>Accept %</th><th>Actions</th></tr></thead>
+            <tbody id="exp-tbody" class="mono"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 8: EXECUTION TRACE -->
+    <section id="view-trace" class="view">
+      <div class="card">
+        <div class="row" style="margin-bottom:8px;">
+          <strong>Execution Trace (Raw NDJSON Events)</strong>
+          <button onclick="downloadTrace()">Download JSON Trace</button>
+        </div>
+        <pre id="trace-box" class="inset mono" style="max-height:460px;overflow:auto;font-size:11px;margin:0;"></pre>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script>
+let models = [];
+let activeES = null;
+let traceEvents = [];
+let latestTop50 = [];
+let topKView = 10;
+let tpsSeries = [];
+let rssSeries = [];
+let vmszSeries = [];
+let curMeta = null;
+
+function showView(name, btn) {
+  document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+  document.getElementById('view-' + name).classList.add('active');
+  document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+  if (name === 'exps') loadExperiments();
+}
+
+function toggleRecording() {
+  document.body.classList.toggle('recording');
+  document.getElementById('btn-rec').textContent = document.body.classList.contains('recording') ? 'Exit Recording' : 'Recording Mode';
+}
+
+function setPrompt(t) { document.getElementById('txt-prompt').value = t; }
+
+async function init() {
+  const res = await fetch('/api/models');
+  models = await res.json();
+  const sel = document.getElementById('sel-model');
+  const vmsel = document.getElementById('vm-model');
+  sel.innerHTML = models.map(m => `<option value="${m.path}">${m.name} (${m.mib} MiB)</option>`).join('');
+  vmsel.innerHTML = models.filter(m => m.has_graph || m.mib > 500).map(m => `<option value="${m.path}">${m.name} (${m.mib} MiB)</option>`).join('');
+  loadExperiments();
+}
+init();
+
+function drawSpark(canvasId, seriesA, colorA, seriesB, colorB) {
+  const cv = document.getElementById(canvasId);
+  if (!cv) return;
+  const ctx = cv.getContext('2d');
+  const w = cv.width, h = cv.height;
+  ctx.clearRect(0, 0, w, h);
+  const all = seriesA.concat(seriesB || []);
+  if (all.length < 2) return;
+  const minV = Math.min(...all) * 0.9;
+  const maxV = Math.max(...all) * 1.1 || 1;
+  const plot = (arr, col) => {
+    if (!arr || arr.length < 2) return;
+    ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.beginPath();
+    arr.forEach((v, i) => {
+      const x = (i / (arr.length - 1)) * (w - 16) + 8;
+      const y = h - 10 - ((v - minV) / (maxV - minV || 1)) * (h - 20);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  };
+  plot(seriesA, colorA);
+  if (seriesB) plot(seriesB, colorB);
+  ctx.fillStyle = '#8b949e'; ctx.font = '11px monospace';
+  ctx.fillText(`min ${minV.toFixed(1)} · max ${maxV.toFixed(1)}`, 8, 14);
+}
+
+function stopSingle() {
+  if (activeES) { activeES.close(); activeES = null; }
+  document.getElementById('btn-run').disabled = false;
+  document.getElementById('btn-stop').disabled = true;
+}
+
+function runSingle() {
+  stopSingle();
+  traceEvents = []; tpsSeries = []; rssSeries = []; vmszSeries = [];
+  document.getElementById('live-out').textContent = '';
+  document.getElementById('live-ptoks').innerHTML = '';
+  document.getElementById('trace-box').textContent = '';
+  document.getElementById('btn-run').disabled = true;
+  document.getElementById('btn-stop').disabled = false;
+
+  const q = new URLSearchParams({
+    model: document.getElementById('sel-model').value,
+    engine: document.getElementById('sel-engine').value,
+    mode: document.getElementById('sel-mode').value,
+    spec: document.getElementById('sel-spec').value,
+    max_tokens: document.getElementById('sel-max').value,
+    chat: document.getElementById('sel-chat').value,
+    prompt: document.getElementById('txt-prompt').value
+  });
+
+  activeES = new EventSource('/api/stream?' + q.toString());
+  activeES.onmessage = (ev) => {
+    const d = JSON.parse(ev.data);
+    traceEvents.push(d);
+    const tb = document.getElementById('trace-box');
+    if (tb.textContent.length < 40000) tb.textContent += JSON.stringify(d) + '\n';
+
+    if (d.type === 'meta') {
+      curMeta = d;
+      document.getElementById('live-meta').textContent = `${d.n_layers}L · H=${d.hidden} · FFN=${d.inter} · ${d.file_mib} MiB · open=${d.open_ms} ms · ${d.cpu}`;
+      buildLayerGrid(d);
+    } else if (d.type === 'tokens') {
+      document.getElementById('lbl-tok-ms').textContent = `${d.n_prompt} toks in ${d.tokenize_ms.toFixed(3)} ms`;
+      document.getElementById('live-ptoks').innerHTML = d.pieces.map((p, i) => `<span class="pill" title="id=${d.ids[i]}">${p.replace(/ /g, '·') || '␣'}</span>`).join('');
+    } else if (d.type === 'prefill') {
+      document.getElementById('kpi-ttft').textContent = `${d.ttft_ms.toFixed(1)} ms`;
+      document.getElementById('kpi-rss').textContent = `${d.vm_rss_mib.toFixed(0)} / ${d.rss_mib.toFixed(0)} MiB`;
+      document.getElementById('kpi-flt').textContent = `${d.majflt} / ${d.minflt}`;
+      document.getElementById('st-dn').textContent = `${d.dn_state_mib.toFixed(2)} MiB`;
+      document.getElementById('st-kv').textContent = `${d.kv_state_mib.toFixed(3)} MiB`;
+    } else if (d.type === 'token') {
+      document.getElementById('live-out').textContent += d.text;
+      document.getElementById('lbl-gen-cnt').textContent = `${d.idx} tokens`;
+      document.getElementById('kpi-tps').textContent = `${d.tps_avg.toFixed(2)} tok/s`;
+      document.getElementById('kpi-total').textContent = `${(d.elapsed_ms / 1000).toFixed(2)} s`;
+      document.getElementById('kpi-rss').textContent = `${d.vm_rss_mib.toFixed(0)} / ${d.rss_mib.toFixed(0)} MiB`;
+      document.getElementById('kpi-flt').textContent = `${d.majflt} / ${d.minflt}`;
+      document.getElementById('kpi-ent').textContent = `${d.entropy.toFixed(2)} nats`;
+      document.getElementById('st-dn').textContent = `${d.dn_state_mib.toFixed(2)} MiB`;
+      document.getElementById('st-kv').textContent = `${d.kv_state_mib.toFixed(3)} MiB`;
+
+      if (d.tps_inst > 0 && d.tps_inst < 200) tpsSeries.push(d.tps_inst);
+      rssSeries.push(d.vm_rss_mib); vmszSeries.push(d.vm_size_mib);
+      drawSpark('cv-tps', tpsSeries, '#3b82f6');
+      drawSpark('cv-ram', rssSeries, '#22c55e', vmszSeries, '#f59e0b');
+
+      if (d.top50) { latestTop50 = d.top50; renderTopK(); }
+    } else if (d.type === 'prof_token') {
+      renderStageBars(d);
+    } else if (d.type === 'spec_stats') {
+      document.getElementById('sp-calls').textContent = d.eval_calls;
+      document.getElementById('sp-hits').textContent = d.cache_hits;
+      document.getElementById('sp-batches').textContent = d.batches;
+      document.getElementById('sp-acc').textContent = `${d.drafted} / ${d.accepted}`;
+      document.getElementById('sp-miss').textContent = d.misses;
+      document.getElementById('sp-pct').textContent = `${d.accept_pct}%`;
+      document.getElementById('sp-visual').textContent = `Drafted ${d.drafted} tokens across ${d.batches} Die-Bing batches -> ${d.accepted} accepted (${d.accept_pct}%), ${d.misses} rejected.`;
+    } else if (d.type === 'done') {
+      document.getElementById('kpi-tps').textContent = `${d.decode_tps.toFixed(2)} tok/s`;
+      document.getElementById('kpi-total').textContent = `${(d.total_ms / 1000).toFixed(2)} s`;
+      stopSingle();
+    } else if (d.type === 'exp_saved') {
+      document.getElementById('live-meta').textContent += ` · Saved as ${d.id}`;
+    } else if (d.type === 'error') {
+      document.getElementById('live-out').textContent += '\n[ERROR] ' + d.msg;
+      stopSingle();
+    }
+  };
+  activeES.onerror = () => stopSingle();
+}
+
+function buildLayerGrid(d) {
+  let html = '';
+  for (let l = 0; l < d.n_layers; l++) {
+    const isFA = d.full_attn_interval > 0 && ((l + 1) % d.full_attn_interval === 0);
+    html += `<button class="tile" onclick="inspectLayer(${l}, ${isFA}, ${d.hidden}, ${d.inter})" style="border-color:${isFA ? 'var(--warning)' : 'var(--border)'};">L${l}<div class="muted" style="font-size:10px;">${isFA ? 'FA' : 'DN'}</div></button>`;
+  }
+  document.getElementById('layer-grid').innerHTML = html;
+  document.getElementById('lbl-layer-meta').textContent = `${d.n_layers} layers · H=${d.hidden} · FFN=${d.inter}`;
+}
+
+function inspectLayer(l, isFA, h, inter) {
+  document.getElementById('layer-detail').textContent = isFA
+    ? `Layer ${l} [Full-Attention GQA]: attn_q/k/v + QK_Norm + RoPE + KV Cache + attn_output + FFN (${h} -> ${inter} -> ${h})`
+    : `Layer ${l} [DeltaNet Recurrent]: attn_qkv/gate/alpha/beta + Conv1D + DeltaNet SSM + ssm_out + FFN (${h} -> ${inter} -> ${h})`;
+}
+
+function renderStageBars(p) {
+  const tot = Math.max(0.01, p.total_ms);
+  const items = [
+    ['DeltaNet Proj', p.dn_proj, '#3b82f6'],
+    ['DeltaNet SSM', p.ssm, '#a855f7'],
+    ['Full-Attn Proj+GQA', p.fa_proj + p.fa_gqa, '#f59e0b'],
+    ['FFN (gate+up+down)', p.ffn, '#22c55e'],
+    ['LM-Head / Sieve', p.lm_head, '#ef4444']
+  ];
+  document.getElementById('prof-pos').textContent = `pos=${p.pos} · total=${p.total_ms.toFixed(2)} ms`;
+  document.getElementById('stage-bars').innerHTML = items.map(([lbl, ms, col]) => {
+    const pct = Math.min(100, (ms / tot) * 100);
+    return `<div><div class="row" style="font-size:11.5px;"><span>${lbl}</span><span>${ms.toFixed(2)} ms (${pct.toFixed(1)}%)</span></div><div class="bar-wrap" style="height:12px;"><div class="bar-seg" style="width:${pct.toFixed(1)}%;background:${col};"></div></div></div>`;
+  }).join('');
+}
+
+function setTopKView(k) { topKView = k; renderTopK(); }
+function renderTopK() {
+  const slice = latestTop50.slice(0, topKView);
+  document.getElementById('top50-box').innerHTML = slice.map((t, i) => {
+    const pct = (t.prob * 100).toFixed(2);
+    const label = (t.text || '').replace(/\n/g, '\\n').replace(/ /g, '·') || '␣';
+    return `<div class="prob-row"><span class="pill" title="id=${t.id}">${i+1}. ${label}</span><div class="prob-bg"><div class="prob-fill" style="width:${Math.min(100, t.prob*100).toFixed(1)}%"></div></div><span>${pct}%</span><span class="muted">${t.logit.toFixed(1)}</span></div>`;
+  }).join('');
+}
+
+function runVerifySieve() {
+  const btn = document.getElementById('btn-verify-sieve');
+  btn.disabled = true;
+  document.getElementById('sv-tbody').innerHTML = '';
+  const q = new URLSearchParams({
+    model: document.getElementById('sel-model').value,
+    prompt: document.getElementById('txt-prompt').value,
+    max_tokens: '8',
+    mode: 'fast',
+    chat: document.getElementById('sel-chat').value
+  });
+  let rows = [];
+  const es = new EventSource('/api/verify_sieve?' + q.toString());
+  es.onmessage = (ev) => {
+    const d = JSON.parse(ev.data);
+    if (d.type === 'sieve_verify') {
+      rows.push(d);
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<td>${d.step}</td><td>${d.sieve_tok}</td><td>${d.exact_tok}</td><td>${d.top1_match ? '✓' : '✗'}</td><td>${(d.recall5*100).toFixed(0)}%</td><td>${(d.recall10*100).toFixed(0)}%</td><td>${d.kl_div.toFixed(5)}</td><td>${d.max_logit_err.toFixed(3)}</td><td>${d.sieve_ms.toFixed(1)} vs ${d.exact_ms.toFixed(1)}</td>`;
+      document.getElementById('sv-tbody').appendChild(tr);
+
+      const n = rows.length;
+      const top1 = rows.filter(r => r.top1_match).length;
+      const r5 = rows.reduce((a, r) => a + r.recall5, 0) / n * 100;
+      const r10 = rows.reduce((a, r) => a + r.recall10, 0) / n * 100;
+      const kl = rows.reduce((a, r) => a + r.kl_div, 0) / n;
+      const msRows = rows.filter(r => r.exact_ms > 0);
+      const avgS = msRows.length ? msRows.reduce((a, r) => a + r.sieve_ms, 0) / msRows.length : 0;
+      const avgE = msRows.length ? msRows.reduce((a, r) => a + r.exact_ms, 0) / msRows.length : 0;
+      document.getElementById('sv-top1').textContent = `${top1}/${n} (${(100*top1/n).toFixed(0)}%)`;
+      document.getElementById('sv-rec').textContent = `${r5.toFixed(0)}% / ${r10.toFixed(0)}%`;
+      document.getElementById('sv-kl').textContent = kl.toFixed(5);
+      document.getElementById('sv-ms').textContent = `${avgS.toFixed(1)} vs ${avgE.toFixed(1)} ms`;
+    } else if (d.type === 'done' || d.type === 'error') {
+      es.close(); btn.disabled = false;
+    }
+  };
+  es.onerror = () => { es.close(); btn.disabled = false; };
+}
+
+function runRace() {
+  const preset = document.getElementById('race-preset').value;
+  const model = document.getElementById('sel-model').value;
+  const prompt = document.getElementById('txt-prompt').value;
+  const max_tokens = document.getElementById('sel-max').value;
+  const chat = document.getElementById('sel-chat').value;
+
+  let cfgA = { engine: 'v2.6', mode: 'fast', spec: '1', title: 'Lane A: ASI v2.6.0' };
+  let cfgB = { engine: 'v2.7', mode: 'fast', spec: '1', title: 'Lane B: ASI v2.7-cand' };
+  if (preset === 'exact_vs_sieve') {
+    cfgA = { engine: 'v2.7', mode: 'exact', spec: '0', title: 'Lane A: Exact (248K)' };
+    cfgB = { engine: 'v2.7', mode: 'fast', spec: '0', title: 'Lane B: Sieve (99.18% skip)' };
+  } else if (preset === 'b1_vs_diebing') {
+    cfgA = { engine: 'v2.7', mode: 'fast', spec: '0', title: 'Lane A: Pure B=1' };
+    cfgB = { engine: 'v2.7', mode: 'fast', spec: '1', title: 'Lane B: Die-Bing SPEC=1' };
+  }
+
+  document.getElementById('race-a-title').textContent = cfgA.title;
+  document.getElementById('race-b-title').textContent = cfgB.title;
+  document.getElementById('race-a-out').textContent = '';
+  document.getElementById('race-b-out').textContent = '';
+  document.getElementById('race-verdict').textContent = 'Racing live...';
+  document.getElementById('btn-race').disabled = true;
+
+  let doneA = null, doneB = null;
+  const startLane = (cfg, side, onDone) => {
+    document.getElementById(`race-${side}-badge`).textContent = 'RUNNING';
+    const q = new URLSearchParams({ model, prompt, max_tokens, chat, engine: cfg.engine, mode: cfg.mode, spec: cfg.spec, save: '0' });
+    const es = new EventSource('/api/stream?' + q.toString());
+    es.onmessage = (ev) => {
+      const d = JSON.parse(ev.data);
+      if (d.type === 'token') {
+        document.getElementById(`race-${side}-out`).textContent += d.text;
+        document.getElementById(`race-${side}-tps`).textContent = `${d.tps_avg.toFixed(2)} tok/s`;
+        document.getElementById(`race-${side}-tot`).textContent = `${(d.elapsed_ms/1000).toFixed(2)} s`;
+        document.getElementById(`race-${side}-rss`).textContent = `${d.rss_mib.toFixed(0)} MiB`;
+      } else if (d.type === 'done') {
+        document.getElementById(`race-${side}-badge`).textContent = 'FINISHED';
+        document.getElementById(`race-${side}-tps`).textContent = `${d.decode_tps.toFixed(2)} tok/s`;
+        document.getElementById(`race-${side}-tot`).textContent = `${(d.total_ms/1000).toFixed(2)} s`;
+        es.close(); onDone(d);
+      }
+    };
+  };
+
+  startLane(cfgA, 'a', (da) => {
+    doneA = da;
+    startLane(cfgB, 'b', (db) => {
+      doneB = db;
+      const pct = ((db.decode_tps - da.decode_tps) / (da.decode_tps || 1)) * 100;
+      document.getElementById('race-verdict').textContent =
+        `${cfgB.title}: ${db.decode_tps.toFixed(2)} tok/s vs ${cfgA.title}: ${da.decode_tps.toFixed(2)} tok/s (${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%)`;
+      document.getElementById('btn-race').disabled = false;
+    });
+  });
+}
+
+function runVm27() {
+  const btn = document.getElementById('btn-vm-run');
+  btn.disabled = true;
+  const out = document.getElementById('vm-out');
+  out.textContent = 'Starting ASIG0002 VM + Quartz Runner + Wafer-Stream...\n';
+  const q = new URLSearchParams({
+    model: document.getElementById('vm-model').value,
+    prompt: document.getElementById('txt-prompt').value,
+    budget: document.getElementById('vm-budget').value,
+    batch: document.getElementById('vm-batch').value,
+    max_tokens: document.getElementById('vm-toks').value
+  });
+  const es = new EventSource('/api/vm_run?' + q.toString());
+  es.onmessage = (ev) => {
+    const d = JSON.parse(ev.data);
+    if (d.type === 'vm_planner') {
+      const p = d.data;
+      document.getElementById('vm-mode').textContent = p.mode || '--';
+      document.getElementById('vm-qhit').textContent = (p.quartz_hit_pct || '--') + '%';
+      document.getElementById('vm-pc').textContent = (p.cold_pagecache_pct || '0.00') + '%';
+      document.getElementById('vm-ssd').textContent = (p.ssd_mb_s || '0') + ' MB/s';
+      out.textContent += 'PLANNER: ' + JSON.stringify(p) + '\n';
+    } else if (d.type === 'vm_stats') {
+      const v = d.data;
+      document.getElementById('vm-rss').textContent = (v.vmhwm_mb || '--') + ' MiB';
+      document.getElementById('vm-tps').textContent = (v.decode_tok_s || '--') + ' tok/s';
+      out.textContent += 'VM: ' + JSON.stringify(v) + '\n';
+    } else if (d.type === 'vm_text') {
+      out.textContent += '\nGENERATED TEXT:\n' + d.text + '\n';
+    } else if (d.type === 'vm_log') {
+      out.textContent += d.line + '\n';
+    }
+  };
+  es.onerror = () => { es.close(); btn.disabled = false; };
+}
+
+async function loadExperiments() {
+  const res = await fetch('/api/experiments');
+  const exps = await res.json();
+  document.getElementById('exp-tbody').innerHTML = exps.map(e => `
+    <tr>
+      <td>${e.id}</td><td>${e.engine}</td><td>${e.model_name}</td>
+      <td>${e.mode} / spec=${e.spec}</td><td>${e.n_gen}</td>
+      <td>${Number(e.decode_tps).toFixed(2)}</td><td>${Number(e.ttft_ms).toFixed(0)}</td>
+      <td>${(Number(e.total_ms)/1000).toFixed(2)}</td><td>${Number(e.rss_mib).toFixed(0)} MiB</td>
+      <td>${e.accept_pct != null ? e.accept_pct + '%' : '--'}</td>
+      <td><button onclick="replayExp('${e.id}')">Replay</button></td>
+    </tr>
+  `).join('');
+}
+
+async function replayExp(id) {
+  const res = await fetch('/api/experiments/' + id);
+  const exp = await res.json();
+  showView('live', document.querySelector('.nav-btn'));
+  document.getElementById('live-out').textContent = '';
+  document.getElementById('live-meta').textContent = `REPLAY ${id} (${exp.engine} · ${exp.model_name} · ${exp.mode})`;
+  tpsSeries = []; rssSeries = []; vmszSeries = [];
+  let i = 0;
+  const timer = setInterval(() => {
+    if (i >= exp.tokens.length) { clearInterval(timer); return; }
+    const d = exp.tokens[i++];
+    document.getElementById('live-out').textContent += d.text;
+    document.getElementById('lbl-gen-cnt').textContent = `${d.idx} tokens (replay)`;
+    document.getElementById('kpi-tps').textContent = `${d.tps_avg.toFixed(2)} tok/s`;
+    document.getElementById('kpi-total').textContent = `${(d.elapsed_ms / 1000).toFixed(2)} s`;
+    document.getElementById('kpi-rss').textContent = `${d.vm_rss_mib.toFixed(0)} / ${d.rss_mib.toFixed(0)} MiB`;
+    if (d.tps_inst > 0 && d.tps_inst < 200) tpsSeries.push(d.tps_inst);
+    rssSeries.push(d.vm_rss_mib); vmszSeries.push(d.vm_size_mib);
+    drawSpark('cv-tps', tpsSeries, '#3b82f6');
+    drawSpark('cv-ram', rssSeries, '#22c55e', vmszSeries, '#f59e0b');
+  }, 90);
+}
+
+function downloadTrace() {
+  const blob = new Blob([JSON.stringify(traceEvents, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'asi_live_trace.json';
+  a.click();
+}
+</script>
+</body>
+</html>

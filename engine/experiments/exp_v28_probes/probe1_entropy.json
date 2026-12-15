@@ -1,0 +1,62 @@
+{
+  "tinyllama_q4_0": {
+    "model": "tinyllama-1.1b-chat-v1.0.Q4_0.gguf",
+    "format": "Q4_0 (18B/32w)",
+    "sampled_weights": 67108864,
+    "nibble_entropy_bpw": 3.7341,
+    "scale_bpw": 0.5,
+    "raw_bpw": 4.5,
+    "theoretical_floor_bpw": 4.2341,
+    "max_theoretical_savings_pct": 5.91,
+    "zlib_tile256_bpw": 4.8438,
+    "zlib_tile1024_bpw": 4.5849,
+    "nibble_hist_pct": [
+      3.61,
+      1.45,
+      2.34,
+      3.62,
+      5.32,
+      7.36,
+      9.53,
+      11.59,
+      13.43,
+      11.59,
+      9.53,
+      7.36,
+      5.33,
+      3.63,
+      2.35,
+      1.95
+    ]
+  },
+  "qwen35_08b_q4_k": {
+    "model": "lila_qwen35_08b_v26_r4.asi",
+    "format": "Q4_K (144B/256w)",
+    "sampled_weights": 68780032,
+    "nibble_entropy_bpw": 3.8625,
+    "scale_bpw": 0.5,
+    "raw_bpw": 4.5,
+    "theoretical_floor_bpw": 4.3625,
+    "max_theoretical_savings_pct": 3.06,
+    "zlib_tile256_bpw": 4.8437,
+    "zlib_tile1024_bpw": 4.5859,
+    "nibble_hist_pct": [
+      4.14,
+      2.58,
+      3.77,
+      5.22,
+      6.83,
+      8.4,
+      9.68,
+      10.34,
+      10.26,
+      9.45,
+      8.11,
+      6.5,
+      4.91,
+      3.5,
+      2.93,
+      3.38
+    ]
+  }
+}

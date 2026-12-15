@@ -1,22 +1,27 @@
 # ASI research status
 
-Last update: 2026-11-20T11:00:00+00:00 — Promoted **`ASI v2.4 with Sieve`** (`f40fb330...`) into `source/engine/asi/liblila_asi.so`, and completed & verified both isolated C11 state-centric experiments (**Exp E05** and **Exp E06**) on real `Qwen3.5-0.8B` with 0 ASan/UBSan/LSan errors.
+Last update: 2026-11-19T18:45:00+00:00 — Enforced earned-codename policy (`0` codenames awarded yet), clarified `ASI v2.3` single-binary runtime modes (`LILA_ASI_SPECULATIVE=1/0`), and started Workstream 1 (`Exp E03: lm_head_candidate`) + Workstream 2 (`Exp E04: dense_transformer`).
 
-We are building ASI into a fast, state-centric local CPU runtime while keeping all `248,320` vocabulary tokens and every language available.
+We are testing whether ASI can generate text faster and respond sooner on CPU while keeping all `248,320` vocabulary tokens and every language available.
 
-1. **Current Promoted Engine Baseline — `ASI v2.4 with Sieve` (`engine/asi/liblila_asi.so`, SHA-256 `f40fb330...`)**:
-   - **Sieve (working name, promoted from Exp E03):** Enabled by default (`1bit1024`, `K=2048`, `LILA_ASI_SPEC_GATE=1`; set `LILA_ASI_LMHEAD_MODE=off` for exact full-vocab `Q6_K`). Achieved `20.57 / 19.80 tok/s` (`N=15`, formal **`BEATS`** vs tuned C++ `llama.cpp` `15.23 / 14.68 tok/s`), `644.9` vs `924.8 MiB` RAM, `5,060 / 5,062` (`99.9605%`) exact top-1 across 7 real text domains (`0.0395%` miss rate, `0` net degradation vs `FP32-Ref`), `320/320` G0 top-1, `5/5` fresh-load determinism at `1T` & `2T`, and `0` ASan/UBSan errors.
-   - **Dense Transformer Support (promoted from Exp E04):** Full `g_asi_arch_dense_transformer` (`Llama`, `Gemma`, `Qwen2`, `Qwen3`) with Sieve hook (`asi_dense_set_lm_head_hook`), verified across synthetic cartridges under ASan/UBSan/LSan (`0` errors; real dense GGUF verification still open).
-   - Live `lila.service` remains on `llama-cpp-python` for testing until you choose to flip `LILA_BACKEND=asi`.
+Your working engine — **ASI v2.3** (`engine/asi/liblila_asi.so`, commit `bf85dbe`) — remains preserved and byte-identical. It is **one single binary** with two runtime switches (`LILA_ASI_SPECULATIVE=1` for speculative mode [`working`], `LILA_ASI_SPECULATIVE=0` for straight-line non-speculative mode [`working_nospec`]). Plain engineering IDs are used until an experiment earns a codename by proving a genuine novel breakthrough across `N >= 15` native benchmarks and quality parity ([Version Registry & Codename Policy](ASI_VERSIONS.md)).
 
-2. **Completed Isolated C11 Experiments Built Directly on `ASI v2.4 with Sieve`**:
-   - **Exp E05 (`engine/experiments/grammar_sparse_head/` — PASSED):** Pure C11 `<tool_call>` JSON-Schema DFA + Grammar-Aware Sparse `Q6_K` `lm_head` + forced-token fast-forward. `0` ASan/UBSan/LSan errors, `0.0` exact sparse parity, `50/50` adversarial JSON validity. On 10 real `Qwen3.5-0.8B` tool-call prompts: valid JSON jumped from **`5/10 (50%)` → `10/10 (100%)`**, **`72.9%`** of tool tokens fast-forwarded (`0` `lm_head`), Case-2 sparse `Q6_K` averaged **`0.144 ms/call`**, amortized `lm_head` dropped to **`0.924 ms/tok`** (`7.22×` faster than Sieve / `52.6×` faster than full `Q6_K`), and total tool-call latency improved **`2.24×`** (`25.57 s → 11.42 s`, `35.6 ms/tok`).
-   - **Exp E06 (`engine/experiments/state_centric_c/` — PASSED):** Pure C11 16-slot CoW Forkable State Tree (`ASITREE1`) + per-branch provenance (`ACTIVE`/`COMMITTED`/`ABANDONED`) + crash-recoverable Session WAL + C Confidence API (`lila_asi_sample_ex`) + Adaptive Gear-Shifter. `6/6` real `Qwen3.5-0.8B` tests passed under ASan/UBSan/LSan (`0` errors, `0` leaks): `memcmp == 0` branch isolation across DeltaNet + KV, `6/6` bit-identical post-crash WAL resume (with torn trailing record ignored), `<= 1.12e-7` entropy parity vs FP64 Python, and Adaptive Gear-Shifter recovered `8/8` real misses on `1bit512 K=1024` (`100%` top-1 at `margin=1.50`).
+1. **Exp E01 (`spec_verify`) & Exp E02 (`spec_verify_probes`)**:
+   - **Exp E01** finished its 15-round native comparison (`15/15` rounds) with decision `RETAIN_WORKING`.
+   - **Exp E02** passed all `1,080` matrix tests and `9` tie/fallback edge cases under ASan/UBSan (`0` errors) and matched working **ASI v2.3** bit-for-bit across `398,801,920` returned scores on 1 and 2 CPU workers (`23.3767%` of streamed dictionary row-lanes avoided vs `23.3737%` in E01).
+   - Layer-by-layer timing showed why non-speculative **ASI v2.3 (`LILA_ASI_SPECULATIVE=0`, `working_nospec`)** (`12.93 / 13.05 tok/s` median) beat speculative **ASI v2.3 (`LILA_ASI_SPECULATIVE=1`, `working`)** (`11.95 / 10.24 tok/s`) on ordinary prose (`T1`/`T2`): n-gram history guessing on non-repetitive prose accepted only `2 of 15` drafted tokens (`13.3%`), and the wasted `B=4` 24-layer trunk pass (`+56 ms` over `B=1`) dominates even after E01/E02 eliminate the wasted `lm_head` dictionary work (`~31 ms` saved).
 
-3. **Raw Audit Bundle & Remaining Open Items**:
-   - All local raw files are packaged in [`paper/audit_bundle_2026-11-20/`](audit_bundle_2026-11-20/).
-   - Still open for external/second-machine validation: unquantized FP16 WikiText-2 check, real dense Llama/Qwen3 GGUF parity run, and second-machine reproduction.
+2. **Exp E03 (`lm_head_candidate`, building on `lm_head_filter` prototype) — IN PROGRESS (Track 1)**:
+   - Prototype already proved on real `Qwen3.5-0.8B` `Q6_K` weights why 64-dim/128-dim block means, low-rank SVD, and Cauchy-Schwarz pruning fail, whereas full-dimensional 1-bit sign (`1BIT_512` `16.39 MB`, `1BIT_1024` `32.28 MB`) and 2-bit symmetric (`2BIT_1024` `64.07 MB`) sketches with `output_norm`-weighted FP16 row scales achieve `100.0%` top-1 agreement across all 14 multilingual queries while cutting `lm_head` DRAM traffic by `3.17x` to `11.52x`.
+   - Now wiring into an isolated full ASI engine candidate with confidence-gated speculation to measure real end-to-end perplexity/KL quality and `N >= 15` decode speed against C++ `llama.cpp`.
 
-[Version Registry & Working Feature Names](ASI_VERSIONS.md) · [Detailed research journal](ASI_RESEARCH_JOURNAL.md) · [Lila Wiring Audit](E03_LILA_WIRING_AUDIT.md) · [Roadmap](ROADMAP.md)
+3. **Exp E04 (`dense_transformer`) — IN PROGRESS (Track 2)**:
+   - Implementing full `g_asi_arch_dense_transformer` (`Llama`, `Gemma`, `Qwen2`, `Qwen3`) in isolation under `engine/experiments/dense_transformer/` with unit/Sanitizer/reference parity tests.
+
+4. **Host Runtime (`AsiRuntime`), Live Streaming, Incremental UTF-8, Static-Prefix State Caching & Frontier Harness Upgrades**:
+   - Renamed the Python standalone runtime class from `AsiLlamaAdapter` to `AsiRuntime` (`src/core/asi_backend.py`) to reflect zero `llama.cpp` dependency, and documented that `lila.service` falls back to `llama-cpp-python` until `LILA_BACKEND=asi` / `.asi` path is wired in after engine validation finishes.
+   - Live streaming, incremental UTF-8 decoding, static-prefix split state caching (`4.36x` faster warm-turn prefill, `0.0` max logit diff), and frontier harness upgrades are verified across `src/`, `tests/`, and `windows/`.
+
+[Version Registry & Earned Codename Policy](ASI_VERSIONS.md) · [Detailed research journal](ASI_RESEARCH_JOURNAL.md) · [Latest E01 N=15 snapshot](research/2026-11-17/checkpoint_039_final_comparison_complete/metadata.json) · [E02 validation & analysis](../engine/experiments/spec_verify_probes/build/e01_e02_validation_and_analysis.json) · [E03 LM-Head Filter Report](../engine/experiments/lm_head_filter/build/multilingual_recall_report.json) · [Roadmap](ROADMAP.md)
 
 

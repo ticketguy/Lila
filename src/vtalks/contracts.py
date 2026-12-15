@@ -68,8 +68,11 @@ class VoiceConfig:
     wake_words: list[str] = field(
         default_factory=lambda: ["lila", "hey lila", "lila,"]
     )
-    # Reserved for future TTS; speak() currently prints text to the console.
-    tts_model: str = "default"
+    # Spoken TTS engine: "chatterbox_q4" (expressive multi-mood ONNX), "kokoro_int8", or "none".
+    tts_model: str = "chatterbox_q4"
+    tts_enabled: bool = field(
+        default_factory=lambda: os.environ.get("LILA_VOICE_TTS", "").strip().lower() in {"1", "true", "yes"}
+    )
     # Reserved model label; the active backend loads the configured asr_model path.
     stt_model: str = "parakeet-tdt-0.6b-v3-q4_k"
     # Reserved for future TTS voice selection; no speech synthesis is active.
@@ -85,9 +88,15 @@ class VoiceConfig:
     transcription_timeout_seconds: int = 180
     transcription_threads: int = 2
     live_transcription: bool = True
-    live_chunk_seconds: float = 1.0
-    live_silence_seconds: float = 0.35
+    live_chunk_seconds: float = 2.0
+    live_silence_seconds: float = 0.4
     live_rms_threshold: float = 0.015
+    # Bare-metal C11 DSP front-end (libvtalks_dsp.so): AEC -> Causal Denoise -> Hybrid VAD -> Speech-Gated AGC.
+    # Falls back transparently to legacy RMS VAD if the native shared library is unavailable.
+    use_native_dsp: bool = True
+    native_dsp_denoise: bool = True
+    native_dsp_agc: bool = True
+    native_dsp_aec: bool = True
     recordings_dir: Path = field(
         default_factory=_voice_data_root
     )

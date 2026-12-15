@@ -1,0 +1,105 @@
+/*
+ * lila_harness.h — Standalone Pure-C11 Lila Harness (Tool Execution, One-Use Approvals, Traces)
+ *
+ * Replaces `src/harness/{tools,system_tools,executor,permissions,isolation,approval_*,
+ * pending_invocations,verification,world_model}.py` with deterministic C11:
+ *   - Governed strictly by `lila_policy_for()` (fail-closed)
+ *   - High-risk tools (`bash`, `file_write`) queue into in-memory one-use Owner Approvals
+ *     verified via `lila_oia_verify()` (never executed without explicit owner proof!)
+ *   - Commands execute inside `lila_sandbox_exec()` (scrubbed env, rlimit/bwrap, redaction)
+ *   - Independent verification trace ring for `/traces`
+ */
+
+#ifndef LILA_HARNESS_H
+#define LILA_HARNESS_H
+
+#include <stddef.h>
+#include <stdint.h>
+#include "../lila_core/lila_oia.h"
+#include "../lila_core/lila_policy.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define LILA_HARNESS_MAX_APPROVALS 16
+#define LILA_HARNESS_MAX_TRACES    32
+
+typedef enum {
+    LILA_APP_EMPTY    = 0,
+    LILA_APP_PENDING  = 1,
+    LILA_APP_APPROVED = 2,
+    LILA_APP_REJECTED = 3,
+    LILA_APP_EXPIRED  = 4
+} LilaApprovalState;
+
+typedef struct LilaPendingApproval {
+    LilaApprovalState state;
+    char              invocation_id[40];
+    char              tool[64];
+    char              target_arg[256];     /* path or command */
+    char              content_arg[1024];   /* optional file_write content */
+    char              risk[16];
+    uint64_t          created_ms;
+    uint64_t          expires_ms;
+} LilaPendingApproval;
+
+typedef struct LilaTraceEntry {
+    uint64_t seq;
+    uint64_t timestamp_ms;
+    char     tool[64];
+    char     status[24];   /* ok, approval_pending, denied, error */
+    int      verified;
+    int      exit_code;
+    uint64_t duration_ms;
+} LilaTraceEntry;
+
+typedef struct LilaHarness {
+    LilaPendingApproval approvals[LILA_HARNESS_MAX_APPROVALS];
+    LilaTraceEntry      traces[LILA_HARNESS_MAX_TRACES];
+    int                 trace_count;
+    uint64_t            trace_seq;
+} LilaHarness;
+
+void lila_harness_init(LilaHarness *h);
+
+/* Translate Windows path `C:\foo\bar` -> `/mnt/c/foo/bar` on Linux/WSL (safe passthrough otherwise) */
+void lila_harness_translate_path(const char *in_path, char *out_path, size_t out_cap);
+
+/* Execute a tool call governed by lila_policy_for().
+ * Returns:
+ *   0 = executed (output in out_buf)
+ *   1 = queued for owner approval (invocation_id in out_invocation_id)
+ *  <0 = error / denied
+ */
+int lila_harness_invoke(
+    LilaHarness *h,
+    const char *tool,
+    const char *target_arg,
+    const char *content_arg,
+    char *out_buf,
+    size_t out_cap,
+    char out_invocation_id[40]
+);
+
+/* Owner approves or rejects a pending invocation with OIA passphrase verification (strictly one-use) */
+int lila_harness_decide_approval(
+    LilaHarness *h,
+    LilaOiaState *oia,
+    const char *invocation_id,
+    const char *decision,       /* "approve" or "reject" */
+    const char *owner_phrase,
+    char *out_exec_buf,
+    size_t out_exec_cap,
+    char *out_status_str,
+    size_t out_status_cap
+);
+
+int lila_harness_approvals_json(LilaHarness *h, char *out_buf, size_t out_cap);
+int lila_harness_traces_json(const LilaHarness *h, char *out_buf, size_t out_cap);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* LILA_HARNESS_H */
