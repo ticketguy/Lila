@@ -366,12 +366,13 @@ static int exec_tool_now(LilaHarness *h, const char *tool, const char *target_ar
     if (strcmp(tool, "host_processes") == 0) {
 #ifndef _WIN32
         const char *argv_wsl[] = {
-            "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+            "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe",
+            "-NoProfile", "-NonInteractive", "-Command",
             "Get-Process | Sort-Object CPU -Desc | Select-Object -First 15 Name,Id,MainWindowTitle | ConvertTo-Json -Compress",
             NULL
         };
         const char *argv_lnx[] = { "ps", "-eo", "pid,comm,%cpu,%mem", "--sort=-%cpu", NULL };
-        LilaExecRequest req = { is_wsl_env() ? argv_wsl : argv_lnx, NULL, 5000u, out_cap > 1 ? (out_cap - 1) : 0, 512u, 1 };
+        LilaExecRequest req = { is_wsl_env() ? argv_wsl : argv_lnx, NULL, 5000u, out_cap > 1 ? (out_cap - 1) : 0, 512u, 0 };
         LilaExecResult res;
         int rc = lila_sandbox_exec(&req, out_buf, out_cap, &res);
         record_trace(h, tool, (rc == 0 && res.exit_code == 0) ? "ok" : "error",
@@ -405,7 +406,7 @@ static int exec_tool_now(LilaHarness *h, const char *tool, const char *target_ar
         char *raw = (char *)calloc(1, 65536);
         if (!raw) return -1;
         const char *argv[] = { "curl", "-sSL", "--max-time", "8", "--max-filesize", "262144", "-A", "Lila/2.7", url, NULL };
-        LilaExecRequest req = { argv, NULL, 10000u, 65535u, 512u, 1 };
+        LilaExecRequest req = { argv, NULL, 10000u, 65535u, 512u, 0 };
         LilaExecResult res;
         int rc = lila_sandbox_exec(&req, raw, 65536, &res);
         if (rc == 0 && res.exit_code == 0 && raw[0]) {
