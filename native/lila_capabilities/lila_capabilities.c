@@ -79,25 +79,43 @@ void lila_cap_init(LilaCapabilityEngine *eng) {
     if (!eng) return;
     memset(eng, 0, sizeof(*eng));
 
-    /* Starter built-in capability bundles (inactive by default -> 0 prompt bloat until activated!) */
-    lila_cap_register(eng, LILA_CAP_BUNDLE, "system.hardware", "hardware,cpu,ram,disk,performance,specs,gpu",
+    /* Starter built-in capability bundles/skills (inactive by default -> 0 prompt bloat until activated!) */
+    lila_cap_register(eng, LILA_CAP_BUNDLE, "system.hardware", "hardware,cpu,ram,disk,fan,temp,thermal,battery,gpu,component,performance,specs",
                       "sentinel_triage",
-                      "Read live host CPU model, utilization, RAM, disk, uptime, and ASI engine performance.", "builtin");
+                      "Read live host CPU, thermals, fans, battery, GPU/board/disk components, RAM, and inference performance.", "builtin");
     lila_cap_register(eng, LILA_CAP_BUNDLE, "hub.systems", "hub,systems,modules,plugins,edge,harness",
                       "hub_status,harness_traces",
                       "Inspect auto-discovered LilaHub standalones, Edge/MCU nodes, approvals, and tool traces.", "builtin");
     lila_cap_register(eng, LILA_CAP_BUNDLE, "hub.devices", "device,phone,esp32,mcu,smart,lamp,relay,lan",
                       "hub_devices,hub_cmd",
                       "Coordinate paired phones, microcontrollers, and smart devices over Close LAN or Far Relay.", "builtin");
-    lila_cap_register(eng, LILA_CAP_BUNDLE, "workspace.files", "file,read,write,code,search",
+    lila_cap_register(eng, LILA_CAP_BUNDLE, "sandbox.builder", "build,create,game,app,html,python,script,artifact,sandbox,test",
+                      "sandbox_write,sandbox_run,artifact_create",
+                      "Write and test code/apps/games inside the isolated sandbox and deliver clickable artifacts to Windows.", "builtin");
+    lila_cap_register(eng, LILA_CAP_BUNDLE, "workspace.files", "file,read,write,code,search,directory,folder",
                       "file_read,file_list,file_write",
                       "Inspect, list, and safely edit files in the active workspace.", "builtin");
-    lila_cap_register(eng, LILA_CAP_BUNDLE, "shell.sandboxed", "bash,shell,command,build,test",
+    lila_cap_register(eng, LILA_CAP_BUNDLE, "shell.sandboxed", "bash,shell,command,run,terminal",
                       "bash",
                       "Execute owner-approved fixed-argv commands inside the C11 rlimit/bwrap sandbox.", "builtin");
-    lila_cap_register(eng, LILA_CAP_BUNDLE, "media.sensa", "sensa,vision,video,audio,tracking,denoise",
+    lila_cap_register(eng, LILA_CAP_BUNDLE, "media.sensa", "sensa,vision,video,audio,tracking,denoise,image",
                       "sensa_status",
                       "Invoke Pure-C11 Sensa vision, Hungarian tracking, and STFT audio enhancement kernels.", "builtin");
+    lila_cap_register(eng, LILA_CAP_SKILL, "voice.vtalks", "voice,speech,tts,asr,speak,listen,mic,duplex",
+                      "voice_speak",
+                      "Full-duplex vTalks DSP, Kokoro-82M clause synthesis, and live speech interaction.", "builtin");
+    lila_cap_register(eng, LILA_CAP_SKILL, "security.oia", "owner,auth,oia,approval,policy,security,permission",
+                      "policy_check",
+                      "Enforce fail-closed Owner Identity Auth (PBKDF2-SHA256) and one-use approval gates.", "builtin");
+    lila_cap_register(eng, LILA_CAP_SKILL, "code.review", "review,debug,audit,fix,bug,refactor,compile",
+                      "file_read,sandbox_run",
+                      "Audit source code, isolate bugs, and verify fixes with deterministic test runs.", "builtin");
+    lila_cap_register(eng, LILA_CAP_SKILL, "research.synth", "research,explain,compare,analyze,architecture,design",
+                      "artifact_create",
+                      "Synthesize technical findings into structured notes or clickable report artifacts.", "builtin");
+    lila_cap_register(eng, LILA_CAP_SKILL, "automation.tasks", "task,workflow,schedule,automate,monitor,triage",
+                      "sentinel_triage,hub_cmd",
+                      "Run multi-step automated checks and coordinate local/remote device actions.", "builtin");
     lila_cap_register(eng, LILA_CAP_BUNDLE, "voice.vtalks", "voice,vtalks,speak,listen,duplex",
                       "voice_speak,voice_listen",
                       "Full-duplex vTalks listening and Kokoro-82M emotional speech synthesis.", "builtin");

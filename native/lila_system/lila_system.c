@@ -13,6 +13,7 @@
 #  define WIN32_LEAN_AND_MEAN
 #  include <windows.h>
 #else
+#  include <dirent.h>
 #  include <sys/statvfs.h>
 #  include <sys/utsname.h>
 #  include <unistd.h>
@@ -34,6 +35,159 @@ static void sanitize_json_str(char *s) {
     /* Trim trailing spaces */
     size_t n = strlen(s);
     while (n > 0 && s[n - 1] == ' ') s[--n] = '\0';
+}
+#endif
+
+#ifndef _WIN32
+static int read_first_line(const char *path, char *out, size_t cap) {
+    FILE *f = fopen(path, "r");
+    if (!f) return -1;
+    int ok = (fgets(out, (int)cap, f) != NULL) ? 0 : -1;
+    fclose(f);
+    if (ok == 0) sanitize_json_str(out);
+    return ok;
+}
+
+static void collect_hw_sensors(LilaSentinelSnapshot *out) {
+    static uint64_t g_cache_ms = 0;
+    static char g_thermals[128] = {0}, g_fans[96] = {0}, g_battery[96] = {0}, g_components[192] = {0};
+
+    uint64_t now = lila_hal_now_ms();
+    if (g_cache_ms > 0 && (now - g_cache_ms) < 60000ULL && g_components[0]) {
+        snprintf(out->thermals, sizeof(out->thermals), "%s", g_thermals);
+        snprintf(out->fans, sizeof(out->fans), "%s", g_fans);
+        snprintf(out->battery, sizeof(out->battery), "%s", g_battery);
+        snprintf(out->components, sizeof(out->components), "%s", g_components);
+        return;
+    }
+
+    char therm[128] = {0}, fans[96] = {0}, bat[96] = {0}, comp[192] = {0};
+
+    /* 1. Native Linux sysfs (/sys/class/hwmon, thermal_zone, power_supply) */
+    DIR *hd = opendir("/sys/class/hwmon");
+    if (hd) {
+        struct dirent *de;
+        while ((de = readdir(hd)) != NULL) {
+            if (de->d_name[0] == '.') continue;
+            char p[512], val[64], name[48] = "hwmon";
+            snprintf(p, sizeof(p), "/sys/class/hwmon/%s/name", de->d_name);
+            (void)read_first_line(p, name, sizeof(name));
+            snprintf(p, sizeof(p), "/sys/class/hwmon/%s/temp1_input", de->d_name);
+            if (read_first_line(p, val, sizeof(val)) == 0) {
+                double c = atof(val) / 1000.0;
+                if (c > 0.0 && c < 150.0 && strlen(therm) + 32 < sizeof(therm)) {
+                    snprintf(therm + strlen(therm), sizeof(therm) - strlen(therm),
+                             "%s%s=%.1fC", therm[0] ? ", " : "", name, c);
+                }
+            }
+            snprintf(p, sizeof(p), "/sys/class/hwmon/%s/fan1_input", de->d_name);
+            if (read_first_line(p, val, sizeof(val)) == 0) {
+                long rpm = atol(val);
+                if (rpm >= 0 && strlen(fans) + 32 < sizeof(fans)) {
+                    snprintf(fans + strlen(fans), sizeof(fans) - strlen(fans),
+                             "%s%s=%ld RPM", fans[0] ? ", " : "", name, rpm);
+                }
+            }
+        }
+        closedir(hd);
+    }
+
+    if (!therm[0]) {
+        for (int z = 0; z < 4; ++z) {
+            char p[128], val[32];
+            snprintf(p, sizeof(p), "/sys/class/thermal/thermal_zone%d/temp", z);
+            if (read_first_line(p, val, sizeof(val)) == 0) {
+                double c = atof(val) / 1000.0;
+                if (c > 0.0 && c < 150.0 && strlen(therm) + 24 < sizeof(therm)) {
+                    snprintf(therm + strlen(therm), sizeof(therm) - strlen(therm),
+                             "%stz%d=%.1fC", therm[0] ? ", " : "", z, c);
+                }
+            }
+        }
+    }
+
+    DIR *pd = opendir("/sys/class/power_supply");
+    if (pd) {
+        struct dirent *de;
+        while ((de = readdir(pd)) != NULL) {
+            if (strncmp(de->d_name, "BAT", 3) != 0) continue;
+            char p[512], cap[16] = {0}, st[24] = {0};
+            snprintf(p, sizeof(p), "/sys/class/power_supply/%s/capacity", de->d_name);
+            if (read_first_line(p, cap, sizeof(cap)) == 0) {
+                snprintf(p, sizeof(p), "/sys/class/power_supply/%s/status", de->d_name);
+                (void)read_first_line(p, st, sizeof(st));
+                snprintf(bat, sizeof(bat), "%s%% (%s)", cap, st[0] ? st : "unknown");
+                break;
+            }
+        }
+        closedir(pd);
+    }
+
+    /* 2. WSL2 host Windows CIM fallback (cached 60s, capped at 2s) */
+    if ((!therm[0] || !fans[0] || !bat[0]) &&
+        (strstr(out->kernel, "WSL") || strstr(out->kernel, "microsoft") || strstr(out->kernel, "Microsoft"))) {
+        FILE *pp = popen(
+            "timeout 2 powershell.exe -NoProfile -NonInteractive -Command \""
+            "$b = Get-CimInstance Win32_Battery -EA 0 | Select-Object -First 1; "
+            "$g = (Get-CimInstance Win32_VideoController -EA 0 | Select-Object -First 1).Name; "
+            "$m = (Get-CimInstance Win32_BaseBoard -EA 0 | Select-Object -First 1); "
+            "$d = (Get-CimInstance Win32_DiskDrive -EA 0 | Select-Object -First 1).Model; "
+            "$f = @(Get-CimInstance Win32_Fan -EA 0); "
+            "$t = Get-CimInstance -Namespace root/wmi MSAcpi_ThermalZoneTemperature -EA 0 | Select-Object -First 1; "
+            "$tc = if ($t) { [math]::Round(($t.CurrentTemperature/10)-273.15,1) } else { '' }; "
+            "$bs = if ($b) { \\\"$($b.EstimatedChargeRemaining)% (status $($b.BatteryStatus))\\\" } else { 'AC/Desktop' }; "
+            "$fs = if ($f.Count -gt 0) { ($f | ForEach-Object { \\\"$($_.Name):$($_.DesiredSpeed)\\\" }) -join ', ' } else { 'not exposed by firmware/WMI' }; "
+            "Write-Output \\\"BAT=$bs|FAN=$fs|TEMP=$tc|COMP=GPU:$g; Board:$($m.Manufacturer) $($m.Product); Disk:$d\\\"\" 2>/dev/null",
+            "r"
+        );
+        if (pp) {
+            char line[512] = {0};
+            if (fgets(line, sizeof(line), pp)) {
+                sanitize_json_str(line);
+                char *pb = strstr(line, "BAT=");
+                char *pf = strstr(line, "|FAN=");
+                char *pt = strstr(line, "|TEMP=");
+                char *pc = strstr(line, "|COMP=");
+                if (pb && pf && !bat[0]) {
+                    size_t l = (size_t)(pf - (pb + 4));
+                    if (l >= sizeof(bat)) l = sizeof(bat) - 1;
+                    memcpy(bat, pb + 4, l); bat[l] = '\0';
+                }
+                if (pf && pt && !fans[0]) {
+                    size_t l = (size_t)(pt - (pf + 5));
+                    if (l >= sizeof(fans)) l = sizeof(fans) - 1;
+                    memcpy(fans, pf + 5, l); fans[l] = '\0';
+                }
+                if (pt && pc && !therm[0] && (pc > pt + 6)) {
+                    size_t l = (size_t)(pc - (pt + 6));
+                    char tbuf[24] = {0};
+                    if (l >= sizeof(tbuf)) l = sizeof(tbuf) - 1;
+                    memcpy(tbuf, pt + 6, l);
+                    if (tbuf[0]) snprintf(therm, sizeof(therm), "ACPI=%.12sC", tbuf);
+                }
+                if (pc) {
+                    snprintf(comp, sizeof(comp), "%s", pc + 6);
+                }
+            }
+            pclose(pp);
+        }
+    }
+
+    if (!therm[0]) snprintf(therm, sizeof(therm), "not exposed by firmware/WMI");
+    if (!fans[0])  snprintf(fans,  sizeof(fans),  "not exposed by firmware/WMI");
+    if (!bat[0])   snprintf(bat,   sizeof(bat),   "not detected");
+    if (!comp[0])  snprintf(comp,  sizeof(comp),  "CPU:%s; GPU:%s", out->cpu_model, out->gpu_hint);
+
+    snprintf(g_thermals, sizeof(g_thermals), "%s", therm);
+    snprintf(g_fans, sizeof(g_fans), "%s", fans);
+    snprintf(g_battery, sizeof(g_battery), "%s", bat);
+    snprintf(g_components, sizeof(g_components), "%s", comp);
+    g_cache_ms = now;
+
+    snprintf(out->thermals, sizeof(out->thermals), "%s", g_thermals);
+    snprintf(out->fans, sizeof(out->fans), "%s", g_fans);
+    snprintf(out->battery, sizeof(out->battery), "%s", g_battery);
+    snprintf(out->components, sizeof(out->components), "%s", g_components);
 }
 #endif
 
@@ -164,6 +318,7 @@ void lila_sentinel_collect(const char *disk_path, LilaSentinelSnapshot *out) {
         out->disk_total_mb = ((uint64_t)sv.f_blocks * (uint64_t)sv.f_frsize) / (1024ULL * 1024ULL);
         out->disk_free_mb  = ((uint64_t)sv.f_bavail * (uint64_t)sv.f_frsize) / (1024ULL * 1024ULL);
     }
+    collect_hw_sensors(out);
 #endif
 
     if (out->mem_total_mb > 0 && (out->mem_avail_mb * 100ULL / out->mem_total_mb) < 10ULL) {
@@ -181,11 +336,13 @@ int lila_sentinel_json(const LilaSentinelSnapshot *s, char *out_buf, size_t out_
         out_buf, out_cap,
         "{\"highest_tier\":\"%s\",\"cpu_model\":\"%s\",\"cpu_cores\":%u,\"cpu_mhz\":%u,"
         "\"cpu_usage_pct\":%.1f,\"arch\":\"%s\",\"kernel\":\"%s\",\"gpu_hint\":\"%s\","
+        "\"thermals\":\"%s\",\"fans\":\"%s\",\"battery\":\"%s\",\"components\":\"%s\","
         "\"mem_total_mb\":%llu,\"mem_avail_mb\":%llu,\"swap_total_mb\":%llu,\"swap_free_mb\":%llu,"
         "\"disk_total_mb\":%llu,\"disk_free_mb\":%llu,\"daemon_rss_mb\":%llu,"
         "\"uptime_sec\":%llu,\"load_1m\":%.2f}",
         s->highest_tier, s->cpu_model, s->cpu_cores, s->cpu_mhz, s->cpu_usage_pct,
         s->arch, s->kernel, s->gpu_hint,
+        s->thermals, s->fans, s->battery, s->components,
         (unsigned long long)s->mem_total_mb,
         (unsigned long long)s->mem_avail_mb,
         (unsigned long long)s->swap_total_mb,

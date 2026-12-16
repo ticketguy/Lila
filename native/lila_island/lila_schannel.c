@@ -511,7 +511,7 @@ int lila_schannel_sse_post(
         return -1;
     }
 
-    size_t line_cap = 32768u;
+    size_t line_cap = 65536u;
     char *line = (char *)malloc(line_cap);
     if (!line) {
         schannel_close(&conn);

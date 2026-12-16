@@ -29,7 +29,7 @@ extern "C" {
 typedef struct {
     char tool[64];
     char target[256];
-    char content[4096];
+    char content[16384];
     char call_id[64];
 } LilaInferToolCall;
 

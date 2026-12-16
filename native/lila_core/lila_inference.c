@@ -417,9 +417,112 @@ static void oai_conn_close(OaiConn *c) {
 typedef struct {
     char id[64];
     char name[64];
-    char args[8192];
+    char args[24576];
     size_t args_len;
 } RawToolAcc;
+
+typedef struct {
+    int      in_body;
+    int      blank_state;
+    int      http_status;
+    int      is_chunked;
+    int      chunk_state; /* 0=hex, 1=sz_lf, 2=data, 3=end_cr, 4=end_lf, 5=done */
+    size_t   chunk_rem;
+    char     chunk_hdr[32];
+    size_t   chunk_hdr_len;
+    char     hdr_buf[2048];
+    size_t   hdr_pos;
+    char    *line;
+    size_t   line_cap;
+    size_t   lpos;
+} HttpStreamDecoder;
+
+typedef void (*HttpLineCb)(const char *line, void *ctx);
+
+static int ci_has_sub(const char *hay, const char *needle) {
+    if (!hay || !needle) return 0;
+    size_t nlen = strlen(needle);
+    for (const char *p = hay; *p; ++p) {
+        size_t i = 0;
+        while (i < nlen && p[i] && tolower((unsigned char)p[i]) == tolower((unsigned char)needle[i])) i++;
+        if (i == nlen) return 1;
+    }
+    return 0;
+}
+
+static void http_dec_push_body_byte(HttpStreamDecoder *d, char ch, HttpLineCb cb, void *ctx) {
+    if (ch == '\n') {
+        d->line[d->lpos] = '\0';
+        if (cb && d->lpos > 0) cb(d->line, ctx);
+        d->lpos = 0;
+    } else if (ch != '\r' && d->lpos + 1 < d->line_cap) {
+        d->line[d->lpos++] = ch;
+    }
+}
+
+static void http_dec_feed(HttpStreamDecoder *d, const char *buf, int n, HttpLineCb cb, void *ctx) {
+    for (int i = 0; i < n; ++i) {
+        char ch = buf[i];
+        if (!d->in_body) {
+            if (d->hdr_pos + 1 < sizeof(d->hdr_buf)) d->hdr_buf[d->hdr_pos++] = ch;
+            if ((d->blank_state == 0 && ch == '\r') ||
+                (d->blank_state == 1 && ch == '\n') ||
+                (d->blank_state == 2 && ch == '\r') ||
+                (d->blank_state == 3 && ch == '\n')) {
+                d->blank_state++;
+                if (d->blank_state == 4) {
+                    d->in_body = 1;
+                    d->hdr_buf[d->hdr_pos] = '\0';
+                    (void)sscanf(d->hdr_buf, "HTTP/%*s %d", &d->http_status);
+                    if (ci_has_sub(d->hdr_buf, "transfer-encoding:") && ci_has_sub(d->hdr_buf, "chunked")) {
+                        d->is_chunked = 1;
+                    }
+                }
+            } else {
+                d->blank_state = (ch == '\r') ? 1 : 0;
+            }
+            continue;
+        }
+        if (!d->is_chunked) {
+            http_dec_push_body_byte(d, ch, cb, ctx);
+            continue;
+        }
+        switch (d->chunk_state) {
+            case 0: /* reading hex size until \r or \n */
+                if (ch == '\r') {
+                    d->chunk_hdr[d->chunk_hdr_len] = '\0';
+                    d->chunk_rem = (size_t)strtoul(d->chunk_hdr, NULL, 16);
+                    d->chunk_hdr_len = 0;
+                    d->chunk_state = 1;
+                } else if (ch == '\n') {
+                    d->chunk_hdr[d->chunk_hdr_len] = '\0';
+                    d->chunk_rem = (size_t)strtoul(d->chunk_hdr, NULL, 16);
+                    d->chunk_hdr_len = 0;
+                    d->chunk_state = (d->chunk_rem == 0) ? 5 : 2;
+                } else if (d->chunk_hdr_len + 1 < sizeof(d->chunk_hdr)) {
+                    d->chunk_hdr[d->chunk_hdr_len++] = ch;
+                }
+                break;
+            case 1: /* expecting \n after size \r */
+                if (ch == '\n') d->chunk_state = (d->chunk_rem == 0) ? 5 : 2;
+                break;
+            case 2: /* reading chunk payload */
+                http_dec_push_body_byte(d, ch, cb, ctx);
+                if (d->chunk_rem > 0) d->chunk_rem--;
+                if (d->chunk_rem == 0) d->chunk_state = 3;
+                break;
+            case 3: /* \r after chunk payload */
+                if (ch == '\r') d->chunk_state = 4;
+                else if (ch == '\n') d->chunk_state = 0;
+                break;
+            case 4: /* \n after chunk payload */
+                d->chunk_state = 0;
+                break;
+            default:
+                break;
+        }
+    }
+}
 
 typedef struct {
     LilaInferResult      *res;
@@ -427,6 +530,8 @@ typedef struct {
     void                 *user_ctx;
     RawToolAcc            tacc[LILA_INFER_MAX_TOOL_CALLS];
     size_t                text_len;
+    uint64_t              t_first_tok;
+    int                   is_chunked;
 } SseParseState;
 
 static void parse_oai_sse_data(SseParseState *st, const char *data) {
@@ -435,15 +540,18 @@ static void parse_oai_sse_data(SseParseState *st, const char *data) {
     /* Check delta.content */
     const char *dp = strstr(data, "\"delta\"");
     if (dp) {
-        char piece[2048] = {0};
-        if (inf_json_get_string(dp, "content", piece, sizeof(piece)) && piece[0]) {
-            size_t plen = strlen(piece);
-            if (st->text_len + plen + 1 < st->res->text_cap) {
-                memcpy(st->res->text + st->text_len, piece, plen + 1);
-                st->text_len += plen;
+        char *piece = (char *)malloc(24576);
+        if (piece) {
+            if (inf_json_get_string(dp, "content", piece, 24576) && piece[0]) {
+                size_t plen = strlen(piece);
+                if (st->text_len + plen + 1 < st->res->text_cap) {
+                    memcpy(st->res->text + st->text_len, piece, plen + 1);
+                    st->text_len += plen;
+                }
+                st->res->gen_tokens++;
+                if (st->on_token) st->on_token(piece, plen, st->user_ctx);
             }
-            st->res->gen_tokens++;
-            if (st->on_token) st->on_token(piece, plen, st->user_ctx);
+            free(piece);
         }
 
         /* Check delta.tool_calls */
@@ -452,20 +560,22 @@ static void parse_oai_sse_data(SseParseState *st, const char *data) {
             int idx = inf_json_get_int(tcp, "index", 0);
             if (idx >= 0 && idx < LILA_INFER_MAX_TOOL_CALLS) {
                 RawToolAcc *ta = &st->tacc[idx];
-                char id[64] = {0}, name[64] = {0}, args[2048] = {0};
+                char id[64] = {0}, name[64] = {0};
+                char *args = (char *)malloc(24576);
                 if (inf_json_get_string(tcp, "id", id, sizeof(id)) && id[0] && !ta->id[0]) {
                     snprintf(ta->id, sizeof(ta->id), "%s", id);
                 }
                 if (inf_json_get_string(tcp, "name", name, sizeof(name)) && name[0] && !ta->name[0]) {
                     snprintf(ta->name, sizeof(ta->name), "%s", name);
                 }
-                if (inf_json_get_string(tcp, "arguments", args, sizeof(args)) && args[0]) {
+                if (args && inf_json_get_string(tcp, "arguments", args, 24576) && args[0]) {
                     size_t al = strlen(args);
                     if (ta->args_len + al + 1 < sizeof(ta->args)) {
                         memcpy(ta->args + ta->args_len, args, al + 1);
                         ta->args_len += al;
                     }
                 }
+                free(args);
             }
         }
     }
@@ -473,6 +583,24 @@ static void parse_oai_sse_data(SseParseState *st, const char *data) {
     char fr[24] = {0};
     if (inf_json_get_string(data, "finish_reason", fr, sizeof(fr)) && fr[0] && strcmp(fr, "null") != 0) {
         snprintf(st->res->finish_reason, sizeof(st->res->finish_reason), "%s", fr);
+    }
+}
+
+static void on_oai_line(const char *line, void *ctx) {
+    SseParseState *st = (SseParseState *)ctx;
+    if (strncmp(line, "data:", 5) == 0) {
+        if (st->t_first_tok == 0) st->t_first_tok = lila_hal_now_ms();
+        const char *dp = line + 5;
+        while (*dp == ' ') dp++;
+        parse_oai_sse_data(st, dp);
+    } else if (line[0] == '{' && st->text_len == 0) {
+        char *full = (char *)malloc(24576);
+        if (full && inf_json_get_string(line, "content", full, 24576) && full[0]) {
+            snprintf(st->res->text, st->res->text_cap, "%s", full);
+            st->text_len = strlen(st->res->text);
+            if (st->on_token) st->on_token(st->res->text, st->text_len, st->user_ctx);
+        }
+        free(full);
     }
 }
 
@@ -502,6 +630,11 @@ static int build_oai_request_body(
     if (im->transient_ctx[0]) {
         inf_json_escape(im->transient_ctx, esc, 16384);
         o += (size_t)snprintf(out_buf + o, out_cap - o, "\\n\\n%s", esc);
+    }
+    if (!params || params->enable_tools) {
+        o += (size_t)snprintf(out_buf + o, out_cap - o,
+            "\\n\\nIMPORTANT: Use the provided native function tools directly (do not print raw <tool_call> tags or dump full code in chat when asked to build/run/deliver something). "
+            "For apps/games/scripts: call sandbox_write, test with sandbox_run, then deliver via artifact_create.");
     }
     o += (size_t)snprintf(out_buf + o, out_cap - o, "\"}");
 
@@ -559,11 +692,11 @@ static int oai_vt_chat(
     return -1;
 #else
     uint64_t t0 = lila_hal_now_ms();
-    char *body = (char *)malloc(131072);
+    char *body = (char *)malloc(196608);
     char *hdr  = (char *)malloc(4096);
     if (!body || !hdr) { free(body); free(hdr); return -1; }
 
-    int blen = build_oai_request_body(im, ctx, user_text, params, body, 131072);
+    int blen = build_oai_request_body(im, ctx, user_text, params, body, 196608);
     if (blen <= 0) { free(body); free(hdr); return -1; }
 
     char auth_hdr[320] = {0};
@@ -594,67 +727,30 @@ static int oai_vt_chat(
     free(body);
     free(hdr);
 
-    SseParseState st;
-    memset(&st, 0, sizeof(st));
-    st.res = out_res;
-    st.on_token = on_token;
-    st.user_ctx = user_ctx;
+    SseParseState *st = (SseParseState *)calloc(1, sizeof(SseParseState));
+    HttpStreamDecoder *dec = (HttpStreamDecoder *)calloc(1, sizeof(HttpStreamDecoder));
+    char *line = (char *)malloc(65536);
+    if (!st || !dec || !line) {
+        free(st); free(dec); free(line);
+        oai_conn_close(&conn);
+        return -1;
+    }
+    st->res = out_res;
+    st->on_token = on_token;
+    st->user_ctx = user_ctx;
+    dec->line = line;
+    dec->line_cap = 65536;
 
-    char *line = (char *)malloc(32768);
-    if (!line) { oai_conn_close(&conn); return -1; }
-    size_t lpos = 0;
-    int in_body = 0, blank_state = 0, http_status = 0, is_chunked = 0;
-    char hdr_buf[2048] = {0};
-    size_t hdr_pos = 0;
     char chunk[2048];
-    uint64_t t_first_tok = 0;
-
     while (!(cancel_flag && *cancel_flag)) {
         int n = oai_conn_read(&conn, chunk, sizeof(chunk));
         if (n <= 0) break;
-        for (int i = 0; i < n; ++i) {
-            char ch = chunk[i];
-            if (!in_body) {
-                if (hdr_pos + 1 < sizeof(hdr_buf)) hdr_buf[hdr_pos++] = ch;
-                if ((blank_state == 0 && ch == '\r') ||
-                    (blank_state == 1 && ch == '\n') ||
-                    (blank_state == 2 && ch == '\r') ||
-                    (blank_state == 3 && ch == '\n')) {
-                    blank_state++;
-                    if (blank_state == 4) {
-                        in_body = 1;
-                        hdr_buf[hdr_pos] = '\0';
-                        (void)sscanf(hdr_buf, "HTTP/%*s %d", &http_status);
-                        if (strstr(hdr_buf, "chunked") || strstr(hdr_buf, "Chunked")) is_chunked = 1;
-                    }
-                } else {
-                    blank_state = (ch == '\r') ? 1 : 0;
-                }
-                continue;
-            }
-            if (ch == '\n') {
-                line[lpos] = '\0';
-                if (strncmp(line, "data:", 5) == 0) {
-                    if (t_first_tok == 0) t_first_tok = lila_hal_now_ms();
-                    const char *dp = line + 5;
-                    while (*dp == ' ') dp++;
-                    parse_oai_sse_data(&st, dp);
-                } else if (!is_chunked && line[0] == '{' && st.text_len == 0) {
-                    /* Non-streaming JSON fallback */
-                    char full[8192] = {0};
-                    if (inf_json_get_string(line, "content", full, sizeof(full)) && full[0]) {
-                        snprintf(out_res->text, out_res->text_cap, "%s", full);
-                        st.text_len = strlen(out_res->text);
-                        if (on_token) on_token(out_res->text, st.text_len, user_ctx);
-                    }
-                }
-                lpos = 0;
-            } else if (ch != '\r' && lpos + 1 < 32768) {
-                line[lpos++] = ch;
-            }
-        }
+        http_dec_feed(dec, chunk, n, on_oai_line, st);
     }
+    int http_status = dec->http_status;
+    uint64_t t_first_tok = st->t_first_tok;
     free(line);
+    free(dec);
     oai_conn_close(&conn);
 
     if (cancel_flag && *cancel_flag) {
@@ -663,25 +759,27 @@ static int oai_vt_chat(
     }
     if (http_status >= 400 || http_status == 0) {
         snprintf(out_res->error, sizeof(out_res->error), "http_status_%d", http_status);
+        free(st);
         return -1;
     }
 
     /* Normalize accumulated native tool_calls */
     for (int i = 0; i < LILA_INFER_MAX_TOOL_CALLS; ++i) {
-        if (!st.tacc[i].name[0]) continue;
+        if (!st->tacc[i].name[0]) continue;
         LilaInferToolCall *tc = &out_res->tool_calls[out_res->tool_call_count];
-        snprintf(tc->tool, sizeof(tc->tool), "%s", st.tacc[i].name);
-        snprintf(tc->call_id, sizeof(tc->call_id), "%s", st.tacc[i].id);
-        if (!inf_json_get_string(st.tacc[i].args, "target", tc->target, sizeof(tc->target))) {
-            if (!inf_json_get_string(st.tacc[i].args, "path", tc->target, sizeof(tc->target))) {
-                (void)inf_json_get_string(st.tacc[i].args, "file", tc->target, sizeof(tc->target));
+        snprintf(tc->tool, sizeof(tc->tool), "%s", st->tacc[i].name);
+        snprintf(tc->call_id, sizeof(tc->call_id), "%s", st->tacc[i].id);
+        if (!inf_json_get_string(st->tacc[i].args, "target", tc->target, sizeof(tc->target))) {
+            if (!inf_json_get_string(st->tacc[i].args, "path", tc->target, sizeof(tc->target))) {
+                (void)inf_json_get_string(st->tacc[i].args, "file", tc->target, sizeof(tc->target));
             }
         }
-        if (!inf_json_get_string(st.tacc[i].args, "content", tc->content, sizeof(tc->content))) {
-            (void)inf_json_get_string(st.tacc[i].args, "code", tc->content, sizeof(tc->content));
+        if (!inf_json_get_string(st->tacc[i].args, "content", tc->content, sizeof(tc->content))) {
+            (void)inf_json_get_string(st->tacc[i].args, "code", tc->content, sizeof(tc->content));
         }
         out_res->tool_call_count++;
     }
+    free(st);
 
     /* Fallback if model emitted <tool_call>...</tool_call> inside text */
     if (out_res->tool_call_count == 0) {
@@ -791,6 +889,7 @@ typedef struct {
     RawToolAcc            tacc[LILA_INFER_MAX_TOOL_CALLS];
     int                   cur_tool_idx;
     size_t                text_len;
+    uint64_t              t_first_tok;
 } AntSseState;
 
 static void parse_ant_sse_data(AntSseState *st, const char *data) {
@@ -816,26 +915,32 @@ static void parse_ant_sse_data(AntSseState *st, const char *data) {
             char dtype[32] = {0};
             (void)inf_json_get_string(dp, "type", dtype, sizeof(dtype));
             if (strcmp(dtype, "text_delta") == 0) {
-                char piece[2048] = {0};
-                if (inf_json_get_string(dp, "text", piece, sizeof(piece)) && piece[0]) {
-                    size_t plen = strlen(piece);
-                    if (st->text_len + plen + 1 < st->res->text_cap) {
-                        memcpy(st->res->text + st->text_len, piece, plen + 1);
-                        st->text_len += plen;
+                char *piece = (char *)malloc(24576);
+                if (piece) {
+                    if (inf_json_get_string(dp, "text", piece, 24576) && piece[0]) {
+                        size_t plen = strlen(piece);
+                        if (st->text_len + plen + 1 < st->res->text_cap) {
+                            memcpy(st->res->text + st->text_len, piece, plen + 1);
+                            st->text_len += plen;
+                        }
+                        st->res->gen_tokens++;
+                        if (st->on_token) st->on_token(piece, plen, st->user_ctx);
                     }
-                    st->res->gen_tokens++;
-                    if (st->on_token) st->on_token(piece, plen, st->user_ctx);
+                    free(piece);
                 }
             } else if (strcmp(dtype, "input_json_delta") == 0 &&
                        st->cur_tool_idx >= 0 && st->cur_tool_idx < LILA_INFER_MAX_TOOL_CALLS) {
-                char pj[2048] = {0};
-                if (inf_json_get_string(dp, "partial_json", pj, sizeof(pj)) && pj[0]) {
-                    RawToolAcc *ta = &st->tacc[st->cur_tool_idx];
-                    size_t pl = strlen(pj);
-                    if (ta->args_len + pl + 1 < sizeof(ta->args)) {
-                        memcpy(ta->args + ta->args_len, pj, pl + 1);
-                        ta->args_len += pl;
+                char *pj = (char *)malloc(24576);
+                if (pj) {
+                    if (inf_json_get_string(dp, "partial_json", pj, 24576) && pj[0]) {
+                        RawToolAcc *ta = &st->tacc[st->cur_tool_idx];
+                        size_t pl = strlen(pj);
+                        if (ta->args_len + pl + 1 < sizeof(ta->args)) {
+                            memcpy(ta->args + ta->args_len, pj, pl + 1);
+                            ta->args_len += pl;
+                        }
                     }
+                    free(pj);
                 }
             }
         }
@@ -846,6 +951,16 @@ static void parse_ant_sse_data(AntSseState *st, const char *data) {
         if (inf_json_get_string(data, "stop_reason", sr, sizeof(sr)) && sr[0]) {
             snprintf(st->res->finish_reason, sizeof(st->res->finish_reason), "%s", sr);
         }
+    }
+}
+
+static void on_ant_line(const char *line, void *ctx) {
+    AntSseState *st = (AntSseState *)ctx;
+    if (strncmp(line, "data:", 5) == 0) {
+        if (st->t_first_tok == 0) st->t_first_tok = lila_hal_now_ms();
+        const char *dp = line + 5;
+        while (*dp == ' ') dp++;
+        parse_ant_sse_data(st, dp);
     }
 }
 
@@ -928,11 +1043,11 @@ static int ant_vt_chat(
     return -1;
 #else
     uint64_t t0 = lila_hal_now_ms();
-    char *body = (char *)malloc(131072);
+    char *body = (char *)malloc(196608);
     char *hdr  = (char *)malloc(4096);
     if (!body || !hdr) { free(body); free(hdr); return -1; }
 
-    int blen = build_ant_request_body(im, ctx, user_text, params, body, 131072);
+    int blen = build_ant_request_body(im, ctx, user_text, params, body, 196608);
     if (blen <= 0) { free(body); free(hdr); return -1; }
 
     char key_hdr[320] = {0};
@@ -964,59 +1079,31 @@ static int ant_vt_chat(
     free(body);
     free(hdr);
 
-    AntSseState st;
-    memset(&st, 0, sizeof(st));
-    st.res = out_res;
-    st.on_token = on_token;
-    st.user_ctx = user_ctx;
-    st.cur_tool_idx = -1;
+    AntSseState *st = (AntSseState *)calloc(1, sizeof(AntSseState));
+    HttpStreamDecoder *dec = (HttpStreamDecoder *)calloc(1, sizeof(HttpStreamDecoder));
+    char *line = (char *)malloc(65536);
+    if (!st || !dec || !line) {
+        free(st); free(dec); free(line);
+        oai_conn_close(&conn);
+        return -1;
+    }
+    st->res = out_res;
+    st->on_token = on_token;
+    st->user_ctx = user_ctx;
+    st->cur_tool_idx = -1;
+    dec->line = line;
+    dec->line_cap = 65536;
 
-    char *line = (char *)malloc(32768);
-    if (!line) { oai_conn_close(&conn); return -1; }
-    size_t lpos = 0;
-    int in_body = 0, blank_state = 0, http_status = 0;
-    char hdr_buf[2048] = {0};
-    size_t hdr_pos = 0;
     char chunk[2048];
-    uint64_t t_first_tok = 0;
-
     while (!(cancel_flag && *cancel_flag)) {
         int n = oai_conn_read(&conn, chunk, sizeof(chunk));
         if (n <= 0) break;
-        for (int i = 0; i < n; ++i) {
-            char ch = chunk[i];
-            if (!in_body) {
-                if (hdr_pos + 1 < sizeof(hdr_buf)) hdr_buf[hdr_pos++] = ch;
-                if ((blank_state == 0 && ch == '\r') ||
-                    (blank_state == 1 && ch == '\n') ||
-                    (blank_state == 2 && ch == '\r') ||
-                    (blank_state == 3 && ch == '\n')) {
-                    blank_state++;
-                    if (blank_state == 4) {
-                        in_body = 1;
-                        hdr_buf[hdr_pos] = '\0';
-                        (void)sscanf(hdr_buf, "HTTP/%*s %d", &http_status);
-                    }
-                } else {
-                    blank_state = (ch == '\r') ? 1 : 0;
-                }
-                continue;
-            }
-            if (ch == '\n') {
-                line[lpos] = '\0';
-                if (strncmp(line, "data:", 5) == 0) {
-                    if (t_first_tok == 0) t_first_tok = lila_hal_now_ms();
-                    const char *dp = line + 5;
-                    while (*dp == ' ') dp++;
-                    parse_ant_sse_data(&st, dp);
-                }
-                lpos = 0;
-            } else if (ch != '\r' && lpos + 1 < 32768) {
-                line[lpos++] = ch;
-            }
-        }
+        http_dec_feed(dec, chunk, n, on_ant_line, st);
     }
+    int http_status = dec->http_status;
+    uint64_t t_first_tok = st->t_first_tok;
     free(line);
+    free(dec);
     oai_conn_close(&conn);
 
     if (cancel_flag && *cancel_flag) {
@@ -1025,24 +1112,26 @@ static int ant_vt_chat(
     }
     if (http_status >= 400 || http_status == 0) {
         snprintf(out_res->error, sizeof(out_res->error), "http_status_%d", http_status);
+        free(st);
         return -1;
     }
 
     for (int i = 0; i < LILA_INFER_MAX_TOOL_CALLS; ++i) {
-        if (!st.tacc[i].name[0]) continue;
+        if (!st->tacc[i].name[0]) continue;
         LilaInferToolCall *tc = &out_res->tool_calls[out_res->tool_call_count];
-        snprintf(tc->tool, sizeof(tc->tool), "%s", st.tacc[i].name);
-        snprintf(tc->call_id, sizeof(tc->call_id), "%s", st.tacc[i].id);
-        if (!inf_json_get_string(st.tacc[i].args, "target", tc->target, sizeof(tc->target))) {
-            if (!inf_json_get_string(st.tacc[i].args, "path", tc->target, sizeof(tc->target))) {
-                (void)inf_json_get_string(st.tacc[i].args, "file", tc->target, sizeof(tc->target));
+        snprintf(tc->tool, sizeof(tc->tool), "%s", st->tacc[i].name);
+        snprintf(tc->call_id, sizeof(tc->call_id), "%s", st->tacc[i].id);
+        if (!inf_json_get_string(st->tacc[i].args, "target", tc->target, sizeof(tc->target))) {
+            if (!inf_json_get_string(st->tacc[i].args, "path", tc->target, sizeof(tc->target))) {
+                (void)inf_json_get_string(st->tacc[i].args, "file", tc->target, sizeof(tc->target));
             }
         }
-        if (!inf_json_get_string(st.tacc[i].args, "content", tc->content, sizeof(tc->content))) {
-            (void)inf_json_get_string(st.tacc[i].args, "code", tc->content, sizeof(tc->content));
+        if (!inf_json_get_string(st->tacc[i].args, "content", tc->content, sizeof(tc->content))) {
+            (void)inf_json_get_string(st->tacc[i].args, "code", tc->content, sizeof(tc->content));
         }
         out_res->tool_call_count++;
     }
+    free(st);
     if (out_res->tool_call_count == 0) {
         extract_xml_tool_calls(out_res->text, out_res);
     }

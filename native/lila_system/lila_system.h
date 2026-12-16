@@ -35,6 +35,10 @@ typedef struct LilaSentinelSnapshot {
     char     arch[24];
     char     kernel[64];
     char     gpu_hint[64];
+    char     thermals[128];
+    char     fans[96];
+    char     battery[96];
+    char     components[192];
     char     highest_tier[16]; /* "normal", "elevated", "critical" */
 } LilaSentinelSnapshot;
 

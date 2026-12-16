@@ -123,7 +123,7 @@ int lila_hal_random_bytes(uint8_t *out, size_t len) {
 /* ------------------------------------------------------------------------- */
 
 #define MAX_CHAT_ITEMS 160
-#define CHAT_TEXT_CAP  8192
+#define CHAT_TEXT_CAP  16384
 
 typedef struct {
     int  kind; /* 0=Lila, 1=User, 2=Warning */
@@ -2725,7 +2725,7 @@ static void paint_conversation_bubbles(HDC hdc, GpGraphics *gr) {
     lila_fill_rounded_box(&g.gp, gr, (float)rc.left, (float)rc.top, (float)cw, (float)ch,
                           12.0f * g.dpi_scale, GP_ARGB(255, 14, 17, 23), 0, 0.0f);
 
-    int padOuter = S(10), padX = S(11), padY = S(8), maxBubbleW = S(260);
+    int padOuter = S(10), padX = S(11), padY = S(8), maxBubbleW = S(296);
     if (maxBubbleW > cw - padOuter * 2) maxBubbleW = cw - padOuter * 2;
     int maxTextW = maxBubbleW - padX * 2;
     if (maxTextW < S(60)) maxTextW = S(60);
@@ -2742,7 +2742,7 @@ static void paint_conversation_bubbles(HDC hdc, GpGraphics *gr) {
         g.msgs[i].artifact_rect = (RECT){ 0, 0, 0, 0 };
         MultiByteToWideChar(CP_UTF8, 0, g.msgs[i].text, -1, wbuf, CHAT_TEXT_CAP);
         RECT mr = { 0, 0, maxTextW, 0 };
-        DrawTextW(hdc, wbuf, -1, &mr, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+        DrawTextW(hdc, wbuf, -1, &mr, DT_CALCRECT | DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX);
         int tw = mr.right + S(8);
         int th = mr.bottom + S(8);
         if (tw > maxTextW) tw = maxTextW;
@@ -2754,7 +2754,7 @@ static void paint_conversation_bubbles(HDC hdc, GpGraphics *gr) {
         b_heights[i] = th + padY * 2 + extra_art;
         total_h += b_heights[i] + S(10);
     }
-    total_h += padOuter;
+    total_h += padOuter + S(14);
 
     g.max_scroll_y = (total_h > ch) ? (total_h - ch) : 0;
     if (g.scroll_y > g.max_scroll_y) g.scroll_y = g.max_scroll_y;
@@ -2787,7 +2787,7 @@ static void paint_conversation_bubbles(HDC hdc, GpGraphics *gr) {
             int art_h = g.msgs[i].artifact_name[0] ? S(30) : 0;
             RECT tr = { bx + padX, y + padY, bx + bw - padX, y + bh - padY - art_h };
             SetTextColor(hdc, RGB(245, 247, 250));
-            DrawTextW(hdc, wbuf, -1, &tr, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
+            DrawTextW(hdc, wbuf, -1, &tr, DT_LEFT | DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX);
             if (g.msgs[i].artifact_name[0]) {
                 RECT pr = { bx + padX, y + bh - padY - S(24), bx + bw - padX, y + bh - padY };
                 lila_fill_rounded_box(&g.gp, gr, (float)pr.left, (float)pr.top,

@@ -518,11 +518,15 @@ static void prepare_chat_capability_context(LilaDaemon *d, const char *user_text
                   ci_has_kw(user_text, "memory") || ci_has_kw(user_text, "disk") ||
                   ci_has_kw(user_text, "hardware") || ci_has_kw(user_text, "system info") ||
                   ci_has_kw(user_text, "performance") || ci_has_kw(user_text, "specs") ||
-                  ci_has_kw(user_text, "uptime") || ci_has_kw(user_text, "status");
+                  ci_has_kw(user_text, "uptime") || ci_has_kw(user_text, "status") ||
+                  ci_has_kw(user_text, "fan") || ci_has_kw(user_text, "temp") ||
+                  ci_has_kw(user_text, "thermal") || ci_has_kw(user_text, "battery") ||
+                  ci_has_kw(user_text, "component") || ci_has_kw(user_text, "gpu");
     int want_hub = ci_has_kw(user_text, "hub") || ci_has_kw(user_text, "module") ||
                    ci_has_kw(user_text, "system") || ci_has_kw(user_text, "capabilit") ||
                    ci_has_kw(user_text, "harness") || ci_has_kw(user_text, "sensa") ||
-                   ci_has_kw(user_text, "sandbox") || ci_has_kw(user_text, "approval");
+                   ci_has_kw(user_text, "sandbox") || ci_has_kw(user_text, "approval") ||
+                   ci_has_kw(user_text, "skill");
 
     int want_devices = ci_has_kw(user_text, "device") || ci_has_kw(user_text, "phone") ||
                        ci_has_kw(user_text, "esp32") || ci_has_kw(user_text, "mcu") ||
@@ -547,10 +551,12 @@ static void prepare_chat_capability_context(LilaDaemon *d, const char *user_text
         lila_infer_get_info(d->infer, &iinfo);
         o += (size_t)snprintf(out_ctx + o, out_cap - o,
             "- Hardware: CPU=%s (%u cores, %u MHz, %.1f%% load, 1m=%.2f), Arch=%s, OS=%s, GPU=%s\n"
+            "- Sensors & Components: Thermals=%s | Fans=%s | Battery=%s | Components=%s\n"
             "- Memory/Disk: RAM=%llu/%llu MB used (%llu MB free), Disk=%.1f/%.1f GB free, Daemon RSS=%llu MB, Health=%s\n"
             "- Inference Engine: provider=%s, model=%s, last_decode=%.2f tok/s, last_prefill=%.1f ms\n",
             snap.cpu_model, snap.cpu_cores, snap.cpu_mhz, snap.cpu_usage_pct, snap.load_1m,
             snap.arch, snap.kernel, snap.gpu_hint,
+            snap.thermals, snap.fans, snap.battery, snap.components,
             (unsigned long long)used_mb, (unsigned long long)snap.mem_total_mb,
             (unsigned long long)snap.mem_avail_mb,
             (double)snap.disk_free_mb / 1024.0, (double)snap.disk_total_mb / 1024.0,
@@ -630,18 +636,19 @@ static int run_chat_with_tools(
 
     char *cap_ctx = (char *)calloc(1, 2048);
     char *round_reply = (char *)calloc(1, 32768);
-    char *cur_prompt = (char *)calloc(1, 8192);
-    char *exec_out = (char *)calloc(1, 8192);
+    char *cur_prompt = (char *)calloc(1, 24576);
+    char *exec_out = (char *)calloc(1, 16384);
     char *esc_tmp = (char *)calloc(1, 16384);
     char *sse_frame = (char *)calloc(1, 20480);
-    if (!cap_ctx || !round_reply || !cur_prompt || !exec_out || !esc_tmp || !sse_frame) {
+    LilaInferResult *res = (LilaInferResult *)calloc(1, sizeof(LilaInferResult));
+    if (!cap_ctx || !round_reply || !cur_prompt || !exec_out || !esc_tmp || !sse_frame || !res) {
         free(cap_ctx); free(round_reply); free(cur_prompt);
-        free(exec_out); free(esc_tmp); free(sse_frame);
+        free(exec_out); free(esc_tmp); free(sse_frame); free(res);
         return -1;
     }
 
     prepare_chat_capability_context(d, user_text, cap_ctx, 2048);
-    snprintf(cur_prompt, 8192, "%s", user_text);
+    snprintf(cur_prompt, 24576, "%s", user_text);
 
     size_t tj_len = 0;
     if (out_tools_json && out_tools_cap > 4) {
@@ -651,12 +658,11 @@ static int run_chat_with_tools(
     }
 
     int final_rc = 0;
-    for (int round = 0; round < 4; ++round) {
+    for (int round = 0; round < 8; ++round) {
         round_reply[0] = '\0';
-        LilaInferResult res;
-        memset(&res, 0, sizeof(res));
-        res.text = round_reply;
-        res.text_cap = 32768;
+        memset(res, 0, sizeof(*res));
+        res->text = round_reply;
+        res->text_cap = 32768;
 
         LilaInferParams ip;
         ip.max_new_tokens = 0u;
@@ -670,41 +676,41 @@ static int run_chat_with_tools(
         lila_infer_set_transient_context(d->infer, (round == 0 && cap_ctx[0]) ? cap_ctx : NULL);
         int rc = lila_infer_chat(
             d->infer, &d->chat_ctx, cur_prompt, &ip, &d->cancel_flag,
-            on_token, token_ctx, &res
+            on_token, token_ctx, res
         );
         lila_infer_set_transient_context(d->infer, NULL);
-        if (rc == 0 && res.tok_per_sec > 0.0) {
-            d->last_tok_per_sec = res.tok_per_sec;
-            d->last_prefill_ms  = res.prefill_ms;
+        if (rc == 0 && res->tok_per_sec > 0.0) {
+            d->last_tok_per_sec = res->tok_per_sec;
+            d->last_prefill_ms  = res->prefill_ms;
         }
 #ifndef _WIN32
         pthread_mutex_unlock(&d->asi_mu);
 #endif
         if (out_stats) {
-            out_stats->gen_tokens += res.gen_tokens;
-            out_stats->decode_ms  += res.decode_ms;
-            if (round == 0) out_stats->prefill_ms = res.prefill_ms;
-            if (res.tok_per_sec > 0.0) out_stats->tok_per_sec = res.tok_per_sec;
-            out_stats->cancelled = res.cancelled;
-            out_stats->prefix_reused = res.prefix_reused;
+            out_stats->gen_tokens += res->gen_tokens;
+            out_stats->decode_ms  += res->decode_ms;
+            if (round == 0) out_stats->prefill_ms = res->prefill_ms;
+            if (res->tok_per_sec > 0.0) out_stats->tok_per_sec = res->tok_per_sec;
+            out_stats->cancelled = res->cancelled;
+            out_stats->prefix_reused = res->prefix_reused;
         }
         if (rc != 0) {
-            if (!round_reply[0] && res.error[0]) snprintf(out_reply, out_cap, "Inference error: %s", res.error);
+            if (!round_reply[0] && res->error[0]) snprintf(out_reply, out_cap, "Inference error: %s", res->error);
             final_rc = rc;
             break;
         }
 
-        if (res.tool_call_count <= 0 || d->cancel_flag) {
+        if (res->tool_call_count <= 0 || d->cancel_flag) {
             snprintf(out_reply, out_cap, "%s", round_reply);
             break;
         }
 
-        char combined_results[6144];
+        char combined_results[12288];
         size_t cr_len = 0;
         combined_results[0] = '\0';
 
-        for (int ti = 0; ti < res.tool_call_count; ++ti) {
-            const LilaInferToolCall *tc = &res.tool_calls[ti];
+        for (int ti = 0; ti < res->tool_call_count; ++ti) {
+            const LilaInferToolCall *tc = &res->tool_calls[ti];
             if (!tc->tool[0]) continue;
 
             exec_out[0] = '\0';
@@ -712,13 +718,13 @@ static int run_chat_with_tools(
 #ifndef _WIN32
             pthread_mutex_lock(&d->state_mu);
 #endif
-            int hrc = lila_harness_invoke(&d->harness, tc->tool, tc->target, tc->content, exec_out, 8192, inv_id);
+            int hrc = lila_harness_invoke(&d->harness, tc->tool, tc->target, tc->content, exec_out, 16384, inv_id);
 #ifndef _WIN32
             pthread_mutex_unlock(&d->state_mu);
 #endif
             const char *st_label = (hrc == 0) ? "ok" : (hrc == 1 ? "approval_pending" : (hrc == -3 ? "denied" : "error"));
             if (hrc == 1 && !exec_out[0]) {
-                snprintf(exec_out, 8192, "Approval required (%s). Waiting for owner decision.", inv_id);
+                snprintf(exec_out, 16384, "Approval required (%s). Waiting for owner decision.", inv_id);
             }
 
             if (out_tools_json && out_tools_cap > tj_len + 64) {
@@ -760,17 +766,17 @@ static int run_chat_with_tools(
 
             if (cr_len + 256 < sizeof(combined_results)) {
                 int cn = snprintf(combined_results + cr_len, sizeof(combined_results) - cr_len,
-                                  "<tool_result tool=\"%s\" status=\"%s\">\n%.1400s\n</tool_result>\n",
+                                  "<tool_result tool=\"%s\" status=\"%s\">\n%.2400s\n</tool_result>\n",
                                   tc->tool, st_label, exec_out);
                 if (cn > 0) cr_len += (size_t)cn;
             }
         }
 
-        if (round == 3) {
+        if (round == 7) {
             snprintf(out_reply, out_cap, "%s", round_reply);
             break;
         }
-        snprintf(cur_prompt, 8192,
+        snprintf(cur_prompt, 24576,
                  "%sUse these tool results to continue helping the user.",
                  combined_results);
     }
@@ -787,7 +793,7 @@ static int run_chat_with_tools(
     }
 
     free(cap_ctx); free(round_reply); free(cur_prompt);
-    free(exec_out); free(esc_tmp); free(sse_frame);
+    free(exec_out); free(esc_tmp); free(sse_frame); free(res);
     return final_rc;
 }
 
