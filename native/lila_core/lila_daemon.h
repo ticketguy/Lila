@@ -25,8 +25,11 @@ typedef struct LilaDaemonConfig {
     const char *profile_path;               /* optional binary LOIA profile persistence file */
     const char *asi_lib_path;               /* optional liblila_asi.so path */
     const char *asi_model_path;             /* optional .asi cartridge path */
-    uint32_t    asi_max_ctx;                /* default 2048 */
+    uint32_t    asi_max_ctx;                /* default 4096 */
     uint32_t    asi_n_threads;              /* default 2 */
+    const char *llm_base_url;               /* optional OpenAI-compatible http(s):// URL */
+    const char *llm_model;                  /* optional OpenAI-compatible model name */
+    const char *llm_api_key;                /* optional Bearer API key */
     const char *tls_server_cert;            /* optional PEM server cert (enables HTTPS) */
     const char *tls_server_key;             /* optional PEM server key */
     const char *tls_client_ca;              /* optional PEM client CA (enables mTLS) */

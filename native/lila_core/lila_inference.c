@@ -1,0 +1,775 @@
+/*
+ * lila_inference.c — Provider-Neutral Pure-C11 Inference Interface & Backends
+ *
+ * Implements:
+ *   1. Native ASI backend (wrapping LilaAsiBridge, zero changes to engine/asi)
+ *   2. Generic OpenAI-compatible HTTP/HTTPS backend (local or hosted, optional API key)
+ */
+
+#include "lila_inference.h"
+#include "lila_tls.h"
+#include "../lila_hal.h"
+
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifndef _WIN32
+#include <netdb.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <sys/types.h>
+#include <unistd.h>
+#endif
+
+/* ------------------------------------------------------------------------- */
+/* 1. Shared JSON & <tool_call> Helpers                                      */
+/* ------------------------------------------------------------------------- */
+
+static size_t inf_json_escape(const char *src, char *dst, size_t cap) {
+    if (!dst || cap == 0) return 0;
+    if (!src) { dst[0] = '\0'; return 0; }
+    size_t o = 0;
+    for (const unsigned char *p = (const unsigned char *)src; *p && o + 7 < cap; ++p) {
+        unsigned char c = *p;
+        if (c == '"')       { dst[o++] = '\\'; dst[o++] = '"'; }
+        else if (c == '\\') { dst[o++] = '\\'; dst[o++] = '\\'; }
+        else if (c == '\n') { dst[o++] = '\\'; dst[o++] = 'n'; }
+        else if (c == '\r') { dst[o++] = '\\'; dst[o++] = 'r'; }
+        else if (c == '\t') { dst[o++] = '\\'; dst[o++] = 't'; }
+        else if (c < 0x20u) {
+            int n = snprintf(dst + o, cap - o, "\\u%04x", (unsigned)c);
+            if (n > 0) o += (size_t)n;
+        } else {
+            dst[o++] = (char)c;
+        }
+    }
+    dst[o] = '\0';
+    return o;
+}
+
+static int inf_json_get_string(const char *json, const char *key, char *out, size_t cap) {
+    if (!json || !key || !out || cap == 0) return 0;
+    char pat[128];
+    int pn = snprintf(pat, sizeof(pat), "\"%s\"", key);
+    if (pn <= 0 || (size_t)pn >= sizeof(pat)) return 0;
+    const char *p = strstr(json, pat);
+    if (!p) return 0;
+    p += pn;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+    if (*p != ':') return 0;
+    p++;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+    if (*p != '"') return 0;
+    p++;
+
+    size_t i = 0;
+    while (*p && *p != '"' && i + 1 < cap) {
+        if (*p == '\\' && p[1]) {
+            p++;
+            switch (*p) {
+                case 'n':  out[i++] = '\n'; break;
+                case 'r':  out[i++] = '\r'; break;
+                case 't':  out[i++] = '\t'; break;
+                case '"':  out[i++] = '"';  break;
+                case '\\': out[i++] = '\\'; break;
+                case '/':  out[i++] = '/';  break;
+                default:   out[i++] = *p;   break;
+            }
+            p++;
+        } else {
+            out[i++] = *p++;
+        }
+    }
+    out[i] = '\0';
+    return (*p == '"') ? 1 : (i > 0);
+}
+
+static int inf_json_get_int(const char *json, const char *key, int def_val) {
+    if (!json || !key) return def_val;
+    char pat[128];
+    int pn = snprintf(pat, sizeof(pat), "\"%s\"", key);
+    if (pn <= 0 || (size_t)pn >= sizeof(pat)) return def_val;
+    const char *p = strstr(json, pat);
+    if (!p) return def_val;
+    p += pn;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+    if (*p != ':') return def_val;
+    p++;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+    if ((*p >= '0' && *p <= '9') || *p == '-') return atoi(p);
+    return def_val;
+}
+
+/* Extracts up to LILA_INFER_MAX_TOOL_CALLS <tool_call>...</tool_call> blocks */
+static void extract_xml_tool_calls(char *text, LilaInferResult *res) {
+    if (!text || !res) return;
+    const char *cursor = text;
+    while (res->tool_call_count < LILA_INFER_MAX_TOOL_CALLS) {
+        const char *open = strstr(cursor, "<tool_call>");
+        const char *close = open ? strstr(open, "</tool_call>") : NULL;
+        if (!open || !close) break;
+
+        size_t blen = (size_t)(close - (open + 11));
+        char body[4096];
+        if (blen >= sizeof(body)) blen = sizeof(body) - 1;
+        memcpy(body, open + 11, blen);
+        body[blen] = '\0';
+
+        LilaInferToolCall *tc = &res->tool_calls[res->tool_call_count];
+        memset(tc, 0, sizeof(*tc));
+        if (!inf_json_get_string(body, "tool", tc->tool, sizeof(tc->tool))) {
+            (void)inf_json_get_string(body, "name", tc->tool, sizeof(tc->tool));
+        }
+        if (!inf_json_get_string(body, "target", tc->target, sizeof(tc->target))) {
+            (void)inf_json_get_string(body, "path", tc->target, sizeof(tc->target));
+        }
+        (void)inf_json_get_string(body, "content", tc->content, sizeof(tc->content));
+        if (tc->tool[0]) {
+            res->tool_call_count++;
+        }
+        cursor = close + 12;
+    }
+
+    if (res->tool_call_count > 0) {
+        /* Strip raw <tool_call>...</tool_call> markup from display text */
+        char *first = strstr(text, "<tool_call>");
+        if (first) {
+            *first = '\0';
+            size_t len = strlen(text);
+            while (len > 0 && (text[len - 1] == ' ' || text[len - 1] == '\n' || text[len - 1] == '\r')) {
+                text[--len] = '\0';
+            }
+        }
+    }
+}
+
+/* ------------------------------------------------------------------------- */
+/* 2. Native ASI Backend                                                     */
+/* ------------------------------------------------------------------------- */
+
+typedef struct {
+    LilaAsiBridge *bridge;
+} AsiBackendImpl;
+
+static int asi_vt_is_ready(const LilaInference *inf) {
+    const AsiBackendImpl *im = (const AsiBackendImpl *)inf->impl;
+    return (im && im->bridge) ? lila_asi_bridge_is_ready(im->bridge) : 0;
+}
+
+static void asi_vt_get_info(const LilaInference *inf, LilaInferInfo *out) {
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+    snprintf(out->provider, sizeof(out->provider), "asi");
+    snprintf(out->endpoint, sizeof(out->endpoint), "local://liblila_asi.so");
+    out->caps = LILA_INFER_CAP_STREAMING | LILA_INFER_CAP_PREFIX_CACHE | LILA_INFER_CAP_LOCAL;
+
+    const AsiBackendImpl *im = (const AsiBackendImpl *)inf->impl;
+    if (!im || !im->bridge) return;
+    LilaAsiMeta meta;
+    lila_asi_bridge_meta(im->bridge, &meta);
+    out->ready = lila_asi_bridge_is_ready(im->bridge);
+    snprintf(out->engine_version, sizeof(out->engine_version), "%s", meta.engine_version);
+    snprintf(out->model_name, sizeof(out->model_name), "%s", meta.model_name);
+    out->cartridge_version = meta.cartridge_version;
+    out->n_layers = meta.n_layers;
+    out->hidden_size = meta.hidden_size;
+    out->model_size_mb = meta.total_size_mb;
+    out->prefix_cache_ready = meta.prefix_cache_ready;
+}
+
+static void asi_vt_set_transient(LilaInference *inf, const char *ctx_text) {
+    AsiBackendImpl *im = (AsiBackendImpl *)inf->impl;
+    if (im && im->bridge) lila_asi_bridge_set_transient_context(im->bridge, ctx_text);
+}
+
+static int asi_vt_chat(
+    LilaInference *inf,
+    LilaContextWindow *ctx,
+    const char *user_text,
+    const LilaInferParams *params,
+    const volatile int *cancel_flag,
+    LilaAsiTokenCallback on_token,
+    void *user_ctx,
+    LilaInferResult *out_res
+) {
+    AsiBackendImpl *im = (AsiBackendImpl *)inf->impl;
+    if (!im || !im->bridge || !out_res || !out_res->text || out_res->text_cap < 32) return -1;
+
+    uint32_t max_tok = params ? params->max_new_tokens : 0u;
+    float temp = params ? params->temperature : 0.55f;
+    LilaAsiGenStats st;
+    memset(&st, 0, sizeof(st));
+
+    int rc = lila_asi_bridge_chat_ex(
+        im->bridge, ctx, user_text, max_tok, temp,
+        cancel_flag, on_token, user_ctx,
+        out_res->text, out_res->text_cap, &st
+    );
+    out_res->prompt_tokens = st.prompt_tokens;
+    out_res->gen_tokens    = st.gen_tokens;
+    out_res->prefill_ms    = st.prefill_ms;
+    out_res->decode_ms     = st.decode_ms;
+    out_res->tok_per_sec   = st.tok_per_sec;
+    out_res->prefix_reused = st.prefix_reused;
+    out_res->cancelled     = st.cancelled;
+    if (rc == 0) {
+        extract_xml_tool_calls(out_res->text, out_res);
+        snprintf(out_res->finish_reason, sizeof(out_res->finish_reason), "%s",
+                 out_res->tool_call_count > 0 ? "tool_calls" : (st.cancelled ? "cancelled" : "stop"));
+    } else {
+        snprintf(out_res->error, sizeof(out_res->error), "asi_generation_failed");
+    }
+    return rc;
+}
+
+static void asi_vt_destroy(LilaInference *inf) {
+    if (!inf) return;
+    AsiBackendImpl *im = (AsiBackendImpl *)inf->impl;
+    if (im) {
+        if (im->bridge) lila_asi_bridge_close(im->bridge);
+        free(im);
+    }
+    free(inf);
+}
+
+static const LilaInferVTable k_asi_vt = {
+    asi_vt_is_ready,
+    asi_vt_get_info,
+    asi_vt_set_transient,
+    asi_vt_chat,
+    asi_vt_destroy
+};
+
+LilaInference *lila_infer_open_asi(const LilaAsiBridgeConfig *cfg, char *err_buf, size_t err_cap) {
+    LilaAsiBridge *b = lila_asi_bridge_open(cfg, err_buf, err_cap);
+    if (!b) return NULL;
+    LilaInference *inf = (LilaInference *)calloc(1, sizeof(LilaInference));
+    AsiBackendImpl *im = (AsiBackendImpl *)calloc(1, sizeof(AsiBackendImpl));
+    if (!inf || !im) {
+        free(inf); free(im);
+        lila_asi_bridge_close(b);
+        return NULL;
+    }
+    im->bridge = b;
+    inf->vt = &k_asi_vt;
+    inf->impl = im;
+    return inf;
+}
+
+/* ------------------------------------------------------------------------- */
+/* 3. Generic OpenAI-Compatible HTTP/HTTPS Backend                           */
+/* ------------------------------------------------------------------------- */
+
+typedef struct {
+    char     base_url[256];
+    char     host[128];
+    uint16_t port;
+    int      use_tls;
+    char     path[256];
+    char     model[128];
+    char     api_key[256];
+    int      timeout_sec;
+    int      is_local;
+    char     transient_ctx[2048];
+} OpenAiCompatImpl;
+
+static int parse_http_url(const char *url, int *out_tls, char *out_host, size_t hcap, uint16_t *out_port, char *out_path, size_t pcap) {
+    if (!url || !url[0]) return -1;
+    const char *p = url;
+    int tls = 0;
+    if (strncmp(p, "https://", 8) == 0) { tls = 1; p += 8; }
+    else if (strncmp(p, "http://", 7) == 0) { tls = 0; p += 7; }
+    else return -1;
+
+    const char *slash = strchr(p, '/');
+    size_t hlen = slash ? (size_t)(slash - p) : strlen(p);
+    char hostport[160];
+    if (hlen == 0 || hlen >= sizeof(hostport)) return -1;
+    memcpy(hostport, p, hlen);
+    hostport[hlen] = '\0';
+
+    char *colon = strrchr(hostport, ':');
+    uint16_t port = tls ? 443 : 80;
+    if (colon) {
+        *colon = '\0';
+        int pv = atoi(colon + 1);
+        if (pv <= 0 || pv > 65535) return -1;
+        port = (uint16_t)pv;
+    }
+    snprintf(out_host, hcap, "%.127s", hostport);
+    *out_tls = tls;
+    *out_port = port;
+
+    const char *raw_path = slash ? slash : "";
+    char clean_path[220];
+    snprintf(clean_path, sizeof(clean_path), "%s", raw_path);
+    size_t plen = strlen(clean_path);
+    while (plen > 0 && clean_path[plen - 1] == '/') clean_path[--plen] = '\0';
+
+    const char *sfx = "/chat/completions";
+    size_t slen = strlen(sfx);
+    if (plen >= slen && strcmp(clean_path + plen - slen, sfx) == 0) {
+        snprintf(out_path, pcap, "%s", clean_path);
+    } else if (plen == 0) {
+        snprintf(out_path, pcap, "/v1/chat/completions");
+    } else {
+        snprintf(out_path, pcap, "%s/chat/completions", clean_path);
+    }
+    return 0;
+}
+
+static int oai_vt_is_ready(const LilaInference *inf) {
+    const OpenAiCompatImpl *im = (const OpenAiCompatImpl *)inf->impl;
+    return (im && im->host[0] && im->model[0]) ? 1 : 0;
+}
+
+static void oai_vt_get_info(const LilaInference *inf, LilaInferInfo *out) {
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+    const OpenAiCompatImpl *im = (const OpenAiCompatImpl *)inf->impl;
+    snprintf(out->provider, sizeof(out->provider), "openai_compat");
+    snprintf(out->engine_version, sizeof(out->engine_version), "1.0");
+    if (!im) return;
+    snprintf(out->model_name, sizeof(out->model_name), "%s", im->model);
+    snprintf(out->endpoint, sizeof(out->endpoint), "%.159s", im->base_url);
+    out->ready = oai_vt_is_ready(inf);
+    out->caps = LILA_INFER_CAP_STREAMING | LILA_INFER_CAP_NATIVE_TOOLS | (im->is_local ? LILA_INFER_CAP_LOCAL : 0u);
+}
+
+static void oai_vt_set_transient(LilaInference *inf, const char *ctx_text) {
+    OpenAiCompatImpl *im = (OpenAiCompatImpl *)inf->impl;
+    if (!im) return;
+    if (ctx_text && ctx_text[0]) snprintf(im->transient_ctx, sizeof(im->transient_ctx), "%s", ctx_text);
+    else im->transient_ctx[0] = '\0';
+}
+
+#ifndef _WIN32
+typedef struct {
+    int          sock;
+    LilaTlsConn *tls;
+} OaiConn;
+
+static int oai_conn_open(OaiConn *c, const OpenAiCompatImpl *im, char *err, size_t ecap) {
+    c->sock = -1;
+    c->tls = NULL;
+    if (im->use_tls) {
+        c->tls = lila_tls_client_connect(im->host, im->port, im->timeout_sec, err, ecap);
+        return c->tls ? 0 : -1;
+    }
+    struct addrinfo hints, *res = NULL;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    char port_s[16];
+    snprintf(port_s, sizeof(port_s), "%u", (unsigned)im->port);
+    if (getaddrinfo(im->host, port_s, &hints, &res) != 0 || !res) {
+        snprintf(err, ecap, "DNS resolve failed for %.80s", im->host);
+        return -1;
+    }
+    int fd = -1;
+    for (struct addrinfo *ai = res; ai; ai = ai->ai_next) {
+        fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+        if (fd < 0) continue;
+        struct timeval tv;
+        tv.tv_sec = im->timeout_sec > 0 ? im->timeout_sec : 120;
+        tv.tv_usec = 0;
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+        if (connect(fd, ai->ai_addr, ai->ai_addrlen) == 0) break;
+        close(fd);
+        fd = -1;
+    }
+    freeaddrinfo(res);
+    if (fd < 0) {
+        snprintf(err, ecap, "TCP connect failed to %.80s:%u", im->host, (unsigned)im->port);
+        return -1;
+    }
+    c->sock = fd;
+    return 0;
+}
+
+static int oai_conn_write(OaiConn *c, const char *buf, int len) {
+    if (c->tls) return lila_tls_write(c->tls, buf, len);
+    int sent = 0;
+    while (sent < len) {
+        int n = (int)send(c->sock, buf + sent, (size_t)(len - sent), 0);
+        if (n <= 0) return -1;
+        sent += n;
+    }
+    return sent;
+}
+
+static int oai_conn_read(OaiConn *c, char *buf, int cap) {
+    if (c->tls) return lila_tls_read(c->tls, buf, cap);
+    return (int)recv(c->sock, buf, (size_t)cap, 0);
+}
+
+static void oai_conn_close(OaiConn *c) {
+    if (c->tls) { lila_tls_close(c->tls); c->tls = NULL; }
+    if (c->sock >= 0) { close(c->sock); c->sock = -1; }
+}
+
+typedef struct {
+    char id[64];
+    char name[64];
+    char args[8192];
+    size_t args_len;
+} RawToolAcc;
+
+typedef struct {
+    LilaInferResult      *res;
+    LilaAsiTokenCallback  on_token;
+    void                 *user_ctx;
+    RawToolAcc            tacc[LILA_INFER_MAX_TOOL_CALLS];
+    size_t                text_len;
+} SseParseState;
+
+static void parse_oai_sse_data(SseParseState *st, const char *data) {
+    if (!data || !data[0] || strcmp(data, "[DONE]") == 0) return;
+
+    /* Check delta.content */
+    const char *dp = strstr(data, "\"delta\"");
+    if (dp) {
+        char piece[2048] = {0};
+        if (inf_json_get_string(dp, "content", piece, sizeof(piece)) && piece[0]) {
+            size_t plen = strlen(piece);
+            if (st->text_len + plen + 1 < st->res->text_cap) {
+                memcpy(st->res->text + st->text_len, piece, plen + 1);
+                st->text_len += plen;
+            }
+            st->res->gen_tokens++;
+            if (st->on_token) st->on_token(piece, plen, st->user_ctx);
+        }
+
+        /* Check delta.tool_calls */
+        const char *tcp = strstr(dp, "\"tool_calls\"");
+        if (tcp) {
+            int idx = inf_json_get_int(tcp, "index", 0);
+            if (idx >= 0 && idx < LILA_INFER_MAX_TOOL_CALLS) {
+                RawToolAcc *ta = &st->tacc[idx];
+                char id[64] = {0}, name[64] = {0}, args[2048] = {0};
+                if (inf_json_get_string(tcp, "id", id, sizeof(id)) && id[0] && !ta->id[0]) {
+                    snprintf(ta->id, sizeof(ta->id), "%s", id);
+                }
+                if (inf_json_get_string(tcp, "name", name, sizeof(name)) && name[0] && !ta->name[0]) {
+                    snprintf(ta->name, sizeof(ta->name), "%s", name);
+                }
+                if (inf_json_get_string(tcp, "arguments", args, sizeof(args)) && args[0]) {
+                    size_t al = strlen(args);
+                    if (ta->args_len + al + 1 < sizeof(ta->args)) {
+                        memcpy(ta->args + ta->args_len, args, al + 1);
+                        ta->args_len += al;
+                    }
+                }
+            }
+        }
+    }
+
+    char fr[24] = {0};
+    if (inf_json_get_string(data, "finish_reason", fr, sizeof(fr)) && fr[0] && strcmp(fr, "null") != 0) {
+        snprintf(st->res->finish_reason, sizeof(st->res->finish_reason), "%s", fr);
+    }
+}
+
+static int build_oai_request_body(
+    const OpenAiCompatImpl *im,
+    const LilaContextWindow *ctx,
+    const char *user_text,
+    const LilaInferParams *params,
+    char *out_buf,
+    size_t out_cap
+) {
+    char *esc = (char *)malloc(16384);
+    if (!esc) return -1;
+
+    size_t o = 0;
+    o += (size_t)snprintf(out_buf + o, out_cap - o,
+        "{\"model\":\"%s\",\"stream\":true,\"temperature\":%.2f",
+        im->model, params ? params->temperature : 0.55f);
+    if (params && params->max_new_tokens > 0) {
+        o += (size_t)snprintf(out_buf + o, out_cap - o, ",\"max_tokens\":%u", params->max_new_tokens);
+    }
+    o += (size_t)snprintf(out_buf + o, out_cap - o, ",\"messages\":[");
+
+    /* System prompt + optional transient telemetry */
+    inf_json_escape(lila_personality_system_prompt(), esc, 16384);
+    o += (size_t)snprintf(out_buf + o, out_cap - o, "{\"role\":\"system\",\"content\":\"%s", esc);
+    if (im->transient_ctx[0]) {
+        inf_json_escape(im->transient_ctx, esc, 16384);
+        o += (size_t)snprintf(out_buf + o, out_cap - o, "\\n\\n%s", esc);
+    }
+    o += (size_t)snprintf(out_buf + o, out_cap - o, "\"}");
+
+    /* Conversation history */
+    if (ctx) {
+        for (int i = 0; i < ctx->count && o + 4096 < out_cap; ++i) {
+            inf_json_escape(ctx->turns[i].text, esc, 16384);
+            o += (size_t)snprintf(out_buf + o, out_cap - o,
+                ",{\"role\":\"%s\",\"content\":\"%s\"}",
+                ctx->turns[i].is_user ? "user" : "assistant", esc);
+        }
+    }
+
+    /* Current user turn */
+    inf_json_escape(user_text, esc, 16384);
+    o += (size_t)snprintf(out_buf + o, out_cap - o, ",{\"role\":\"user\",\"content\":\"%s\"}]", esc);
+
+    /* OpenAI tools schema */
+    if (!params || params->enable_tools) {
+        o += (size_t)snprintf(out_buf + o, out_cap - o,
+            ",\"tools\":["
+            "{\"type\":\"function\",\"function\":{\"name\":\"sandbox_write\",\"description\":\"Write a file inside Lila's isolated sandbox directory.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}}},"
+            "{\"type\":\"function\",\"function\":{\"name\":\"sandbox_run\",\"description\":\"Run a command inside Lila's isolated sandbox directory.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
+            "{\"type\":\"function\",\"function\":{\"name\":\"artifact_create\",\"description\":\"Save a finished deliverable artifact for the user to open on Windows.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}}},"
+            "{\"type\":\"function\",\"function\":{\"name\":\"sentinel_triage\",\"description\":\"Inspect live host CPU, RAM, disk, and health telemetry.\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}},"
+            "{\"type\":\"function\",\"function\":{\"name\":\"file_read\",\"description\":\"Read a local file.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
+            "{\"type\":\"function\",\"function\":{\"name\":\"file_list\",\"description\":\"List files in a directory.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
+            "{\"type\":\"function\",\"function\":{\"name\":\"hub_cmd\",\"description\":\"Send a command to a paired device via LilaHub.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}}"
+            "]");
+    }
+
+    o += (size_t)snprintf(out_buf + o, out_cap - o, "}");
+    free(esc);
+    return (int)o;
+}
+#endif
+
+static int oai_vt_chat(
+    LilaInference *inf,
+    LilaContextWindow *ctx,
+    const char *user_text,
+    const LilaInferParams *params,
+    const volatile int *cancel_flag,
+    LilaAsiTokenCallback on_token,
+    void *user_ctx,
+    LilaInferResult *out_res
+) {
+    OpenAiCompatImpl *im = (OpenAiCompatImpl *)inf->impl;
+    if (!im || !user_text || !out_res || !out_res->text || out_res->text_cap < 32) return -1;
+    out_res->text[0] = '\0';
+
+#ifdef _WIN32
+    (void)ctx; (void)params; (void)cancel_flag; (void)on_token; (void)user_ctx;
+    snprintf(out_res->error, sizeof(out_res->error), "openai_compat_posix_only");
+    return -1;
+#else
+    uint64_t t0 = lila_hal_now_ms();
+    char *body = (char *)malloc(131072);
+    char *hdr  = (char *)malloc(4096);
+    if (!body || !hdr) { free(body); free(hdr); return -1; }
+
+    int blen = build_oai_request_body(im, ctx, user_text, params, body, 131072);
+    if (blen <= 0) { free(body); free(hdr); return -1; }
+
+    char auth_hdr[320] = {0};
+    if (im->api_key[0]) {
+        snprintf(auth_hdr, sizeof(auth_hdr), "Authorization: Bearer %s\r\n", im->api_key);
+    }
+    int hlen = snprintf(hdr, 4096,
+        "POST %s HTTP/1.1\r\n"
+        "Host: %s:%u\r\n"
+        "%s"
+        "Content-Type: application/json\r\n"
+        "Accept: text/event-stream\r\n"
+        "Content-Length: %d\r\n"
+        "Connection: close\r\n\r\n",
+        im->path, im->host, (unsigned)im->port, auth_hdr, blen);
+
+    OaiConn conn;
+    if (oai_conn_open(&conn, im, out_res->error, sizeof(out_res->error)) != 0) {
+        free(body); free(hdr);
+        return -1;
+    }
+    if (oai_conn_write(&conn, hdr, hlen) < 0 || oai_conn_write(&conn, body, blen) < 0) {
+        snprintf(out_res->error, sizeof(out_res->error), "http_write_failed");
+        oai_conn_close(&conn);
+        free(body); free(hdr);
+        return -1;
+    }
+    free(body);
+    free(hdr);
+
+    SseParseState st;
+    memset(&st, 0, sizeof(st));
+    st.res = out_res;
+    st.on_token = on_token;
+    st.user_ctx = user_ctx;
+
+    char *line = (char *)malloc(32768);
+    if (!line) { oai_conn_close(&conn); return -1; }
+    size_t lpos = 0;
+    int in_body = 0, blank_state = 0, http_status = 0, is_chunked = 0;
+    char hdr_buf[2048] = {0};
+    size_t hdr_pos = 0;
+    char chunk[2048];
+    uint64_t t_first_tok = 0;
+
+    while (!(cancel_flag && *cancel_flag)) {
+        int n = oai_conn_read(&conn, chunk, sizeof(chunk));
+        if (n <= 0) break;
+        for (int i = 0; i < n; ++i) {
+            char ch = chunk[i];
+            if (!in_body) {
+                if (hdr_pos + 1 < sizeof(hdr_buf)) hdr_buf[hdr_pos++] = ch;
+                if ((blank_state == 0 && ch == '\r') ||
+                    (blank_state == 1 && ch == '\n') ||
+                    (blank_state == 2 && ch == '\r') ||
+                    (blank_state == 3 && ch == '\n')) {
+                    blank_state++;
+                    if (blank_state == 4) {
+                        in_body = 1;
+                        hdr_buf[hdr_pos] = '\0';
+                        (void)sscanf(hdr_buf, "HTTP/%*s %d", &http_status);
+                        if (strstr(hdr_buf, "chunked") || strstr(hdr_buf, "Chunked")) is_chunked = 1;
+                    }
+                } else {
+                    blank_state = (ch == '\r') ? 1 : 0;
+                }
+                continue;
+            }
+            if (ch == '\n') {
+                line[lpos] = '\0';
+                if (strncmp(line, "data:", 5) == 0) {
+                    if (t_first_tok == 0) t_first_tok = lila_hal_now_ms();
+                    const char *dp = line + 5;
+                    while (*dp == ' ') dp++;
+                    parse_oai_sse_data(&st, dp);
+                } else if (!is_chunked && line[0] == '{' && st.text_len == 0) {
+                    /* Non-streaming JSON fallback */
+                    char full[8192] = {0};
+                    if (inf_json_get_string(line, "content", full, sizeof(full)) && full[0]) {
+                        snprintf(out_res->text, out_res->text_cap, "%s", full);
+                        st.text_len = strlen(out_res->text);
+                        if (on_token) on_token(out_res->text, st.text_len, user_ctx);
+                    }
+                }
+                lpos = 0;
+            } else if (ch != '\r' && lpos + 1 < 32768) {
+                line[lpos++] = ch;
+            }
+        }
+    }
+    free(line);
+    oai_conn_close(&conn);
+
+    if (cancel_flag && *cancel_flag) {
+        out_res->cancelled = 1;
+        snprintf(out_res->finish_reason, sizeof(out_res->finish_reason), "cancelled");
+    }
+    if (http_status >= 400 || http_status == 0) {
+        snprintf(out_res->error, sizeof(out_res->error), "http_status_%d", http_status);
+        return -1;
+    }
+
+    /* Normalize accumulated native tool_calls */
+    for (int i = 0; i < LILA_INFER_MAX_TOOL_CALLS; ++i) {
+        if (!st.tacc[i].name[0]) continue;
+        LilaInferToolCall *tc = &out_res->tool_calls[out_res->tool_call_count];
+        snprintf(tc->tool, sizeof(tc->tool), "%s", st.tacc[i].name);
+        snprintf(tc->call_id, sizeof(tc->call_id), "%s", st.tacc[i].id);
+        if (!inf_json_get_string(st.tacc[i].args, "target", tc->target, sizeof(tc->target))) {
+            if (!inf_json_get_string(st.tacc[i].args, "path", tc->target, sizeof(tc->target))) {
+                (void)inf_json_get_string(st.tacc[i].args, "file", tc->target, sizeof(tc->target));
+            }
+        }
+        if (!inf_json_get_string(st.tacc[i].args, "content", tc->content, sizeof(tc->content))) {
+            (void)inf_json_get_string(st.tacc[i].args, "code", tc->content, sizeof(tc->content));
+        }
+        out_res->tool_call_count++;
+    }
+
+    /* Fallback if model emitted <tool_call>...</tool_call> inside text */
+    if (out_res->tool_call_count == 0) {
+        extract_xml_tool_calls(out_res->text, out_res);
+    }
+
+    uint64_t t_end = lila_hal_now_ms();
+    out_res->prefill_ms = (double)((t_first_tok > t0) ? (t_first_tok - t0) : (t_end - t0));
+    out_res->decode_ms  = (double)((t_first_tok > 0 && t_end > t_first_tok) ? (t_end - t_first_tok) : 1);
+    out_res->tok_per_sec = (out_res->gen_tokens > 0) ? ((double)out_res->gen_tokens * 1000.0 / out_res->decode_ms) : 0.0;
+
+    if (ctx) {
+        lila_context_push(ctx, 1, user_text);
+        if (out_res->text[0]) lila_context_push(ctx, 0, out_res->text);
+    }
+    return 0;
+#endif
+}
+
+static void oai_vt_destroy(LilaInference *inf) {
+    if (!inf) return;
+    free(inf->impl);
+    free(inf);
+}
+
+static const LilaInferVTable k_oai_vt = {
+    oai_vt_is_ready,
+    oai_vt_get_info,
+    oai_vt_set_transient,
+    oai_vt_chat,
+    oai_vt_destroy
+};
+
+LilaInference *lila_infer_open_openai_compat(const LilaOpenAiCompatConfig *cfg, char *err_buf, size_t err_cap) {
+    if (!cfg || !cfg->base_url || !cfg->base_url[0] || !cfg->model || !cfg->model[0]) {
+        if (err_buf && err_cap) snprintf(err_buf, err_cap, "base_url and model are required");
+        return NULL;
+    }
+    OpenAiCompatImpl *im = (OpenAiCompatImpl *)calloc(1, sizeof(OpenAiCompatImpl));
+    LilaInference *inf = (LilaInference *)calloc(1, sizeof(LilaInference));
+    if (!im || !inf) { free(im); free(inf); return NULL; }
+
+    if (parse_http_url(cfg->base_url, &im->use_tls, im->host, sizeof(im->host), &im->port, im->path, sizeof(im->path)) != 0) {
+        if (err_buf && err_cap) snprintf(err_buf, err_cap, "invalid base_url (expected http:// or https://)");
+        free(im); free(inf);
+        return NULL;
+    }
+    snprintf(im->base_url, sizeof(im->base_url), "%s", cfg->base_url);
+    snprintf(im->model, sizeof(im->model), "%s", cfg->model);
+    if (cfg->api_key && cfg->api_key[0]) snprintf(im->api_key, sizeof(im->api_key), "%s", cfg->api_key);
+    im->timeout_sec = (cfg->timeout_sec > 0) ? cfg->timeout_sec : 120;
+    im->is_local = (strcmp(im->host, "127.0.0.1") == 0 || strcmp(im->host, "localhost") == 0 || strcmp(im->host, "::1") == 0);
+
+    inf->vt = &k_oai_vt;
+    inf->impl = im;
+    return inf;
+}
+
+/* ------------------------------------------------------------------------- */
+/* 4. Public Dispatch Wrappers                                               */
+/* ------------------------------------------------------------------------- */
+
+int lila_infer_is_ready(const LilaInference *inf) {
+    return (inf && inf->vt && inf->vt->is_ready) ? inf->vt->is_ready(inf) : 0;
+}
+
+void lila_infer_get_info(const LilaInference *inf, LilaInferInfo *out) {
+    if (!out) return;
+    if (inf && inf->vt && inf->vt->get_info) { inf->vt->get_info(inf, out); return; }
+    memset(out, 0, sizeof(*out));
+    snprintf(out->provider, sizeof(out->provider), "none");
+}
+
+void lila_infer_set_transient_context(LilaInference *inf, const char *ctx_text) {
+    if (inf && inf->vt && inf->vt->set_transient_context) inf->vt->set_transient_context(inf, ctx_text);
+}
+
+int lila_infer_chat(
+    LilaInference *inf,
+    LilaContextWindow *ctx,
+    const char *user_text,
+    const LilaInferParams *params,
+    const volatile int *cancel_flag,
+    LilaAsiTokenCallback on_token,
+    void *user_ctx,
+    LilaInferResult *out_res
+) {
+    if (!inf || !inf->vt || !inf->vt->chat) return -1;
+    return inf->vt->chat(inf, ctx, user_text, params, cancel_flag, on_token, user_ctx, out_res);
+}
+
+void lila_infer_close(LilaInference *inf) {
+    if (inf && inf->vt && inf->vt->destroy) inf->vt->destroy(inf);
+}

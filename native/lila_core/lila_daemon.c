@@ -4,6 +4,7 @@
 
 #include "lila_daemon.h"
 #include "lila_asi_bridge.h"
+#include "lila_inference.h"
 #include "lila_personality.h"
 #include "lila_runtime_lock.h"
 #include "lila_tls.h"
@@ -96,7 +97,7 @@ struct LilaDaemon {
     LilaHarness         harness;
     LilaSensaState      sensa;
     LilaContextWindow   chat_ctx;
-    LilaAsiBridge      *asi;
+    LilaInference      *infer;
     LilaTlsContext     *tls;
     double              last_tok_per_sec;
     double              last_prefill_ms;
@@ -366,27 +367,38 @@ LilaDaemon *lila_daemon_create(const LilaDaemonConfig *cfg) {
         (void)lila_hub_load_devices(&d->hub);
     }
 
-    /* Optional ASI native engine via dlopen (probed BEFORE hub registration -> zero hardcode) */
-    if (cfg->asi_lib_path && cfg->asi_lib_path[0] &&
-        cfg->asi_model_path && cfg->asi_model_path[0]) {
+    /* Select inference backend: OpenAI-compatible URL (if provided) or native ASI via dlopen */
+    if (cfg->llm_base_url && cfg->llm_base_url[0] && cfg->llm_model && cfg->llm_model[0]) {
+        LilaOpenAiCompatConfig ocfg;
+        memset(&ocfg, 0, sizeof(ocfg));
+        ocfg.base_url    = cfg->llm_base_url;
+        ocfg.model       = cfg->llm_model;
+        ocfg.api_key     = cfg->llm_api_key;
+        ocfg.timeout_sec = 120;
+        d->infer = lila_infer_open_openai_compat(&ocfg, d->asi_err, sizeof(d->asi_err));
+        if (!d->infer) {
+            fprintf(stderr, "[lila-daemon-c11] OpenAI-compat init warning: %s\n", d->asi_err);
+        }
+    } else if (cfg->asi_lib_path && cfg->asi_lib_path[0] &&
+               cfg->asi_model_path && cfg->asi_model_path[0]) {
         LilaAsiBridgeConfig acfg;
         memset(&acfg, 0, sizeof(acfg));
         acfg.lib_path   = cfg->asi_lib_path;
         acfg.model_path = cfg->asi_model_path;
         acfg.max_ctx    = cfg->asi_max_ctx ? cfg->asi_max_ctx : 4096u;
         acfg.n_threads  = cfg->asi_n_threads ? cfg->asi_n_threads : 2u;
-        d->asi = lila_asi_bridge_open(&acfg, d->asi_err, sizeof(d->asi_err));
-        if (!d->asi) {
+        d->infer = lila_infer_open_asi(&acfg, d->asi_err, sizeof(d->asi_err));
+        if (!d->infer) {
             fprintf(stderr, "[lila-daemon-c11] ASI bridge warning: %s\n", d->asi_err);
         }
     }
 
-    LilaAsiMeta ameta;
-    lila_asi_bridge_meta(d->asi, &ameta);
+    LilaInferInfo iinfo;
+    lila_infer_get_info(d->infer, &iinfo);
 
     /* Register core Pure-C11 standalones on the LilaHub Connector Board (auto-discovered, zero settings) */
     const LilaPluginDescriptorV1 builtin_mods[] = {
-        { LILA_HUB_ABI_VERSION, LILA_MOD_ASI,          "lila-asi",          ameta.engine_version, "ASI C11 inference engine",         NULL, NULL, NULL },
+        { LILA_HUB_ABI_VERSION, LILA_MOD_ASI,          "lila-asi",          iinfo.engine_version[0] ? iinfo.engine_version : "2.7.0", "Inference C11 backend", NULL, NULL, NULL },
         { LILA_HUB_ABI_VERSION, LILA_MOD_OIA,          "lila-oia",          "1.0.0", "C11 PBKDF2-SHA256 OIA",            NULL, NULL, NULL },
         { LILA_HUB_ABI_VERSION, LILA_MOD_SANDBOX,      "lila-sandbox",      "1.0.0", "C11 isolation broker",             NULL, NULL, NULL },
         { LILA_HUB_ABI_VERSION, LILA_MOD_SENTINEL,     "lila-sentinel",     "1.0.0", "C11 host health triage",           NULL, NULL, NULL },
@@ -444,7 +456,7 @@ void lila_daemon_destroy(LilaDaemon *d) {
     }
     pthread_mutex_destroy(&d->tts_mu);
 #endif
-    if (d->asi) { lila_asi_bridge_close(d->asi); d->asi = NULL; }
+    if (d->infer) { lila_infer_close(d->infer); d->infer = NULL; }
     if (d->tls) { lila_tls_destroy(d->tls);      d->tls = NULL; }
     lila_sensa_shutdown(&d->sensa);
     lila_hub_shutdown(&d->hub);
@@ -457,7 +469,7 @@ void lila_daemon_destroy(LilaDaemon *d) {
 }
 
 int lila_daemon_has_tls(const LilaDaemon *d) { return (d && d->tls) ? 1 : 0; }
-int lila_daemon_has_asi(const LilaDaemon *d) { return (d && lila_asi_bridge_is_ready(d->asi)) ? 1 : 0; }
+int lila_daemon_has_asi(const LilaDaemon *d) { return (d && lila_infer_is_ready(d->infer)) ? 1 : 0; }
 
 void lila_daemon_request_stop(LilaDaemon *d) {
     if (!d) return;
@@ -519,17 +531,20 @@ static void prepare_chat_capability_context(LilaDaemon *d, const char *user_text
         LilaSentinelSnapshot snap;
         lila_sentinel_collect("/", &snap);
         uint64_t used_mb = (snap.mem_total_mb > snap.mem_avail_mb) ? (snap.mem_total_mb - snap.mem_avail_mb) : 0;
+        LilaInferInfo iinfo;
+        lila_infer_get_info(d->infer, &iinfo);
         o += (size_t)snprintf(out_ctx + o, out_cap - o,
             "- Hardware: CPU=%s (%u cores, %u MHz, %.1f%% load, 1m=%.2f), Arch=%s, OS=%s, GPU=%s\n"
             "- Memory/Disk: RAM=%llu/%llu MB used (%llu MB free), Disk=%.1f/%.1f GB free, Daemon RSS=%llu MB, Health=%s\n"
-            "- ASI Engine: model=%s, last_decode=%.2f tok/s, last_prefill=%.1f ms\n",
+            "- Inference Engine: provider=%s, model=%s, last_decode=%.2f tok/s, last_prefill=%.1f ms\n",
             snap.cpu_model, snap.cpu_cores, snap.cpu_mhz, snap.cpu_usage_pct, snap.load_1m,
             snap.arch, snap.kernel, snap.gpu_hint,
             (unsigned long long)used_mb, (unsigned long long)snap.mem_total_mb,
             (unsigned long long)snap.mem_avail_mb,
             (double)snap.disk_free_mb / 1024.0, (double)snap.disk_total_mb / 1024.0,
             (unsigned long long)snap.daemon_rss_mb, snap.highest_tier,
-            lila_asi_bridge_model_name(d->asi), d->last_tok_per_sec, d->last_prefill_ms);
+            iinfo.provider, iinfo.model_name[0] ? iinfo.model_name : "none",
+            d->last_tok_per_sec, d->last_prefill_ms);
     }
 
     if (want_hub && o + 256 < out_cap) {
@@ -626,110 +641,116 @@ static int run_chat_with_tools(
     int final_rc = 0;
     for (int round = 0; round < 4; ++round) {
         round_reply[0] = '\0';
-        LilaAsiGenStats st;
-        memset(&st, 0, sizeof(st));
+        LilaInferResult res;
+        memset(&res, 0, sizeof(res));
+        res.text = round_reply;
+        res.text_cap = 32768;
+
+        LilaInferParams ip;
+        ip.max_new_tokens = 0u;
+        ip.temperature = 0.55f;
+        ip.enable_tools = 1;
+
 #ifndef _WIN32
         pthread_mutex_lock(&d->asi_mu);
 #endif
         d->cancel_flag = 0;
-        lila_asi_bridge_set_transient_context(d->asi, (round == 0 && cap_ctx[0]) ? cap_ctx : NULL);
-        int rc = lila_asi_bridge_chat_ex(
-            d->asi, &d->chat_ctx, cur_prompt, 0u, 0.55f, &d->cancel_flag,
-            on_token, token_ctx, round_reply, 32768, &st
+        lila_infer_set_transient_context(d->infer, (round == 0 && cap_ctx[0]) ? cap_ctx : NULL);
+        int rc = lila_infer_chat(
+            d->infer, &d->chat_ctx, cur_prompt, &ip, &d->cancel_flag,
+            on_token, token_ctx, &res
         );
-        lila_asi_bridge_set_transient_context(d->asi, NULL);
-        if (rc == 0 && st.tok_per_sec > 0.0) {
-            d->last_tok_per_sec = st.tok_per_sec;
-            d->last_prefill_ms  = st.prefill_ms;
+        lila_infer_set_transient_context(d->infer, NULL);
+        if (rc == 0 && res.tok_per_sec > 0.0) {
+            d->last_tok_per_sec = res.tok_per_sec;
+            d->last_prefill_ms  = res.prefill_ms;
         }
 #ifndef _WIN32
         pthread_mutex_unlock(&d->asi_mu);
 #endif
         if (out_stats) {
-            out_stats->gen_tokens += st.gen_tokens;
-            out_stats->decode_ms  += st.decode_ms;
-            if (round == 0) out_stats->prefill_ms = st.prefill_ms;
-            if (st.tok_per_sec > 0.0) out_stats->tok_per_sec = st.tok_per_sec;
-            out_stats->cancelled = st.cancelled;
-            out_stats->prefix_reused = st.prefix_reused;
+            out_stats->gen_tokens += res.gen_tokens;
+            out_stats->decode_ms  += res.decode_ms;
+            if (round == 0) out_stats->prefill_ms = res.prefill_ms;
+            if (res.tok_per_sec > 0.0) out_stats->tok_per_sec = res.tok_per_sec;
+            out_stats->cancelled = res.cancelled;
+            out_stats->prefix_reused = res.prefix_reused;
         }
-        if (rc != 0) { final_rc = rc; break; }
+        if (rc != 0) {
+            if (!round_reply[0] && res.error[0]) snprintf(out_reply, out_cap, "Inference error: %s", res.error);
+            final_rc = rc;
+            break;
+        }
 
-        const char *tc_open = strstr(round_reply, "<tool_call>");
-        const char *tc_close = tc_open ? strstr(tc_open, "</tool_call>") : NULL;
-        if (!tc_open || !tc_close || d->cancel_flag) {
+        if (res.tool_call_count <= 0 || d->cancel_flag) {
             snprintf(out_reply, out_cap, "%s", round_reply);
             break;
         }
 
-        char tc_body[4096] = {0};
-        size_t tlen = (size_t)(tc_close - (tc_open + 11));
-        if (tlen >= sizeof(tc_body)) tlen = sizeof(tc_body) - 1;
-        memcpy(tc_body, tc_open + 11, tlen);
-        tc_body[tlen] = '\0';
+        char combined_results[6144];
+        size_t cr_len = 0;
+        combined_results[0] = '\0';
 
-        char tool[64] = {0}, target[256] = {0}, content[3072] = {0};
-        if (!json_get_string(tc_body, "tool", tool, sizeof(tool))) {
-            (void)json_get_string(tc_body, "name", tool, sizeof(tool));
-        }
-        if (!json_get_string(tc_body, "target", target, sizeof(target))) {
-            (void)json_get_string(tc_body, "path", target, sizeof(target));
-        }
-        (void)json_get_string(tc_body, "content", content, sizeof(content));
+        for (int ti = 0; ti < res.tool_call_count; ++ti) {
+            const LilaInferToolCall *tc = &res.tool_calls[ti];
+            if (!tc->tool[0]) continue;
 
-        if (!tool[0]) {
-            snprintf(out_reply, out_cap, "%s", round_reply);
-            break;
-        }
-
-        exec_out[0] = '\0';
-        char inv_id[40] = {0};
+            exec_out[0] = '\0';
+            char inv_id[40] = {0};
 #ifndef _WIN32
-        pthread_mutex_lock(&d->state_mu);
+            pthread_mutex_lock(&d->state_mu);
 #endif
-        int hrc = lila_harness_invoke(&d->harness, tool, target, content, exec_out, 8192, inv_id);
+            int hrc = lila_harness_invoke(&d->harness, tc->tool, tc->target, tc->content, exec_out, 8192, inv_id);
 #ifndef _WIN32
-        pthread_mutex_unlock(&d->state_mu);
+            pthread_mutex_unlock(&d->state_mu);
 #endif
-        const char *st_label = (hrc == 0) ? "ok" : (hrc == 1 ? "approval_pending" : "error");
-        if (hrc == 1 && !exec_out[0]) {
-            snprintf(exec_out, 8192, "Approval required (%s). Waiting for owner decision.", inv_id);
-        }
+            const char *st_label = (hrc == 0) ? "ok" : (hrc == 1 ? "approval_pending" : (hrc == -3 ? "denied" : "error"));
+            if (hrc == 1 && !exec_out[0]) {
+                snprintf(exec_out, 8192, "Approval required (%s). Waiting for owner decision.", inv_id);
+            }
 
-        if (out_tools_json && out_tools_cap > tj_len + 64) {
-            char etool[128], etarg[512], eout[4096];
-            json_escape(tool, etool, sizeof(etool));
-            json_escape(target, etarg, sizeof(etarg));
-            json_escape(exec_out, eout, sizeof(eout));
-            int n = snprintf(out_tools_json + tj_len, out_tools_cap - tj_len,
-                             "%s{\"tool\":\"%s\",\"target\":\"%s\",\"status\":\"%s\",\"output\":\"%s\"}",
-                             (tj_len > 1) ? "," : "", etool, etarg, st_label, eout);
-            if (n > 0) tj_len += (size_t)n;
-        }
+            if (out_tools_json && out_tools_cap > tj_len + 64) {
+                char etool[128], etarg[512], eout[4096];
+                json_escape(tc->tool, etool, sizeof(etool));
+                json_escape(tc->target, etarg, sizeof(etarg));
+                json_escape(exec_out, eout, sizeof(eout));
+                int n = snprintf(out_tools_json + tj_len, out_tools_cap - tj_len,
+                                 "%s{\"tool\":\"%s\",\"target\":\"%s\",\"status\":\"%s\",\"output\":\"%s\"}",
+                                 (tj_len > 1) ? "," : "", etool, etarg, st_label, eout);
+                if (n > 0) tj_len += (size_t)n;
+            }
 
-        if (sse_io) {
-            char etool[128], etarg[512];
-            json_escape(tool, etool, sizeof(etool));
-            json_escape(target, etarg, sizeof(etarg));
-            json_escape(exec_out, esc_tmp, 16384);
-            int flen = snprintf(sse_frame, 20480,
-                "data: {\"type\":\"tool_event\",\"tool\":\"%s\",\"target\":\"%s\",\"status\":\"%s\",\"output\":\"%s\"}\n\n",
-                etool, etarg, st_label, esc_tmp);
-            if (flen > 0) (void)conn_write(sse_io, sse_frame, flen);
+            if (sse_io) {
+                char etool[128], etarg[512];
+                json_escape(tc->tool, etool, sizeof(etool));
+                json_escape(tc->target, etarg, sizeof(etarg));
+                json_escape(exec_out, esc_tmp, 16384);
+                int flen = snprintf(sse_frame, 20480,
+                    "data: {\"type\":\"tool_event\",\"tool\":\"%s\",\"target\":\"%s\",\"status\":\"%s\",\"output\":\"%s\"}\n\n",
+                    etool, etarg, st_label, esc_tmp);
+                if (flen > 0) (void)conn_write(sse_io, sse_frame, flen);
 
-            if (strcmp(tool, "artifact_create") == 0 && hrc == 0) {
-                char aname[256] = {0}, apath[512] = {0}, awin[512] = {0};
-                (void)json_get_string(exec_out, "name", aname, sizeof(aname));
-                (void)json_get_string(exec_out, "path", apath, sizeof(apath));
-                (void)json_get_string(exec_out, "win_path", awin, sizeof(awin));
-                char en[512], ep[1024], ew[1024];
-                json_escape(aname, en, sizeof(en));
-                json_escape(apath, ep, sizeof(ep));
-                json_escape(awin, ew, sizeof(ew));
-                int alen = snprintf(sse_frame, 20480,
-                    "data: {\"type\":\"artifact\",\"name\":\"%s\",\"path\":\"%s\",\"win_path\":\"%s\"}\n\n",
-                    en, ep, ew);
-                if (alen > 0) (void)conn_write(sse_io, sse_frame, alen);
+                if (strcmp(tc->tool, "artifact_create") == 0 && hrc == 0) {
+                    char aname[256] = {0}, apath[512] = {0}, awin[512] = {0};
+                    (void)json_get_string(exec_out, "name", aname, sizeof(aname));
+                    (void)json_get_string(exec_out, "path", apath, sizeof(apath));
+                    (void)json_get_string(exec_out, "win_path", awin, sizeof(awin));
+                    char en[512], ep[1024], ew[1024];
+                    json_escape(aname, en, sizeof(en));
+                    json_escape(apath, ep, sizeof(ep));
+                    json_escape(awin, ew, sizeof(ew));
+                    int alen = snprintf(sse_frame, 20480,
+                        "data: {\"type\":\"artifact\",\"name\":\"%s\",\"path\":\"%s\",\"win_path\":\"%s\"}\n\n",
+                        en, ep, ew);
+                    if (alen > 0) (void)conn_write(sse_io, sse_frame, alen);
+                }
+            }
+
+            if (cr_len + 256 < sizeof(combined_results)) {
+                int cn = snprintf(combined_results + cr_len, sizeof(combined_results) - cr_len,
+                                  "<tool_result tool=\"%s\" status=\"%s\">\n%.1400s\n</tool_result>\n",
+                                  tc->tool, st_label, exec_out);
+                if (cn > 0) cr_len += (size_t)cn;
             }
         }
 
@@ -738,9 +759,8 @@ static int run_chat_with_tools(
             break;
         }
         snprintf(cur_prompt, 8192,
-                 "<tool_result tool=\"%s\" status=\"%s\">\n%.3500s\n</tool_result>\n"
-                 "Use this tool result to continue helping the user.",
-                 tool, st_label, exec_out);
+                 "%sUse these tool results to continue helping the user.",
+                 combined_results);
     }
 
     if (out_tools_json && out_tools_cap > tj_len + 2) {
@@ -792,31 +812,97 @@ int lila_daemon_handle_http(
 
     if (strcmp(method, "GET") == 0 && (strcmp(path, "/health") == 0 || strcmp(path, "/status") == 0)) {
         uint64_t up_ms = lila_hal_now_ms() - d->started_ms;
-        int asi_ok = lila_asi_bridge_is_ready(d->asi);
-        const char *mname = asi_ok ? lila_asi_bridge_model_name(d->asi) : "lila-c11-core";
-        LilaAsiMeta ameta;
-        lila_asi_bridge_meta(d->asi, &ameta);
+        int inf_ok = lila_infer_is_ready(d->infer);
+        LilaInferInfo iinfo;
+        lila_infer_get_info(d->infer, &iinfo);
+        const char *mname = (inf_ok && iinfo.model_name[0]) ? iinfo.model_name : "lila-c11-core";
         snprintf(
             json, sizeof(json),
             "{\"status\":\"running\",\"ready\":true,\"voice_enabled\":true,"
-            "\"model\":\"%s\",\"error\":null,\"runtime\":\"lila-c11\","
+            "\"model\":\"%s\",\"provider\":\"%s\",\"inference_ready\":%s,"
+            "\"error\":null,\"runtime\":\"lila-c11\","
             "\"asi_loaded\":%s,\"engine_version\":\"%s\","
             "\"cartridge_version\":%u,\"n_layers\":%u,\"hidden_size\":%u,"
             "\"model_size_mb\":%llu,\"prefix_cache_ready\":%s,"
             "\"tls\":%s,\"uptime_ms\":%llu,"
             "\"owner_enrolled\":%s,\"last_tok_per_sec\":%.2f,\"last_prefill_ms\":%.1f}",
             mname,
-            asi_ok ? "true" : "false",
-            ameta.engine_version[0] ? ameta.engine_version : "2.7.0",
-            ameta.cartridge_version, ameta.n_layers, ameta.hidden_size,
-            (unsigned long long)ameta.total_size_mb,
-            ameta.prefix_cache_ready ? "true" : "false",
+            iinfo.provider,
+            inf_ok ? "true" : "false",
+            (strcmp(iinfo.provider, "asi") == 0 && inf_ok) ? "true" : "false",
+            iinfo.engine_version[0] ? iinfo.engine_version : "2.7.0",
+            iinfo.cartridge_version, iinfo.n_layers, iinfo.hidden_size,
+            (unsigned long long)iinfo.model_size_mb,
+            iinfo.prefix_cache_ready ? "true" : "false",
             d->tls ? "true" : "false",
             (unsigned long long)up_ms,
             d->oia.profile.enrolled ? "true" : "false",
             d->last_tok_per_sec,
             d->last_prefill_ms
         );
+        return write_http_json(resp_buf, resp_cap, 200, "OK", json);
+    }
+
+    if (strcmp(method, "GET") == 0 && strcmp(path, "/inference/status") == 0) {
+        LilaInferInfo iinfo;
+        lila_infer_get_info(d->infer, &iinfo);
+        char eep[320];
+        json_escape(iinfo.endpoint, eep, sizeof(eep));
+        snprintf(
+            json, sizeof(json),
+            "{\"provider\":\"%s\",\"model\":\"%s\",\"endpoint\":\"%s\","
+            "\"engine_version\":\"%s\",\"ready\":%s,\"caps\":%u}",
+            iinfo.provider, iinfo.model_name, eep,
+            iinfo.engine_version, iinfo.ready ? "true" : "false", iinfo.caps
+        );
+        return write_http_json(resp_buf, resp_cap, 200, "OK", json);
+    }
+
+    if (strcmp(method, "POST") == 0 && strcmp(path, "/inference/configure") == 0) {
+        char prov[32] = "openai_compat", url[256] = {0}, model[128] = {0}, key[256] = {0};
+        (void)json_get_string(body, "provider", prov, sizeof(prov));
+        (void)json_get_string(body, "base_url", url, sizeof(url));
+        (void)json_get_string(body, "model", model, sizeof(model));
+        (void)json_get_string(body, "api_key", key, sizeof(key));
+
+        LilaInference *next_inf = NULL;
+        char ierr[256] = {0};
+        if (strcmp(prov, "asi") == 0) {
+            LilaAsiBridgeConfig acfg;
+            memset(&acfg, 0, sizeof(acfg));
+            acfg.lib_path   = url[0] ? url : d->cfg.asi_lib_path;
+            acfg.model_path = model[0] ? model : d->cfg.asi_model_path;
+            acfg.max_ctx    = d->cfg.asi_max_ctx ? d->cfg.asi_max_ctx : 4096u;
+            acfg.n_threads  = d->cfg.asi_n_threads ? d->cfg.asi_n_threads : 2u;
+            next_inf = lila_infer_open_asi(&acfg, ierr, sizeof(ierr));
+        } else {
+            LilaOpenAiCompatConfig ocfg;
+            memset(&ocfg, 0, sizeof(ocfg));
+            ocfg.base_url    = url;
+            ocfg.model       = model;
+            ocfg.api_key     = key;
+            ocfg.timeout_sec = 120;
+            next_inf = lila_infer_open_openai_compat(&ocfg, ierr, sizeof(ierr));
+        }
+        if (!next_inf) {
+            char eerr[320];
+            json_escape(ierr, eerr, sizeof(eerr));
+            snprintf(json, sizeof(json), "{\"ok\":false,\"error\":\"%s\"}", eerr);
+            return write_http_json(resp_buf, resp_cap, 400, "Bad Request", json);
+        }
+#ifndef _WIN32
+        pthread_mutex_lock(&d->asi_mu);
+#endif
+        LilaInference *old = d->infer;
+        d->infer = next_inf;
+#ifndef _WIN32
+        pthread_mutex_unlock(&d->asi_mu);
+#endif
+        if (old) lila_infer_close(old);
+        LilaInferInfo iinfo;
+        lila_infer_get_info(d->infer, &iinfo);
+        snprintf(json, sizeof(json), "{\"ok\":true,\"provider\":\"%s\",\"model\":\"%s\"}",
+                 iinfo.provider, iinfo.model_name);
         return write_http_json(resp_buf, resp_cap, 200, "OK", json);
     }
 
@@ -941,8 +1027,8 @@ int lila_daemon_handle_http(
         if (!json_get_string(body, "text", text, sizeof(text)) || !text[0]) {
             return write_http_json(resp_buf, resp_cap, 400, "Bad Request", "{\"error\":\"missing_text\"}");
         }
-        if (!lila_asi_bridge_is_ready(d->asi)) {
-            return write_http_json(resp_buf, resp_cap, 503, "Service Unavailable", "{\"error\":\"asi_model_not_loaded\"}");
+        if (!lila_infer_is_ready(d->infer)) {
+            return write_http_json(resp_buf, resp_cap, 503, "Service Unavailable", "{\"error\":\"inference_not_loaded\"}");
         }
         char *reply = (char *)calloc(1, 32768);
         char *tools_json = (char *)calloc(1, 8192);
@@ -1554,7 +1640,7 @@ static void handle_client_connection(LilaDaemon *d, lila_sock_t cli) {
         /* Dedicated streaming SSE path for POST /chat with "stream": true */
         if (strcmp(method, "POST") == 0 && strcmp(path, "/chat") == 0 &&
             check_bearer_auth(d, req) && json_get_bool(body, "stream", 0) == 1 &&
-            lila_asi_bridge_is_ready(d->asi)) {
+            lila_infer_is_ready(d->infer)) {
             char text[4096] = {0};
             if (json_get_string(body, "text", text, sizeof(text)) && text[0]) {
                 const char *sse_hdr =
@@ -1749,6 +1835,9 @@ int main(int argc, char **argv) {
     const char *asi_lib   = getenv("LILA_ASI_LIB");
     const char *asi_model = getenv("LILA_ASI_PATH");
     const char *n_thr_env = getenv("LILA_N_THREADS");
+    const char *llm_url   = getenv("LILA_LLM_BASE_URL");
+    const char *llm_model = getenv("LILA_LLM_MODEL");
+    const char *llm_key   = getenv("LILA_LLM_API_KEY");
     int no_asi = 0;
 
     for (int i = 1; i < argc; ++i) {
@@ -1758,6 +1847,12 @@ int main(int argc, char **argv) {
             asi_model = argv[++i];
         } else if (strcmp(argv[i], "--asi-lib") == 0 && i + 1 < argc) {
             asi_lib = argv[++i];
+        } else if (strcmp(argv[i], "--llm-url") == 0 && i + 1 < argc) {
+            llm_url = argv[++i];
+        } else if (strcmp(argv[i], "--llm-model") == 0 && i + 1 < argc) {
+            llm_model = argv[++i];
+        } else if (strcmp(argv[i], "--llm-key") == 0 && i + 1 < argc) {
+            llm_key = argv[++i];
         } else if (strcmp(argv[i], "--no-asi") == 0) {
             no_asi = 1;
         } else if (strcmp(argv[i], "--headless") == 0) {
@@ -1798,6 +1893,9 @@ int main(int argc, char **argv) {
     cfg.asi_model_path            = asi_model;
     cfg.asi_max_ctx               = 4096u;
     cfg.asi_n_threads             = (n_thr_env && atoi(n_thr_env) > 0) ? (uint32_t)atoi(n_thr_env) : 2u;
+    cfg.llm_base_url              = llm_url;
+    cfg.llm_model                 = llm_model;
+    cfg.llm_api_key               = llm_key;
     cfg.tls_server_cert           = getenv("LILA_TLS_SERVER_CERT");
     cfg.tls_server_key            = getenv("LILA_TLS_SERVER_KEY");
     cfg.tls_client_ca             = getenv("LILA_TLS_CLIENT_CA");

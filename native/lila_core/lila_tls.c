@@ -18,12 +18,22 @@ LilaTlsContext *lila_tls_create(const LilaTlsConfig *cfg, char *err_buf, size_t 
 }
 void lila_tls_destroy(LilaTlsContext *ctx) { (void)ctx; }
 LilaTlsConn *lila_tls_accept(LilaTlsContext *ctx, int sock_fd) { (void)ctx; (void)sock_fd; return NULL; }
+LilaTlsConn *lila_tls_client_connect(const char *host, uint16_t port, int timeout_sec, char *err_buf, size_t err_cap) {
+    (void)host; (void)port; (void)timeout_sec;
+    if (err_buf && err_cap) snprintf(err_buf, err_cap, "Win32 client TLS uses Schannel");
+    return NULL;
+}
 int lila_tls_read(LilaTlsConn *conn, void *buf, int cap) { (void)conn; (void)buf; (void)cap; return -1; }
 int lila_tls_write(LilaTlsConn *conn, const void *buf, int len) { (void)conn; (void)buf; (void)len; return -1; }
 void lila_tls_close(LilaTlsConn *conn) { (void)conn; }
 #else
 
 #include <dlfcn.h>
+#include <netdb.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <sys/types.h>
+#include <unistd.h>
 
 #define LILA_SSL_FILETYPE_PEM             1
 #define LILA_SSL_VERIFY_PEER              0x01
@@ -41,6 +51,9 @@ typedef void       *(*fn_ssl_new_t)(void *);
 typedef void        (*fn_ssl_free_t)(void *);
 typedef int         (*fn_ssl_set_fd_t)(void *, int);
 typedef int         (*fn_ssl_accept_t)(void *);
+typedef int         (*fn_ssl_connect_t)(void *);
+typedef long        (*fn_ssl_ctrl_t)(void *, int, long, void *);
+typedef int         (*fn_ssl_ctx_set_def_paths_t)(void *);
 typedef int         (*fn_ssl_read_t)(void *, void *, int);
 typedef int         (*fn_ssl_write_t)(void *, const void *, int);
 typedef int         (*fn_ssl_shutdown_t)(void *);
@@ -74,6 +87,8 @@ struct LilaTlsContext {
 struct LilaTlsConn {
     LilaTlsContext *ctx;
     void           *ssl;
+    int             owns_ctx;
+    int             sock_fd;
 };
 
 static int parse_hex_sha256(const char *hex, uint8_t out[32]) {
@@ -278,7 +293,124 @@ void lila_tls_close(LilaTlsConn *conn) {
         conn->ctx->p_ssl_free(conn->ssl);
         conn->ssl = NULL;
     }
+    if (conn->owns_ctx) {
+        if (conn->sock_fd >= 0) {
+            close(conn->sock_fd);
+            conn->sock_fd = -1;
+        }
+        if (conn->ctx) {
+            lila_tls_destroy(conn->ctx);
+            conn->ctx = NULL;
+        }
+    }
     free(conn);
+}
+
+LilaTlsConn *lila_tls_client_connect(const char *host, uint16_t port, int timeout_sec, char *err_buf, size_t err_cap) {
+    if (!host || !host[0] || port == 0) {
+        if (err_buf && err_cap) snprintf(err_buf, err_cap, "invalid host/port");
+        return NULL;
+    }
+    LilaTlsContext *c = (LilaTlsContext *)calloc(1, sizeof(LilaTlsContext));
+    if (!c) return NULL;
+    c->dl_ssl = dlopen("libssl.so.3", RTLD_NOW | RTLD_LOCAL);
+    if (!c->dl_ssl) c->dl_ssl = dlopen("libssl.so", RTLD_NOW | RTLD_LOCAL);
+    if (!c->dl_ssl) {
+        if (err_buf && err_cap) snprintf(err_buf, err_cap, "libssl.so.3 not found");
+        free(c);
+        return NULL;
+    }
+
+    fn_tls_server_method_t p_client_method = (fn_tls_server_method_t)dlsym(c->dl_ssl, "TLS_client_method");
+    fn_ssl_ctx_new_t       p_ctx_new       = (fn_ssl_ctx_new_t)dlsym(c->dl_ssl, "SSL_CTX_new");
+    fn_ssl_ctx_set_verify_t p_set_verify   = (fn_ssl_ctx_set_verify_t)dlsym(c->dl_ssl, "SSL_CTX_set_verify");
+    fn_ssl_ctx_set_def_paths_t p_def_paths = (fn_ssl_ctx_set_def_paths_t)dlsym(c->dl_ssl, "SSL_CTX_set_default_verify_paths");
+    fn_ssl_connect_t       p_ssl_connect   = (fn_ssl_connect_t)dlsym(c->dl_ssl, "SSL_connect");
+    fn_ssl_ctrl_t          p_ssl_ctrl      = (fn_ssl_ctrl_t)dlsym(c->dl_ssl, "SSL_ctrl");
+    c->p_ctx_free     = (fn_ssl_ctx_free_t)dlsym(c->dl_ssl, "SSL_CTX_free");
+    c->p_ssl_new      = (fn_ssl_new_t)dlsym(c->dl_ssl, "SSL_new");
+    c->p_ssl_free     = (fn_ssl_free_t)dlsym(c->dl_ssl, "SSL_free");
+    c->p_ssl_set_fd   = (fn_ssl_set_fd_t)dlsym(c->dl_ssl, "SSL_set_fd");
+    c->p_ssl_read     = (fn_ssl_read_t)dlsym(c->dl_ssl, "SSL_read");
+    c->p_ssl_write    = (fn_ssl_write_t)dlsym(c->dl_ssl, "SSL_write");
+    c->p_ssl_shutdown = (fn_ssl_shutdown_t)dlsym(c->dl_ssl, "SSL_shutdown");
+
+    if (!p_client_method || !p_ctx_new || !c->p_ctx_free || !c->p_ssl_new || !c->p_ssl_free ||
+        !c->p_ssl_set_fd || !p_ssl_connect || !c->p_ssl_read || !c->p_ssl_write || !c->p_ssl_shutdown) {
+        if (err_buf && err_cap) snprintf(err_buf, err_cap, "missing OpenSSL client symbols");
+        lila_tls_destroy(c);
+        return NULL;
+    }
+
+    c->ssl_ctx = p_ctx_new(p_client_method());
+    if (!c->ssl_ctx) {
+        if (err_buf && err_cap) snprintf(err_buf, err_cap, "SSL_CTX_new failed");
+        lila_tls_destroy(c);
+        return NULL;
+    }
+    if (p_def_paths) (void)p_def_paths(c->ssl_ctx);
+    if (p_set_verify) p_set_verify(c->ssl_ctx, LILA_SSL_VERIFY_PEER, NULL);
+
+    struct addrinfo hints, *res = NULL;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    char port_s[16];
+    snprintf(port_s, sizeof(port_s), "%u", (unsigned)port);
+    if (getaddrinfo(host, port_s, &hints, &res) != 0 || !res) {
+        if (err_buf && err_cap) snprintf(err_buf, err_cap, "DNS resolve failed for %s", host);
+        lila_tls_destroy(c);
+        return NULL;
+    }
+
+    int fd = -1;
+    for (struct addrinfo *ai = res; ai; ai = ai->ai_next) {
+        fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+        if (fd < 0) continue;
+        struct timeval tv;
+        tv.tv_sec = (timeout_sec > 0) ? timeout_sec : 30;
+        tv.tv_usec = 0;
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+        if (connect(fd, ai->ai_addr, ai->ai_addrlen) == 0) break;
+        close(fd);
+        fd = -1;
+    }
+    freeaddrinfo(res);
+    if (fd < 0) {
+        if (err_buf && err_cap) snprintf(err_buf, err_cap, "TCP connect failed to %s:%u", host, (unsigned)port);
+        lila_tls_destroy(c);
+        return NULL;
+    }
+
+    void *ssl = c->p_ssl_new(c->ssl_ctx);
+    if (!ssl) {
+        close(fd);
+        lila_tls_destroy(c);
+        return NULL;
+    }
+    if (p_ssl_ctrl) (void)p_ssl_ctrl(ssl, 55 /* SSL_CTRL_SET_TLSEXT_HOSTNAME */, 0 /* TLSEXT_NAMETYPE_host_name */, (void *)host);
+    if (c->p_ssl_set_fd(ssl, fd) != 1 || p_ssl_connect(ssl) != 1) {
+        if (err_buf && err_cap) snprintf(err_buf, err_cap, "TLS handshake failed with %s:%u", host, (unsigned)port);
+        c->p_ssl_free(ssl);
+        close(fd);
+        lila_tls_destroy(c);
+        return NULL;
+    }
+
+    LilaTlsConn *conn = (LilaTlsConn *)calloc(1, sizeof(LilaTlsConn));
+    if (!conn) {
+        c->p_ssl_shutdown(ssl);
+        c->p_ssl_free(ssl);
+        close(fd);
+        lila_tls_destroy(c);
+        return NULL;
+    }
+    conn->ctx = c;
+    conn->ssl = ssl;
+    conn->owns_ctx = 1;
+    conn->sock_fd = fd;
+    return conn;
 }
 
 #endif /* _WIN32 */

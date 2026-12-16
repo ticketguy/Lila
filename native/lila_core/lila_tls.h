@@ -30,6 +30,7 @@ LilaTlsContext *lila_tls_create(const LilaTlsConfig *cfg, char *err_buf, size_t 
 void            lila_tls_destroy(LilaTlsContext *ctx);
 
 LilaTlsConn    *lila_tls_accept(LilaTlsContext *ctx, int sock_fd);
+LilaTlsConn    *lila_tls_client_connect(const char *host, uint16_t port, int timeout_sec, char *err_buf, size_t err_cap);
 int             lila_tls_read(LilaTlsConn *conn, void *buf, int cap);
 int             lila_tls_write(LilaTlsConn *conn, const void *buf, int len);
 void            lila_tls_close(LilaTlsConn *conn);

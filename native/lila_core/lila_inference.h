@@ -1,0 +1,125 @@
+/*
+ * lila_inference.h — Provider-Neutral Pure-C11 Inference Interface
+ *
+ * Separates Lila's orchestration, policy, approvals, and sandbox execution
+ * from any specific model backend. ASI is native backend #1; any
+ * OpenAI-compatible local or hosted endpoint (with optional API key) plugs
+ * into the exact same ABI.
+ */
+
+#ifndef LILA_INFERENCE_H
+#define LILA_INFERENCE_H
+
+#include <stddef.h>
+#include <stdint.h>
+#include "lila_asi_bridge.h"
+#include "lila_personality.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define LILA_INFER_MAX_TOOL_CALLS 4
+
+#define LILA_INFER_CAP_STREAMING    (1u << 0)
+#define LILA_INFER_CAP_NATIVE_TOOLS (1u << 1)
+#define LILA_INFER_CAP_PREFIX_CACHE (1u << 2)
+#define LILA_INFER_CAP_LOCAL        (1u << 3)
+
+typedef struct {
+    char tool[64];
+    char target[256];
+    char content[4096];
+    char call_id[64];
+} LilaInferToolCall;
+
+typedef struct {
+    char              *text;
+    size_t             text_cap;
+    LilaInferToolCall  tool_calls[LILA_INFER_MAX_TOOL_CALLS];
+    int                tool_call_count;
+    uint32_t           prompt_tokens;
+    uint32_t           gen_tokens;
+    double             prefill_ms;
+    double             decode_ms;
+    double             tok_per_sec;
+    int                prefix_reused;
+    int                cancelled;
+    char               finish_reason[24];
+    char               error[128];
+} LilaInferResult;
+
+typedef struct {
+    char     provider[32];        /* "asi", "openai_compat", "none" */
+    char     engine_version[16];
+    char     model_name[128];
+    char     endpoint[160];
+    uint32_t caps;
+    int      ready;
+    uint32_t cartridge_version;
+    uint32_t n_layers;
+    uint32_t hidden_size;
+    uint64_t model_size_mb;
+    int      prefix_cache_ready;
+} LilaInferInfo;
+
+typedef struct {
+    uint32_t max_new_tokens;      /* 0 = provider/context default */
+    float    temperature;
+    int      enable_tools;
+} LilaInferParams;
+
+typedef struct LilaInference LilaInference;
+
+typedef struct {
+    int  (*is_ready)(const LilaInference *inf);
+    void (*get_info)(const LilaInference *inf, LilaInferInfo *out);
+    void (*set_transient_context)(LilaInference *inf, const char *ctx_text);
+    int  (*chat)(
+        LilaInference *inf,
+        LilaContextWindow *ctx,
+        const char *user_text,
+        const LilaInferParams *params,
+        const volatile int *cancel_flag,
+        LilaAsiTokenCallback on_token,
+        void *user_ctx,
+        LilaInferResult *out_res
+    );
+    void (*destroy)(LilaInference *inf);
+} LilaInferVTable;
+
+struct LilaInference {
+    const LilaInferVTable *vt;
+    void                  *impl;
+};
+
+typedef struct {
+    const char *base_url;    /* Any http:// or https:// OpenAI-compatible base URL */
+    const char *model;       /* Model identifier */
+    const char *api_key;     /* Optional Bearer API key (NULL or "" omits header) */
+    int         timeout_sec; /* Request timeout (default 120) */
+} LilaOpenAiCompatConfig;
+
+LilaInference *lila_infer_open_asi(const LilaAsiBridgeConfig *cfg, char *err_buf, size_t err_cap);
+LilaInference *lila_infer_open_openai_compat(const LilaOpenAiCompatConfig *cfg, char *err_buf, size_t err_cap);
+
+int  lila_infer_is_ready(const LilaInference *inf);
+void lila_infer_get_info(const LilaInference *inf, LilaInferInfo *out);
+void lila_infer_set_transient_context(LilaInference *inf, const char *ctx_text);
+int  lila_infer_chat(
+    LilaInference *inf,
+    LilaContextWindow *ctx,
+    const char *user_text,
+    const LilaInferParams *params,
+    const volatile int *cancel_flag,
+    LilaAsiTokenCallback on_token,
+    void *user_ctx,
+    LilaInferResult *out_res
+);
+void lila_infer_close(LilaInference *inf);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* LILA_INFERENCE_H */

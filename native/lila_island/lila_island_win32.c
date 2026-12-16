@@ -64,6 +64,7 @@
 #define WM_LILA_HISTORY      (WM_APP + 16)
 #define WM_LILA_PTT_PARTIAL  (WM_APP + 17)
 #define WM_LILA_PTT_FINAL    (WM_APP + 18)
+#define WM_LILA_TOOL_EVENT   (WM_APP + 19)
 
 #define ID_INPUT_EDIT        101
 #define ID_ENROLL_P1         201
@@ -388,6 +389,11 @@ typedef struct {
     volatile LONG   ptt_stop_flag;
     char            speak_accum[1024];
     int             clauses_queued_this_turn;
+    int             speak_in_code_block;
+    int             speak_in_tool_tag;
+    int             speak_tick_run;
+    char            speak_tag_buf[32];
+    int             speak_filtered_any;
 } LilaApp;
 
 static LilaApp g;
@@ -583,6 +589,11 @@ static void on_chat_sse_line(const char *line, void *user_ctx) {
             size_t cur = strlen(acc->final_reply);
             if (cur + strlen(delta) + 1 < sizeof(acc->final_reply)) strcat(acc->final_reply, delta);
             PostMessageW(g.hwnd_main, WM_LILA_CHAT_DELTA, 0, (LPARAM)_strdup(delta));
+        }
+    } else if (strstr(p, "\"tool_event\"")) {
+        char tool[64] = {0};
+        if (json_extract_str(p, "tool", tool, sizeof(tool)) && tool[0]) {
+            PostMessageW(g.hwnd_main, WM_LILA_TOOL_EVENT, 0, (LPARAM)_strdup(tool));
         }
     } else if (strstr(p, "\"artifact\"")) {
         ArtifactPost *ap = (ArtifactPost *)calloc(1, sizeof(ArtifactPost));
@@ -3127,6 +3138,84 @@ static void pick_attachment_file(HWND hwnd) {
     }
 }
 
+static void reset_speech_filter(void) {
+    g.speak_accum[0] = '\0';
+    g.clauses_queued_this_turn = 0;
+    g.speak_in_code_block = 0;
+    g.speak_in_tool_tag = 0;
+    g.speak_tick_run = 0;
+    g.speak_tag_buf[0] = '\0';
+    g.speak_filtered_any = 0;
+}
+
+static void filter_speech_delta(const char *delta) {
+    if (!delta) return;
+    for (const char *p = delta; *p; ++p) {
+        char ch = *p;
+        if (ch == '`') {
+            g.speak_tick_run++;
+            if (g.speak_tick_run == 3) {
+                g.speak_in_code_block = !g.speak_in_code_block;
+                g.speak_tick_run = 0;
+                g.speak_filtered_any = 1;
+            }
+            continue;
+        }
+        g.speak_tick_run = 0;
+        if (g.speak_in_code_block) {
+            g.speak_filtered_any = 1;
+            continue;
+        }
+
+        if (ch == '<' && !g.speak_tag_buf[0]) {
+            snprintf(g.speak_tag_buf, sizeof(g.speak_tag_buf), "<");
+            continue;
+        }
+        if (g.speak_tag_buf[0]) {
+            size_t tl = strlen(g.speak_tag_buf);
+            if (tl + 2 < sizeof(g.speak_tag_buf)) {
+                g.speak_tag_buf[tl] = ch;
+                g.speak_tag_buf[tl + 1] = '\0';
+            }
+            if (ch == '>') {
+                if (strcmp(g.speak_tag_buf, "<tool_call>") == 0) {
+                    g.speak_in_tool_tag = 1;
+                    g.speak_filtered_any = 1;
+                } else if (strcmp(g.speak_tag_buf, "</tool_call>") == 0) {
+                    g.speak_in_tool_tag = 0;
+                    g.speak_filtered_any = 1;
+                } else if (!g.speak_in_tool_tag) {
+                    size_t ac = strlen(g.speak_accum);
+                    if (ac + strlen(g.speak_tag_buf) + 1 < sizeof(g.speak_accum)) {
+                        strcat(g.speak_accum, g.speak_tag_buf);
+                    }
+                }
+                g.speak_tag_buf[0] = '\0';
+            } else if (strlen(g.speak_tag_buf) > 16 || ch == ' ' || ch == '\n') {
+                if (!g.speak_in_tool_tag) {
+                    size_t ac = strlen(g.speak_accum);
+                    if (ac + strlen(g.speak_tag_buf) + 1 < sizeof(g.speak_accum)) {
+                        strcat(g.speak_accum, g.speak_tag_buf);
+                    }
+                }
+                g.speak_tag_buf[0] = '\0';
+            }
+            continue;
+        }
+
+        if (g.speak_in_tool_tag) {
+            g.speak_filtered_any = 1;
+            continue;
+        }
+
+        size_t ac = strlen(g.speak_accum);
+        if (ac + 2 < sizeof(g.speak_accum)) {
+            g.speak_accum[ac] = ch;
+            g.speak_accum[ac + 1] = '\0';
+        }
+    }
+}
+
 static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case WM_CREATE: {
@@ -3519,14 +3608,26 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             return 0;
         }
 
+        case WM_LILA_TOOL_EVENT: {
+            char *tname = (char *)lp;
+            if (tname && tname[0]) {
+                snprintf(g.status_text, sizeof(g.status_text), "Running %s...", tname);
+                snprintf(g.dyn_title, sizeof(g.dyn_title), "Working...");
+                snprintf(g.dyn_sub, sizeof(g.dyn_sub), "Running %s", tname);
+                update_dynamic_island(1);
+                InvalidateRect(hwnd, NULL, FALSE);
+            }
+            free(tname);
+            return 0;
+        }
+
         case WM_LILA_CHAT_DELTA: {
             char *delta = (char *)lp;
             if (delta && g.streaming_idx >= 0 && g.streaming_idx < g.msg_count) {
                 size_t cur = strlen(g.msgs[g.streaming_idx].text);
                 if (cur + strlen(delta) + 1 < CHAT_TEXT_CAP) strcat(g.msgs[g.streaming_idx].text, delta);
                 if (g.tts_replies_enabled && !g.is_muted) {
-                    size_t ac = strlen(g.speak_accum);
-                    if (ac + strlen(delta) + 1 < sizeof(g.speak_accum)) strcat(g.speak_accum, delta);
+                    filter_speech_delta(delta);
                     size_t len = strlen(g.speak_accum);
                     char last = (len > 0) ? g.speak_accum[len - 1] : '\0';
                     if (last == '.' || last == '!' || last == '?' || last == '\n' || (last == ',' && len >= 40)) {
@@ -3556,10 +3657,17 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 if (g.tts_replies_enabled && !g.is_muted) {
                     if (g.clauses_queued_this_turn > 0) {
                         if (g.speak_accum[0]) enqueue_speak_clause(g.speak_accum);
-                    } else {
+                        spoken = 1;
+                    } else if (g.speak_accum[0]) {
+                        speak_reply_async(g.speak_accum);
+                        spoken = 1;
+                    } else if (g.speak_filtered_any) {
+                        speak_reply_async("Done — I've posted the result in chat.");
+                        spoken = 1;
+                    } else if (!strstr(reply, "```") && !strstr(reply, "<tool_call>")) {
                         speak_reply_async(reply);
+                        spoken = 1;
                     }
-                    spoken = 1;
                 }
             } else if (reply && reply[0]) {
                 if (g.streaming_idx >= 0 && g.streaming_idx < g.msg_count) {
@@ -3569,8 +3677,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     append_chat_msg(2, reply);
                 }
             }
-            g.speak_accum[0] = '\0';
-            g.clauses_queued_this_turn = 0;
+            reset_speech_filter();
             g.streaming_idx = -1;
             if (!spoken) {
                 g.visual_state = g.always_active_voice ? LILA_VIS_LISTENING :
