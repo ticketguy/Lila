@@ -634,7 +634,9 @@ static int build_oai_request_body(
     if (!params || params->enable_tools) {
         o += (size_t)snprintf(out_buf + o, out_cap - o,
             "\\n\\nIMPORTANT: Use the provided native function tools directly (do not print raw <tool_call> tags or dump full code in chat when asked to build/run/deliver something). "
-            "For apps/games/scripts: call sandbox_write, test with sandbox_run, then deliver via artifact_create.");
+            "You have real tools: host_open (open Windows/OS apps like File Explorer, URLs, or files), host_processes (inspect running host processes), "
+            "web_search & web_fetch (live web search/fetch), capabilities_list (list all 12 C11 capabilities), devices_inspect (inspect host hardware/sensors AND all connected LilaHub devices), "
+            "plus sandbox_write -> sandbox_run -> artifact_create (deliver clickable apps/games).");
     }
     o += (size_t)snprintf(out_buf + o, out_cap - o, "\"}");
 
@@ -662,7 +664,13 @@ static int build_oai_request_body(
             "{\"type\":\"function\",\"function\":{\"name\":\"sentinel_triage\",\"description\":\"Inspect live host CPU, RAM, disk, and health telemetry.\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}},"
             "{\"type\":\"function\",\"function\":{\"name\":\"file_read\",\"description\":\"Read a local file.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
             "{\"type\":\"function\",\"function\":{\"name\":\"file_list\",\"description\":\"List files in a directory.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"hub_cmd\",\"description\":\"Send a command to a paired device via LilaHub.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}}"
+            "{\"type\":\"function\",\"function\":{\"name\":\"hub_cmd\",\"description\":\"Send a command to a paired device via LilaHub.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
+            "{\"type\":\"function\",\"function\":{\"name\":\"host_open\",\"description\":\"Open a host OS app (e.g. 'explorer', 'notepad', 'calc'), URL, or file path on the user's machine.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
+            "{\"type\":\"function\",\"function\":{\"name\":\"host_processes\",\"description\":\"List top running processes on the host OS.\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}},"
+            "{\"type\":\"function\",\"function\":{\"name\":\"web_search\",\"description\":\"Search the live web and return top results.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
+            "{\"type\":\"function\",\"function\":{\"name\":\"web_fetch\",\"description\":\"Fetch and extract text from an http:// or https:// URL.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
+            "{\"type\":\"function\",\"function\":{\"name\":\"capabilities_list\",\"description\":\"List all active and available C11 capabilities and tools.\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}},"
+            "{\"type\":\"function\",\"function\":{\"name\":\"devices_inspect\",\"description\":\"Inspect live host hardware, thermals, fans, battery, components, and all connected LilaHub devices.\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}}"
             "]");
     }
 
@@ -1013,7 +1021,13 @@ static int build_ant_request_body(
             "{\"name\":\"sentinel_triage\",\"description\":\"Inspect live host CPU, RAM, disk, and health telemetry.\",\"input_schema\":{\"type\":\"object\",\"properties\":{}}},"
             "{\"name\":\"file_read\",\"description\":\"Read a local file.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
             "{\"name\":\"file_list\",\"description\":\"List files in a directory.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
-            "{\"name\":\"hub_cmd\",\"description\":\"Send a command to a paired device via LilaHub.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}"
+            "{\"name\":\"hub_cmd\",\"description\":\"Send a command to a paired device via LilaHub.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
+            "{\"name\":\"host_open\",\"description\":\"Open a host OS app (e.g. 'explorer', 'notepad', 'calc'), URL, or file path on the user's machine.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
+            "{\"name\":\"host_processes\",\"description\":\"List top running processes on the host OS.\",\"input_schema\":{\"type\":\"object\",\"properties\":{}}},"
+            "{\"name\":\"web_search\",\"description\":\"Search the live web and return top results.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
+            "{\"name\":\"web_fetch\",\"description\":\"Fetch and extract text from an http:// or https:// URL.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
+            "{\"name\":\"capabilities_list\",\"description\":\"List all active and available C11 capabilities and tools.\",\"input_schema\":{\"type\":\"object\",\"properties\":{}}},"
+            "{\"name\":\"devices_inspect\",\"description\":\"Inspect live host hardware, thermals, fans, battery, components, and all connected LilaHub devices.\",\"input_schema\":{\"type\":\"object\",\"properties\":{}}}"
             "]");
     }
 

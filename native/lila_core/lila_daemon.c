@@ -715,13 +715,40 @@ static int run_chat_with_tools(
 
             exec_out[0] = '\0';
             char inv_id[40] = {0};
+            int hrc = -1;
+            if (strcmp(tc->tool, "capabilities_list") == 0) {
 #ifndef _WIN32
-            pthread_mutex_lock(&d->state_mu);
+                pthread_mutex_lock(&d->state_mu);
 #endif
-            int hrc = lila_harness_invoke(&d->harness, tc->tool, tc->target, tc->content, exec_out, 16384, inv_id);
+                hrc = lila_cap_snapshot_json(&d->caps, exec_out, 16384) > 0 ? 0 : -1;
 #ifndef _WIN32
-            pthread_mutex_unlock(&d->state_mu);
+                pthread_mutex_unlock(&d->state_mu);
 #endif
+            } else if (strcmp(tc->tool, "devices_inspect") == 0) {
+                LilaSentinelSnapshot snap;
+                lila_sentinel_collect("/", &snap);
+                char host_j[4096] = {0}, devs_j[8192] = {0};
+                (void)lila_sentinel_json(&snap, host_j, sizeof(host_j));
+#ifndef _WIN32
+                pthread_mutex_lock(&d->state_mu);
+#endif
+                (void)lila_hub_probe_devices(&d->hub);
+                (void)lila_hub_devices_json(&d->hub, devs_j, sizeof(devs_j));
+#ifndef _WIN32
+                pthread_mutex_unlock(&d->state_mu);
+#endif
+                snprintf(exec_out, 16384, "{\"host\":%s,\"connected_devices\":%s}",
+                         host_j[0] ? host_j : "{}", devs_j[0] ? devs_j : "{}");
+                hrc = 0;
+            } else {
+#ifndef _WIN32
+                pthread_mutex_lock(&d->state_mu);
+#endif
+                hrc = lila_harness_invoke(&d->harness, tc->tool, tc->target, tc->content, exec_out, 16384, inv_id);
+#ifndef _WIN32
+                pthread_mutex_unlock(&d->state_mu);
+#endif
+            }
             const char *st_label = (hrc == 0) ? "ok" : (hrc == 1 ? "approval_pending" : (hrc == -3 ? "denied" : "error"));
             if (hrc == 1 && !exec_out[0]) {
                 snprintf(exec_out, 16384, "Approval required (%s). Waiting for owner decision.", inv_id);

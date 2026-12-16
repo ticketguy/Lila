@@ -14,9 +14,81 @@
 
 #ifndef _WIN32
 #  include <dirent.h>
+#  include <fcntl.h>
 #  include <sys/stat.h>
 #  include <unistd.h>
 #endif
+
+static int is_wsl_env(void) {
+#ifdef _WIN32
+    return 0;
+#else
+    FILE *f = fopen("/proc/version", "r");
+    if (!f) return 0;
+    char buf[256] = {0};
+    size_t rn = fread(buf, 1, sizeof(buf) - 1, f);
+    buf[rn] = '\0';
+    fclose(f);
+    return (strstr(buf, "Microsoft") || strstr(buf, "microsoft") || strstr(buf, "WSL")) ? 1 : 0;
+#endif
+}
+
+static int has_unsafe_shell_chars(const char *s) {
+    if (!s) return 0;
+    for (const char *p = s; *p; ++p) {
+        if (*p == '&' || *p == '|' || *p == ';' || *p == '`' || *p == '$' ||
+            *p == '<' || *p == '>' || *p == '\n' || *p == '\r') return 1;
+    }
+    return 0;
+}
+
+static void json_esc_copy(const char *src, char *dst, size_t cap) {
+    size_t o = 0;
+    for (const unsigned char *p = (const unsigned char *)src; *p && o + 3 < cap; ++p) {
+        if (*p == '\\' || *p == '"') { dst[o++] = '\\'; dst[o++] = (char)*p; }
+        else if (*p >= 0x20u) dst[o++] = (char)*p;
+    }
+    dst[o] = '\0';
+}
+
+static void url_encode_str(const char *src, char *dst, size_t cap) {
+    static const char hex[] = "0123456789ABCDEF";
+    size_t o = 0;
+    for (const unsigned char *p = (const unsigned char *)src; *p && o + 4 < cap; ++p) {
+        unsigned char c = *p;
+        if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') dst[o++] = (char)c;
+        else if (c == ' ') dst[o++] = '+';
+        else { dst[o++] = '%'; dst[o++] = hex[c >> 4]; dst[o++] = hex[c & 0x0F]; }
+    }
+    dst[o] = '\0';
+}
+
+static void strip_html_text(const char *html, char *out, size_t cap) {
+    if (!html || !out || cap < 16) return;
+    size_t o = 0;
+    int in_tag = 0, in_skip = 0, prev_sp = 1;
+    for (const char *p = html; *p && o + 2 < cap; ++p) {
+        if (!in_tag && *p == '<') {
+            if (strncmp(p, "<script", 7) == 0 || strncmp(p, "<style", 6) == 0) in_skip = 1;
+            else if (strncmp(p, "</script", 8) == 0 || strncmp(p, "</style", 7) == 0) in_skip = 0;
+            in_tag = 1;
+            continue;
+        }
+        if (in_tag) {
+            if (*p == '>') in_tag = 0;
+            continue;
+        }
+        if (in_skip) continue;
+        unsigned char c = (unsigned char)*p;
+        if (c == '\r' || c == '\n' || c == '\t' || c == ' ') {
+            if (!prev_sp) { out[o++] = ' '; prev_sp = 1; }
+        } else if (c >= 0x20u) {
+            out[o++] = (char)c;
+            prev_sp = 0;
+        }
+    }
+    out[o] = '\0';
+}
 
 static int sanitize_sandbox_name(const char *raw, char *out, size_t cap) {
     if (!raw || !raw[0] || !out || cap < 8) return -1;
@@ -128,12 +200,29 @@ static int exec_tool_now(LilaHarness *h, const char *tool, const char *target_ar
         size_t wn = fwrite(data, 1, strlen(data), f);
         fclose(f);
         if (is_art) {
-            char win_path[560];
-            snprintf(win_path, sizeof(win_path), "\\\\wsl.localhost\\Ubuntu-24.04%s", full_path);
-            for (char *p = win_path + 26; *p; ++p) if (*p == '/') *p = '\\';
+            char raw_win[560];
+            struct stat pst;
+            if (stat("/mnt/c/Users/Public", &pst) == 0) {
+                mkdir("/mnt/c/Users/Public/LilaArtifacts", 0755);
+                char pub_path[512];
+                snprintf(pub_path, sizeof(pub_path), "/mnt/c/Users/Public/LilaArtifacts/%s", safe_name);
+                FILE *pf = fopen(pub_path, "wb");
+                if (pf) {
+                    (void)fwrite(data, 1, strlen(data), pf);
+                    fclose(pf);
+                    snprintf(raw_win, sizeof(raw_win), "C:\\Users\\Public\\LilaArtifacts\\%s", safe_name);
+                } else {
+                    snprintf(raw_win, sizeof(raw_win), "\\\\wsl.localhost\\Ubuntu-24.04%s", full_path);
+                    for (char *p = raw_win + 26; *p; ++p) if (*p == '/') *p = '\\';
+                }
+            } else {
+                snprintf(raw_win, sizeof(raw_win), "%s", full_path);
+            }
+            char esc_win[1024];
+            json_esc_copy(raw_win, esc_win, sizeof(esc_win));
             snprintf(out_buf, out_cap,
                      "{\"ok\":true,\"name\":\"%s\",\"bytes\":%zu,\"path\":\"%s\",\"win_path\":\"%s\"}",
-                     safe_name, wn, full_path, win_path);
+                     safe_name, wn, full_path, esc_win);
         } else {
             snprintf(out_buf, out_cap, "{\"ok\":true,\"file\":\"%s\",\"bytes\":%zu,\"sandbox_dir\":\"%s\"}",
                      safe_name, wn, dir);
@@ -149,8 +238,12 @@ static int exec_tool_now(LilaHarness *h, const char *tool, const char *target_ar
         }
         char sbox_dir[384];
         get_lila_sub_dir("sandbox_work", sbox_dir, sizeof(sbox_dir));
-        char copy[512];
-        snprintf(copy, sizeof(copy), "%s", target_arg);
+        char copy[768];
+        if (content_arg && content_arg[0]) {
+            snprintf(copy, sizeof(copy), "%s %s", target_arg, content_arg);
+        } else {
+            snprintf(copy, sizeof(copy), "%s", target_arg);
+        }
         const char *argv[32];
         int argc = 0;
         char *p = copy;
@@ -218,6 +311,114 @@ static int exec_tool_now(LilaHarness *h, const char *tool, const char *target_ar
         return 0;
 #else
         snprintf(out_buf, out_cap, "file_list unsupported on this target");
+        return -1;
+#endif
+    }
+
+    if (strcmp(tool, "host_open") == 0) {
+#ifndef _WIN32
+        const char *tgt = (target_arg && target_arg[0]) ? target_arg : "explorer";
+        if (has_unsafe_shell_chars(tgt)) {
+            snprintf(out_buf, out_cap, "host_open_denied: unsafe characters");
+            record_trace(h, tool, "denied", 0, -1, lila_hal_now_ms() - t0);
+            return -1;
+        }
+        pid_t pid = fork();
+        if (pid < 0) {
+            snprintf(out_buf, out_cap, "host_open_error: fork failed");
+            return -1;
+        }
+        if (pid == 0) {
+            int devnull = open("/dev/null", O_RDWR);
+            if (devnull >= 0) {
+                dup2(devnull, STDIN_FILENO);
+                dup2(devnull, STDOUT_FILENO);
+                dup2(devnull, STDERR_FILENO);
+                close(devnull);
+            }
+            if (is_wsl_env()) {
+                if (strcmp(tgt, "explorer") == 0 || strcmp(tgt, "file explorer") == 0 || strcmp(tgt, "File Explorer") == 0) {
+                    char *av[] = { "explorer.exe", NULL };
+                    execvp("explorer.exe", av);
+                } else if (strncmp(tgt, "http://", 7) == 0 || strncmp(tgt, "https://", 8) == 0 ||
+                           strncmp(tgt, "ms-settings:", 12) == 0 || strchr(tgt, '\\') || strchr(tgt, ':')) {
+                    char *av[] = { "explorer.exe", (char *)tgt, NULL };
+                    execvp("explorer.exe", av);
+                } else {
+                    char *av[] = { "cmd.exe", "/c", "start", "", (char *)tgt, NULL };
+                    execvp("cmd.exe", av);
+                }
+            } else {
+                char *av[] = { "xdg-open", (char *)tgt, NULL };
+                execvp("xdg-open", av);
+            }
+            _exit(127);
+        }
+        snprintf(out_buf, out_cap, "{\"ok\":true,\"opened\":\"%s\"}", tgt);
+        record_trace(h, tool, "ok", 1, 0, lila_hal_now_ms() - t0);
+        return 0;
+#else
+        snprintf(out_buf, out_cap, "host_open unsupported on this target");
+        return -1;
+#endif
+    }
+
+    if (strcmp(tool, "host_processes") == 0) {
+#ifndef _WIN32
+        const char *argv_wsl[] = {
+            "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+            "Get-Process | Sort-Object CPU -Desc | Select-Object -First 15 Name,Id,MainWindowTitle | ConvertTo-Json -Compress",
+            NULL
+        };
+        const char *argv_lnx[] = { "ps", "-eo", "pid,comm,%cpu,%mem", "--sort=-%cpu", NULL };
+        LilaExecRequest req = { is_wsl_env() ? argv_wsl : argv_lnx, NULL, 5000u, out_cap > 1 ? (out_cap - 1) : 0, 512u, 1 };
+        LilaExecResult res;
+        int rc = lila_sandbox_exec(&req, out_buf, out_cap, &res);
+        record_trace(h, tool, (rc == 0 && res.exit_code == 0) ? "ok" : "error",
+                     (rc == 0 && res.exit_code == 0) ? 1 : 0, res.exit_code, res.duration_ms);
+        return (rc == 0 && res.exit_code == 0) ? 0 : -1;
+#else
+        return -1;
+#endif
+    }
+
+    if (strcmp(tool, "web_search") == 0 || strcmp(tool, "web_fetch") == 0) {
+#ifndef _WIN32
+        if (!target_arg || !target_arg[0] || has_unsafe_shell_chars(target_arg)) {
+            snprintf(out_buf, out_cap, "web_error: invalid target");
+            record_trace(h, tool, "denied", 0, -1, lila_hal_now_ms() - t0);
+            return -1;
+        }
+        char url[1024];
+        if (strcmp(tool, "web_search") == 0) {
+            char enc[512];
+            url_encode_str(target_arg, enc, sizeof(enc));
+            snprintf(url, sizeof(url), "https://html.duckduckgo.com/html/?q=%s", enc);
+        } else {
+            if (strncmp(target_arg, "http://", 7) != 0 && strncmp(target_arg, "https://", 8) != 0) {
+                snprintf(out_buf, out_cap, "web_fetch_denied: only http:// or https:// allowed");
+                record_trace(h, tool, "denied", 0, -1, lila_hal_now_ms() - t0);
+                return -1;
+            }
+            snprintf(url, sizeof(url), "%s", target_arg);
+        }
+        char *raw = (char *)calloc(1, 65536);
+        if (!raw) return -1;
+        const char *argv[] = { "curl", "-sSL", "--max-time", "8", "--max-filesize", "262144", "-A", "Lila/2.7", url, NULL };
+        LilaExecRequest req = { argv, NULL, 10000u, 65535u, 512u, 1 };
+        LilaExecResult res;
+        int rc = lila_sandbox_exec(&req, raw, 65536, &res);
+        if (rc == 0 && res.exit_code == 0 && raw[0]) {
+            strip_html_text(raw, out_buf, out_cap > 6144 ? 6144 : out_cap);
+            free(raw);
+            record_trace(h, tool, "ok", 1, 0, lila_hal_now_ms() - t0);
+            return 0;
+        }
+        free(raw);
+        snprintf(out_buf, out_cap, "web_error: fetch failed (rc=%d, exit=%d)", rc, res.exit_code);
+        record_trace(h, tool, "error", 0, res.exit_code, res.duration_ms);
+        return -1;
+#else
         return -1;
 #endif
     }
