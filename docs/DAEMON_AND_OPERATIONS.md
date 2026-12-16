@@ -2,7 +2,7 @@
 
 ## What It Is (In Plain English)
 
-`lila-daemon-c11` (`source/native/lila_core/lila_daemon.c`) is Lila's Pure-C11 Linux/WSL background service. It uses the provider-neutral `lila_inference` ABI to drive either `liblila_asi.so` (ASI v2.7 with prefix KV/SSM cache reuse) or any OpenAI-compatible HTTP/HTTPS endpoint (`--llm-url`, `--llm-model`, optional `--llm-key`, or `POST /inference/configure`), warms the persistent Kokoro-82M clause TTS server (`tts_server.py`), persists conversation history (`~/.local/share/lila/conversations/history.jsonl`), coordinates close/far paired devices (`lila_hub` + `lila-relay`), runs sandboxed tools (`sandbox_write`, `sandbox_run`, `artifact_create`), and serves the encrypted mTLS 1.2 API (`https://127.0.0.1:8765`).
+`lila-daemon-c11` (`source/native/lila_core/lila_daemon.c`) is Lila's Pure-C11 Linux/WSL background service. It uses the provider-neutral `lila_inference` ABI to drive `liblila_asi.so` (ASI v2.7 default), any OpenAI-compatible HTTP/HTTPS endpoint, or direct Anthropic `/v1/messages` (`--llm-provider`, `--llm-url`, `--llm-model`, optional `--llm-key`, or `POST /inference/configure`), warms the persistent Kokoro-82M clause TTS server (`tts_server.py`), persists conversation history (`~/.local/share/lila/conversations/history.jsonl`), coordinates close/far paired devices (`lila_hub` + `lila-relay`), runs sandboxed tools (`sandbox_write`, `sandbox_run`, `artifact_create`), and serves the encrypted mTLS 1.2 API (`https://127.0.0.1:8765`).
 
 ---
 

@@ -236,6 +236,104 @@ static void test_openai_compat_and_policy_orchestration(void) {
     lila_daemon_destroy(d);
     printf("[PASS] test_openai_compat_and_policy_orchestration (SSE + native tool_calls + API key + policy gate)\n");
 }
+
+static void *mock_ant_thread(void *arg) {
+    MockOaiSrv *m = (MockOaiSrv *)arg;
+    for (int r = 0; r < 2; ++r) {
+        int cli = accept(m->srv_fd, NULL, NULL);
+        if (cli < 0) break;
+        char req[16384] = {0};
+        ssize_t n = recv(cli, req, sizeof(req) - 1, 0);
+        if (n > 0 && strstr(req, "x-api-key: ant-key-xyz") && strstr(req, "anthropic-version: 2023-06-01")) {
+            m->saw_bearer++;
+        }
+        m->round++;
+
+        const char *sse1 =
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+            "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"sandbox_write\"}}\n\n"
+            "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"target\\\":\\\"ant_test.txt\\\",\\\"content\\\":\\\"hello-claude\\\"}\"}}\n\n"
+            "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
+            "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_2\",\"name\":\"bash\"}}\n\n"
+            "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"target\\\":\\\"uname\\\"}\"}}\n\n"
+            "data: {\"type\":\"content_block_stop\",\"index\":1}\n\n"
+            "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}\n\n";
+        const char *sse2 =
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+            "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Claude finished safely.\"}}\n\n"
+            "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n";
+        const char *out = (r == 0) ? sse1 : sse2;
+        (void)send(cli, out, strlen(out), 0);
+        close(cli);
+    }
+    return NULL;
+}
+
+static void test_anthropic_direct_and_policy_orchestration(void) {
+    int srv = socket(AF_INET, SOCK_STREAM, 0);
+    assert(srv >= 0);
+    int yes = 1;
+    setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0;
+    assert(bind(srv, (struct sockaddr *)&addr, sizeof(addr)) == 0);
+    assert(listen(srv, 4) == 0);
+    socklen_t alen = sizeof(addr);
+    assert(getsockname(srv, (struct sockaddr *)&addr, &alen) == 0);
+    uint16_t port = ntohs(addr.sin_port);
+
+    MockOaiSrv msrv = { srv, 0, 0 };
+    pthread_t th;
+    assert(pthread_create(&th, NULL, mock_ant_thread, &msrv) == 0);
+
+    char url[128];
+    snprintf(url, sizeof(url), "http://127.0.0.1:%u/v1", (unsigned)port);
+
+    const char *tok = "unit_test_bearer_token_0123456789abcdef";
+    LilaDaemonConfig cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.port = 18767;
+    cfg.api_token = tok;
+    cfg.llm_provider = "anthropic";
+    cfg.llm_base_url = url;
+    cfg.llm_model = "claude-sonnet-4-20250514";
+    cfg.llm_api_key = "ant-key-xyz";
+
+    LilaDaemon *d = lila_daemon_create(&cfg);
+    assert(d != NULL);
+
+    char req[1024];
+    char *resp = (char *)calloc(1, 65536);
+    assert(resp != NULL);
+
+    snprintf(req, sizeof(req), "GET /inference/status HTTP/1.1\r\nAuthorization: Bearer %s\r\n\r\n", tok);
+    assert(lila_daemon_handle_http(d, req, strlen(req), resp, 65536) > 0);
+    assert(strstr(resp, "\"provider\":\"anthropic\"") != NULL);
+
+    const char *cbody = "{\"text\":\"Create ant_test.txt and run bash\"}";
+    snprintf(req, sizeof(req),
+             "POST /chat HTTP/1.1\r\nAuthorization: Bearer %s\r\nContent-Length: %zu\r\n\r\n%s",
+             tok, strlen(cbody), cbody);
+    assert(lila_daemon_handle_http(d, req, strlen(req), resp, 65536) > 0);
+    assert(strstr(resp, "200 OK") != NULL);
+    assert(strstr(resp, "Claude finished safely.") != NULL);
+    assert(strstr(resp, "\"tool\":\"sandbox_write\"") != NULL);
+    assert(strstr(resp, "\"status\":\"ok\"") != NULL);
+    assert(strstr(resp, "\"tool\":\"bash\"") != NULL);
+    assert(strstr(resp, "\"status\":\"approval_pending\"") != NULL);
+
+    pthread_join(th, NULL);
+    close(srv);
+    assert(msrv.saw_bearer == 2);
+    assert(msrv.round == 2);
+
+    free(resp);
+    lila_daemon_destroy(d);
+    printf("[PASS] test_anthropic_direct_and_policy_orchestration (SSE + tool_use + x-api-key + policy gate)\n");
+}
 #endif
 
 int main(void) {
@@ -245,6 +343,7 @@ int main(void) {
     test_daemon_http_routes();
 #ifndef _WIN32
     test_openai_compat_and_policy_orchestration();
+    test_anthropic_direct_and_policy_orchestration();
 #endif
     printf("ALL PURE C11 LILA_CORE TESTS PASSED!\n");
     return 0;

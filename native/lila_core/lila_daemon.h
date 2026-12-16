@@ -27,7 +27,8 @@ typedef struct LilaDaemonConfig {
     const char *asi_model_path;             /* optional .asi cartridge path */
     uint32_t    asi_max_ctx;                /* default 4096 */
     uint32_t    asi_n_threads;              /* default 2 */
-    const char *llm_base_url;               /* optional OpenAI-compatible http(s):// URL */
+    const char *llm_provider;               /* optional "asi", "openai_compat", "anthropic" */
+    const char *llm_base_url;               /* optional OpenAI-compat or Anthropic base URL */
     const char *llm_model;                  /* optional OpenAI-compatible model name */
     const char *llm_api_key;                /* optional Bearer API key */
     const char *tls_server_cert;            /* optional PEM server cert (enables HTTPS) */

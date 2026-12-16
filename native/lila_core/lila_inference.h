@@ -100,8 +100,17 @@ typedef struct {
     int         timeout_sec; /* Request timeout (default 120) */
 } LilaOpenAiCompatConfig;
 
+typedef struct {
+    const char *base_url;          /* Optional; default "https://api.anthropic.com/v1" */
+    const char *model;             /* e.g. "claude-sonnet-4-20250514" */
+    const char *api_key;           /* x-api-key header */
+    const char *anthropic_version; /* Optional; default "2023-06-01" */
+    int         timeout_sec;       /* Request timeout (default 120) */
+} LilaAnthropicConfig;
+
 LilaInference *lila_infer_open_asi(const LilaAsiBridgeConfig *cfg, char *err_buf, size_t err_cap);
 LilaInference *lila_infer_open_openai_compat(const LilaOpenAiCompatConfig *cfg, char *err_buf, size_t err_cap);
+LilaInference *lila_infer_open_anthropic(const LilaAnthropicConfig *cfg, char *err_buf, size_t err_cap);
 
 int  lila_infer_is_ready(const LilaInference *inf);
 void lila_infer_get_info(const LilaInference *inf, LilaInferInfo *out);

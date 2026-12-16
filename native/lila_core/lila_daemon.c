@@ -367,8 +367,20 @@ LilaDaemon *lila_daemon_create(const LilaDaemonConfig *cfg) {
         (void)lila_hub_load_devices(&d->hub);
     }
 
-    /* Select inference backend: OpenAI-compatible URL (if provided) or native ASI via dlopen */
-    if (cfg->llm_base_url && cfg->llm_base_url[0] && cfg->llm_model && cfg->llm_model[0]) {
+    /* Select inference backend: Anthropic, OpenAI-compat, or native ASI (default) */
+    if (cfg->llm_provider && strcmp(cfg->llm_provider, "anthropic") == 0 &&
+        cfg->llm_model && cfg->llm_model[0]) {
+        LilaAnthropicConfig acfg;
+        memset(&acfg, 0, sizeof(acfg));
+        acfg.base_url    = cfg->llm_base_url;
+        acfg.model       = cfg->llm_model;
+        acfg.api_key     = cfg->llm_api_key;
+        acfg.timeout_sec = 120;
+        d->infer = lila_infer_open_anthropic(&acfg, d->asi_err, sizeof(d->asi_err));
+        if (!d->infer) {
+            fprintf(stderr, "[lila-daemon-c11] Anthropic init warning: %s\n", d->asi_err);
+        }
+    } else if (cfg->llm_base_url && cfg->llm_base_url[0] && cfg->llm_model && cfg->llm_model[0]) {
         LilaOpenAiCompatConfig ocfg;
         memset(&ocfg, 0, sizeof(ocfg));
         ocfg.base_url    = cfg->llm_base_url;
@@ -875,6 +887,14 @@ int lila_daemon_handle_http(
             acfg.max_ctx    = d->cfg.asi_max_ctx ? d->cfg.asi_max_ctx : 4096u;
             acfg.n_threads  = d->cfg.asi_n_threads ? d->cfg.asi_n_threads : 2u;
             next_inf = lila_infer_open_asi(&acfg, ierr, sizeof(ierr));
+        } else if (strcmp(prov, "anthropic") == 0) {
+            LilaAnthropicConfig acfg;
+            memset(&acfg, 0, sizeof(acfg));
+            acfg.base_url    = url[0] ? url : NULL;
+            acfg.model       = model;
+            acfg.api_key     = key;
+            acfg.timeout_sec = 120;
+            next_inf = lila_infer_open_anthropic(&acfg, ierr, sizeof(ierr));
         } else {
             LilaOpenAiCompatConfig ocfg;
             memset(&ocfg, 0, sizeof(ocfg));
@@ -1835,6 +1855,7 @@ int main(int argc, char **argv) {
     const char *asi_lib   = getenv("LILA_ASI_LIB");
     const char *asi_model = getenv("LILA_ASI_PATH");
     const char *n_thr_env = getenv("LILA_N_THREADS");
+    const char *llm_prov  = getenv("LILA_LLM_PROVIDER");
     const char *llm_url   = getenv("LILA_LLM_BASE_URL");
     const char *llm_model = getenv("LILA_LLM_MODEL");
     const char *llm_key   = getenv("LILA_LLM_API_KEY");
@@ -1847,6 +1868,8 @@ int main(int argc, char **argv) {
             asi_model = argv[++i];
         } else if (strcmp(argv[i], "--asi-lib") == 0 && i + 1 < argc) {
             asi_lib = argv[++i];
+        } else if (strcmp(argv[i], "--llm-provider") == 0 && i + 1 < argc) {
+            llm_prov = argv[++i];
         } else if (strcmp(argv[i], "--llm-url") == 0 && i + 1 < argc) {
             llm_url = argv[++i];
         } else if (strcmp(argv[i], "--llm-model") == 0 && i + 1 < argc) {
@@ -1893,6 +1916,7 @@ int main(int argc, char **argv) {
     cfg.asi_model_path            = asi_model;
     cfg.asi_max_ctx               = 4096u;
     cfg.asi_n_threads             = (n_thr_env && atoi(n_thr_env) > 0) ? (uint32_t)atoi(n_thr_env) : 2u;
+    cfg.llm_provider              = llm_prov;
     cfg.llm_base_url              = llm_url;
     cfg.llm_model                 = llm_model;
     cfg.llm_api_key               = llm_key;
