@@ -650,9 +650,16 @@ static int build_oai_request_body(
         }
     }
 
-    /* Current user turn */
+    /* Current user turn (text or multimodal with base64 PNG) */
     inf_json_escape(user_text, esc, 16384);
-    o += (size_t)snprintf(out_buf + o, out_cap - o, ",{\"role\":\"user\",\"content\":\"%s\"}]", esc);
+    if (params && params->image_base64 && params->image_base64[0]) {
+        o += (size_t)snprintf(out_buf + o, out_cap - o,
+            ",{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"%s\"},"
+            "{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,%s\"}}]}]",
+            esc, params->image_base64);
+    } else {
+        o += (size_t)snprintf(out_buf + o, out_cap - o, ",{\"role\":\"user\",\"content\":\"%s\"}]", esc);
+    }
 
     /* OpenAI tools schema */
     if (!params || params->enable_tools) {
@@ -670,7 +677,10 @@ static int build_oai_request_body(
             "{\"type\":\"function\",\"function\":{\"name\":\"web_search\",\"description\":\"Search the live web and return top results.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
             "{\"type\":\"function\",\"function\":{\"name\":\"web_fetch\",\"description\":\"Fetch and extract text from an http:// or https:// URL.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
             "{\"type\":\"function\",\"function\":{\"name\":\"capabilities_list\",\"description\":\"List all active and available C11 capabilities and tools.\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"devices_inspect\",\"description\":\"Inspect live host hardware, thermals, fans, battery, components, and all connected LilaHub devices.\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}}"
+            "{\"type\":\"function\",\"function\":{\"name\":\"devices_inspect\",\"description\":\"Inspect live host hardware, thermals, fans, battery, components, and all connected LilaHub devices.\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}},"
+            "{\"type\":\"function\",\"function\":{\"name\":\"file_search\",\"description\":\"Search workspace files for text (content) or list files (target dir).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}}}}},"
+            "{\"type\":\"function\",\"function\":{\"name\":\"file_edit\",\"description\":\"Edit a workspace file using old\\n<<<REPLACE>>>\\nnew in content (requires owner approval).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}}},"
+            "{\"type\":\"function\",\"function\":{\"name\":\"schedule_task\",\"description\":\"Schedule a background autonomous task (target=reminder|health_watch|file_watch|device_watch, content=target_or_message).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}}}"
             "]");
     }
 
@@ -700,11 +710,11 @@ static int oai_vt_chat(
     return -1;
 #else
     uint64_t t0 = lila_hal_now_ms();
-    char *body = (char *)malloc(196608);
+    char *body = (char *)malloc(524288);
     char *hdr  = (char *)malloc(4096);
     if (!body || !hdr) { free(body); free(hdr); return -1; }
 
-    int blen = build_oai_request_body(im, ctx, user_text, params, body, 196608);
+    int blen = build_oai_request_body(im, ctx, user_text, params, body, 524288);
     if (blen <= 0) { free(body); free(hdr); return -1; }
 
     char auth_hdr[320] = {0};
@@ -1008,9 +1018,16 @@ static int build_ant_request_body(
         }
     }
     inf_json_escape(user_text, esc, 16384);
-    o += (size_t)snprintf(out_buf + o, out_cap - o,
-        "%s{\"role\":\"user\",\"content\":\"%s\"}]",
-        first ? "" : ",", esc);
+    if (params && params->image_base64 && params->image_base64[0]) {
+        o += (size_t)snprintf(out_buf + o, out_cap - o,
+            "%s{\"role\":\"user\",\"content\":[{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"image/png\",\"data\":\"%s\"}},"
+            "{\"type\":\"text\",\"text\":\"%s\"}]}]",
+            first ? "" : ",", params->image_base64, esc);
+    } else {
+        o += (size_t)snprintf(out_buf + o, out_cap - o,
+            "%s{\"role\":\"user\",\"content\":\"%s\"}]",
+            first ? "" : ",", esc);
+    }
 
     if (!params || params->enable_tools) {
         o += (size_t)snprintf(out_buf + o, out_cap - o,
@@ -1027,7 +1044,10 @@ static int build_ant_request_body(
             "{\"name\":\"web_search\",\"description\":\"Search the live web and return top results.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
             "{\"name\":\"web_fetch\",\"description\":\"Fetch and extract text from an http:// or https:// URL.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
             "{\"name\":\"capabilities_list\",\"description\":\"List all active and available C11 capabilities and tools.\",\"input_schema\":{\"type\":\"object\",\"properties\":{}}},"
-            "{\"name\":\"devices_inspect\",\"description\":\"Inspect live host hardware, thermals, fans, battery, components, and all connected LilaHub devices.\",\"input_schema\":{\"type\":\"object\",\"properties\":{}}}"
+            "{\"name\":\"devices_inspect\",\"description\":\"Inspect live host hardware, thermals, fans, battery, components, and all connected LilaHub devices.\",\"input_schema\":{\"type\":\"object\",\"properties\":{}}},"
+            "{\"name\":\"file_search\",\"description\":\"Search workspace files for text (content) or list files (target dir).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}}}},"
+            "{\"name\":\"file_edit\",\"description\":\"Edit a workspace file using old\\n<<<REPLACE>>>\\nnew in content (requires owner approval).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}},"
+            "{\"name\":\"schedule_task\",\"description\":\"Schedule a background autonomous task (target=reminder|health_watch|file_watch|device_watch, content=target_or_message).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}}"
             "]");
     }
 
@@ -1057,11 +1077,11 @@ static int ant_vt_chat(
     return -1;
 #else
     uint64_t t0 = lila_hal_now_ms();
-    char *body = (char *)malloc(196608);
+    char *body = (char *)malloc(524288);
     char *hdr  = (char *)malloc(4096);
     if (!body || !hdr) { free(body); free(hdr); return -1; }
 
-    int blen = build_ant_request_body(im, ctx, user_text, params, body, 196608);
+    int blen = build_ant_request_body(im, ctx, user_text, params, body, 524288);
     if (blen <= 0) { free(body); free(hdr); return -1; }
 
     char key_hdr[320] = {0};

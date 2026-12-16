@@ -424,6 +424,80 @@ static int exec_tool_now(LilaHarness *h, const char *tool, const char *target_ar
 #endif
     }
 
+    if (strcmp(tool, "file_search") == 0) {
+#ifndef _WIN32
+        char dir[512];
+        lila_harness_translate_path((target_arg && target_arg[0]) ? target_arg : "/home/ticket/workspaces/lila/source", dir, sizeof(dir));
+        LilaExecResult res;
+        int rc = -1;
+        if (content_arg && content_arg[0]) {
+            const char *argv[] = { "grep", "-rnI", "--max-count=30", content_arg, dir, NULL };
+            LilaExecRequest req = { argv, NULL, 8000u, out_cap > 1 ? (out_cap - 1) : 0, 512u, 0 };
+            rc = lila_sandbox_exec(&req, out_buf, out_cap, &res);
+        } else {
+            const char *argv[] = { "find", dir, "-maxdepth", "3", "-type", "f", NULL };
+            LilaExecRequest req = { argv, NULL, 8000u, out_cap > 1 ? (out_cap - 1) : 0, 512u, 0 };
+            rc = lila_sandbox_exec(&req, out_buf, out_cap, &res);
+        }
+        if (rc == 0 && !out_buf[0]) snprintf(out_buf, out_cap, "no_matches");
+        record_trace(h, tool, (rc == 0) ? "ok" : "error", (rc == 0) ? 1 : 0, res.exit_code, res.duration_ms);
+        return (rc == 0) ? 0 : -1;
+#else
+        return -1;
+#endif
+    }
+
+    if (strcmp(tool, "file_edit") == 0) {
+        if (!target_arg || !target_arg[0] || !content_arg) return -1;
+        const char *sep = strstr(content_arg, "\n<<<REPLACE>>>\n");
+        if (!sep) {
+            snprintf(out_buf, out_cap, "file_edit_error: content must contain <old>\\n<<<REPLACE>>>\\n<new>");
+            record_trace(h, tool, "error", 0, -1, lila_hal_now_ms() - t0);
+            return -1;
+        }
+        char path[512];
+        lila_harness_translate_path(target_arg, path, sizeof(path));
+        FILE *f = fopen(path, "rb");
+        if (!f) { snprintf(out_buf, out_cap, "file_edit_error: cannot open %s", path); return -1; }
+        fseek(f, 0, SEEK_END);
+        long sz = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        if (sz <= 0 || sz > 1048576) { fclose(f); return -1; }
+        char *buf = (char *)malloc((size_t)sz + 1);
+        if (!buf) { fclose(f); return -1; }
+        size_t rn = fread(buf, 1, (size_t)sz, f);
+        buf[rn] = '\0';
+        fclose(f);
+
+        size_t old_len = (size_t)(sep - content_arg);
+        char *old_s = (char *)malloc(old_len + 1);
+        if (!old_s) { free(buf); return -1; }
+        memcpy(old_s, content_arg, old_len);
+        old_s[old_len] = '\0';
+        const char *new_s = sep + 15;
+
+        char *hit = strstr(buf, old_s);
+        if (!hit) {
+            free(old_s); free(buf);
+            snprintf(out_buf, out_cap, "file_edit_error: target snippet not found");
+            record_trace(h, tool, "error", 0, -1, lila_hal_now_ms() - t0);
+            return -1;
+        }
+        size_t pre = (size_t)(hit - buf);
+        size_t new_len = strlen(new_s);
+        size_t tail_len = strlen(hit + old_len);
+        FILE *wf = fopen(path, "wb");
+        if (!wf) { free(old_s); free(buf); return -1; }
+        fwrite(buf, 1, pre, wf);
+        fwrite(new_s, 1, new_len, wf);
+        fwrite(hit + old_len, 1, tail_len, wf);
+        fclose(wf);
+        free(old_s); free(buf);
+        snprintf(out_buf, out_cap, "{\"ok\":true,\"edited\":\"%s\"}", path);
+        record_trace(h, tool, "ok", 1, 0, lila_hal_now_ms() - t0);
+        return 0;
+    }
+
     if (strcmp(tool, "file_write") == 0) {
         if (!target_arg || !target_arg[0]) return -1;
         char path[512];

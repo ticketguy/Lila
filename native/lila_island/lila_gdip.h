@@ -27,6 +27,7 @@ typedef void     GpPathGradient;
 typedef void     GpPen;
 typedef void     GpPath;
 typedef void     GpRegion;
+typedef void     GpImage;
 
 typedef struct { float X, Y; } GpPointF;
 typedef struct { float X, Y, Width, Height; } GpRectF;
@@ -104,6 +105,9 @@ typedef GpStatus (WINAPI *pfn_GdipDrawClosedCurve2)(GpGraphics *, GpPen *, const
 typedef GpStatus (WINAPI *pfn_GdipCreateRegionPath)(GpPath *, GpRegion **);
 typedef GpStatus (WINAPI *pfn_GdipGetRegionHRgn)(GpRegion *, GpGraphics *, HRGN *);
 typedef GpStatus (WINAPI *pfn_GdipDeleteRegion)(GpRegion *);
+typedef GpStatus (WINAPI *pfn_GdipCreateBitmapFromHBITMAP)(HBITMAP, HPALETTE, GpImage **);
+typedef GpStatus (WINAPI *pfn_GdipSaveImageToFile)(GpImage *, const WCHAR *, const GUID *, const void *);
+typedef GpStatus (WINAPI *pfn_GdipDisposeImage)(GpImage *);
 
 typedef struct LilaGdipApi {
     HMODULE   dll;
@@ -160,6 +164,9 @@ typedef struct LilaGdipApi {
     pfn_GdipCreateRegionPath                       CreateRegionPath;
     pfn_GdipGetRegionHRgn                          GetRegionHRgn;
     pfn_GdipDeleteRegion                           DeleteRegion;
+    pfn_GdipCreateBitmapFromHBITMAP                CreateBitmapFromHBITMAP;
+    pfn_GdipSaveImageToFile                        SaveImageToFile;
+    pfn_GdipDisposeImage                           DisposeImage;
 } LilaGdipApi;
 
 int  lila_gdip_init(LilaGdipApi *gp);

@@ -334,6 +334,40 @@ static void test_anthropic_direct_and_policy_orchestration(void) {
     lila_daemon_destroy(d);
     printf("[PASS] test_anthropic_direct_and_policy_orchestration (SSE + tool_use + x-api-key + policy gate)\n");
 }
+
+static void test_background_tasks_and_events(void) {
+    const char *tok = "unit_test_bearer_token_0123456789abcdef";
+    LilaDaemonConfig cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.port = 18768;
+    cfg.api_token = tok;
+    LilaDaemon *d = lila_daemon_create(&cfg);
+    assert(d != NULL);
+
+    char req[1024], resp[16384];
+    const char *tbody = "{\"kind\":\"reminder\",\"target\":\"check\",\"message\":\"Build ready\",\"interval_sec\":1}";
+    snprintf(req, sizeof(req),
+             "POST /tasks/add HTTP/1.1\r\nAuthorization: Bearer %s\r\nContent-Length: %zu\r\n\r\n%s",
+             tok, strlen(tbody), tbody);
+    assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
+    assert(strstr(resp, "\"ok\":true") != NULL);
+
+    snprintf(req, sizeof(req), "GET /tasks HTTP/1.1\r\nAuthorization: Bearer %s\r\n\r\n", tok);
+    assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
+    assert(strstr(resp, "\"kind\":\"reminder\"") != NULL);
+
+    sleep(2);
+    snprintf(req, sizeof(req), "POST /tasks/tick HTTP/1.1\r\nAuthorization: Bearer %s\r\nContent-Length: 2\r\n\r\n{}", tok);
+    assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
+    assert(strstr(resp, "\"emitted\":1") != NULL);
+
+    snprintf(req, sizeof(req), "GET /events?since=0 HTTP/1.1\r\nAuthorization: Bearer %s\r\n\r\n", tok);
+    assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
+    assert(strstr(resp, "\"detail\":\"Build ready\"") != NULL);
+
+    lila_daemon_destroy(d);
+    printf("[PASS] test_background_tasks_and_events (/tasks/add + /tasks + /tasks/tick + /events?since=0)\n");
+}
 #endif
 
 int main(void) {
@@ -344,6 +378,7 @@ int main(void) {
 #ifndef _WIN32
     test_openai_compat_and_policy_orchestration();
     test_anthropic_direct_and_policy_orchestration();
+    test_background_tasks_and_events();
 #endif
     printf("ALL PURE C11 LILA_CORE TESTS PASSED!\n");
     return 0;

@@ -65,6 +65,8 @@
 #define WM_LILA_PTT_PARTIAL  (WM_APP + 17)
 #define WM_LILA_PTT_FINAL    (WM_APP + 18)
 #define WM_LILA_TOOL_EVENT   (WM_APP + 19)
+#define WM_LILA_APPROVAL     (WM_APP + 20)
+#define WM_LILA_BG_EVENT     (WM_APP + 21)
 
 #define ID_INPUT_EDIT        101
 #define ID_ENROLL_P1         201
@@ -79,6 +81,9 @@
 #define ID_PAIR_RPORT        215
 #define ID_PAIR_OK           216
 #define ID_PAIR_CANCEL       217
+#define ID_APP_P1            220
+#define ID_APP_OK            221
+#define ID_APP_CANCEL        222
 
 #define IDM_HIGHLIGHT        301
 #define IDM_WORK_DRAWER      302
@@ -130,8 +135,15 @@ typedef struct {
     int  highlighted;
     RECT bubble_rect;
     RECT artifact_rect;
+    RECT approve_rect;
+    RECT deny_rect;
     char artifact_name[128];
     char artifact_winpath[512];
+    char tool_steps[256];
+    char approval_id[48];
+    char approval_tool[64];
+    char approval_target[128];
+    int  approval_state; /* 0=pending, 1=approved, -1=denied */
     char text[CHAT_TEXT_CAP];
 } ChatItem;
 
@@ -375,9 +387,14 @@ typedef struct {
     volatile LONG   sysinfo_busy;
     HANDLE          wsl_keepalive_proc;
     uint64_t        last_wsl_wake_ms;
-    /* History & Bubble Context */
+    /* History & Bubble Context + Vision + Approvals + Events */
     int             history_loaded;
     int             ctx_msg_idx;
+    char           *attached_image_b64;
+    uint64_t        last_event_cursor;
+    HWND            hwnd_approve;
+    int             pending_app_msg_idx;
+    char            pending_app_id[48];
     /* Live Voice Playback (Kokoro-82M Clause Queue) & Always-Active / PTT Listener */
     int             tts_replies_enabled;
     int             always_active_voice;
@@ -558,6 +575,18 @@ static DWORD WINAPI health_worker(LPVOID arg) {
     if (!resp) return 0;
     int rc = lila_http_json("GET", "/health", NULL, resp, 2048);
     PostMessageW(g.hwnd_main, WM_LILA_HEALTH, (WPARAM)(rc == 0 ? 1 : 0), (LPARAM)resp);
+    if (rc == 0) {
+        char epath[64];
+        snprintf(epath, sizeof(epath), "/events?since=%llu", (unsigned long long)g.last_event_cursor);
+        char *ev_resp = (char *)calloc(1, 4096);
+        if (ev_resp) {
+            if (lila_http_json("GET", epath, NULL, ev_resp, 4096) == 0 && strstr(ev_resp, "\"seq\":")) {
+                PostMessageW(g.hwnd_main, WM_LILA_BG_EVENT, 0, (LPARAM)ev_resp);
+            } else {
+                free(ev_resp);
+            }
+        }
+    }
     return 0;
 }
 
@@ -577,6 +606,17 @@ typedef struct {
     char win_path[512];
 } ArtifactPost;
 
+typedef struct {
+    char tool[64];
+    char status[24];
+} ToolEventPost;
+
+typedef struct {
+    char invocation_id[48];
+    char tool[64];
+    char target[128];
+} ApprovalPost;
+
 static void on_chat_sse_line(const char *line, void *user_ctx) {
     SseStreamAcc *acc = (SseStreamAcc *)user_ctx;
     const char *p = line;
@@ -591,9 +631,21 @@ static void on_chat_sse_line(const char *line, void *user_ctx) {
             PostMessageW(g.hwnd_main, WM_LILA_CHAT_DELTA, 0, (LPARAM)_strdup(delta));
         }
     } else if (strstr(p, "\"tool_event\"")) {
-        char tool[64] = {0};
-        if (json_extract_str(p, "tool", tool, sizeof(tool)) && tool[0]) {
-            PostMessageW(g.hwnd_main, WM_LILA_TOOL_EVENT, 0, (LPARAM)_strdup(tool));
+        ToolEventPost *tp = (ToolEventPost *)calloc(1, sizeof(ToolEventPost));
+        if (tp) {
+            json_extract_str(p, "tool", tp->tool, sizeof(tp->tool));
+            json_extract_str(p, "status", tp->status, sizeof(tp->status));
+            if (tp->tool[0]) PostMessageW(g.hwnd_main, WM_LILA_TOOL_EVENT, 0, (LPARAM)tp);
+            else free(tp);
+        }
+    } else if (strstr(p, "\"approval\"")) {
+        ApprovalPost *ap = (ApprovalPost *)calloc(1, sizeof(ApprovalPost));
+        if (ap) {
+            json_extract_str(p, "invocation_id", ap->invocation_id, sizeof(ap->invocation_id));
+            json_extract_str(p, "tool", ap->tool, sizeof(ap->tool));
+            json_extract_str(p, "target", ap->target, sizeof(ap->target));
+            if (ap->invocation_id[0]) PostMessageW(g.hwnd_main, WM_LILA_APPROVAL, 0, (LPARAM)ap);
+            else free(ap);
         }
     } else if (strstr(p, "\"artifact\"")) {
         ArtifactPost *ap = (ArtifactPost *)calloc(1, sizeof(ArtifactPost));
@@ -616,17 +668,25 @@ static void on_chat_sse_line(const char *line, void *user_ctx) {
 
 static DWORD WINAPI chat_stream_worker(LPVOID arg) {
     char *user_text = (char *)arg;
-    char *esc = (char *)calloc(1, 8192);
-    char *payload = (char *)calloc(1, 9216);
+    char *esc = (char *)calloc(1, 16384);
+    char *img = g.attached_image_b64;
+    g.attached_image_b64 = NULL;
+    size_t pay_cap = 18432 + (img ? strlen(img) : 0);
+    char *payload = (char *)calloc(1, pay_cap);
     SseStreamAcc *acc = (SseStreamAcc *)calloc(1, sizeof(SseStreamAcc));
     if (!esc || !payload || !acc) {
-        free(user_text); free(esc); free(payload); free(acc);
+        free(user_text); free(esc); free(payload); free(acc); free(img);
         InterlockedExchange(&g.chat_busy, 0);
         return 0;
     }
-    json_escape_str(user_text, esc, 8192);
+    json_escape_str(user_text, esc, 16384);
     free(user_text);
-    snprintf(payload, 9216, "{\"text\":\"%s\",\"stream\":true}", esc);
+    if (img && img[0]) {
+        snprintf(payload, pay_cap, "{\"text\":\"%s\",\"stream\":true,\"image_base64\":\"%s\"}", esc, img);
+    } else {
+        snprintf(payload, pay_cap, "{\"text\":\"%s\",\"stream\":true}", esc);
+    }
+    free(img);
 
     LilaSchannelAuth a = make_schannel_auth();
     int rc = lila_schannel_sse_post(&a, 8765, "/chat", payload, on_chat_sse_line, acc);
@@ -2323,11 +2383,65 @@ static LRESULT CALLBACK highlight_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
             if (g.hl_dragging) {
                 ReleaseCapture();
                 g.hl_dragging = 0;
+                int x1 = (g.hl_start.x < g.hl_curr.x) ? g.hl_start.x : g.hl_curr.x;
+                int y1 = (g.hl_start.y < g.hl_curr.y) ? g.hl_start.y : g.hl_curr.y;
                 int rw = abs(g.hl_curr.x - g.hl_start.x);
                 int rh = abs(g.hl_curr.y - g.hl_start.y);
                 ShowWindow(hwnd, SW_HIDE);
                 if (rw > 8 && rh > 8) {
-                    snprintf(g.attached_label, sizeof(g.attached_label), "Screen region (%dx%d)", rw, rh);
+                    Sleep(60); /* allow desktop to repaint before capture */
+                    HDC scr = GetDC(NULL);
+                    HDC mem = CreateCompatibleDC(scr);
+                    HBITMAP hbm = CreateCompatibleBitmap(scr, rw, rh);
+                    HGDIOBJ ob = SelectObject(mem, hbm);
+                    BitBlt(mem, 0, 0, rw, rh, scr, x1, y1, SRCCOPY | CAPTUREBLT);
+                    SelectObject(mem, ob);
+                    DeleteDC(mem);
+                    ReleaseDC(NULL, scr);
+
+                    GpImage *gimg = NULL;
+                    if (g.gp.CreateBitmapFromHBITMAP && g.gp.CreateBitmapFromHBITMAP(hbm, NULL, &gimg) == 0 && gimg) {
+                        static const GUID png_clsid = { 0x557cf406, 0x1a04, 0x11d3, { 0x9a, 0x73, 0x00, 0x00, 0xf8, 0x1e, 0xf3, 0x2e } };
+                        wchar_t tdir[MAX_PATH], tpath[MAX_PATH];
+                        GetTempPathW(MAX_PATH, tdir);
+                        _snwprintf(tpath, MAX_PATH, L"%slila_hl.png", tdir);
+                        if (g.gp.SaveImageToFile(gimg, tpath, &png_clsid, NULL) == 0) {
+                            FILE *pf = _wfopen(tpath, L"rb");
+                            if (pf) {
+                                fseek(pf, 0, SEEK_END);
+                                long sz = ftell(pf);
+                                fseek(pf, 0, SEEK_SET);
+                                if (sz > 0 && sz < 190000) {
+                                    uint8_t *raw = (uint8_t *)malloc((size_t)sz);
+                                    if (raw && fread(raw, 1, (size_t)sz, pf) == (size_t)sz) {
+                                        static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+                                        size_t out_len = ((size_t)sz + 2) / 3 * 4;
+                                        char *enc = (char *)malloc(out_len + 1);
+                                        if (enc) {
+                                            size_t j = 0;
+                                            for (long k = 0; k < sz; k += 3) {
+                                                uint32_t v = ((uint32_t)raw[k] << 16) |
+                                                             ((k + 1 < sz) ? ((uint32_t)raw[k + 1] << 8) : 0u) |
+                                                             ((k + 2 < sz) ? (uint32_t)raw[k + 2] : 0u);
+                                                enc[j++] = b64[(v >> 18) & 63];
+                                                enc[j++] = b64[(v >> 12) & 63];
+                                                enc[j++] = (k + 1 < sz) ? b64[(v >> 6) & 63] : '=';
+                                                enc[j++] = (k + 2 < sz) ? b64[v & 63] : '=';
+                                            }
+                                            enc[j] = '\0';
+                                            free(g.attached_image_b64);
+                                            g.attached_image_b64 = enc;
+                                        }
+                                    }
+                                    free(raw);
+                                }
+                                fclose(pf);
+                            }
+                        }
+                        g.gp.DisposeImage(gimg);
+                    }
+                    DeleteObject(hbm);
+                    snprintf(g.attached_label, sizeof(g.attached_label), "Screen PNG (%dx%d)", rw, rh);
                     set_expanded(1, 1);
                     InvalidateRect(g.hwnd_main, NULL, FALSE);
                 }
@@ -2561,6 +2675,104 @@ static void open_pair_device_modal(void) {
     }
 }
 
+/* Dark-Themed Inline Approval Passphrase Modal */
+typedef struct {
+    int  msg_idx;
+    char inv_id[48];
+    char decision[16];
+    char phrase[160];
+} ApprovalDecideArg;
+
+static DWORD WINAPI approval_decision_worker(LPVOID arg) {
+    ApprovalDecideArg *a = (ApprovalDecideArg *)arg;
+    char path[128], esc[256], payload[384], resp[1024];
+    snprintf(path, sizeof(path), "/owner/approvals/%s/decision", a->inv_id);
+    json_escape_str(a->phrase, esc, sizeof(esc));
+    snprintf(payload, sizeof(payload), "{\"decision\":\"%s\",\"phrase\":\"%s\"}", a->decision, esc);
+    lila_secure_zero(a->phrase, sizeof(a->phrase));
+    lila_secure_zero(esc, sizeof(esc));
+    int rc = lila_http_json("POST", path, payload, resp, sizeof(resp));
+    lila_secure_zero(payload, sizeof(payload));
+    if (rc == 0 && strstr(resp, "\"ok\":true")) {
+        if (a->msg_idx >= 0 && a->msg_idx < g.msg_count) {
+            g.msgs[a->msg_idx].approval_state = (strcmp(a->decision, "approve") == 0) ? 1 : -1;
+        }
+        PostMessageW(g.hwnd_main, WM_LILA_HEALTH, 1, (LPARAM)_strdup("{\"ready\":true}"));
+    }
+    free(a);
+    return 0;
+}
+
+static HWND g_app_p1 = NULL;
+static LRESULT CALLBACK approve_modal_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+        case WM_CREATE:
+            CreateWindowExW(0, L"STATIC", L"Owner Approval Required", WS_CHILD | WS_VISIBLE,
+                            S(18), S(14), S(320), S(22), hwnd, NULL, g.hInst, NULL);
+            CreateWindowExW(0, L"STATIC", L"Enter Owner Passphrase to approve:", WS_CHILD | WS_VISIBLE,
+                            S(18), S(40), S(320), S(18), hwnd, NULL, g.hInst, NULL);
+            g_app_p1 = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_PASSWORD | ES_AUTOHSCROLL,
+                                       S(18), S(64), S(340), S(28), hwnd, (HMENU)ID_APP_P1, g.hInst, NULL);
+            CreateWindowExW(0, L"BUTTON", L"Approve", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
+                            S(150), S(106), S(100), S(28), hwnd, (HMENU)ID_APP_OK, g.hInst, NULL);
+            CreateWindowExW(0, L"BUTTON", L"Cancel", WS_CHILD | WS_VISIBLE,
+                            S(258), S(106), S(100), S(28), hwnd, (HMENU)ID_APP_CANCEL, g.hInst, NULL);
+            for (HWND c = GetWindow(hwnd, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT))
+                SendMessageW(c, WM_SETFONT, (WPARAM)g.f_bubble, TRUE);
+            SetFocus(g_app_p1);
+            return 0;
+        case WM_CTLCOLORSTATIC:
+            SetTextColor((HDC)wp, RGB(245, 247, 250));
+            SetBkColor((HDC)wp, RGB(20, 24, 32));
+            return (LRESULT)g.br_dark_bg;
+        case WM_CTLCOLOREDIT:
+            SetTextColor((HDC)wp, RGB(245, 247, 250));
+            SetBkColor((HDC)wp, RGB(20, 24, 34));
+            return (LRESULT)g.br_input_bg;
+        case WM_ERASEBKGND: {
+            RECT rc; GetClientRect(hwnd, &rc);
+            FillRect((HDC)wp, &rc, g.br_dark_bg);
+            return 1;
+        }
+        case WM_COMMAND:
+            if (LOWORD(wp) == ID_APP_CANCEL) { DestroyWindow(hwnd); g.hwnd_approve = NULL; return 0; }
+            if (LOWORD(wp) == ID_APP_OK) {
+                ApprovalDecideArg *a = (ApprovalDecideArg *)calloc(1, sizeof(ApprovalDecideArg));
+                if (a) {
+                    a->msg_idx = g.pending_app_msg_idx;
+                    snprintf(a->inv_id, sizeof(a->inv_id), "%s", g.pending_app_id);
+                    snprintf(a->decision, sizeof(a->decision), "approve");
+                    GetWindowTextA(g_app_p1, a->phrase, sizeof(a->phrase));
+                    CreateThread(NULL, 0, approval_decision_worker, a, 0, NULL);
+                }
+                DestroyWindow(hwnd);
+                g.hwnd_approve = NULL;
+                return 0;
+            }
+            break;
+        case WM_CLOSE:
+            DestroyWindow(hwnd);
+            g.hwnd_approve = NULL;
+            return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+static void open_approval_modal(int msg_idx) {
+    if (msg_idx < 0 || msg_idx >= g.msg_count) return;
+    g.pending_app_msg_idx = msg_idx;
+    snprintf(g.pending_app_id, sizeof(g.pending_app_id), "%s", g.msgs[msg_idx].approval_id);
+    if (g.hwnd_approve && IsWindow(g.hwnd_approve)) { SetForegroundWindow(g.hwnd_approve); return; }
+    int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN);
+    int w = S(380), h = S(180);
+    g.hwnd_approve = CreateWindowExW(
+        WS_EX_TOPMOST, L"LilaApproveModalC11", L"Owner Approval",
+        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+        (sw - w) / 2, (sh - h) / 2, w, h, g.hwnd_main, NULL, g.hInst, NULL
+    );
+    if (g.hwnd_approve) { lila_win_apply_glass_backdrop(g.hwnd_approve); SetForegroundWindow(g.hwnd_approve); }
+}
+
 /* ------------------------------------------------------------------------- */
 /* 5. Conversation Management & Exact Layout Geometry                        */
 /* ------------------------------------------------------------------------- */
@@ -2740,6 +2952,8 @@ static void paint_conversation_bubbles(HDC hdc, GpGraphics *gr) {
     for (int i = 0; i < g.msg_count; ++i) {
         g.msgs[i].bubble_rect = (RECT){ 0, 0, 0, 0 };
         g.msgs[i].artifact_rect = (RECT){ 0, 0, 0, 0 };
+        g.msgs[i].approve_rect = (RECT){ 0, 0, 0, 0 };
+        g.msgs[i].deny_rect = (RECT){ 0, 0, 0, 0 };
         MultiByteToWideChar(CP_UTF8, 0, g.msgs[i].text, -1, wbuf, CHAT_TEXT_CAP);
         RECT mr = { 0, 0, maxTextW, 0 };
         DrawTextW(hdc, wbuf, -1, &mr, DT_CALCRECT | DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX);
@@ -2748,10 +2962,12 @@ static void paint_conversation_bubbles(HDC hdc, GpGraphics *gr) {
         if (tw > maxTextW) tw = maxTextW;
         if (tw < S(24)) tw = S(24);
         if (th < S(16)) th = S(16);
-        int extra_art = g.msgs[i].artifact_name[0] ? S(30) : 0;
-        if (extra_art && tw < S(150)) tw = S(150);
+        int extra_tools = g.msgs[i].tool_steps[0] ? S(24) : 0;
+        int extra_art   = g.msgs[i].artifact_name[0] ? S(30) : 0;
+        int extra_app   = g.msgs[i].approval_id[0] ? S(34) : 0;
+        if ((extra_art || extra_app || extra_tools) && tw < S(190)) tw = S(190);
         b_widths[i]  = tw + padX * 2;
-        b_heights[i] = th + padY * 2 + extra_art;
+        b_heights[i] = th + padY * 2 + extra_tools + extra_art + extra_app;
         total_h += b_heights[i] + S(10);
     }
     total_h += padOuter + S(14);
@@ -2784,12 +3000,27 @@ static void paint_conversation_bubbles(HDC hdc, GpGraphics *gr) {
                                   14.0f * g.dpi_scale, col, brd, g.msgs[i].highlighted ? 1.4f : 0.0f);
             g.msgs[i].bubble_rect = (RECT){ bx, y, bx + bw, y + bh };
             MultiByteToWideChar(CP_UTF8, 0, g.msgs[i].text, -1, wbuf, CHAT_TEXT_CAP);
-            int art_h = g.msgs[i].artifact_name[0] ? S(30) : 0;
-            RECT tr = { bx + padX, y + padY, bx + bw - padX, y + bh - padY - art_h };
+            int tool_h = g.msgs[i].tool_steps[0] ? S(24) : 0;
+            int art_h  = g.msgs[i].artifact_name[0] ? S(30) : 0;
+            int app_h  = g.msgs[i].approval_id[0] ? S(34) : 0;
+            if (tool_h) {
+                RECT tr_step = { bx + padX, y + padY, bx + bw - padX, y + padY + S(20) };
+                lila_fill_rounded_box(&g.gp, gr, (float)tr_step.left, (float)tr_step.top,
+                                      (float)(tr_step.right - tr_step.left), (float)S(20),
+                                      6.0f * g.dpi_scale, GP_ARGB(255, 22, 28, 42), GP_ARGB(60, 94, 224, 160), 1.0f);
+                wchar_t ws[256];
+                MultiByteToWideChar(CP_UTF8, 0, g.msgs[i].tool_steps, -1, ws, 256);
+                SelectObject(hdc, g.f_footer);
+                SetTextColor(hdc, RGB(94, 224, 160));
+                DrawTextW(hdc, ws, -1, &tr_step, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                SelectObject(hdc, g.f_bubble);
+            }
+            RECT tr = { bx + padX, y + padY + tool_h, bx + bw - padX, y + bh - padY - art_h - app_h };
             SetTextColor(hdc, RGB(245, 247, 250));
             DrawTextW(hdc, wbuf, -1, &tr, DT_LEFT | DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX);
-            if (g.msgs[i].artifact_name[0]) {
-                RECT pr = { bx + padX, y + bh - padY - S(24), bx + bw - padX, y + bh - padY };
+            if (art_h) {
+                int ay0 = y + bh - padY - app_h - S(24);
+                RECT pr = { bx + padX, ay0, bx + bw - padX, ay0 + S(24) };
                 lila_fill_rounded_box(&g.gp, gr, (float)pr.left, (float)pr.top,
                                       (float)(pr.right - pr.left), (float)(pr.bottom - pr.top),
                                       8.0f * g.dpi_scale, GP_ARGB(255, 36, 48, 72), GP_ARGB(140, 124, 156, 255), 1.0f);
@@ -2798,6 +3029,33 @@ static void paint_conversation_bubbles(HDC hdc, GpGraphics *gr) {
                 _snwprintf(apill, 160, L"Open %hs", g.msgs[i].artifact_name);
                 SetTextColor(hdc, RGB(170, 200, 255));
                 DrawTextW(hdc, apill, -1, &pr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            }
+            if (app_h) {
+                int py0 = y + bh - padY - S(28);
+                if (g.msgs[i].approval_state == 0) {
+                    int mid = bx + padX + (bw - padX * 2) / 2;
+                    RECT ar = { bx + padX, py0, mid - S(4), py0 + S(26) };
+                    RECT dr = { mid + S(4), py0, bx + bw - padX, py0 + S(26) };
+                    lila_fill_rounded_box(&g.gp, gr, (float)ar.left, (float)ar.top, (float)(ar.right - ar.left), (float)S(26),
+                                          8.0f * g.dpi_scale, GP_ARGB(255, 24, 72, 54), GP_ARGB(150, 94, 224, 160), 1.0f);
+                    lila_fill_rounded_box(&g.gp, gr, (float)dr.left, (float)dr.top, (float)(dr.right - dr.left), (float)S(26),
+                                          8.0f * g.dpi_scale, GP_ARGB(255, 64, 30, 34), GP_ARGB(130, 255, 110, 110), 1.0f);
+                    g.msgs[i].approve_rect = ar;
+                    g.msgs[i].deny_rect = dr;
+                    SelectObject(hdc, g.f_footer);
+                    SetTextColor(hdc, RGB(94, 224, 160));
+                    DrawTextW(hdc, L"Approve", -1, &ar, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                    SetTextColor(hdc, RGB(255, 145, 145));
+                    DrawTextW(hdc, L"Deny", -1, &dr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                    SelectObject(hdc, g.f_bubble);
+                } else {
+                    RECT sr = { bx + padX, py0, bx + bw - padX, py0 + S(24) };
+                    SelectObject(hdc, g.f_footer);
+                    SetTextColor(hdc, g.msgs[i].approval_state > 0 ? RGB(94, 224, 160) : RGB(255, 145, 145));
+                    DrawTextW(hdc, g.msgs[i].approval_state > 0 ? L"✓ Approved by Owner" : L"✕ Denied by Owner",
+                              -1, &sr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                    SelectObject(hdc, g.f_bubble);
+                }
             }
         }
         y += bh + S(10);
@@ -3479,6 +3737,22 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                         ShellExecuteW(NULL, L"open", wp, NULL, NULL, SW_SHOWNORMAL);
                         return 0;
                     }
+                    if (g.msgs[i].approval_id[0] && g.msgs[i].approval_state == 0) {
+                        if (PtInRect(&g.msgs[i].approve_rect, pt)) {
+                            open_approval_modal(i);
+                            return 0;
+                        }
+                        if (PtInRect(&g.msgs[i].deny_rect, pt)) {
+                            ApprovalDecideArg *a = (ApprovalDecideArg *)calloc(1, sizeof(ApprovalDecideArg));
+                            if (a) {
+                                a->msg_idx = i;
+                                snprintf(a->inv_id, sizeof(a->inv_id), "%s", g.msgs[i].approval_id);
+                                snprintf(a->decision, sizeof(a->decision), "deny");
+                                CreateThread(NULL, 0, approval_decision_worker, a, 0, NULL);
+                            }
+                            return 0;
+                        }
+                    }
                 }
             }
             InvalidateRect(hwnd, NULL, FALSE);
@@ -3609,15 +3883,58 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
 
         case WM_LILA_TOOL_EVENT: {
-            char *tname = (char *)lp;
-            if (tname && tname[0]) {
-                snprintf(g.status_text, sizeof(g.status_text), "Running %s...", tname);
+            ToolEventPost *tp = (ToolEventPost *)lp;
+            if (tp && tp->tool[0]) {
+                snprintf(g.status_text, sizeof(g.status_text), "Running %s...", tp->tool);
                 snprintf(g.dyn_title, sizeof(g.dyn_title), "Working...");
-                snprintf(g.dyn_sub, sizeof(g.dyn_sub), "Running %s", tname);
+                snprintf(g.dyn_sub, sizeof(g.dyn_sub), "Running %s", tp->tool);
                 update_dynamic_island(1);
+                int idx = (g.streaming_idx >= 0 && g.streaming_idx < g.msg_count) ? g.streaming_idx : (g.msg_count - 1);
+                if (idx >= 0) {
+                    const char *ico = (strcmp(tp->status, "ok") == 0) ? "✓ " : "⏳ ";
+                    size_t cur = strlen(g.msgs[idx].tool_steps);
+                    if (cur + strlen(tp->tool) + 8 < sizeof(g.msgs[0].tool_steps)) {
+                        snprintf(g.msgs[idx].tool_steps + cur, sizeof(g.msgs[0].tool_steps) - cur,
+                                 "%s%s%s", cur > 0 ? " → " : "", ico, tp->tool);
+                    }
+                }
                 InvalidateRect(hwnd, NULL, FALSE);
             }
-            free(tname);
+            free(tp);
+            return 0;
+        }
+
+        case WM_LILA_APPROVAL: {
+            ApprovalPost *ap = (ApprovalPost *)lp;
+            if (ap && ap->invocation_id[0]) {
+                int idx = (g.streaming_idx >= 0 && g.streaming_idx < g.msg_count) ? g.streaming_idx : (g.msg_count - 1);
+                if (idx >= 0) {
+                    snprintf(g.msgs[idx].approval_id, sizeof(g.msgs[0].approval_id), "%s", ap->invocation_id);
+                    snprintf(g.msgs[idx].approval_tool, sizeof(g.msgs[0].approval_tool), "%s", ap->tool);
+                    snprintf(g.msgs[idx].approval_target, sizeof(g.msgs[0].approval_target), "%s", ap->target);
+                    g.msgs[idx].approval_state = 0;
+                    InvalidateRect(hwnd, NULL, FALSE);
+                }
+            }
+            free(ap);
+            return 0;
+        }
+
+        case WM_LILA_BG_EVENT: {
+            char *ev_resp = (char *)lp;
+            if (ev_resp) {
+                const char *nc = strstr(ev_resp, "\"next_cursor\":");
+                if (nc) g.last_event_cursor = (uint64_t)strtoull(nc + 14, NULL, 10);
+                char title[64] = {0}, detail[256] = {0};
+                if (json_extract_str(ev_resp, "title", title, sizeof(title)) &&
+                    json_extract_str(ev_resp, "detail", detail, sizeof(detail)) && detail[0]) {
+                    snprintf(g.dyn_title, sizeof(g.dyn_title), "%s", title[0] ? title : "Lila Alert");
+                    snprintf(g.dyn_sub, sizeof(g.dyn_sub), "%.120s", detail);
+                    update_dynamic_island(1);
+                    show_peek_popup(detail);
+                }
+            }
+            free(ev_resp);
             return 0;
         }
 
@@ -3903,6 +4220,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow) {
     wc.lpfnWndProc = highlight_proc;   wc.lpszClassName = L"LilaHighlightExact";   RegisterClassW(&wc);
     wc.lpfnWndProc = enroll_proc;      wc.lpszClassName = L"LilaEnrollModalExact"; RegisterClassW(&wc);
     wc.lpfnWndProc = pair_device_proc; wc.lpszClassName = L"LilaPairModalC11";     RegisterClassW(&wc);
+    wc.lpfnWndProc = approve_modal_proc; wc.lpszClassName = L"LilaApproveModalC11"; RegisterClassW(&wc);
 
     /* Paired frosted-glass DWM backdrop window */
     g.hwnd_backdrop = CreateWindowExW(

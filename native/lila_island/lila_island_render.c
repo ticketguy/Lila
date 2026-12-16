@@ -79,6 +79,9 @@ int lila_gdip_init(LilaGdipApi *gp) {
     LOAD_GP(CreateRegionPath,       "GdipCreateRegionPath");
     LOAD_GP(GetRegionHRgn,          "GdipGetRegionHRgn");
     LOAD_GP(DeleteRegion,           "GdipDeleteRegion");
+    LOAD_GP(CreateBitmapFromHBITMAP,"GdipCreateBitmapFromHBITMAP");
+    LOAD_GP(SaveImageToFile,        "GdipSaveImageToFile");
+    LOAD_GP(DisposeImage,           "GdipDisposeImage");
 
     GdiplusStartupInput in = { 1, NULL, FALSE, FALSE };
     if (gp->Startup(&gp->token, &in, NULL) != 0) {

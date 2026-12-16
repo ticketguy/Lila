@@ -64,9 +64,10 @@ typedef struct {
 } LilaInferInfo;
 
 typedef struct {
-    uint32_t max_new_tokens;      /* 0 = provider/context default */
-    float    temperature;
-    int      enable_tools;
+    uint32_t    max_new_tokens;      /* 0 = provider/context default */
+    float       temperature;
+    int         enable_tools;
+    const char *image_base64;        /* optional base64 PNG for vision-capable models */
 } LilaInferParams;
 
 typedef struct LilaInference LilaInference;

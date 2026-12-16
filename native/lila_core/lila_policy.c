@@ -35,6 +35,8 @@ static const PolicyEntry k_policies[] = {
     {"web_fetch",                    LILA_RISK_LOW,      LILA_POLICY_AUTO},
     {"capabilities_list",            LILA_RISK_LOW,      LILA_POLICY_AUTO},
     {"devices_inspect",              LILA_RISK_LOW,      LILA_POLICY_AUTO},
+    {"schedule_task",                LILA_RISK_LOW,      LILA_POLICY_AUTO},
+    {"file_edit",                    LILA_RISK_HIGH,     LILA_POLICY_APPROVAL},
     {"current_time",                 LILA_RISK_LOW,      LILA_POLICY_AUTO},
     {"self_log",                     LILA_RISK_LOW,      LILA_POLICY_AUTO},
     {"memory_recall",                LILA_RISK_LOW,      LILA_POLICY_AUTO},
