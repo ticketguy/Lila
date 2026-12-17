@@ -11,6 +11,7 @@
 #include "lila_act.h"
 #include "lila_skills.h"
 #include "lila_tls.h"
+#include "lila_mcp.h"
 #include "../lila_hub/lila_hub.h"
 #include "../lila_sandbox/lila_sandbox.h"
 #include "../lila_system/lila_system.h"
@@ -86,16 +87,17 @@ int lila_hal_random_bytes(uint8_t *out, size_t len) {
 /* 2. Daemon State & Zero-Dependency Tiny JSON Helpers                       */
 /* ------------------------------------------------------------------------- */
 
-#define LILA_MAX_SUBAGENTS 16
 typedef struct {
-    int      active;
-    char     id[24];
-    char     role[64];
-    char     prompt[1024];
-    char     status[16]; /* "running", "done", "error" */
-    char     result[16384];
-    uint64_t started_ms;
-    uint64_t finished_ms;
+    int               active;
+    char              id[24];
+    char              role[64];
+    char              prompt[1024];
+    char              status[16]; /* "running", "done", "error" */
+    char              result[16384];
+    uint64_t          started_ms;
+    uint64_t          finished_ms;
+    volatile int      cancel_flag;
+    LilaContextWindow sub_ctx;
 } LilaSubagentSlot;
 
 struct LilaDaemon {
@@ -130,6 +132,7 @@ struct LilaDaemon {
     char               *latest_ui_tree_json;
     uint64_t            latest_ui_tree_seq;
     LilaSubagentSlot   *subagents;
+    int                 subagents_cap;
     uint32_t            next_subagent_num;
     int                 active_subagents;
     LilaContextWindow   chat_ctx;
@@ -154,6 +157,7 @@ struct LilaDaemon {
 #ifndef _WIN32
     pthread_mutex_t     state_mu;
     pthread_mutex_t     asi_mu;
+    pthread_cond_t      event_cond;
     pthread_t           task_thread;
     int                 task_thread_started;
 #endif
@@ -407,6 +411,7 @@ LilaDaemon *lila_daemon_create(const LilaDaemonConfig *cfg) {
 #ifndef _WIN32
     pthread_mutex_init(&d->state_mu, NULL);
     pthread_mutex_init(&d->asi_mu, NULL);
+    pthread_cond_init(&d->event_cond, NULL);
     pthread_mutex_init(&d->tts_mu, NULL);
     d->tts_pid    = -1;
     d->tts_in_fd  = -1;
@@ -489,13 +494,14 @@ LilaDaemon *lila_daemon_create(const LilaDaemonConfig *cfg) {
         { LILA_HUB_ABI_VERSION, LILA_MOD_OIA,          "lila-oia",          "1.0.0", "C11 PBKDF2-SHA256 OIA",                      NULL, NULL, NULL },
         { LILA_HUB_ABI_VERSION, LILA_MOD_SANDBOX,      "lila-sandbox",      "2.8.0", "C11 recursive learning isolation broker",    NULL, NULL, NULL },
         { LILA_HUB_ABI_VERSION, LILA_MOD_SENTINEL,     "lila-sentinel",     "1.0.0", "C11 host health triage",                     NULL, NULL, NULL },
-        { LILA_HUB_ABI_VERSION, LILA_MOD_PERCEPTION,   "lila-perception",   "2.9.0", "C11 Blue Knight UI tree + dHash64 + Eye",    NULL, NULL, NULL },
+        { LILA_HUB_ABI_VERSION, LILA_MOD_PERCEPTION,   "lila-perception",   "2.10.0", "C11 Blue Knight UI tree + dHash64 + Eye",    NULL, NULL, NULL },
         { LILA_HUB_ABI_VERSION, LILA_MOD_VTALKS,       "lila-vtalks",       "1.0.0", "C11 full-duplex DSP & voice",                NULL, NULL, NULL },
         { LILA_HUB_ABI_VERSION, LILA_MOD_SENSA,        "lila-sensa",        "1.0.0", "C11 Sensa vision & audio kernels",           NULL, NULL, NULL },
         { LILA_HUB_ABI_VERSION, LILA_MOD_CAPABILITIES, "lila-capabilities", "2.9.0", "C11 capability engine + unlimited Skill Book", NULL, NULL, NULL },
-        { LILA_HUB_ABI_VERSION, LILA_MOD_HARNESS,      "lila-harness",      "2.9.0", "C11 Blue Knight OS control + Subagents",     NULL, NULL, NULL },
+        { LILA_HUB_ABI_VERSION, LILA_MOD_HARNESS,      "lila-harness",      "2.10.0", "C11 Blue Knight + Parallel Subagents + MCP + 6-Clock", NULL, NULL, NULL },
     };
-    d->subagents = (LilaSubagentSlot *)calloc(LILA_MAX_SUBAGENTS, sizeof(LilaSubagentSlot));
+    d->subagents_cap = 16;
+    d->subagents = (LilaSubagentSlot *)calloc((size_t)d->subagents_cap, sizeof(LilaSubagentSlot));
     for (size_t i = 0; i < sizeof(builtin_mods) / sizeof(builtin_mods[0]); ++i) {
         lila_hub_register_static(&d->hub, &builtin_mods[i], "builtin-c11");
     }
@@ -569,6 +575,7 @@ void lila_daemon_destroy(LilaDaemon *d) {
     free(d->latest_ui_tree_json);
     free(d->subagents);
 #ifndef _WIN32
+    pthread_cond_destroy(&d->event_cond);
     pthread_mutex_destroy(&d->state_mu);
     pthread_mutex_destroy(&d->asi_mu);
 #endif
@@ -583,6 +590,11 @@ void lila_daemon_request_stop(LilaDaemon *d) {
     if (!d) return;
     d->stop_flag = 1;
     d->cancel_flag = 1;
+#ifndef _WIN32
+    pthread_mutex_lock(&d->state_mu);
+    pthread_cond_broadcast(&d->event_cond);
+    pthread_mutex_unlock(&d->state_mu);
+#endif
     if (d->listen_fd != LILA_INVALID_SOCK) {
         lila_close_sock(d->listen_fd);
         d->listen_fd = LILA_INVALID_SOCK;
@@ -594,6 +606,31 @@ void lila_daemon_request_stop(LilaDaemon *d) {
 /* ------------------------------------------------------------------------- */
 
 typedef struct ConnIo ConnIo;
+
+static uint64_t emit_event_and_wake(LilaDaemon *d, const char *kind, const char *title, const char *detail) {
+    uint64_t seq = lila_tasks_emit_event(&d->tasks, kind, title, detail);
+#ifndef _WIN32
+    pthread_cond_broadcast(&d->event_cond);
+#endif
+    return seq;
+}
+
+static int run_chat_with_tools_ex(
+    LilaDaemon *d,
+    const char *user_text,
+    const char *image_b64,
+    LilaContextWindow *ctx_override,
+    volatile int *cancel_override,
+    int parallel_worker,
+    LilaAsiTokenCallback on_token,
+    void *token_ctx,
+    ConnIo *sse_io,
+    char *out_reply,
+    size_t out_cap,
+    char *out_tools_json,
+    size_t out_tools_cap,
+    LilaAsiGenStats *out_stats
+);
 
 static int run_chat_with_tools(
     LilaDaemon *d,
@@ -607,7 +644,13 @@ static int run_chat_with_tools(
     char *out_tools_json,
     size_t out_tools_cap,
     LilaAsiGenStats *out_stats
-);
+) {
+    return run_chat_with_tools_ex(
+        d, user_text, image_b64, NULL, NULL, 0,
+        on_token, token_ctx, sse_io, out_reply, out_cap,
+        out_tools_json, out_tools_cap, out_stats
+    );
+}
 
 typedef struct {
     LilaDaemon *d;
@@ -625,22 +668,29 @@ static void *subagent_worker_fn(void *arg) {
     char prompt_copy[1024] = {0};
     char id_copy[24] = {0};
     char role_copy[64] = {0};
+    LilaContextWindow *sub_ctx = NULL;
+    volatile int *sub_cancel = NULL;
     pthread_mutex_lock(&d->state_mu);
-    snprintf(prompt_copy, sizeof(prompt_copy), "%s", d->subagents[idx].prompt);
-    snprintf(id_copy, sizeof(id_copy), "%s", d->subagents[idx].id);
-    snprintf(role_copy, sizeof(role_copy), "%s", d->subagents[idx].role);
+    if (d->subagents && idx >= 0 && idx < d->subagents_cap) {
+        snprintf(prompt_copy, sizeof(prompt_copy), "%s", d->subagents[idx].prompt);
+        snprintf(id_copy, sizeof(id_copy), "%s", d->subagents[idx].id);
+        snprintf(role_copy, sizeof(role_copy), "%s", d->subagents[idx].role);
+        sub_ctx = &d->subagents[idx].sub_ctx;
+        sub_cancel = &d->subagents[idx].cancel_flag;
+    }
     pthread_mutex_unlock(&d->state_mu);
 
     char *reply = (char *)calloc(1, 16384);
     int rc = -1;
-    if (reply && !d->stop_flag) {
+    if (reply && !d->stop_flag && sub_ctx) {
         LilaAsiGenStats st;
         memset(&st, 0, sizeof(st));
-        rc = run_chat_with_tools(d, prompt_copy, NULL, NULL, NULL, NULL, reply, 16384, NULL, 0, &st);
+        rc = run_chat_with_tools_ex(d, prompt_copy, NULL, sub_ctx, sub_cancel, 1,
+                                    NULL, NULL, NULL, reply, 16384, NULL, 0, &st);
     }
 
     pthread_mutex_lock(&d->state_mu);
-    if (d->subagents && idx >= 0 && idx < LILA_MAX_SUBAGENTS) {
+    if (d->subagents && idx >= 0 && idx < d->subagents_cap) {
         snprintf(d->subagents[idx].status, sizeof(d->subagents[idx].status), "%s", (rc == 0) ? "done" : "error");
         snprintf(d->subagents[idx].result, sizeof(d->subagents[idx].result), "%s",
                  (reply && reply[0]) ? reply : (rc == 0 ? "Completed." : "subagent_execution_failed"));
@@ -648,7 +698,7 @@ static void *subagent_worker_fn(void *arg) {
         if (d->active_subagents > 0) d->active_subagents--;
         char msg[256];
         snprintf(msg, sizeof(msg), "Subagent %s (%s): %s", id_copy, role_copy, d->subagents[idx].status);
-        lila_tasks_emit_event(&d->tasks, "subagent_done", id_copy, msg);
+        (void)emit_event_and_wake(d, "subagent_done", id_copy, msg);
     }
     pthread_mutex_unlock(&d->state_mu);
     free(reply);
@@ -662,16 +712,17 @@ static int subagent_spawn_internal(LilaDaemon *d, const char *role, const char *
     pthread_mutex_lock(&d->state_mu);
 #endif
     int slot = -1;
-    for (int i = 0; i < LILA_MAX_SUBAGENTS; ++i) {
+    for (int i = 0; i < d->subagents_cap; ++i) {
         if (!d->subagents[i].active) { slot = i; break; }
     }
     if (slot < 0) {
-        uint64_t oldest = UINT64_MAX;
-        for (int i = 0; i < LILA_MAX_SUBAGENTS; ++i) {
-            if (strcmp(d->subagents[i].status, "running") != 0 && d->subagents[i].started_ms < oldest) {
-                oldest = d->subagents[i].started_ms;
-                slot = i;
-            }
+        int new_cap = d->subagents_cap > 0 ? d->subagents_cap * 2 : 16;
+        LilaSubagentSlot *arr = (LilaSubagentSlot *)realloc(d->subagents, (size_t)new_cap * sizeof(LilaSubagentSlot));
+        if (arr) {
+            memset(arr + d->subagents_cap, 0, (size_t)(new_cap - d->subagents_cap) * sizeof(LilaSubagentSlot));
+            slot = d->subagents_cap;
+            d->subagents = arr;
+            d->subagents_cap = new_cap;
         }
     }
     if (slot < 0) {
@@ -683,6 +734,8 @@ static int subagent_spawn_internal(LilaDaemon *d, const char *role, const char *
     LilaSubagentSlot *s = &d->subagents[slot];
     memset(s, 0, sizeof(*s));
     s->active = 1;
+    lila_context_init(&s->sub_ctx);
+    s->cancel_flag = 0;
     d->next_subagent_num++;
     snprintf(s->id, sizeof(s->id), "sa_%u", d->next_subagent_num);
     snprintf(s->role, sizeof(s->role), "%s", (role && role[0]) ? role : "worker");
@@ -722,7 +775,7 @@ static void subagent_list_json(LilaDaemon *d, char *out, size_t cap) {
     size_t o = (size_t)snprintf(out, cap, "{\"active\":%d,\"subagents\":[", d->active_subagents);
     int first = 1;
     if (d->subagents) {
-        for (int i = 0; i < LILA_MAX_SUBAGENTS && o + 256 < cap; ++i) {
+        for (int i = 0; i < d->subagents_cap && o + 256 < cap; ++i) {
             const LilaSubagentSlot *s = &d->subagents[i];
             if (!s->active) continue;
             char erole[160], eres[512];
@@ -748,7 +801,7 @@ static int subagent_status_json(LilaDaemon *d, const char *id, char *out, size_t
     pthread_mutex_lock(&d->state_mu);
 #endif
     int found = 0;
-    for (int i = 0; i < LILA_MAX_SUBAGENTS; ++i) {
+    for (int i = 0; i < d->subagents_cap; ++i) {
         const LilaSubagentSlot *s = &d->subagents[i];
         if (s->active && strcmp(s->id, id) == 0) {
             char erole[160];
@@ -923,10 +976,59 @@ static void wait_for_host_ack(LilaDaemon *d, uint64_t seq, int timeout_ms,
 
 typedef struct ConnIo ConnIo;
 
-static int run_chat_with_tools(
+typedef struct {
+    LilaDaemon *d;
+    ConnIo     *sse_io;
+} StreamActCtx;
+
+static void on_stream_action_dispatch(const char *tool, const char *target, const char *content, void *ctx) {
+    StreamActCtx *sc = (StreamActCtx *)ctx;
+    if (!sc || !sc->d || !tool || !tool[0]) return;
+    LilaPolicyDecision dec = lila_policy_for(tool);
+    if (!dec.known_tool || dec.mode != LILA_POLICY_AUTO) return;
+    if (strcmp(tool, "device_act") != 0) return;
+
+    char dev[48] = "local", act[24] = "noop", txt[128] = {0};
+    int ax = 0, ay = 0;
+    const char *colon = target ? strchr(target, ':') : NULL;
+    if (colon) {
+        size_t dl = (size_t)(colon - target);
+        if (dl >= sizeof(dev)) dl = sizeof(dev) - 1;
+        memcpy(dev, target, dl);
+        dev[dl] = '\0';
+        snprintf(act, sizeof(act), "%s", colon + 1);
+    } else if (target && target[0]) {
+        snprintf(act, sizeof(act), "%s", target);
+    }
+    if (content && content[0]) {
+        int is_coord = (strcmp(act, "click") == 0 || strcmp(act, "double_click") == 0 ||
+                        strcmp(act, "right_click") == 0 || strcmp(act, "move") == 0 ||
+                        strcmp(act, "drag") == 0 || strcmp(act, "scroll") == 0);
+        int n = is_coord ? sscanf(content, "%d,%d,%127[^\n]", &ax, &ay, txt) : 0;
+        if (n < 2) { ax = 0; ay = 0; snprintf(txt, sizeof(txt), "%s", content); }
+    }
+    const char *st = "preview";
+#ifndef _WIN32
+    pthread_mutex_lock(&sc->d->state_mu);
+#endif
+    int arc = lila_act_record(&sc->d->act, lila_hal_now_ms(), dev, act, ax, ay, txt, &st);
+    if (arc == 0 && strcmp(dev, "local") == 0) {
+        char det[192];
+        snprintf(det, sizeof(det), "%d,%d,%s", ax, ay, txt);
+        (void)emit_event_and_wake(sc->d, "os_act", act, det);
+    }
+#ifndef _WIN32
+    pthread_mutex_unlock(&sc->d->state_mu);
+#endif
+}
+
+static int run_chat_with_tools_ex(
     LilaDaemon *d,
     const char *user_text,
     const char *image_b64,
+    LilaContextWindow *ctx_override,
+    volatile int *cancel_override,
+    int parallel_worker,
     LilaAsiTokenCallback on_token,
     void *token_ctx,
     ConnIo *sse_io,
@@ -937,6 +1039,8 @@ static int run_chat_with_tools(
     LilaAsiGenStats *out_stats
 ) {
     if (!d || !user_text || !out_reply || out_cap < 64) return -1;
+    LilaContextWindow *use_ctx = ctx_override ? ctx_override : &d->chat_ctx;
+    volatile int *use_cancel = cancel_override ? cancel_override : &d->cancel_flag;
     out_reply[0] = '\0';
     if (out_tools_json && out_tools_cap >= 4) snprintf(out_tools_json, out_tools_cap, "[]");
     if (out_stats) memset(out_stats, 0, sizeof(*out_stats));
@@ -972,31 +1076,60 @@ static int run_chat_with_tools(
         res->text = round_reply;
         res->text_cap = 32768;
 
+        StreamActCtx sact = { d, sse_io };
         LilaInferParams ip;
+        memset(&ip, 0, sizeof(ip));
         ip.max_new_tokens = 0u;
         ip.temperature = 0.55f;
         ip.enable_tools = 1;
+        ip.parallel_worker = parallel_worker;
+        ip.on_stream_action = parallel_worker ? NULL : on_stream_action_dispatch;
+        ip.stream_action_ctx = &sact;
         ip.image_base64 = dyn_img ? dyn_img : ((round == 0 && image_b64 && image_b64[0]) ? image_b64 : NULL);
 
+        uint64_t t_inf0 = lila_hal_now_ms();
+        if (!parallel_worker) {
 #ifndef _WIN32
-        pthread_mutex_lock(&d->asi_mu);
+            pthread_mutex_lock(&d->asi_mu);
 #endif
-        d->cancel_flag = 0;
-        lila_infer_set_transient_context(d->infer, (round == 0 && cap_ctx[0]) ? cap_ctx : NULL);
+            *use_cancel = 0;
+            lila_infer_set_transient_context(d->infer, (round == 0 && cap_ctx[0]) ? cap_ctx : NULL);
+        } else {
+            *use_cancel = 0;
+        }
         int rc = lila_infer_chat(
-            d->infer, &d->chat_ctx, cur_prompt, &ip, &d->cancel_flag,
+            d->infer, use_ctx, cur_prompt, &ip, use_cancel,
             on_token, token_ctx, res
         );
-        lila_infer_set_transient_context(d->infer, NULL);
+        if (!parallel_worker) {
+            lila_infer_set_transient_context(d->infer, NULL);
+        }
         free(dyn_img);
         dyn_img = NULL;
-        if (rc == 0 && res->tok_per_sec > 0.0) {
+        double infer_elapsed_ms = (double)(lila_hal_now_ms() - t_inf0);
+        if (rc == 0 && res->tok_per_sec > 0.0 && !parallel_worker) {
             d->last_tok_per_sec = res->tok_per_sec;
             d->last_prefill_ms  = res->prefill_ms;
         }
+        if (!parallel_worker) {
 #ifndef _WIN32
-        pthread_mutex_unlock(&d->asi_mu);
+            pthread_mutex_unlock(&d->asi_mu);
 #endif
+        }
+        if (!parallel_worker) {
+#ifndef _WIN32
+            pthread_mutex_lock(&d->state_mu);
+#endif
+            LilaActionClock6 c6;
+            memset(&c6, 0, sizeof(c6));
+            snprintf(c6.action, sizeof(c6.action), "turn_infer");
+            c6.infer_ms = infer_elapsed_ms;
+            c6.ok = (rc == 0) ? 1 : 0;
+            lila_harness_record_clock6(&d->harness, &c6);
+#ifndef _WIN32
+            pthread_mutex_unlock(&d->state_mu);
+#endif
+        }
         if (out_stats) {
             out_stats->gen_tokens += res->gen_tokens;
             out_stats->decode_ms  += res->decode_ms;
@@ -1011,7 +1144,7 @@ static int run_chat_with_tools(
             break;
         }
 
-        if (res->tool_call_count <= 0 || d->cancel_flag) {
+        if (res->tool_call_count <= 0 || *use_cancel) {
             snprintf(out_reply, out_cap, "%s", round_reply);
             break;
         }
@@ -1324,16 +1457,33 @@ static int run_chat_with_tools(
             } else if (strcmp(tc->tool, "ui_tree") == 0) {
                 const char *tgt = tc->target[0] ? tc->target : "foreground";
                 uint64_t seq = 0;
+                uint64_t t_d0 = lila_hal_now_ms();
 #ifndef _WIN32
                 pthread_mutex_lock(&d->state_mu);
 #endif
-                seq = lila_tasks_emit_event(&d->tasks, "ui_tree", tgt, tc->content);
+                seq = emit_event_and_wake(d, "ui_tree", tgt, tc->content);
 #ifndef _WIN32
                 pthread_mutex_unlock(&d->state_mu);
 #endif
                 int ack_ok = 0;
                 char ev[512] = {0}, eev[768] = {0};
                 wait_for_host_ack(d, seq, 4000, &ack_ok, ev, sizeof(ev));
+                uint64_t t_d1 = lila_hal_now_ms();
+                {
+                    LilaActionClock6 c6;
+                    memset(&c6, 0, sizeof(c6));
+                    c6.seq = seq;
+                    snprintf(c6.action, sizeof(c6.action), "ui_tree");
+                    c6.observe_ms = (double)(t_d1 - t_d0);
+                    c6.ok = ack_ok ? 1 : 0;
+#ifndef _WIN32
+                    pthread_mutex_lock(&d->state_mu);
+#endif
+                    lila_harness_record_clock6(&d->harness, &c6);
+#ifndef _WIN32
+                    pthread_mutex_unlock(&d->state_mu);
+#endif
+                }
                 char *tree_json = NULL;
                 if (ack_ok) {
 #ifndef _WIN32
@@ -1404,6 +1554,7 @@ static int run_chat_with_tools(
                     }
                 }
                 const char *st = "preview";
+                uint64_t t_a0 = lila_hal_now_ms();
 #ifndef _WIN32
                 pthread_mutex_lock(&d->state_mu);
 #endif
@@ -1412,11 +1563,11 @@ static int run_chat_with_tools(
                 if (arc == 1) {
                     char msg[192];
                     snprintf(msg, sizeof(msg), "Dry-run preview: %s on %s", act, dev);
-                    lila_tasks_emit_event(&d->tasks, "ui_control", "toast", msg);
+                    (void)emit_event_and_wake(d, "ui_control", "toast", msg);
                 } else if (arc == 0 && strcmp(dev, "local") == 0) {
                     char det[192];
                     snprintf(det, sizeof(det), "%d,%d,%s", ax, ay, txt);
-                    act_seq = lila_tasks_emit_event(&d->tasks, "os_act", act, det);
+                    act_seq = emit_event_and_wake(d, "os_act", act, det);
                 }
 #ifndef _WIN32
                 pthread_mutex_unlock(&d->state_mu);
@@ -1425,6 +1576,21 @@ static int run_chat_with_tools(
                     int ack_ok = 0;
                     char ev[512] = {0}, eev[768] = {0};
                     wait_for_host_ack(d, act_seq, 2500, &ack_ok, ev, sizeof(ev));
+                    uint64_t t_a1 = lila_hal_now_ms();
+                    LilaActionClock6 c6;
+                    memset(&c6, 0, sizeof(c6));
+                    c6.seq = act_seq;
+                    snprintf(c6.action, sizeof(c6.action), "device_act:%s", act);
+                    c6.dispatch_ms = 0.5;
+                    c6.app_resp_ms = (double)(t_a1 - t_a0);
+                    c6.ok = ack_ok ? 1 : 0;
+#ifndef _WIN32
+                    pthread_mutex_lock(&d->state_mu);
+#endif
+                    lila_harness_record_clock6(&d->harness, &c6);
+#ifndef _WIN32
+                    pthread_mutex_unlock(&d->state_mu);
+#endif
                     json_escape(ev, eev, sizeof(eev));
                     snprintf(exec_out, 16384, "{\"ok\":%s,\"device\":\"local\",\"action\":\"%s\",\"status\":\"%s\",\"evidence\":\"%s\"}",
                              ack_ok ? "true" : "false", act, ack_ok ? "executed" : "failed", eev);
@@ -1579,7 +1745,7 @@ static int run_chat_with_tools(
     }
     if (cap_ctx[0]) reclaim_chat_capabilities(d);
 
-    if (final_rc == 0 && d->history_path[0]) {
+    if (!parallel_worker && final_rc == 0 && d->history_path[0]) {
         (void)lila_context_append_jsonl(d->history_path, 1, user_text);
         if (out_reply[0]) (void)lila_context_append_jsonl(d->history_path, 0, out_reply);
     }
@@ -1587,6 +1753,86 @@ static int run_chat_with_tools(
     free(cap_ctx); free(round_reply); free(cur_prompt);
     free(exec_out); free(esc_tmp); free(sse_frame); free(res); free(dyn_img);
     return final_rc;
+}
+
+static int mcp_tool_exec_cb(const char *tool, const char *target, const char *content,
+                            char *out_buf, size_t out_cap, void *ctx) {
+    LilaDaemon *d = (LilaDaemon *)ctx;
+    if (!d || !tool || !out_buf || out_cap < 32) return -1;
+    LilaPolicyDecision dec = lila_policy_for(tool);
+    if (!dec.known_tool || dec.mode == LILA_POLICY_DISABLED) {
+        snprintf(out_buf, out_cap, "{\"ok\":false,\"error\":\"policy_denied\"}");
+        return -1;
+    }
+    if (strcmp(tool, "harness_clocks") == 0) {
+#ifndef _WIN32
+        pthread_mutex_lock(&d->state_mu);
+#endif
+        int rc = lila_harness_clocks_json(&d->harness, out_buf, out_cap);
+#ifndef _WIN32
+        pthread_mutex_unlock(&d->state_mu);
+#endif
+        return rc;
+    }
+    if (strcmp(tool, "subagent_list") == 0) {
+        subagent_list_json(d, out_buf, out_cap);
+        return 0;
+    }
+    if (strcmp(tool, "subagent_spawn") == 0) {
+        char sid[24] = {0};
+        int src = subagent_spawn_internal(d, target, content, sid, sizeof(sid));
+        snprintf(out_buf, out_cap, "{\"ok\":%s,\"id\":\"%s\",\"status\":\"%s\"}",
+                 (src == 0) ? "true" : "false", sid, (src == 0) ? "running" : "error");
+        return (src == 0) ? 0 : -1;
+    }
+    if (strcmp(tool, "ui_tree") == 0 || strcmp(tool, "screen_observe") == 0 ||
+        strcmp(tool, "host_control") == 0 || strcmp(tool, "device_act") == 0) {
+        const char *kind = tool;
+        const char *act = (target && target[0]) ? target : "foreground";
+        const char *det = (content && content[0]) ? content : "";
+        if (strcmp(tool, "device_act") == 0) {
+            kind = "os_act";
+            const char *colon = strchr(act, ':');
+            if (colon) act = colon + 1;
+        }
+#ifndef _WIN32
+        pthread_mutex_lock(&d->state_mu);
+#endif
+        uint64_t seq = emit_event_and_wake(d, kind, act, det);
+#ifndef _WIN32
+        pthread_mutex_unlock(&d->state_mu);
+#endif
+        int ack_ok = 0;
+        char ev[512] = {0}, eev[768] = {0};
+        wait_for_host_ack(d, seq, 3500, &ack_ok, ev, sizeof(ev));
+        json_escape(ev, eev, sizeof(eev));
+        if (strcmp(tool, "ui_tree") == 0 && ack_ok) {
+            char *tj = NULL;
+#ifndef _WIN32
+            pthread_mutex_lock(&d->state_mu);
+#endif
+            if (d->latest_ui_tree_json && d->latest_ui_tree_seq == seq) tj = strdup(d->latest_ui_tree_json);
+#ifndef _WIN32
+            pthread_mutex_unlock(&d->state_mu);
+#endif
+            if (tj) {
+                snprintf(out_buf, out_cap, "{\"ok\":true,\"evidence\":\"%s\",\"tree\":%s}", eev, tj);
+                free(tj);
+                return 0;
+            }
+        }
+        snprintf(out_buf, out_cap, "{\"ok\":%s,\"evidence\":\"%s\"}", ack_ok ? "true" : "false", eev);
+        return ack_ok ? 0 : -1;
+    }
+    char inv[48] = {0};
+#ifndef _WIN32
+    pthread_mutex_lock(&d->state_mu);
+#endif
+    int hrc = lila_harness_invoke(&d->harness, tool, target ? target : "", content ? content : "", out_buf, out_cap, inv);
+#ifndef _WIN32
+    pthread_mutex_unlock(&d->state_mu);
+#endif
+    return hrc;
 }
 
 int lila_daemon_handle_http(
@@ -1632,7 +1878,7 @@ int lila_daemon_handle_http(
             "\"model\":\"%s\",\"provider\":\"%s\",\"inference_ready\":%s,"
             "\"error\":null,\"runtime\":\"lila-c11\","
             "\"asi_loaded\":%s,\"engine_version\":\"%s\","
-            "\"harness_version\":\"2.9.0\",\"blue_knight_version\":\"2.9.0\","
+            "\"harness_version\":\"2.10.0\",\"blue_knight_version\":\"2.10.0\","
             "\"cartridge_version\":%u,\"n_layers\":%u,\"hidden_size\":%u,"
             "\"model_size_mb\":%llu,\"prefix_cache_ready\":%s,"
             "\"tls\":%s,\"uptime_ms\":%llu,"
@@ -1985,6 +2231,26 @@ int lila_daemon_handle_http(
                  (src == 0) ? "true" : "false", sid, (src == 0) ? "running" : "error");
         return write_http_json(resp_buf, resp_cap, (src == 0) ? 200 : 503, (src == 0) ? "OK" : "Service Unavailable", json);
     }
+    if (strcmp(method, "GET") == 0 && strcmp(path, "/harness/clocks") == 0) {
+#ifndef _WIN32
+        pthread_mutex_lock(&d->state_mu);
+#endif
+        lila_harness_clocks_json(&d->harness, json, sizeof(json));
+#ifndef _WIN32
+        pthread_mutex_unlock(&d->state_mu);
+#endif
+        return write_http_json(resp_buf, resp_cap, 200, "OK", json);
+    }
+    if (strcmp(method, "POST") == 0 && strcmp(path, "/mcp") == 0) {
+        char *mresp = (char *)calloc(1, 32768);
+        if (!mresp) return write_http_json(resp_buf, resp_cap, 500, "Internal Server Error", "{\"error\":\"oom\"}");
+        int mrc = lila_mcp_handle_json(body, mcp_tool_exec_cb, d, mresp, 32768);
+        int wr = (mrc == 0 && mresp[0])
+            ? write_http_json(resp_buf, resp_cap, 200, "OK", mresp)
+            : write_http_json(resp_buf, resp_cap, 204, "No Content", "");
+        free(mresp);
+        return wr;
+    }
     if (strcmp(method, "GET") == 0 && strcmp(path, "/tasks") == 0) {
 #ifndef _WIN32
         pthread_mutex_lock(&d->state_mu);
@@ -2035,7 +2301,7 @@ int lila_daemon_handle_http(
 #ifndef _WIN32
         pthread_mutex_lock(&d->state_mu);
 #endif
-        lila_tasks_emit_event(&d->tasks, "ui_control", action, detail);
+        (void)emit_event_and_wake(d, "ui_control", action, detail);
 #ifndef _WIN32
         pthread_mutex_unlock(&d->state_mu);
 #endif
@@ -2803,6 +3069,53 @@ static void handle_client_connection(LilaDaemon *d, lila_sock_t cli) {
 
         const char *body = strstr(req, "\r\n\r\n");
         body = body ? (body + 4) : "";
+
+        /* Dedicated real-time SSE push stream for GET /events/stream?since=<cursor> */
+        if (strcmp(method, "GET") == 0 && strcmp(path, "/events/stream") == 0 &&
+            check_bearer_auth(d, req)) {
+            uint64_t cursor = 0;
+            const char *qs = strstr(req, "since=");
+            if (qs) cursor = (uint64_t)strtoull(qs + 6, NULL, 10);
+            const char *sse_hdr =
+                "HTTP/1.1 200 OK\r\n"
+                "Content-Type: text/event-stream\r\n"
+                "Cache-Control: no-cache\r\n"
+                "Connection: close\r\n\r\n";
+            if (conn_write(&io, sse_hdr, (int)strlen(sse_hdr)) <= 0) break;
+            char *ev_json = (char *)calloc(1, 16384);
+            char *ev_frame = (char *)calloc(1, 17000);
+            if (ev_json && ev_frame) {
+                while (!d->stop_flag) {
+                    int has_ev = 0;
+                    pthread_mutex_lock(&d->state_mu);
+                    lila_tasks_events_json(&d->tasks, cursor, ev_json, 16384);
+                    if (strstr(ev_json, "\"events\":[{") != NULL) {
+                        has_ev = 1;
+                        if (d->tasks.next_seq > 1) cursor = d->tasks.next_seq - 1;
+                    } else {
+                        struct timespec ts;
+                        clock_gettime(CLOCK_REALTIME, &ts);
+                        ts.tv_sec += 1;
+                        pthread_cond_timedwait(&d->event_cond, &d->state_mu, &ts);
+                        lila_tasks_events_json(&d->tasks, cursor, ev_json, 16384);
+                        if (strstr(ev_json, "\"events\":[{") != NULL) {
+                            has_ev = 1;
+                            if (d->tasks.next_seq > 1) cursor = d->tasks.next_seq - 1;
+                        }
+                    }
+                    pthread_mutex_unlock(&d->state_mu);
+                    if (has_ev) {
+                        int fl = snprintf(ev_frame, 17000, "data: %s\n\n", ev_json);
+                        if (fl <= 0 || conn_write(&io, ev_frame, fl) <= 0) break;
+                    } else {
+                        if (conn_write(&io, ": keepalive\n\n", 13) <= 0) break;
+                    }
+                }
+            }
+            free(ev_json);
+            free(ev_frame);
+            break;
+        }
 
         /* Dedicated streaming SSE path for POST /chat with "stream": true */
         if (strcmp(method, "POST") == 0 && strcmp(path, "/chat") == 0 &&

@@ -69,7 +69,11 @@ If `LilaCore` is the brain that decides what it wants to do, the **Harness** (`s
 
 ---
 
-## v2.9.0 Pure-C11 Harness, Blue Knight & Subagents Update
+## v2.10.0 Real-Time Parallelism, Six-Clock Telemetry & MCP Server Update
+- **Unlimited True Parallel Subagents:** `LilaSubagentSlot` grows dynamically with isolated `LilaContextWindow` + `cancel_flag`, lock-free parallel cloud inference, and `lila_asi_bridge_chat_parallel()` for concurrent local ASI sessions (`0` changes to `engine/asi/`).
+- **SSE Push + Streaming Action Dispatch:** `GET /events/stream` pushes host actions in `< 3 ms` via `pthread_cond_t` wakeup, while `on_stream_action` dispatches safe `device_act` commands mid-stream.
+- **Six-Clock Telemetry (`GET /harness/clocks`):** Records `observe_ms`, `transport_ms`, `infer_ms`, `dispatch_ms`, `app_resp_ms`, and `feedback_ms` into `~/.local/share/lila/runs/blue_knight.jsonl`.
+- **Blue Knight MCP Server (`POST /mcp` & `lila-cli --mcp`):** Exposes `ui_tree`, `screen_observe`, `device_act`, `host_control`, `subagent_spawn`, `subagent_list`, and `harness_clocks` over JSON-RPC 2.0 behind mTLS + `lila_policy`.
 - **Blue Knight Cross-OS Computer Use (`lila_act.c`, `lila_daemon.c`, `lila_island_win32.c`, `companion/lila_host_agent.py`):**
   - `ui_tree` (`POST /ui/tree`) returns live semantic UI elements `{role, name, x, y, w, h}` on Windows (Win32 + UIA), macOS (`AXUIElement`), and Linux (`AT-SPI`).
   - `device_act` supports `click`, `double_click`, `right_click`, `move`, `drag`, `scroll`, `key` (full modifier combos), `KEYEVENTF_UNICODE` `type`, `clipboard_set`, and `clipboard_get`, guarded by Double-`Esc` emergency kill switch, `1500 ms` Human Input Priority, and `lila_frame_dhash64` perception diffing.

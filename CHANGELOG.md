@@ -2,6 +2,23 @@
 
 All version bumps strictly reflect the components that shipped major new capabilities. Unchanged subsystems remain at their baseline versions, and `lila-asi` is always probed dynamically from `liblila_asi.so`.
 
+## v2.10.0 — True Parallel Local/Cloud Subagents + Freefall Real-Time Interaction Upgrades
+
+### `lila-harness` (`2.9.0` → `2.10.0`)
+- **Unlimited True Parallel Subagents (Local ASI + Cloud):** Removed the 16-slot subagent cap (`LilaSubagentSlot` array grows dynamically via `realloc`). Each worker now owns an isolated `LilaContextWindow` and `cancel_flag`, skips `history.jsonl` pollution, and runs lock-free in parallel (`lila_asi_bridge_chat_parallel()` creates a per-call `AsiSession` sharing read-only `model`/`tok` with 0 changes to `engine/asi/`).
+- **Real-Time SSE Push (`GET /events/stream`):** Added `pthread_cond_t event_cond` wakeup so host actions dispatch in `< 3 ms` over persistent SSE instead of `400 ms` polling.
+- **Six-Clock Telemetry (`GET /harness/clocks`):** Added `LilaActionClock6` (`observe_ms`, `transport_ms`, `infer_ms`, `dispatch_ms`, `app_resp_ms`, `feedback_ms`) logged to `~/.local/share/lila/runs/blue_knight.jsonl`.
+- **Streaming Action Dispatch:** Added `on_stream_action` callback in `lila_inference.c` + `lila_daemon.c` so `ACTION:` commands execute mid-stream through `lila_policy` before full generation finishes.
+- **Blue Knight MCP Server (`POST /mcp` & `lila-cli --mcp`):** Pure-C11 JSON-RPC 2.0 MCP server exposing `ui_tree`, `screen_observe`, `device_act`, `host_control`, `subagent_spawn`, `subagent_list`, and `harness_clocks`.
+
+### `lila-perception` (`2.9.0` → `2.10.0`)
+- **Continuous Change-Gated `dHash64` Perception:** `lila_island.exe` watches the desktop at `1.5 Hz` (skipping private/password windows) and pushes compact JPEG frames to `POST /screen/frame` only when `hamming_dist64 >= 6`.
+
+### `lila-island` & `lila_host_agent.py` (`2.9.0` → `2.10.0`)
+- Upgraded Windows (`lila_island_win32.c`) and macOS/Linux (`companion/lila_host_agent.py`) bridges to consume SSE `GET /events/stream` with automatic polling fallback.
+
+---
+
 ## v2.9.0 — Blue Knight Cross-OS Control, C11 Harness Subagents, Unlimited Skill Book & Native HTTPS Phone Companion
 
 ### `lila-harness` (`1.0.0` → `2.9.0`)

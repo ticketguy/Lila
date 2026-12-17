@@ -174,6 +174,65 @@ static void extract_xml_tool_calls(char *text, LilaInferResult *res) {
     }
 }
 
+typedef void (*LilaStreamActionCb)(const char *tool, const char *target, const char *content, void *ctx);
+
+typedef struct {
+    LilaStreamActionCb cb;
+    void              *ctx;
+    char               line_buf[2048];
+    size_t             line_len;
+} StreamActionAcc;
+
+static void stream_action_dispatch_line(StreamActionAcc *acc) {
+    if (!acc || !acc->cb || acc->line_len < 9) return;
+    acc->line_buf[acc->line_len] = '\0';
+    if (strncmp(acc->line_buf, "ACTION: ", 8) != 0) return;
+
+    const char *p = acc->line_buf + 8;
+    while (*p == ' ' || *p == '\t') p++;
+
+    char tool[64] = {0};
+    size_t ti = 0;
+    while (*p && *p != ' ' && *p != '\t' && ti + 1 < sizeof(tool)) {
+        tool[ti++] = *p++;
+    }
+    tool[ti] = '\0';
+    while (*p && *p != ' ' && *p != '\t') p++;
+    if (!tool[0]) return;
+
+    while (*p == ' ' || *p == '\t') p++;
+    char target[256] = {0};
+    size_t gi = 0;
+    while (*p && *p != ' ' && *p != '\t' && gi + 1 < sizeof(target)) {
+        target[gi++] = *p++;
+    }
+    target[gi] = '\0';
+    while (*p && *p != ' ' && *p != '\t') p++;
+
+    while (*p == ' ' || *p == '\t') p++;
+    acc->cb(tool, target, p, acc->ctx);
+}
+
+static void stream_action_feed(StreamActionAcc *acc, const char *piece, size_t len) {
+    if (!acc || !acc->cb || !piece || len == 0) return;
+    for (size_t i = 0; i < len; ++i) {
+        char c = piece[i];
+        if (c == '\r') continue;
+        if (c == '\n') {
+            stream_action_dispatch_line(acc);
+            acc->line_len = 0;
+        } else if (acc->line_len + 1 < sizeof(acc->line_buf)) {
+            acc->line_buf[acc->line_len++] = c;
+        }
+    }
+}
+
+static void stream_action_flush(StreamActionAcc *acc) {
+    if (!acc || !acc->cb || acc->line_len == 0) return;
+    stream_action_dispatch_line(acc);
+    acc->line_len = 0;
+}
+
 /* ------------------------------------------------------------------------- */
 /* 2. Native ASI Backend                                                     */
 /* ------------------------------------------------------------------------- */
@@ -213,6 +272,18 @@ static void asi_vt_set_transient(LilaInference *inf, const char *ctx_text) {
     if (im && im->bridge) lila_asi_bridge_set_transient_context(im->bridge, ctx_text);
 }
 
+typedef struct {
+    LilaAsiTokenCallback orig_on_token;
+    void                *orig_user_ctx;
+    StreamActionAcc      action_acc;
+} AsiStreamWrap;
+
+static void asi_stream_wrap_cb(const char *utf8_piece, size_t len, void *user_ctx) {
+    AsiStreamWrap *w = (AsiStreamWrap *)user_ctx;
+    if (w->orig_on_token) w->orig_on_token(utf8_piece, len, w->orig_user_ctx);
+    stream_action_feed(&w->action_acc, utf8_piece, len);
+}
+
 static int asi_vt_chat(
     LilaInference *inf,
     LilaContextWindow *ctx,
@@ -231,11 +302,33 @@ static int asi_vt_chat(
     LilaAsiGenStats st;
     memset(&st, 0, sizeof(st));
 
-    int rc = lila_asi_bridge_chat_ex(
-        im->bridge, ctx, user_text, max_tok, temp,
-        cancel_flag, on_token, user_ctx,
-        out_res->text, out_res->text_cap, &st
-    );
+    AsiStreamWrap wrap;
+    LilaAsiTokenCallback eff_cb = on_token;
+    void *eff_ctx = user_ctx;
+    if (params && params->on_stream_action) {
+        memset(&wrap, 0, sizeof(wrap));
+        wrap.orig_on_token = on_token;
+        wrap.orig_user_ctx = user_ctx;
+        wrap.action_acc.cb = params->on_stream_action;
+        wrap.action_acc.ctx = params->stream_action_ctx;
+        eff_cb = asi_stream_wrap_cb;
+        eff_ctx = &wrap;
+    }
+
+    int rc = (params && params->parallel_worker == 1)
+        ? lila_asi_bridge_chat_parallel(
+            im->bridge, ctx, user_text, max_tok, temp,
+            cancel_flag, eff_cb, eff_ctx,
+            out_res->text, out_res->text_cap, &st
+        )
+        : lila_asi_bridge_chat_ex(
+            im->bridge, ctx, user_text, max_tok, temp,
+            cancel_flag, eff_cb, eff_ctx,
+            out_res->text, out_res->text_cap, &st
+        );
+    if (params && params->on_stream_action) {
+        stream_action_flush(&wrap.action_acc);
+    }
     out_res->prompt_tokens = st.prompt_tokens;
     out_res->gen_tokens    = st.gen_tokens;
     out_res->prefill_ms    = st.prefill_ms;
@@ -557,6 +650,7 @@ typedef struct {
     LilaInferResult      *res;
     LilaAsiTokenCallback  on_token;
     void                 *user_ctx;
+    StreamActionAcc       action_acc;
     RawToolAcc            tacc[LILA_INFER_MAX_TOOL_CALLS];
     size_t                text_len;
     uint64_t              t_first_tok;
@@ -579,6 +673,7 @@ static void parse_oai_sse_data(SseParseState *st, const char *data) {
                 }
                 st->res->gen_tokens++;
                 if (st->on_token) st->on_token(piece, plen, st->user_ctx);
+                stream_action_feed(&st->action_acc, piece, plen);
             }
             free(piece);
         }
@@ -628,6 +723,7 @@ static void on_oai_line(const char *line, void *ctx) {
             snprintf(st->res->text, st->res->text_cap, "%s", full);
             st->text_len = strlen(st->res->text);
             if (st->on_token) st->on_token(st->res->text, st->text_len, st->user_ctx);
+            stream_action_feed(&st->action_acc, st->res->text, st->text_len);
         }
         free(full);
     }
@@ -814,6 +910,10 @@ static int oai_vt_chat(
     st->res = out_res;
     st->on_token = on_token;
     st->user_ctx = user_ctx;
+    if (params && params->on_stream_action) {
+        st->action_acc.cb = params->on_stream_action;
+        st->action_acc.ctx = params->stream_action_ctx;
+    }
     dec->line = line;
     dec->line_cap = 65536;
 
@@ -823,6 +923,7 @@ static int oai_vt_chat(
         if (n <= 0) break;
         http_dec_feed(dec, chunk, n, on_oai_line, st);
     }
+    stream_action_flush(&st->action_acc);
     int http_status = dec->http_status;
     uint64_t t_first_tok = st->t_first_tok;
     free(line);
@@ -962,6 +1063,7 @@ typedef struct {
     LilaInferResult      *res;
     LilaAsiTokenCallback  on_token;
     void                 *user_ctx;
+    StreamActionAcc       action_acc;
     RawToolAcc            tacc[LILA_INFER_MAX_TOOL_CALLS];
     int                   cur_tool_idx;
     size_t                text_len;
@@ -1001,6 +1103,7 @@ static void parse_ant_sse_data(AntSseState *st, const char *data) {
                         }
                         st->res->gen_tokens++;
                         if (st->on_token) st->on_token(piece, plen, st->user_ctx);
+                        stream_action_feed(&st->action_acc, piece, plen);
                     }
                     free(piece);
                 }
@@ -1197,6 +1300,10 @@ static int ant_vt_chat(
     st->res = out_res;
     st->on_token = on_token;
     st->user_ctx = user_ctx;
+    if (params && params->on_stream_action) {
+        st->action_acc.cb = params->on_stream_action;
+        st->action_acc.ctx = params->stream_action_ctx;
+    }
     st->cur_tool_idx = -1;
     dec->line = line;
     dec->line_cap = 65536;
@@ -1207,6 +1314,7 @@ static int ant_vt_chat(
         if (n <= 0) break;
         http_dec_feed(dec, chunk, n, on_ant_line, st);
     }
+    stream_action_flush(&st->action_acc);
     int http_status = dec->http_status;
     uint64_t t_first_tok = st->t_first_tok;
     free(line);

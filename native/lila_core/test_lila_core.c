@@ -560,11 +560,30 @@ static void test_blue_knight_ui_tree_and_act(void) {
     snprintf(req, sizeof(req),
              "GET /health HTTP/1.1\r\nAuthorization: Bearer %s\r\n\r\n", tok);
     assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
-    assert(strstr(resp, "\"harness_version\":\"2.9.0\"") != NULL);
-    assert(strstr(resp, "\"blue_knight_version\":\"2.9.0\"") != NULL);
+    assert(strstr(resp, "\"harness_version\":\"2.10.0\"") != NULL);
+    assert(strstr(resp, "\"blue_knight_version\":\"2.10.0\"") != NULL);
+
+    snprintf(req, sizeof(req),
+             "GET /harness/clocks HTTP/1.1\r\nAuthorization: Bearer %s\r\n\r\n", tok);
+    assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
+    assert(strstr(resp, "\"clocks\":[") != NULL);
+
+    const char *mcp_init = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}";
+    snprintf(req, sizeof(req),
+             "POST /mcp HTTP/1.1\r\nAuthorization: Bearer %s\r\nContent-Length: %zu\r\n\r\n%s",
+             tok, strlen(mcp_init), mcp_init);
+    assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
+    assert(strstr(resp, "lila-blue-knight") != NULL);
+
+    const char *mcp_list = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}";
+    snprintf(req, sizeof(req),
+             "POST /mcp HTTP/1.1\r\nAuthorization: Bearer %s\r\nContent-Length: %zu\r\n\r\n%s",
+             tok, strlen(mcp_list), mcp_list);
+    assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
+    assert(strstr(resp, "ui_tree") != NULL);
 
     lila_daemon_destroy(d);
-    printf("[PASS] test_blue_knight_ui_tree_and_act (policy + act_actions + POST /ui/tree + /subagents + v2.9.0)\n");
+    printf("[PASS] test_blue_knight_ui_tree_and_act (policy + ui_tree + /subagents + /harness/clocks + /mcp + v2.10.0)\n");
 }
 
 int main(void) {

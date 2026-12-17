@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """
-lila_host_agent.py — Portable macOS & Linux Host Bridge for Lila (Blue Knight v2.9.0)
+lila_host_agent.py — Portable macOS & Linux Host Bridge for Lila (Blue Knight v2.10.0)
 
-Subscribes to https://127.0.0.1:8765/events?since=<cursor> over mTLS
+Subscribes to https://127.0.0.1:8765/events/stream?since=<cursor> (SSE with
+automatic fallback to /events?since=<cursor> polling) over mTLS
 (zero external dependencies) and executes `host_open`, `host_control`,
 `ui_tree`, and `os_act` natively on macOS (Darwin) and Linux.
 """
 
-VERSION = "2.9.0"
+VERSION = "2.10.0"
 
 import json
 import os
@@ -16,6 +17,7 @@ import ssl
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 
 
@@ -217,6 +219,100 @@ def handle_ui_tree(sys_name: str, target: str) -> dict:
     return {"window": win_title, "elements": elements[:45], "evidence": f"ui_tree:{len(elements)} elements"}
 
 
+def dispatch_events(sys_name: str, port: str, token: str, ctx: ssl.SSLContext, data: dict, cursor: int) -> int:
+    cursor = int(data.get("next_cursor", cursor))
+    for ev in data.get("events", []):
+        seq = int(ev.get("seq", 0))
+        if seq > cursor:
+            cursor = seq
+        kind = ev.get("kind", "")
+        title = ev.get("title", "")
+        detail = ev.get("detail", "")
+        ack_ok, ack_ev = True, ""
+        if kind == "host_open":
+            handle_host_open(sys_name, detail)
+            ack_ev = f"opened:{detail}"
+        elif kind == "host_control":
+            res = handle_host_control(sys_name, title, detail)
+            if isinstance(res, tuple):
+                ack_ok, ack_ev = res
+            else:
+                ack_ev = f"executed:{title}"
+        elif kind == "os_act":
+            ack_ok, ack_ev = handle_os_act(sys_name, title, detail)
+        elif kind == "ui_tree":
+            tree_payload = handle_ui_tree(sys_name, title)
+            tree_payload["seq"] = seq
+            try:
+                tb = json.dumps(tree_payload).encode("utf-8")[:8000]
+                treq = urllib.request.Request(
+                    f"https://127.0.0.1:{port}/ui/tree",
+                    data=tb,
+                    headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+                )
+                urllib.request.urlopen(treq, context=ctx, timeout=3).close()
+            except Exception:
+                pass
+            continue
+        elif kind == "host_skill_exec" and detail:
+            spath, _, sargs = detail.partition("|")
+            interp = "/bin/sh" if title == "sh" else "python3"
+            cmd = [interp, spath] + ([sargs] if sargs else [])
+            run_cmd(cmd)
+        if seq and kind in ("host_open", "host_control", "os_act"):
+            try:
+                ab = json.dumps({"seq": seq, "ok": ack_ok, "evidence": ack_ev}).encode("utf-8")
+                areq = urllib.request.Request(
+                    f"https://127.0.0.1:{port}/events/ack",
+                    data=ab,
+                    headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+                )
+                urllib.request.urlopen(areq, context=ctx, timeout=2).close()
+            except Exception:
+                pass
+    return cursor
+
+
+def poll_events_once(sys_name: str, port: str, token: str, ctx: ssl.SSLContext, cursor: int) -> int:
+    url = f"https://127.0.0.1:{port}/events?since={cursor}"
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
+    with urllib.request.urlopen(req, context=ctx, timeout=5) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    return dispatch_events(sys_name, port, token, ctx, data, cursor)
+
+
+def stream_events(sys_name: str, port: str, token: str, ctx: ssl.SSLContext, cursor: int) -> tuple:
+    """Connect to SSE /events/stream?since=<cursor>. Returns (cursor, non_200)."""
+    url = f"https://127.0.0.1:{port}/events/stream?since={cursor}"
+    req = urllib.request.Request(
+        url,
+        headers={"Authorization": f"Bearer {token}", "Accept": "text/event-stream"},
+    )
+    try:
+        with urllib.request.urlopen(req, context=ctx, timeout=60) as resp:
+            if getattr(resp, "status", 200) != 200:
+                return cursor, True
+            while True:
+                raw_line = resp.readline()
+                if not raw_line:
+                    break
+                line = raw_line.decode("utf-8", errors="replace").rstrip("\r\n")
+                if not line.startswith("data:"):
+                    continue
+                payload_str = line[5:].strip()
+                if not payload_str.startswith("{"):
+                    continue
+                data = json.loads(payload_str)
+                if "events" not in data and "seq" in data:
+                    data = {"next_cursor": data.get("seq", cursor), "events": [data]}
+                cursor = dispatch_events(sys_name, port, token, ctx, data, cursor)
+    except urllib.error.HTTPError:
+        return cursor, True
+    except Exception:
+        pass
+    return cursor, False
+
+
 def main() -> int:
     sys_name = platform.system()
     cfg_dir = os.path.expanduser("~/.config/lila")
@@ -232,61 +328,16 @@ def main() -> int:
     )
 
     cursor = 0
-    print(f"[lila-host-agent] active on {sys_name} -> https://127.0.0.1:{port}/events")
+    print(f"[lila-host-agent] v{VERSION} active on {sys_name} -> https://127.0.0.1:{port}/events/stream")
     while True:
         try:
-            url = f"https://127.0.0.1:{port}/events?since={cursor}"
-            req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
-            with urllib.request.urlopen(req, context=ctx, timeout=5) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-            cursor = int(data.get("next_cursor", cursor))
-            for ev in data.get("events", []):
-                seq = int(ev.get("seq", 0))
-                kind = ev.get("kind", "")
-                title = ev.get("title", "")
-                detail = ev.get("detail", "")
-                ack_ok, ack_ev = True, ""
-                if kind == "host_open":
-                    handle_host_open(sys_name, detail)
-                    ack_ev = f"opened:{detail}"
-                elif kind == "host_control":
-                    res = handle_host_control(sys_name, title, detail)
-                    if isinstance(res, tuple):
-                        ack_ok, ack_ev = res
-                    else:
-                        ack_ev = f"executed:{title}"
-                elif kind == "os_act":
-                    ack_ok, ack_ev = handle_os_act(sys_name, title, detail)
-                elif kind == "ui_tree":
-                    tree_payload = handle_ui_tree(sys_name, title)
-                    tree_payload["seq"] = seq
-                    try:
-                        tb = json.dumps(tree_payload).encode("utf-8")[:8000]
-                        treq = urllib.request.Request(
-                            f"https://127.0.0.1:{port}/ui/tree",
-                            data=tb,
-                            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-                        )
-                        urllib.request.urlopen(treq, context=ctx, timeout=3).close()
-                    except Exception:
-                        pass
-                    continue
-                elif kind == "host_skill_exec" and detail:
-                    spath, _, sargs = detail.partition("|")
-                    interp = "/bin/sh" if title == "sh" else "python3"
-                    cmd = [interp, spath] + ([sargs] if sargs else [])
-                    run_cmd(cmd)
-                if seq and kind in ("host_open", "host_control", "os_act"):
-                    try:
-                        ab = json.dumps({"seq": seq, "ok": ack_ok, "evidence": ack_ev}).encode("utf-8")
-                        areq = urllib.request.Request(
-                            f"https://127.0.0.1:{port}/events/ack",
-                            data=ab,
-                            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-                        )
-                        urllib.request.urlopen(areq, context=ctx, timeout=2).close()
-                    except Exception:
-                        pass
+            cursor, non_200 = stream_events(sys_name, port, token, ctx, cursor)
+            # Automatic fallback to /events polling on non-200 or disconnect
+            cursor = poll_events_once(sys_name, port, token, ctx, cursor)
+            if non_200:
+                for _ in range(20):
+                    time.sleep(0.5)
+                    cursor = poll_events_once(sys_name, port, token, ctx, cursor)
         except KeyboardInterrupt:
             return 0
         except Exception:

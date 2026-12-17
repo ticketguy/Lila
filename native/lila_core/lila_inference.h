@@ -68,6 +68,9 @@ typedef struct {
     float       temperature;
     int         enable_tools;
     const char *image_base64;        /* optional base64 PNG for vision-capable models */
+    int         parallel_worker;     /* 1 = use lock-free parallel ASI session */
+    void      (*on_stream_action)(const char *tool, const char *target, const char *content, void *ctx);
+    void       *stream_action_ctx;
 } LilaInferParams;
 
 typedef struct LilaInference LilaInference;

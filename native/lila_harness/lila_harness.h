@@ -24,6 +24,7 @@ extern "C" {
 
 #define LILA_HARNESS_MAX_APPROVALS 16
 #define LILA_HARNESS_MAX_TRACES    32
+#define LILA_HARNESS_MAX_CLOCKS    64
 
 typedef enum {
     LILA_APP_EMPTY    = 0,
@@ -54,11 +55,26 @@ typedef struct LilaTraceEntry {
     uint64_t duration_ms;
 } LilaTraceEntry;
 
+typedef struct LilaActionClock6 {
+    uint64_t seq;
+    char     action[48];
+    double   observe_ms;
+    double   transport_ms;
+    double   infer_ms;
+    double   dispatch_ms;
+    double   app_resp_ms;
+    double   feedback_ms;
+    int      ok;
+} LilaActionClock6;
+
 typedef struct LilaHarness {
     LilaPendingApproval approvals[LILA_HARNESS_MAX_APPROVALS];
     LilaTraceEntry      traces[LILA_HARNESS_MAX_TRACES];
     int                 trace_count;
     uint64_t            trace_seq;
+    LilaActionClock6    clocks[LILA_HARNESS_MAX_CLOCKS];
+    int                 clock_count;
+    uint64_t            clock_seq;
 } LilaHarness;
 
 void lila_harness_init(LilaHarness *h);
@@ -97,6 +113,9 @@ int lila_harness_decide_approval(
 
 int lila_harness_approvals_json(LilaHarness *h, char *out_buf, size_t out_cap);
 int lila_harness_traces_json(const LilaHarness *h, char *out_buf, size_t out_cap);
+
+void lila_harness_record_clock6(LilaHarness *h, const LilaActionClock6 *c);
+int  lila_harness_clocks_json(const LilaHarness *h, char *out, size_t cap);
 
 #ifdef __cplusplus
 }

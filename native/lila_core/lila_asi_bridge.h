@@ -80,6 +80,23 @@ int lila_asi_bridge_chat_ex(
     LilaAsiGenStats *out_stats
 );
 
+/* Lock-free parallel generation using a fresh per-call AsiSession and logits buffer
+ * while sharing read-only model weights and tokenizer. Does not touch b->session or b->logits.
+ */
+int lila_asi_bridge_chat_parallel(
+    LilaAsiBridge *b,
+    LilaContextWindow *ctx,
+    const char *user_text,
+    uint32_t max_new_tokens,
+    float temperature,
+    const volatile int *cancel_flag,
+    LilaAsiTokenCallback on_token,
+    void *user_ctx,
+    char *out_response,
+    size_t out_cap,
+    LilaAsiGenStats *out_stats
+);
+
 int lila_asi_bridge_chat(
     LilaAsiBridge *b,
     const char *user_text,

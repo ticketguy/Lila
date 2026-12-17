@@ -17,11 +17,16 @@
 
 #ifdef _WIN32
 
+#define SECURITY_WIN32
 #define WIN32_LEAN_AND_MEAN
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
 #include <windowsx.h>
 #undef DeleteBrush
 #undef DeletePen
+#include <security.h>
+#include <schannel.h>
 #include <shellapi.h>
 #include <commctrl.h>
 #include <commdlg.h>
@@ -415,6 +420,7 @@ typedef struct {
     char           *attached_image_b64;
     uint64_t        last_event_cursor;
     HANDLE          ev_poll_thread;
+    HANDLE          dhash_thread;
     volatile LONG   ev_poll_stop;
     uint64_t        last_esc_ms;
     uint64_t        last_human_input_ms;
@@ -1040,22 +1046,545 @@ static DWORD WINAPI ui_tree_worker_fn(LPVOID arg) {
     return 0;
 }
 
+#ifndef SP_PROT_TLS1_2_CLIENT
+#define SP_PROT_TLS1_2_CLIENT 0x00000800
+#endif
+
+typedef struct {
+    SOCKET                     sock;
+    CredHandle                 cred;
+    CtxtHandle                 ctxt;
+    SecPkgContext_StreamSizes  sizes;
+    int                        has_cred;
+    int                        has_ctxt;
+    uint8_t                    enc_buf[32768];
+    size_t                     enc_len;
+    uint8_t                    dec_buf[32768];
+    size_t                     dec_pos;
+    size_t                     dec_len;
+} Win32SseConn;
+
+static int sse_sock_send_all(SOCKET s, const uint8_t *buf, int len) {
+    int sent = 0;
+    while (sent < len) {
+        int n = send(s, (const char *)buf + sent, len - sent, 0);
+        if (n <= 0) return -1;
+        sent += n;
+    }
+    return sent;
+}
+
+static void sse_conn_close(Win32SseConn *c) {
+    if (!c) return;
+    if (c->has_ctxt) { DeleteSecurityContext(&c->ctxt); c->has_ctxt = 0; }
+    if (c->has_cred) { FreeCredentialsHandle(&c->cred); c->has_cred = 0; }
+    if (c->sock != INVALID_SOCKET) { closesocket(c->sock); c->sock = INVALID_SOCKET; }
+}
+
+static int sse_conn_connect(Win32SseConn *c, const LilaSchannelAuth *auth, uint16_t port) {
+    static int wsa_ready = 0;
+    if (!wsa_ready) {
+        WSADATA wd;
+        if (WSAStartup(MAKEWORD(2, 2), &wd) == 0) wsa_ready = 1;
+    }
+    memset(c, 0, sizeof(*c));
+    c->sock = INVALID_SOCKET;
+
+    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s == INVALID_SOCKET) return -1;
+    DWORD rcv_to = 1500, snd_to = 5000;
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&rcv_to, sizeof(rcv_to));
+    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char *)&snd_to, sizeof(snd_to));
+
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family      = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port        = htons(port);
+    if (connect(s, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+        closesocket(s);
+        return -1;
+    }
+    c->sock = s;
+
+    SCHANNEL_CRED sc;
+    memset(&sc, 0, sizeof(sc));
+    sc.dwVersion = SCHANNEL_CRED_VERSION;
+    sc.grbitEnabledProtocols = SP_PROT_TLS1_2_CLIENT;
+    sc.dwFlags = SCH_CRED_MANUAL_CRED_VALIDATION | SCH_CRED_NO_DEFAULT_CREDS | SCH_CRED_NO_SERVERNAME_CHECK;
+    PCCERT_CONTEXT cert_arr[1] = { NULL };
+    if (auth && auth->client_cert) {
+        cert_arr[0] = auth->client_cert;
+        sc.cCreds = 1;
+        sc.paCred = cert_arr;
+    }
+
+    TimeStamp ts;
+    if (AcquireCredentialsHandleA(NULL, (SEC_CHAR *)UNISP_NAME_A, SECPKG_CRED_OUTBOUND,
+                                  NULL, &sc, NULL, NULL, &c->cred, &ts) != SEC_E_OK) {
+        sse_conn_close(c);
+        return -1;
+    }
+    c->has_cred = 1;
+
+    DWORD req_flags = ISC_REQ_SEQUENCE_DETECT | ISC_REQ_REPLAY_DETECT | ISC_REQ_CONFIDENTIALITY |
+                      ISC_REQ_EXTENDED_ERROR | ISC_REQ_ALLOCATE_MEMORY | ISC_REQ_STREAM |
+                      ISC_REQ_MANUAL_CRED_VALIDATION;
+    DWORD out_flags = 0;
+    SecBuffer out_b = { 0, SECBUFFER_TOKEN, NULL };
+    SecBufferDesc out_d = { SECBUFFER_VERSION, 1, &out_b };
+
+    SECURITY_STATUS st = InitializeSecurityContextA(
+        &c->cred, NULL, (SEC_CHAR *)"127.0.0.1", req_flags, 0, 0, NULL, 0,
+        &c->ctxt, &out_d, &out_flags, &ts
+    );
+    if (st != SEC_I_CONTINUE_NEEDED) { sse_conn_close(c); return -1; }
+    c->has_ctxt = 1;
+
+    if (out_b.cbBuffer > 0 && out_b.pvBuffer) {
+        int wr = sse_sock_send_all(c->sock, (const uint8_t *)out_b.pvBuffer, (int)out_b.cbBuffer);
+        FreeContextBuffer(out_b.pvBuffer);
+        if (wr < 0) { sse_conn_close(c); return -1; }
+    }
+
+    while (st == SEC_I_CONTINUE_NEEDED || st == SEC_E_INCOMPLETE_MESSAGE || st == SEC_I_INCOMPLETE_CREDENTIALS) {
+        if (c->enc_len == 0 || st == SEC_E_INCOMPLETE_MESSAGE) {
+            if (c->enc_len >= sizeof(c->enc_buf)) { sse_conn_close(c); return -1; }
+            int n = recv(c->sock, (char *)c->enc_buf + c->enc_len, (int)(sizeof(c->enc_buf) - c->enc_len), 0);
+            if (n <= 0) { sse_conn_close(c); return -1; }
+            c->enc_len += (size_t)n;
+        }
+        SecBuffer in_b[2];
+        in_b[0].pvBuffer = c->enc_buf;
+        in_b[0].cbBuffer = (unsigned long)c->enc_len;
+        in_b[0].BufferType = SECBUFFER_TOKEN;
+        in_b[1].pvBuffer = NULL;
+        in_b[1].cbBuffer = 0;
+        in_b[1].BufferType = SECBUFFER_EMPTY;
+        SecBufferDesc in_d = { SECBUFFER_VERSION, 2, in_b };
+
+        out_b.pvBuffer = NULL; out_b.cbBuffer = 0; out_b.BufferType = SECBUFFER_TOKEN;
+        st = InitializeSecurityContextA(
+            &c->cred, &c->ctxt, (SEC_CHAR *)"127.0.0.1", req_flags, 0, 0, &in_d, 0,
+            NULL, &out_d, &out_flags, &ts
+        );
+        if (st == SEC_E_OK || st == SEC_I_CONTINUE_NEEDED ||
+            (FAILED(st) && (out_flags & ISC_RET_EXTENDED_ERROR))) {
+            if (out_b.cbBuffer > 0 && out_b.pvBuffer) {
+                int wr = sse_sock_send_all(c->sock, (const uint8_t *)out_b.pvBuffer, (int)out_b.cbBuffer);
+                FreeContextBuffer(out_b.pvBuffer);
+                if (wr < 0) { sse_conn_close(c); return -1; }
+            }
+        }
+        if (st == SEC_E_INCOMPLETE_MESSAGE) continue;
+        if (in_b[1].BufferType == SECBUFFER_EXTRA && in_b[1].cbBuffer > 0) {
+            memmove(c->enc_buf, c->enc_buf + (c->enc_len - in_b[1].cbBuffer), in_b[1].cbBuffer);
+            c->enc_len = in_b[1].cbBuffer;
+        } else if (st == SEC_E_OK || st == SEC_I_CONTINUE_NEEDED) {
+            c->enc_len = 0;
+        }
+        if (st == SEC_E_OK) break;
+        if (st != SEC_I_CONTINUE_NEEDED && st != SEC_I_INCOMPLETE_CREDENTIALS) {
+            sse_conn_close(c);
+            return -1;
+        }
+    }
+
+    if (auth && auth->server_sha256_pin) {
+        PCCERT_CONTEXT srv = NULL;
+        if (QueryContextAttributesA(&c->ctxt, SECPKG_ATTR_REMOTE_CERT_CONTEXT, &srv) != SEC_E_OK || !srv) {
+            sse_conn_close(c);
+            return -1;
+        }
+        uint8_t md[32];
+        lila_sha256(srv->pbCertEncoded, srv->cbCertEncoded, md);
+        int ok = lila_ct_equal(md, auth->server_sha256_pin, 32);
+        CertFreeCertificateContext(srv);
+        if (!ok) { sse_conn_close(c); return -1; }
+    }
+
+    if (QueryContextAttributesA(&c->ctxt, SECPKG_ATTR_STREAM_SIZES, &c->sizes) != SEC_E_OK) {
+        sse_conn_close(c);
+        return -1;
+    }
+    return 0;
+}
+
+static int sse_conn_write(Win32SseConn *c, const void *data, size_t len) {
+    const uint8_t *p = (const uint8_t *)data;
+    size_t max_msg = c->sizes.cbMaximumMessage;
+    if (max_msg > 16384) max_msg = 16384;
+    uint8_t *frame = (uint8_t *)malloc(c->sizes.cbHeader + max_msg + c->sizes.cbTrailer);
+    if (!frame) return -1;
+
+    size_t off = 0;
+    while (off < len) {
+        size_t chunk = len - off;
+        if (chunk > max_msg) chunk = max_msg;
+        memcpy(frame + c->sizes.cbHeader, p + off, chunk);
+
+        SecBuffer bufs[4];
+        bufs[0].pvBuffer = frame;                            bufs[0].cbBuffer = c->sizes.cbHeader;  bufs[0].BufferType = SECBUFFER_STREAM_HEADER;
+        bufs[1].pvBuffer = frame + c->sizes.cbHeader;        bufs[1].cbBuffer = (unsigned long)chunk; bufs[1].BufferType = SECBUFFER_DATA;
+        bufs[2].pvBuffer = frame + c->sizes.cbHeader + chunk; bufs[2].cbBuffer = c->sizes.cbTrailer; bufs[2].BufferType = SECBUFFER_STREAM_TRAILER;
+        bufs[3].pvBuffer = NULL;                             bufs[3].cbBuffer = 0;                   bufs[3].BufferType = SECBUFFER_EMPTY;
+        SecBufferDesc desc = { SECBUFFER_VERSION, 4, bufs };
+
+        if (EncryptMessage(&c->ctxt, 0, &desc, 0) != SEC_E_OK) { free(frame); return -1; }
+        int total = (int)(bufs[0].cbBuffer + bufs[1].cbBuffer + bufs[2].cbBuffer);
+        if (sse_sock_send_all(c->sock, frame, total) < 0) { free(frame); return -1; }
+        off += chunk;
+    }
+    free(frame);
+    return (int)len;
+}
+
+static int sse_conn_read(Win32SseConn *c, void *out, size_t cap) {
+    if (c->dec_pos < c->dec_len) {
+        size_t avail = c->dec_len - c->dec_pos;
+        if (avail > cap) avail = cap;
+        memcpy(out, c->dec_buf + c->dec_pos, avail);
+        c->dec_pos += avail;
+        if (c->dec_pos == c->dec_len) c->dec_pos = c->dec_len = 0;
+        return (int)avail;
+    }
+    for (;;) {
+        if (c->enc_len > 0) {
+            SecBuffer bufs[4];
+            bufs[0].pvBuffer = c->enc_buf;
+            bufs[0].cbBuffer = (unsigned long)c->enc_len;
+            bufs[0].BufferType = SECBUFFER_DATA;
+            for (int i = 1; i < 4; ++i) {
+                bufs[i].pvBuffer = NULL; bufs[i].cbBuffer = 0; bufs[i].BufferType = SECBUFFER_EMPTY;
+            }
+            SecBufferDesc desc = { SECBUFFER_VERSION, 4, bufs };
+            SECURITY_STATUS st = DecryptMessage(&c->ctxt, &desc, 0, NULL);
+            if (st == SEC_E_OK) {
+                SecBuffer *data_b = NULL, *extra_b = NULL;
+                for (int i = 0; i < 4; ++i) {
+                    if (bufs[i].BufferType == SECBUFFER_DATA)  data_b  = &bufs[i];
+                    if (bufs[i].BufferType == SECBUFFER_EXTRA) extra_b = &bufs[i];
+                }
+                size_t got = 0;
+                if (data_b && data_b->cbBuffer > 0) {
+                    got = data_b->cbBuffer;
+                    if (got > sizeof(c->dec_buf)) got = sizeof(c->dec_buf);
+                    memcpy(c->dec_buf, data_b->pvBuffer, got);
+                    c->dec_pos = 0;
+                    c->dec_len = got;
+                }
+                if (extra_b && extra_b->cbBuffer > 0) {
+                    memmove(c->enc_buf, extra_b->pvBuffer, extra_b->cbBuffer);
+                    c->enc_len = extra_b->cbBuffer;
+                } else {
+                    c->enc_len = 0;
+                }
+                if (got > 0) return sse_conn_read(c, out, cap);
+                continue;
+            }
+            if (st == SEC_I_CONTEXT_EXPIRED) return 0;
+            if (st != SEC_E_INCOMPLETE_MESSAGE) return -1;
+        }
+        if (c->enc_len >= sizeof(c->enc_buf)) return -1;
+        int n = recv(c->sock, (char *)c->enc_buf + c->enc_len, (int)(sizeof(c->enc_buf) - c->enc_len), 0);
+        if (n == 0) return 0;
+        if (n < 0) return (WSAGetLastError() == WSAETIMEDOUT) ? -2 : -1;
+        c->enc_len += (size_t)n;
+    }
+}
+
+static void sse_dispatch_data_line(const char *data_json) {
+    while (*data_json == ' ' || *data_json == '\t') ++data_json;
+    if (*data_json != '{' || !g.hwnd_main) return;
+
+    if (strstr(data_json, "\"events\":[")) {
+        const char *nc = strstr(data_json, "\"next_cursor\":");
+        if (nc) {
+            uint64_t cval = (uint64_t)strtoull(nc + 14, NULL, 10);
+            if (cval > g.last_event_cursor) g.last_event_cursor = cval;
+        }
+        char *ev_resp = _strdup(data_json);
+        if (ev_resp) PostMessageW(g.hwnd_main, WM_LILA_BG_EVENT, 0, (LPARAM)ev_resp);
+    } else if (strstr(data_json, "\"seq\":")) {
+        const char *sp = strstr(data_json, "\"seq\":");
+        uint64_t seq = sp ? (uint64_t)strtoull(sp + 6, NULL, 10) : 0;
+        if (seq > g.last_event_cursor) g.last_event_cursor = seq;
+        size_t len = strlen(data_json) + 64;
+        char *ev_resp = (char *)malloc(len);
+        if (ev_resp) {
+            snprintf(ev_resp, len, "{\"next_cursor\":%llu,\"events\":[%s]}",
+                     (unsigned long long)seq, data_json);
+            PostMessageW(g.hwnd_main, WM_LILA_BG_EVENT, 0, (LPARAM)ev_resp);
+        }
+    }
+}
+
+static int sse_run_event_stream(uint64_t since_cursor, int *out_http_status) {
+    if (out_http_status) *out_http_status = 0;
+    LilaSchannelAuth auth = make_schannel_auth();
+    Win32SseConn conn;
+    if (sse_conn_connect(&conn, &auth, 8765) != 0) return -1;
+
+    char req[1024];
+    int rlen = snprintf(
+        req, sizeof(req),
+        "GET /events/stream?since=%llu HTTP/1.1\r\n"
+        "Host: 127.0.0.1:8765\r\n"
+        "Authorization: Bearer %s\r\n"
+        "Accept: text/event-stream\r\n"
+        "Connection: close\r\n\r\n",
+        (unsigned long long)since_cursor,
+        auth.bearer_token ? auth.bearer_token : ""
+    );
+    if (rlen <= 0 || sse_conn_write(&conn, req, (size_t)rlen) < 0) {
+        sse_conn_close(&conn);
+        return -1;
+    }
+
+    char hdr[4096];
+    size_t hlen = 0;
+    int in_body = 0;
+    size_t body_off = 0;
+    while (hlen + 1 < sizeof(hdr)) {
+        if (InterlockedCompareExchange(&g.ev_poll_stop, 1, 1) != 0) {
+            sse_conn_close(&conn);
+            return 0;
+        }
+        int n = sse_conn_read(&conn, hdr + hlen, sizeof(hdr) - 1 - hlen);
+        if (n == -2) continue;
+        if (n <= 0) { sse_conn_close(&conn); return -1; }
+        hlen += (size_t)n;
+        hdr[hlen] = '\0';
+        char *sep = strstr(hdr, "\r\n\r\n");
+        if (sep) {
+            in_body = 1;
+            body_off = (size_t)((sep + 4) - hdr);
+            break;
+        }
+    }
+    if (!in_body) { sse_conn_close(&conn); return -1; }
+
+    int status = 0;
+    sscanf(hdr, "HTTP/%*s %d", &status);
+    if (out_http_status) *out_http_status = status;
+    if (status != 200) {
+        sse_conn_close(&conn);
+        return -1;
+    }
+
+    size_t line_cap = 16384u;
+    char *line = (char *)malloc(line_cap);
+    if (!line) { sse_conn_close(&conn); return -1; }
+    size_t lpos = 0;
+
+    for (size_t i = body_off; i < hlen; ++i) {
+        char ch = hdr[i];
+        if (ch == '\n') {
+            line[lpos] = '\0';
+            if (strncmp(line, "data:", 5) == 0) sse_dispatch_data_line(line + 5);
+            lpos = 0;
+        } else if (ch != '\r' && lpos + 1 < line_cap) {
+            line[lpos++] = ch;
+        }
+    }
+
+    char chunk[1024];
+    while (InterlockedCompareExchange(&g.ev_poll_stop, 1, 1) == 0) {
+        int n = sse_conn_read(&conn, chunk, sizeof(chunk));
+        if (n == -2) continue;
+        if (n <= 0) break;
+        for (int i = 0; i < n; ++i) {
+            char ch = chunk[i];
+            if (ch == '\n') {
+                line[lpos] = '\0';
+                if (strncmp(line, "data:", 5) == 0) sse_dispatch_data_line(line + 5);
+                lpos = 0;
+            } else if (ch != '\r' && lpos + 1 < line_cap) {
+                line[lpos++] = ch;
+            }
+        }
+    }
+
+    free(line);
+    sse_conn_close(&conn);
+    return 0;
+}
+
+static void poll_events_once(void) {
+    if (!g.hwnd_main) return;
+    char epath[64];
+    snprintf(epath, sizeof(epath), "/events?since=%llu", (unsigned long long)g.last_event_cursor);
+    char *ev_resp = (char *)calloc(1, 8192);
+    if (ev_resp) {
+        if (lila_http_json("GET", epath, NULL, ev_resp, 8192) == 0 && strstr(ev_resp, "\"seq\":")) {
+            PostMessageW(g.hwnd_main, WM_LILA_BG_EVENT, 0, (LPARAM)ev_resp);
+        } else {
+            free(ev_resp);
+        }
+    }
+}
+
 static DWORD WINAPI event_poll_thread_fn(LPVOID arg) {
     (void)arg;
     while (InterlockedCompareExchange(&g.ev_poll_stop, 1, 1) == 0) {
-        if (g.hwnd_main) {
-            char epath[64];
-            snprintf(epath, sizeof(epath), "/events?since=%llu", (unsigned long long)g.last_event_cursor);
-            char *ev_resp = (char *)calloc(1, 8192);
-            if (ev_resp) {
-                if (lila_http_json("GET", epath, NULL, ev_resp, 8192) == 0 && strstr(ev_resp, "\"seq\":")) {
-                    PostMessageW(g.hwnd_main, WM_LILA_BG_EVENT, 0, (LPARAM)ev_resp);
-                } else {
-                    free(ev_resp);
-                }
-            }
+        if (!g.hwnd_main) {
+            Sleep(400);
+            continue;
         }
-        Sleep(400);
+        int http_status = 0;
+        (void)sse_run_event_stream(g.last_event_cursor, &http_status);
+        if (InterlockedCompareExchange(&g.ev_poll_stop, 1, 1) != 0) break;
+
+        /* Automatic fallback to GET /events?since=<cursor> on non-200 or disconnect */
+        poll_events_once();
+        if (http_status > 0 && http_status != 200) {
+            for (int i = 0; i < 25 && InterlockedCompareExchange(&g.ev_poll_stop, 1, 1) == 0; ++i) {
+                Sleep(400);
+                poll_events_once();
+            }
+        } else {
+            Sleep(400);
+        }
+    }
+    return 0;
+}
+
+static int strcasestr_ascii(const char *hay, const char *needle) {
+    if (!hay || !needle || !*needle) return 0;
+    size_t nlen = strlen(needle);
+    for (const char *p = hay; *p; ++p) {
+        size_t i = 0;
+        while (i < nlen && p[i] &&
+               tolower((unsigned char)p[i]) == tolower((unsigned char)needle[i])) {
+            ++i;
+        }
+        if (i == nlen) return 1;
+    }
+    return 0;
+}
+
+static int is_private_or_password_window(HWND fg, const char *title_u8) {
+    if (fg && fg == g.hwnd_pair) return 1;
+    if (fg) {
+        GUITHREADINFO gti;
+        memset(&gti, 0, sizeof(gti));
+        gti.cbSize = sizeof(gti);
+        if (GetGUIThreadInfo(GetWindowThreadProcessId(fg, NULL), &gti) && gti.hwndFocus) {
+            if ((GetWindowLongW(gti.hwndFocus, GWL_STYLE) & ES_PASSWORD) != 0) return 1;
+        }
+    }
+    if (title_u8 && title_u8[0]) {
+        static const char *const k_priv_terms[] = {
+            "password", "passphrase", "1password", "bitwarden", "keepass",
+            "lastpass", "dashlane", "incognito", "inprivate", "private browsing",
+            "tor browser", "keychain", "credential", "vault", "pinentry"
+        };
+        for (size_t i = 0; i < sizeof(k_priv_terms) / sizeof(k_priv_terms[0]); ++i) {
+            if (strcasestr_ascii(title_u8, k_priv_terms[i])) return 1;
+        }
+    }
+    return 0;
+}
+
+static int compute_screen_dhash64(int sw, int sh, uint64_t *out_hash) {
+    if (sw <= 8 || sh <= 8 || !out_hash) return -1;
+    BITMAPINFO bmi;
+    memset(&bmi, 0, sizeof(bmi));
+    bmi.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth       = 9;
+    bmi.bmiHeader.biHeight      = -8; /* top-down */
+    bmi.bmiHeader.biPlanes      = 1;
+    bmi.bmiHeader.biBitCount    = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    void *bits = NULL;
+    HDC scr = GetDC(NULL);
+    if (!scr) return -1;
+    HDC mem = CreateCompatibleDC(scr);
+    if (!mem) { ReleaseDC(NULL, scr); return -1; }
+    HBITMAP hbm = CreateDIBSection(mem, &bmi, DIB_RGB_COLORS, &bits, NULL, 0);
+    if (!hbm || !bits) {
+        if (hbm) DeleteObject(hbm);
+        DeleteDC(mem);
+        ReleaseDC(NULL, scr);
+        return -1;
+    }
+
+    HGDIOBJ ob = SelectObject(mem, hbm);
+    SetStretchBltMode(mem, HALFTONE);
+    StretchBlt(mem, 0, 0, 9, 8, scr, 0, 0, sw, sh, SRCCOPY);
+    GdiFlush();
+
+    const uint8_t *px = (const uint8_t *)bits;
+    uint64_t h = 0;
+    for (int y = 0; y < 8; ++y) {
+        const uint8_t *row = px + y * 9 * 4;
+        for (int x = 0; x < 8; ++x) {
+            const uint8_t *p0 = row + x * 4;
+            const uint8_t *p1 = row + (x + 1) * 4;
+            uint32_t l0 = (uint32_t)p0[2] * 77u + (uint32_t)p0[1] * 150u + (uint32_t)p0[0] * 29u;
+            uint32_t l1 = (uint32_t)p1[2] * 77u + (uint32_t)p1[1] * 150u + (uint32_t)p1[0] * 29u;
+            if (l0 > l1) h |= (1ULL << (y * 8 + x));
+        }
+    }
+
+    SelectObject(mem, ob);
+    DeleteObject(hbm);
+    DeleteDC(mem);
+    ReleaseDC(NULL, scr);
+    *out_hash = h;
+    return 0;
+}
+
+static int hamming_dist64(uint64_t a, uint64_t b) {
+    uint64_t d = a ^ b;
+    int c = 0;
+    while (d) {
+        d &= (d - 1);
+        ++c;
+    }
+    return c;
+}
+
+static DWORD WINAPI dhash_watcher_thread_fn(LPVOID arg) {
+    (void)arg;
+    while (InterlockedCompareExchange(&g.ev_poll_stop, 1, 1) == 0) {
+        Sleep(667); /* 1.5 Hz */
+        if (InterlockedCompareExchange(&g.ev_poll_stop, 1, 1) != 0) break;
+        if (!g.is_ready || !g.hwnd_main) continue;
+
+        HWND fg = GetForegroundWindow();
+        char fg_title[128] = {0};
+        if (fg) get_win_title_u8(fg, fg_title, sizeof(fg_title));
+        if (is_private_or_password_window(fg, fg_title)) continue;
+
+        int sw = GetSystemMetrics(SM_CXSCREEN);
+        int sh = GetSystemMetrics(SM_CYSCREEN);
+        if (sw <= 8 || sh <= 8) continue;
+
+        uint64_t hash = 0;
+        if (compute_screen_dhash64(sw, sh, &hash) != 0) continue;
+        if (hamming_dist64(hash, g.last_frame_hash) < 6) continue;
+        g.last_frame_hash = hash;
+
+        int dw = 0, dh = 0;
+        char *b64 = capture_scaled_screen_b64(0, 0, sw, sh, 960, 540, &dw, &dh);
+        if (b64) {
+            char raw_ev[256], esc_ev[512];
+            snprintf(raw_ev, sizeof(raw_ev), "auto_dhash_stream:%s", fg_title);
+            json_escape_str(raw_ev, esc_ev, sizeof(esc_ev));
+            size_t blen = strlen(b64);
+            char *body = (char *)calloc(1, blen + 1024);
+            if (body) {
+                snprintf(body, blen + 1024,
+                         "{\"seq\":0,\"image_base64\":\"%s\",\"evidence\":\"%s\"}",
+                         b64, esc_ev);
+                char resp[256];
+                (void)lila_http_json("POST", "/screen/frame", body, resp, sizeof(resp));
+                free(body);
+            }
+            free(b64);
+        }
     }
     return 0;
 }
@@ -5491,6 +6020,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow) {
 
     g.ev_poll_stop = 0;
     g.ev_poll_thread = CreateThread(NULL, 0, event_poll_thread_fn, NULL, 0, NULL);
+    g.dhash_thread   = CreateThread(NULL, 0, dhash_watcher_thread_fn, NULL, 0, NULL);
 
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {
@@ -5503,6 +6033,11 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow) {
         WaitForSingleObject(g.ev_poll_thread, 1000);
         CloseHandle(g.ev_poll_thread);
         g.ev_poll_thread = NULL;
+    }
+    if (g.dhash_thread) {
+        WaitForSingleObject(g.dhash_thread, 1000);
+        CloseHandle(g.dhash_thread);
+        g.dhash_thread = NULL;
     }
 
     if (g.kbd_hook) { UnhookWindowsHookEx(g.kbd_hook); g.kbd_hook = NULL; }

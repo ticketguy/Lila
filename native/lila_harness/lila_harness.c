@@ -693,3 +693,58 @@ int lila_harness_traces_json(const LilaHarness *h, char *out_buf, size_t out_cap
     o += (size_t)snprintf(out_buf + o, out_cap - o, "]}");
     return (int)o;
 }
+
+void lila_harness_record_clock6(LilaHarness *h, const LilaActionClock6 *c) {
+    if (!h || !c) return;
+    if (h->clock_count >= LILA_HARNESS_MAX_CLOCKS) {
+        memmove(&h->clocks[0], &h->clocks[1], sizeof(LilaActionClock6) * (LILA_HARNESS_MAX_CLOCKS - 1));
+        h->clock_count = LILA_HARNESS_MAX_CLOCKS - 1;
+    }
+    LilaActionClock6 *dst = &h->clocks[h->clock_count++];
+    *dst = *c;
+    if (dst->seq == 0) {
+        dst->seq = ++h->clock_seq;
+    } else if (dst->seq > h->clock_seq) {
+        h->clock_seq = dst->seq;
+    }
+
+    char esc_act[128] = {0};
+    json_esc_copy(dst->action, esc_act, sizeof(esc_act));
+
+    char runs_dir[384], log_path[512];
+    get_lila_sub_dir("runs", runs_dir, sizeof(runs_dir));
+    snprintf(log_path, sizeof(log_path), "%s/blue_knight.jsonl", runs_dir);
+    FILE *f = fopen(log_path, "a");
+    if (f) {
+        fprintf(f,
+            "{\"seq\":%llu,\"action\":\"%s\",\"observe_ms\":%.2f,\"transport_ms\":%.2f,"
+            "\"infer_ms\":%.2f,\"dispatch_ms\":%.2f,\"app_resp_ms\":%.2f,\"feedback_ms\":%.2f,\"ok\":%s}\n",
+            (unsigned long long)dst->seq, esc_act,
+            dst->observe_ms, dst->transport_ms, dst->infer_ms,
+            dst->dispatch_ms, dst->app_resp_ms, dst->feedback_ms,
+            dst->ok ? "true" : "false"
+        );
+        fclose(f);
+    }
+}
+
+int lila_harness_clocks_json(const LilaHarness *h, char *out, size_t cap) {
+    if (!h || !out || cap < 32) return -1;
+    size_t o = (size_t)snprintf(out, cap, "{\"clocks\":[");
+    for (int i = 0; i < h->clock_count && o + 240 < cap; ++i) {
+        const LilaActionClock6 *c = &h->clocks[i];
+        char esc_act[128] = {0};
+        json_esc_copy(c->action, esc_act, sizeof(esc_act));
+        o += (size_t)snprintf(
+            out + o, cap - o,
+            "%s{\"seq\":%llu,\"action\":\"%s\",\"observe_ms\":%.2f,\"transport_ms\":%.2f,"
+            "\"infer_ms\":%.2f,\"dispatch_ms\":%.2f,\"app_resp_ms\":%.2f,\"feedback_ms\":%.2f,\"ok\":%s}",
+            (i > 0) ? "," : "", (unsigned long long)c->seq, esc_act,
+            c->observe_ms, c->transport_ms, c->infer_ms,
+            c->dispatch_ms, c->app_resp_ms, c->feedback_ms,
+            c->ok ? "true" : "false"
+        );
+    }
+    o += (size_t)snprintf(out + o, cap - o, "]}");
+    return (int)o;
+}

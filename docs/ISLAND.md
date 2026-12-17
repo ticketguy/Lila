@@ -99,7 +99,7 @@ If you remember earlier notes mentioning `IIslandHost`, `IslandShellForm`, `Appr
 
 ---
 
-## v2.9.0 Pure-C11 Island, Blue Knight & HTTPS Phone Companion Update
+## v2.10.0 Pure-C11 Island, Blue Knight & HTTPS Phone Companion Update
 The legacy `.NET` `Lila.Desktop.exe` has been retired in favor of the Pure-C11 `native/lila_island/lila_island.exe`:
 - **6-Tab Hub & Tasks Drawer:** Separates **Tasks** (Tab 5) from **Harness** (Tab 4), alongside `System Info`, `Hub`, `Devices`, and `Capabilities`.
 - **Ambient "No-UI" Control (`POST /ui/control`):** Lets Lila summon, dismiss, close drawer, toast, switch tabs, mute/unmute, and highlight screen regions on demand.

@@ -48,11 +48,12 @@ flowchart LR
 
 | Endpoint | Module | Purpose |
 |---|---|---|
-| `GET /health`, `/status` | `lila_daemon` | Runtime state, ASI model, `harness_version`, `blue_knight_version`, `tok/s`, `prefill_ms`, mTLS, OIA |
-| `POST /chat`, `POST /chat/cancel` | `lila_asi_bridge` | JSON or live SSE token streaming (supports `image_base64` vision + 12-round tool loop) |
-| `GET /events`, `POST /events/ack` | `lila_tasks` | Real-time host action queue + two-way host execution evidence |
-| `POST /ui/tree`, `POST /screen/frame` | `lila-perception` | Blue Knight live UI accessibility tree + JPEG screen / Phone External Eye frames |
-| `GET /subagents`, `POST /subagents/spawn` | `lila-harness` | Thread-safe C11 background subagent workers (`subagent_spawn`/`status`/`list`) |
+| `GET /health`, `/status` | `lila_daemon` | Runtime state, ASI model, `harness_version` (`2.10.0`), `blue_knight_version`, `tok/s`, mTLS, OIA |
+| `POST /chat`, `POST /chat/cancel` | `lila_asi_bridge` | JSON or live SSE token streaming (supports `image_base64` vision + streaming action dispatch) |
+| `GET /events/stream`, `GET /events`, `POST /events/ack` | `lila_tasks` | `< 3 ms` SSE push host action stream + polling fallback + two-way host evidence |
+| `POST /ui/tree`, `POST /screen/frame` | `lila-perception` | Blue Knight live UI accessibility tree + `1.5 Hz` `dHash64` change-gated JPEG / Phone Eye frames |
+| `GET /subagents`, `POST /subagents/spawn` | `lila-harness` | Unlimited true parallel C11 subagent workers (isolated context + parallel local ASI / cloud) |
+| `GET /harness/clocks`, `POST /mcp` | `lila-harness` | Six-Clock latency telemetry (`runs/blue_knight.jsonl`) + JSON-RPC 2.0 MCP Server |
 | `GET /tasks`, `POST /tasks/add`, `/tasks/tick` | `lila_tasks` | Autonomous background reminders, health/file/device watches |
 | `POST /skills/author`, `GET /skills`, `POST /skills/run` | `lila-capabilities` | Unlimited Dynamic Skill Book with sandbox `--self-test`, anti-spam dedup, `@host` promotion |
 | `GET /harness/journal`, `POST /ui/control` | `lila-harness` | 16-entry before/after Change Journal + brain-controlled Island UI actions |

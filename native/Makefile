@@ -5,7 +5,7 @@ ASAN_FLAGS := -O1 -g -std=c11 -Wall -Wextra -Werror -D_POSIX_C_SOURCE=200809L -f
 LDFLAGS := -lpthread -ldl
 
 MOD_SRCS  := lila_hub/lila_hub.c lila_sandbox/lila_sandbox.c lila_system/lila_system.c lila_capabilities/lila_capabilities.c lila_harness/lila_harness.c lila_sensa/lila_sensa.c lila_core/lila_personality.c lila_core/lila_runtime_lock.c
-CORE_SRCS := lila_core/lila_policy.c lila_core/lila_oia.c lila_core/lila_asi_bridge.c lila_core/lila_inference.c lila_core/lila_tasks.c lila_core/lila_act.c lila_core/lila_skills.c lila_core/lila_tls.c lila_core/lila_daemon.c $(MOD_SRCS)
+CORE_SRCS := lila_core/lila_policy.c lila_core/lila_oia.c lila_core/lila_asi_bridge.c lila_core/lila_inference.c lila_core/lila_tasks.c lila_core/lila_act.c lila_core/lila_skills.c lila_core/lila_tls.c lila_core/lila_mcp.c lila_core/lila_daemon.c $(MOD_SRCS)
 UI_SRCS   := lila_island/lila_ui_state.c
 
 .PHONY: all cli win32 relay test asan clean
@@ -18,8 +18,8 @@ lila-relay: lila_relay/lila_relay.c
 lila-daemon-c11: $(CORE_SRCS) lila_hal.h
 	$(CC) $(CFLAGS) -DLILA_DAEMON_MAIN $(CORE_SRCS) -o lila-daemon-c11 $(LDFLAGS)
 
-lila-cli: lila_core/lila_cli.c lila_core/lila_asi_bridge.c lila_core/lila_policy.c lila_core/lila_oia.c $(MOD_SRCS) lila_hal.h
-	$(CC) $(CFLAGS) lila_core/lila_cli.c lila_core/lila_asi_bridge.c lila_core/lila_policy.c lila_core/lila_oia.c $(MOD_SRCS) -o lila-cli $(LDFLAGS)
+lila-cli: lila_core/lila_cli.c lila_core/lila_mcp.c lila_core/lila_asi_bridge.c lila_core/lila_policy.c lila_core/lila_oia.c $(MOD_SRCS) lila_hal.h
+	$(CC) $(CFLAGS) lila_core/lila_cli.c lila_core/lila_mcp.c lila_core/lila_asi_bridge.c lila_core/lila_policy.c lila_core/lila_oia.c $(MOD_SRCS) -o lila-cli $(LDFLAGS)
 
 win32: lila_island.exe
 

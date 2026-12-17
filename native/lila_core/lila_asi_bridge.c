@@ -332,9 +332,13 @@ static int has_exact_repeat_loop(const int32_t *hist, uint32_t n) {
             memcmp(b, c, 8u * sizeof(int32_t)) == 0) ? 1 : 0;
 }
 
-int lila_asi_bridge_chat_ex(
+static int asi_bridge_chat_core(
     LilaAsiBridge *b,
-    LilaContextWindow *ctx,
+    LilaContextWindow *use_ctx,
+    void *sess,
+    float *logits,
+    uint64_t *rng_state,
+    int allow_prefix_cache,
     const char *user_text,
     uint32_t max_new_tokens,
     float temperature,
@@ -345,9 +349,6 @@ int lila_asi_bridge_chat_ex(
     size_t out_cap,
     LilaAsiGenStats *out_stats
 ) {
-    if (!lila_asi_bridge_is_ready(b) || !user_text || !out_response || out_cap < 2) return -1;
-    LilaContextWindow *use_ctx = ctx ? ctx : &b->fallback_ctx;
-
     size_t ulen = strlen(user_text);
     size_t pcap = ulen + strlen(b->transient_ctx) + 16384u;
     char *prompt = (char *)malloc(pcap);
@@ -380,19 +381,19 @@ int lila_asi_bridge_chat_ex(
     int prefix_reused = 0;
 
     /* Fast path: restore pre-evaluated system prompt KV/SSM state (~0.2 ms) & prefill only delta tokens! */
-    if (!b->transient_ctx[0] && b->prefix_cache_ready && b->p_restore_prefix &&
+    if (allow_prefix_cache && !b->transient_ctx[0] && b->prefix_cache_ready && b->p_restore_prefix &&
         b->sys_prefix_n > 0 && (uint32_t)n_prompt > b->sys_prefix_n &&
         memcmp(ids, b->sys_prefix_ids, (size_t)b->sys_prefix_n * sizeof(int32_t)) == 0) {
         uint32_t restored = 0;
-        if (b->p_restore_prefix(b->session, &restored) == 0 && restored == b->sys_prefix_n) {
-            rc = b->p_eval_batch(b->session, ids + restored, (uint32_t)n_prompt - restored, restored, b->logits);
+        if (b->p_restore_prefix(sess, &restored) == 0 && restored == b->sys_prefix_n) {
+            rc = b->p_eval_batch(sess, ids + restored, (uint32_t)n_prompt - restored, restored, logits);
             if (rc == 0) prefix_reused = 1;
         }
     }
 
     if (rc != 0) {
-        b->p_sess_reset(b->session);
-        rc = b->p_eval_batch(b->session, ids, (uint32_t)n_prompt, 0u, b->logits);
+        if (allow_prefix_cache) b->p_sess_reset(sess);
+        rc = b->p_eval_batch(sess, ids, (uint32_t)n_prompt, 0u, logits);
     }
 
     uint64_t t1 = lila_hal_now_ms();
@@ -416,8 +417,8 @@ int lila_asi_bridge_chat_ex(
         }
 
         int32_t next_tok = b->p_sample(
-            b->logits, b->info.vocab_size,
-            temperature, 40u, 0.9f, &b->rng_state
+            logits, b->info.vocab_size,
+            temperature, 40u, 0.9f, rng_state
         );
         if (next_tok < 0 || next_tok == b->eos_id ||
             next_tok == b->im_end_id || next_tok == b->endoftext_id) {
@@ -445,7 +446,7 @@ int lila_asi_bridge_chat_ex(
 
         gen++;
         if (step + 1 < limit && pos < b->max_ctx) {
-            if (b->p_eval_token(b->session, next_tok, pos, b->logits) != 0) break;
+            if (b->p_eval_token(sess, next_tok, pos, logits) != 0) break;
             pos++;
         }
     }
@@ -462,12 +463,78 @@ int lila_asi_bridge_chat_ex(
         out_stats->prefix_reused = prefix_reused;
     }
 
-    if (!cancelled && out_response[0]) {
+    if (!cancelled && out_response[0] && use_ctx) {
         lila_context_push(use_ctx, 1, user_text);
         lila_context_push(use_ctx, 0, out_response);
     }
 
     return 0;
+}
+
+int lila_asi_bridge_chat_ex(
+    LilaAsiBridge *b,
+    LilaContextWindow *ctx,
+    const char *user_text,
+    uint32_t max_new_tokens,
+    float temperature,
+    const volatile int *cancel_flag,
+    LilaAsiTokenCallback on_token,
+    void *user_ctx,
+    char *out_response,
+    size_t out_cap,
+    LilaAsiGenStats *out_stats
+) {
+    if (!lila_asi_bridge_is_ready(b) || !user_text || !out_response || out_cap < 2) return -1;
+    LilaContextWindow *use_ctx = ctx ? ctx : &b->fallback_ctx;
+    return asi_bridge_chat_core(
+        b, use_ctx, b->session, b->logits, &b->rng_state, 1,
+        user_text, max_new_tokens, temperature, cancel_flag,
+        on_token, user_ctx, out_response, out_cap, out_stats
+    );
+}
+
+int lila_asi_bridge_chat_parallel(
+    LilaAsiBridge *b,
+    LilaContextWindow *ctx,
+    const char *user_text,
+    uint32_t max_new_tokens,
+    float temperature,
+    const volatile int *cancel_flag,
+    LilaAsiTokenCallback on_token,
+    void *user_ctx,
+    char *out_response,
+    size_t out_cap,
+    LilaAsiGenStats *out_stats
+) {
+    if (!lila_asi_bridge_is_ready(b) || !user_text || !out_response || out_cap < 2) return -1;
+
+    char err[256] = {0};
+    void *sess = b->p_sess_create(b->model, b->max_ctx, 1u, err, sizeof(err));
+    if (!sess) return -1;
+
+    float *logits = (float *)malloc((size_t)b->info.vocab_size * sizeof(float));
+    if (!logits) {
+        b->p_sess_free(sess);
+        return -1;
+    }
+
+    LilaContextWindow local_ctx;
+    LilaContextWindow *use_ctx = ctx;
+    if (!use_ctx) {
+        lila_context_init(&local_ctx);
+        use_ctx = &local_ctx;
+    }
+
+    uint64_t local_rng = 0x9E3779B97F4A7C15ULL ^ lila_hal_now_ms() ^ (uint64_t)(uintptr_t)&local_rng;
+    int rc = asi_bridge_chat_core(
+        b, use_ctx, sess, logits, &local_rng, 0,
+        user_text, max_new_tokens, temperature, cancel_flag,
+        on_token, user_ctx, out_response, out_cap, out_stats
+    );
+
+    b->p_sess_free(sess);
+    free(logits);
+    return rc;
 }
 
 int lila_asi_bridge_chat(
