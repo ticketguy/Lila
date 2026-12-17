@@ -5558,13 +5558,18 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                             wchar_t wcmd[1024] = {0}, wpath[512] = {0}, wargs[256] = {0};
                             MultiByteToWideChar(CP_UTF8, 0, spath, -1, wpath, 512);
                             MultiByteToWideChar(CP_UTF8, 0, sargs, -1, wargs, 256);
+                            HINSTANCE sh_res = 0;
                             if (strcmp(title, "sh") == 0) {
                                 _snwprintf(wcmd, 1024, L"-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \"%ls\" %ls", wpath, wargs);
-                                ShellExecuteW(NULL, L"open", L"powershell.exe", wcmd, NULL, SW_HIDE);
+                                sh_res = ShellExecuteW(NULL, L"open", L"powershell.exe", wcmd, NULL, SW_HIDE);
                             } else {
                                 _snwprintf(wcmd, 1024, L"\"%ls\" %ls", wpath, wargs);
-                                ShellExecuteW(NULL, L"open", L"python.exe", wcmd, NULL, SW_HIDE);
+                                sh_res = ShellExecuteW(NULL, L"open", L"python.exe", wcmd, NULL, SW_HIDE);
                             }
+                            int hok = ((INT_PTR)sh_res > 32) ? 1 : 0;
+                            char evm[320];
+                            snprintf(evm, sizeof(evm), hok ? "Host skill launched: %.240s" : "Host skill failed: %.240s", spath);
+                            post_event_ack(ev_seq, hok, evm);
                             show_peek_popup("Running verified skill on host");
                         } else if (strcmp(kind, "host_attach") == 0 && detail[0]) {
                             const char *bn = strrchr(detail, '\\');
@@ -5609,25 +5614,40 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                             show_peek_popup(msg);
                             InvalidateRect(g.hwnd_main, NULL, FALSE);
                         } else if (strcmp(kind, "ui_control") == 0) {
+                            int ui_ok = 1;
+                            char ui_ev[192] = {0};
                             if (strcmp(title, "summon") == 0) {
+                                set_tucked(0);
                                 set_expanded(1, 0);
                                 SetForegroundWindow(g.hwnd_main);
                                 if (detail[0]) show_peek_popup(detail);
+                                snprintf(ui_ev, sizeof(ui_ev), "Island summoned (expanded=1, tucked=0)");
+                            } else if (strcmp(title, "tuck") == 0) {
+                                set_tucked(1);
+                                if (g.hwnd_drawer) ShowWindow(g.hwnd_drawer, SW_HIDE);
+                                snprintf(ui_ev, sizeof(ui_ev), "Island tucked to edge (tucked=%d, expanded=%d)", g.tucked, g.expanded);
+                            } else if (strcmp(title, "untuck") == 0) {
+                                set_tucked(0);
+                                snprintf(ui_ev, sizeof(ui_ev), "Island untucked (tucked=%d)", g.tucked);
                             } else if (strcmp(title, "dismiss") == 0) {
                                 set_expanded(0, 1);
                                 if (g.hwnd_drawer) ShowWindow(g.hwnd_drawer, SW_HIDE);
+                                snprintf(ui_ev, sizeof(ui_ev), "Island collapsed (expanded=%d)", g.expanded);
                             } else if (strcmp(title, "close_drawer") == 0) {
                                 if (g.hwnd_drawer) ShowWindow(g.hwnd_drawer, SW_HIDE);
+                                snprintf(ui_ev, sizeof(ui_ev), "Drawer hidden");
                             } else if (strcmp(title, "mute") == 0) {
                                 g.is_muted = 1;
                                 g.tts_replies_enabled = 0;
                                 InvalidateRect(g.hwnd_main, NULL, FALSE);
                                 show_peek_popup("Muted");
+                                snprintf(ui_ev, sizeof(ui_ev), "Voice muted (is_muted=1)");
                             } else if (strcmp(title, "unmute") == 0) {
                                 g.is_muted = 0;
                                 g.tts_replies_enabled = 1;
                                 InvalidateRect(g.hwnd_main, NULL, FALSE);
                                 show_peek_popup("Unmuted");
+                                snprintf(ui_ev, sizeof(ui_ev), "Voice unmuted (is_muted=0)");
                             } else if (strcmp(title, "start_highlight") == 0) {
                                 if (g.hwnd_highlight) {
                                     int sw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
@@ -5638,6 +5658,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                                     SetForegroundWindow(g.hwnd_highlight);
                                     show_peek_popup("Drag any region to capture");
                                 }
+                                snprintf(ui_ev, sizeof(ui_ev), "Highlight overlay active");
                             } else if (strcmp(title, "highlight_region") == 0) {
                                 int sw = GetSystemMetrics(SM_CXSCREEN);
                                 int sh = GetSystemMetrics(SM_CYSCREEN);
@@ -5655,6 +5676,10 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                                 if (capture_screen_region_b64(rx, ry, rw, rh) == 0) {
                                     show_peek_popup("Captured screen region — attached to chat");
                                     InvalidateRect(g.hwnd_main, NULL, FALSE);
+                                    snprintf(ui_ev, sizeof(ui_ev), "Captured region %d,%d %dx%d", rx, ry, rw, rh);
+                                } else {
+                                    ui_ok = 0;
+                                    snprintf(ui_ev, sizeof(ui_ev), "Region capture failed");
                                 }
                             } else if (strcmp(title, "toast") == 0) {
                                 if (detail[0]) {
@@ -5663,6 +5688,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                                     update_dynamic_island(1);
                                     show_peek_popup(detail);
                                 }
+                                snprintf(ui_ev, sizeof(ui_ev), "Toast displayed");
                             } else if (strcmp(title, "focus_tab") == 0) {
                                 int tab = 0;
                                 if (strcmp(detail, "hub") == 0) tab = 1;
@@ -5676,7 +5702,12 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                                     ShowWindow(g.hwnd_drawer, SW_SHOW);
                                     InvalidateRect(g.hwnd_drawer, NULL, FALSE);
                                 }
+                                snprintf(ui_ev, sizeof(ui_ev), "Focused drawer tab=%d", tab);
+                            } else {
+                                ui_ok = 0;
+                                snprintf(ui_ev, sizeof(ui_ev), "unknown_ui_action:%s", title);
                             }
+                            post_event_ack(ev_seq, ui_ok, ui_ev);
                         } else if (strcmp(kind, "os_act") == 0) {
                             uint64_t now_act = lila_hal_now_ms();
                             if (InterlockedCompareExchange(&g.act_killed, 1, 1) == 1 ||

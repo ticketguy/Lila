@@ -1281,19 +1281,23 @@ static int run_chat_with_tools_ex(
                     pthread_mutex_lock(&d->state_mu);
 #endif
                     int grc = lila_skills_get_host_path(&d->skills, sname, slang, sizeof(slang), hpath, sizeof(hpath));
+                    uint64_t hseq = 0;
                     if (grc == 0) {
                         char det[640];
                         snprintf(det, sizeof(det), "%s|%s", hpath, tc->content);
-                        lila_tasks_emit_event(&d->tasks, "host_skill_exec", slang, det);
+                        hseq = emit_event_and_wake(d, "host_skill_exec", slang, det);
                     }
 #ifndef _WIN32
                     pthread_mutex_unlock(&d->state_mu);
 #endif
                     if (grc == 0) {
-                        char ep[512];
+                        int ack_ok = 0;
+                        char ev[512] = {0}, eev[768] = {0}, ep[512] = {0};
+                        wait_for_host_ack(d, hseq, 4000, &ack_ok, ev, sizeof(ev));
                         json_escape(hpath, ep, sizeof(ep));
-                        snprintf(exec_out, 16384, "{\"ok\":true,\"promoted_to_host\":true,\"skill\":\"%s\",\"host_path\":\"%s\"}",
-                                 sname, ep);
+                        json_escape(ev, eev, sizeof(eev));
+                        snprintf(exec_out, 16384, "{\"ok\":%s,\"promoted_to_host\":true,\"skill\":\"%s\",\"host_path\":\"%s\",\"evidence\":\"%s\"}",
+                                 ack_ok ? "true" : "false", sname, ep, eev);
                     } else {
                         snprintf(exec_out, 16384, "{\"ok\":false,\"error\":\"skill_not_found_or_unverified\",\"skill\":\"%s\"}", sname);
                     }
@@ -1403,7 +1407,7 @@ static int run_chat_with_tools_ex(
 #ifndef _WIN32
                         pthread_mutex_lock(&d->state_mu);
 #endif
-                        lila_tasks_emit_event(&d->tasks, "host_attach", "attach", first_path);
+                        (void)emit_event_and_wake(d, "host_attach", "attach", first_path);
 #ifndef _WIN32
                         pthread_mutex_unlock(&d->state_mu);
 #endif
@@ -1422,13 +1426,13 @@ static int run_chat_with_tools_ex(
 #ifndef _WIN32
                 pthread_mutex_lock(&d->state_mu);
 #endif
-                seq = lila_tasks_emit_event(&d->tasks, "host_open", "open", tc->target);
+                seq = emit_event_and_wake(d, "host_open", "open", tc->target);
 #ifndef _WIN32
                 pthread_mutex_unlock(&d->state_mu);
 #endif
                 int ack_ok = 0;
                 char ev[512] = {0}, eev[768] = {0}, et[512] = {0};
-                wait_for_host_ack(d, seq, 2500, &ack_ok, ev, sizeof(ev));
+                wait_for_host_ack(d, seq, 4000, &ack_ok, ev, sizeof(ev));
                 json_escape(ev, eev, sizeof(eev));
                 json_escape(tc->target, et, sizeof(et));
                 snprintf(exec_out, 16384, "{\"ok\":%s,\"target\":\"%s\",\"evidence\":\"%s\"}",
@@ -1440,13 +1444,13 @@ static int run_chat_with_tools_ex(
 #ifndef _WIN32
                 pthread_mutex_lock(&d->state_mu);
 #endif
-                seq = lila_tasks_emit_event(&d->tasks, "host_control", act, tc->content);
+                seq = emit_event_and_wake(d, "host_control", act, tc->content);
 #ifndef _WIN32
                 pthread_mutex_unlock(&d->state_mu);
 #endif
                 int ack_ok = 0;
                 char ev[512] = {0}, eev[768] = {0};
-                wait_for_host_ack(d, seq, 2500, &ack_ok, ev, sizeof(ev));
+                wait_for_host_ack(d, seq, 4000, &ack_ok, ev, sizeof(ev));
                 json_escape(ev, eev, sizeof(eev));
                 snprintf(exec_out, 16384, "{\"ok\":%s,\"action\":\"%s\",\"evidence\":\"%s\"}",
                          ack_ok ? "true" : "false", act, eev);
@@ -1457,13 +1461,13 @@ static int run_chat_with_tools_ex(
 #ifndef _WIN32
                 pthread_mutex_lock(&d->state_mu);
 #endif
-                seq = lila_tasks_emit_event(&d->tasks, "screen_observe", tgt, tc->content);
+                seq = emit_event_and_wake(d, "screen_observe", tgt, tc->content);
 #ifndef _WIN32
                 pthread_mutex_unlock(&d->state_mu);
 #endif
                 int ack_ok = 0;
                 char ev[512] = {0}, eev[768] = {0};
-                wait_for_host_ack(d, seq, 3000, &ack_ok, ev, sizeof(ev));
+                wait_for_host_ack(d, seq, 4000, &ack_ok, ev, sizeof(ev));
                 if (ack_ok) {
 #ifndef _WIN32
                     pthread_mutex_lock(&d->state_mu);
@@ -1547,14 +1551,20 @@ static int run_chat_with_tools_ex(
                 hrc = 0;
             } else if (strcmp(tc->tool, "ui_control") == 0) {
                 const char *act = tc->target[0] ? tc->target : "toast";
+                uint64_t seq = 0;
 #ifndef _WIN32
                 pthread_mutex_lock(&d->state_mu);
 #endif
-                lila_tasks_emit_event(&d->tasks, "ui_control", act, tc->content);
+                seq = emit_event_and_wake(d, "ui_control", act, tc->content);
 #ifndef _WIN32
                 pthread_mutex_unlock(&d->state_mu);
 #endif
-                snprintf(exec_out, 16384, "{\"ok\":true,\"action\":\"%s\"}", act);
+                int ack_ok = 0;
+                char ev[512] = {0}, eev[768] = {0};
+                wait_for_host_ack(d, seq, 2500, &ack_ok, ev, sizeof(ev));
+                json_escape(ev, eev, sizeof(eev));
+                snprintf(exec_out, 16384, "{\"ok\":%s,\"action\":\"%s\",\"evidence\":\"%s\"}",
+                         ack_ok ? "true" : "false", act, eev);
                 hrc = 0;
             } else if (strcmp(tc->tool, "device_act") == 0) {
                 char dev[48] = "local", act[24] = "noop", txt[128] = {0};
@@ -1744,7 +1754,7 @@ static int run_chat_with_tools_ex(
 #ifndef _WIN32
             pthread_mutex_lock(&d->state_mu);
 #endif
-            lila_tasks_emit_event(&d->tasks, "ui_control", "toast", "Tool error detected — diagnosing & iterating...");
+            (void)emit_event_and_wake(d, "ui_control", "toast", "Tool error detected — diagnosing & iterating...");
             int start_ci = (d->change_count > 4) ? (d->change_count - 4) : 0;
             for (int ci = start_ci; ci < d->change_count && jo + 256 < sizeof(jctx); ++ci) {
                 jo += (size_t)snprintf(jctx + jo, sizeof(jctx) - jo,
@@ -2360,7 +2370,7 @@ int lila_daemon_handle_http(
         pthread_mutex_lock(&d->state_mu);
 #endif
         lila_act_set_mode(&d->act, live, has_sw ? sw : NULL);
-        lila_tasks_emit_event(&d->tasks, "ui_control", "toast",
+        (void)emit_event_and_wake(d, "ui_control", "toast",
                               live ? "Safe Action: LIVE mode enabled" : "Safe Action: Dry-run preview mode");
         lila_act_status_json(&d->act, lila_hal_now_ms(), json, sizeof(json));
 #ifndef _WIN32
@@ -2374,7 +2384,7 @@ int lila_daemon_handle_http(
         pthread_mutex_lock(&d->state_mu);
 #endif
         lila_act_kill(&d->act);
-        lila_tasks_emit_event(&d->tasks, "ui_control", "toast",
+        (void)emit_event_and_wake(d, "ui_control", "toast",
                               "EMERGENCY STOP — All OS/device actions halted");
 #ifndef _WIN32
         pthread_mutex_unlock(&d->state_mu);
@@ -2496,11 +2506,11 @@ int lila_daemon_handle_http(
         if (arc == 1) {
             char msg[192];
             snprintf(msg, sizeof(msg), "Dry-run preview: %s on %s", act, dev);
-            lila_tasks_emit_event(&d->tasks, "ui_control", "toast", msg);
+            (void)emit_event_and_wake(d, "ui_control", "toast", msg);
         } else if (arc == 0 && strcmp(dev, "local") == 0) {
             char det[192];
             snprintf(det, sizeof(det), "%d,%d,%s", ax, ay, txt);
-            lila_tasks_emit_event(&d->tasks, "os_act", act, det);
+            (void)emit_event_and_wake(d, "os_act", act, det);
         }
 #ifndef _WIN32
         pthread_mutex_unlock(&d->state_mu);
