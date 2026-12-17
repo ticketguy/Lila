@@ -17,6 +17,7 @@
 #endif
 
 #include "lila_daemon.h"
+#include "lila_act.h"
 #include "lila_inference.h"
 #include "lila_oia.h"
 #include "lila_policy.h"
@@ -365,8 +366,161 @@ static void test_background_tasks_and_events(void) {
     assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
     assert(strstr(resp, "\"detail\":\"Build ready\"") != NULL);
 
+    const char *ubody = "{\"action\":\"toast\",\"detail\":\"Done in background\"}";
+    snprintf(req, sizeof(req),
+             "POST /ui/control HTTP/1.1\r\nAuthorization: Bearer %s\r\nContent-Length: %zu\r\n\r\n%s",
+             tok, strlen(ubody), ubody);
+    assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
+    assert(strstr(resp, "\"action\":\"toast\"") != NULL);
+
+    snprintf(req, sizeof(req), "GET /events?since=0 HTTP/1.1\r\nAuthorization: Bearer %s\r\n\r\n", tok);
+    assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
+    assert(strstr(resp, "\"kind\":\"ui_control\"") != NULL);
+    assert(strstr(resp, "\"detail\":\"Done in background\"") != NULL);
+
+    const char *ackbody = "{\"seq\":1,\"ok\":true,\"evidence\":\"verified_ok\"}";
+    snprintf(req, sizeof(req),
+             "POST /events/ack HTTP/1.1\r\nAuthorization: Bearer %s\r\nContent-Length: %zu\r\n\r\n%s",
+             tok, strlen(ackbody), ackbody);
+    assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
+    assert(strstr(resp, "\"acked\":true") != NULL);
+
+    const char *sfbody = "{\"seq\":2,\"image_base64\":\"AAAA\",\"evidence\":\"960x540\"}";
+    snprintf(req, sizeof(req),
+             "POST /screen/frame HTTP/1.1\r\nAuthorization: Bearer %s\r\nContent-Length: %zu\r\n\r\n%s",
+             tok, strlen(sfbody), sfbody);
+    assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
+    assert(strstr(resp, "\"ok\":true") != NULL);
+
     lila_daemon_destroy(d);
     printf("[PASS] test_background_tasks_and_events (/tasks/add + /tasks + /tasks/tick + /events?since=0)\n");
+}
+
+static void test_safe_action_and_perception(void) {
+    /* 1. Changed-frame dHash64 */
+    uint8_t img_a[36 * 32 * 4];
+    uint8_t img_b[36 * 32 * 4];
+    for (int y = 0; y < 32; ++y) {
+        for (int x = 0; x < 36; ++x) {
+            uint8_t v = (uint8_t)((x * 7 + y * 2) & 0xFF);
+            size_t idx = (size_t)(y * 36 + x) * 4u;
+            img_a[idx + 0] = v; img_a[idx + 1] = v; img_a[idx + 2] = v; img_a[idx + 3] = 255;
+            img_b[idx + 0] = (uint8_t)(255 - v); img_b[idx + 1] = (uint8_t)(255 - v);
+            img_b[idx + 2] = (uint8_t)(255 - v); img_b[idx + 3] = 255;
+        }
+    }
+    uint64_t ha = lila_frame_dhash64(img_a, 36, 32, 36 * 4);
+    uint64_t hb = lila_frame_dhash64(img_b, 36, 32, 36 * 4);
+    assert(lila_frame_hamming64(ha, ha) == 0);
+    assert(lila_frame_hamming64(ha, hb) > 10);
+
+    /* 2. Daemon /act/status, dry-run default, live mode, human override, kill switch */
+    LilaDaemonConfig cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.port = 18767;
+    const char *tok = "test_token_0123456789abcdef0123456789";
+    cfg.api_token = tok;
+    LilaDaemon *d = lila_daemon_create(&cfg);
+    assert(d != NULL);
+
+    char req[1024], resp[16384];
+    snprintf(req, sizeof(req), "GET /act/status HTTP/1.1\r\nAuthorization: Bearer %s\r\n\r\n", tok);
+    assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
+    assert(strstr(resp, "\"live_mode\":true") != NULL);
+
+    const char *pbody = "{\"live\":false}";
+    snprintf(req, sizeof(req),
+             "POST /act/mode HTTP/1.1\r\nAuthorization: Bearer %s\r\nContent-Length: %zu\r\n\r\n%s",
+             tok, strlen(pbody), pbody);
+    assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
+    assert(strstr(resp, "\"live_mode\":false") != NULL);
+
+    const char *dbody = "{\"device_id\":\"local\",\"action\":\"click\",\"x\":100,\"y\":200}";
+    snprintf(req, sizeof(req),
+             "POST /act/dispatch HTTP/1.1\r\nAuthorization: Bearer %s\r\nContent-Length: %zu\r\n\r\n%s",
+             tok, strlen(dbody), dbody);
+    assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
+    assert(strstr(resp, "\"status\":\"preview\"") != NULL);
+
+    const char *mbody = "{\"live\":true,\"scoped_window\":\"VS Code\"}";
+    snprintf(req, sizeof(req),
+             "POST /act/mode HTTP/1.1\r\nAuthorization: Bearer %s\r\nContent-Length: %zu\r\n\r\n%s",
+             tok, strlen(mbody), mbody);
+    assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
+    assert(strstr(resp, "\"live_mode\":true") != NULL);
+
+    snprintf(req, sizeof(req),
+             "POST /act/human_input HTTP/1.1\r\nAuthorization: Bearer %s\r\nContent-Length: 2\r\n\r\n{}", tok);
+    assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
+
+    snprintf(req, sizeof(req),
+             "POST /act/dispatch HTTP/1.1\r\nAuthorization: Bearer %s\r\nContent-Length: %zu\r\n\r\n%s",
+             tok, strlen(dbody), dbody);
+    assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
+    assert(strstr(resp, "blocked_human_override") != NULL);
+
+    snprintf(req, sizeof(req),
+             "POST /act/kill HTTP/1.1\r\nAuthorization: Bearer %s\r\nContent-Length: 2\r\n\r\n{}", tok);
+    assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
+    assert(strstr(resp, "\"killed\":true") != NULL);
+
+    lila_daemon_destroy(d);
+    printf("[PASS] test_safe_action_and_perception (dHash64 + dry-run + live + human-override + kill)\n");
+}
+
+static void test_skill_book_and_dynamic_capabilities(void) {
+    LilaDaemonConfig cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.port = 18768;
+    const char *tok = "test_token_0123456789abcdef0123456789";
+    cfg.api_token = tok;
+    LilaDaemon *d = lila_daemon_create(&cfg);
+    assert(d != NULL);
+
+    char req[2048], resp[16384];
+    const char *abody = "{\"name\":\"hello_skill\",\"lang\":\"python\",\"description\":\"Test skill\",\"code\":\"print('skill_ok')\"}";
+    snprintf(req, sizeof(req),
+             "POST /skills/author HTTP/1.1\r\nAuthorization: Bearer %s\r\nContent-Length: %zu\r\n\r\n%s",
+             tok, strlen(abody), abody);
+    assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
+    assert(strstr(resp, "\"ok\":true") != NULL);
+
+    snprintf(req, sizeof(req), "GET /skills HTTP/1.1\r\nAuthorization: Bearer %s\r\n\r\n", tok);
+    assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
+    assert(strstr(resp, "\"hello_skill\"") != NULL);
+
+    const char *rbody = "{\"name\":\"hello_skill\"}";
+    snprintf(req, sizeof(req),
+             "POST /skills/run HTTP/1.1\r\nAuthorization: Bearer %s\r\nContent-Length: %zu\r\n\r\n%s",
+             tok, strlen(rbody), rbody);
+    assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
+    assert(strstr(resp, "skill_ok") != NULL);
+
+    snprintf(req, sizeof(req),
+             "POST /skills/remove HTTP/1.1\r\nAuthorization: Bearer %s\r\nContent-Length: %zu\r\n\r\n%s",
+             tok, strlen(rbody), rbody);
+    assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
+    assert(strstr(resp, "\"removed\":true") != NULL);
+
+    /* Verify \u003e Unicode escape decoding in JSON tool/skill payloads */
+    const char *ubody = "{\"name\":\"cmp_skill\",\"lang\":\"python\",\"description\":\"Unicode test\",\"code\":\"print('ok' if 2 \\u003e 1 else 'bad')\"}";
+    snprintf(req, sizeof(req),
+             "POST /skills/author HTTP/1.1\r\nAuthorization: Bearer %s\r\nContent-Length: %zu\r\n\r\n%s",
+             tok, strlen(ubody), ubody);
+    assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
+    assert(strstr(resp, "\"ok\":true") != NULL);
+    const char *urbody = "{\"name\":\"cmp_skill\"}";
+    snprintf(req, sizeof(req),
+             "POST /skills/remove HTTP/1.1\r\nAuthorization: Bearer %s\r\nContent-Length: %zu\r\n\r\n%s",
+             tok, strlen(urbody), urbody);
+    assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
+
+    snprintf(req, sizeof(req), "GET /harness/journal HTTP/1.1\r\nAuthorization: Bearer %s\r\n\r\n", tok);
+    assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
+    assert(strstr(resp, "\"changes\":") != NULL);
+
+    lila_daemon_destroy(d);
+    printf("[PASS] test_skill_book_and_dynamic_capabilities (author + sandbox verify + list + run + remove)\n");
 }
 #endif
 
@@ -379,6 +533,8 @@ int main(void) {
     test_openai_compat_and_policy_orchestration();
     test_anthropic_direct_and_policy_orchestration();
     test_background_tasks_and_events();
+    test_safe_action_and_perception();
+    test_skill_book_and_dynamic_capabilities();
 #endif
     printf("ALL PURE C11 LILA_CORE TESTS PASSED!\n");
     return 0;

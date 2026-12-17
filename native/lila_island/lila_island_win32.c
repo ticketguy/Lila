@@ -38,7 +38,10 @@
 #include "lila_island_render.h"
 #include "lila_schannel.h"
 #include "lila_ui_state.h"
+#include "lila_qr.h"
+#include "lila_companion_srv.h"
 #include "../lila_core/lila_oia.h"
+#include "../lila_core/lila_act.h"
 #include "../lila_hal.h"
 
 #ifndef EM_SETCUEBANNER
@@ -164,6 +167,14 @@ typedef enum {
 
 #define SYSINFO_MAX_MODULES 20
 #define SYSINFO_MAX_TRACES   8
+#define SYSINFO_MAX_TASKS    16
+
+typedef struct {
+    char id[24];
+    char kind[24];
+    int  interval_sec;
+    char message[160];
+} LilaTaskInfo;
 #define SYSINFO_MAX_CAPS    12
 #define SYSINFO_MAX_APPS     6
 #define SYSINFO_MAX_DEVICES 16
@@ -249,6 +260,9 @@ typedef struct {
     /* /hub/devices */
     int    device_count;
     LilaDeviceInfo devices[SYSINFO_MAX_DEVICES];
+    /* /tasks */
+    int          task_count;
+    LilaTaskInfo tasks[SYSINFO_MAX_TASKS];
 } LilaSysInfo;
 
 typedef struct {
@@ -381,8 +395,16 @@ typedef struct {
     RECT            drawer_cap_rects[SYSINFO_MAX_CAPS];
     RECT            drawer_dev_probe_rect;
     RECT            drawer_dev_pair_rect;
+    RECT            drawer_dev_copy_rect;
+    RECT            drawer_dev_ip_rect;
+    RECT            drawer_dev_new_rect;
     RECT            drawer_dev_ping_rects[SYSINFO_MAX_DEVICES];
     RECT            drawer_dev_rm_rects[SYSINFO_MAX_DEVICES];
+    char            qr_url[160];
+    char            qr_masked_url[160];
+    uint8_t         qr_mat[LILA_QR_SIZE * LILA_QR_SIZE];
+    int             qr_ready;
+    uint64_t        qr_copied_until_ms;
     HWND            hwnd_pair;
     volatile LONG   sysinfo_busy;
     HANDLE          wsl_keepalive_proc;
@@ -392,6 +414,12 @@ typedef struct {
     int             ctx_msg_idx;
     char           *attached_image_b64;
     uint64_t        last_event_cursor;
+    HANDLE          ev_poll_thread;
+    volatile LONG   ev_poll_stop;
+    uint64_t        last_esc_ms;
+    uint64_t        last_human_input_ms;
+    volatile LONG   act_killed;
+    uint64_t        last_frame_hash;
     HWND            hwnd_approve;
     int             pending_app_msg_idx;
     char            pending_app_id[48];
@@ -565,6 +593,156 @@ static int lila_http_json(const char *method, const char *path, const char *json
     return lila_schannel_json(&a, 8765, method, path, json_body, out_body, out_cap);
 }
 
+static void refresh_companion_qr(void) {
+    lila_companion_get_url(g.qr_url, sizeof(g.qr_url));
+    lila_companion_get_masked_url(g.qr_masked_url, sizeof(g.qr_masked_url));
+    g.qr_ready = (lila_qr_encode(g.qr_url, g.qr_mat) == 0) ? 1 : 0;
+}
+
+static void copy_text_to_clipboard(HWND owner, const char *txt) {
+    if (!txt || !txt[0]) return;
+    if (!OpenClipboard(owner)) return;
+    EmptyClipboard();
+    size_t len = strlen(txt) + 1;
+    HGLOBAL hg = GlobalAlloc(GMEM_MOVEABLE, len);
+    if (hg) {
+        void *p = GlobalLock(hg);
+        if (p) {
+            memcpy(p, txt, len);
+            GlobalUnlock(hg);
+            SetClipboardData(CF_TEXT, hg);
+        } else {
+            GlobalFree(hg);
+        }
+    }
+    CloseClipboard();
+}
+
+static int capture_screen_region_b64(int x1, int y1, int rw, int rh) {
+    if (rw <= 8 || rh <= 8) return -1;
+    HDC scr = GetDC(NULL);
+    HDC mem = CreateCompatibleDC(scr);
+    HBITMAP hbm = CreateCompatibleBitmap(scr, rw, rh);
+    HGDIOBJ ob = SelectObject(mem, hbm);
+    BitBlt(mem, 0, 0, rw, rh, scr, x1, y1, SRCCOPY | CAPTUREBLT);
+    SelectObject(mem, ob);
+    DeleteDC(mem);
+    ReleaseDC(NULL, scr);
+
+    int ok = -1;
+    GpImage *gimg = NULL;
+    if (g.gp.CreateBitmapFromHBITMAP && g.gp.CreateBitmapFromHBITMAP(hbm, NULL, &gimg) == 0 && gimg) {
+        static const GUID png_clsid = { 0x557cf406, 0x1a04, 0x11d3, { 0x9a, 0x73, 0x00, 0x00, 0xf8, 0x1e, 0xf3, 0x2e } };
+        wchar_t tdir[MAX_PATH], tpath[MAX_PATH];
+        GetTempPathW(MAX_PATH, tdir);
+        _snwprintf(tpath, MAX_PATH, L"%slila_hl.png", tdir);
+        if (g.gp.SaveImageToFile(gimg, tpath, &png_clsid, NULL) == 0) {
+            FILE *pf = _wfopen(tpath, L"rb");
+            if (pf) {
+                fseek(pf, 0, SEEK_END);
+                long sz = ftell(pf);
+                fseek(pf, 0, SEEK_SET);
+                if (sz > 0 && sz < 190000) {
+                    uint8_t *raw = (uint8_t *)malloc((size_t)sz);
+                    if (raw && fread(raw, 1, (size_t)sz, pf) == (size_t)sz) {
+                        static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+                        size_t out_len = ((size_t)sz + 2) / 3 * 4;
+                        char *enc = (char *)malloc(out_len + 1);
+                        if (enc) {
+                            size_t j = 0;
+                            for (long k = 0; k < sz; k += 3) {
+                                uint32_t v = ((uint32_t)raw[k] << 16) |
+                                             ((k + 1 < sz) ? ((uint32_t)raw[k + 1] << 8) : 0u) |
+                                             ((k + 2 < sz) ? (uint32_t)raw[k + 2] : 0u);
+                                enc[j++] = b64[(v >> 18) & 63];
+                                enc[j++] = b64[(v >> 12) & 63];
+                                enc[j++] = (k + 1 < sz) ? b64[(v >> 6) & 63] : '=';
+                                enc[j++] = (k + 2 < sz) ? b64[v & 63] : '=';
+                            }
+                            enc[j] = '\0';
+                            free(g.attached_image_b64);
+                            g.attached_image_b64 = enc;
+                            ok = 0;
+                        }
+                    }
+                    free(raw);
+                }
+                fclose(pf);
+            }
+        }
+        g.gp.DisposeImage(gimg);
+    }
+    DeleteObject(hbm);
+    if (ok == 0) {
+        snprintf(g.attached_label, sizeof(g.attached_label), "Screen PNG (%dx%d)", rw, rh);
+    }
+    return ok;
+}
+
+static char *capture_scaled_screen_b64(int x1, int y1, int rw, int rh, int max_w, int max_h, int *out_w, int *out_h) {
+    if (rw <= 8 || rh <= 8) return NULL;
+    int dw = rw, dh = rh;
+    if (dw > max_w) { dh = (dh * max_w) / dw; dw = max_w; }
+    if (dh > max_h) { dw = (dw * max_h) / dh; dh = max_h; }
+    if (dw < 16) dw = 16;
+    if (dh < 16) dh = 16;
+    if (out_w) *out_w = dw;
+    if (out_h) *out_h = dh;
+
+    HDC scr = GetDC(NULL);
+    HDC mem = CreateCompatibleDC(scr);
+    HBITMAP hbm = CreateCompatibleBitmap(scr, dw, dh);
+    HGDIOBJ ob = SelectObject(mem, hbm);
+    SetStretchBltMode(mem, HALFTONE);
+    StretchBlt(mem, 0, 0, dw, dh, scr, x1, y1, rw, rh, SRCCOPY | CAPTUREBLT);
+    SelectObject(mem, ob);
+    DeleteDC(mem);
+    ReleaseDC(NULL, scr);
+
+    char *enc = NULL;
+    GpImage *gimg = NULL;
+    if (g.gp.CreateBitmapFromHBITMAP && g.gp.CreateBitmapFromHBITMAP(hbm, NULL, &gimg) == 0 && gimg) {
+        static const GUID jpg_clsid = { 0x557cf401, 0x1a04, 0x11d3, { 0x9a, 0x73, 0x00, 0x00, 0xf8, 0x1e, 0xf3, 0x2e } };
+        wchar_t tdir[MAX_PATH], tpath[MAX_PATH];
+        GetTempPathW(MAX_PATH, tdir);
+        _snwprintf(tpath, MAX_PATH, L"%slila_obs.jpg", tdir);
+        if (g.gp.SaveImageToFile(gimg, tpath, &jpg_clsid, NULL) == 0) {
+            FILE *pf = _wfopen(tpath, L"rb");
+            if (pf) {
+                fseek(pf, 0, SEEK_END);
+                long sz = ftell(pf);
+                fseek(pf, 0, SEEK_SET);
+                if (sz > 0 && sz < 190000) {
+                    uint8_t *raw = (uint8_t *)malloc((size_t)sz);
+                    if (raw && fread(raw, 1, (size_t)sz, pf) == (size_t)sz) {
+                        static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+                        size_t out_len = ((size_t)sz + 2) / 3 * 4;
+                        enc = (char *)malloc(out_len + 1);
+                        if (enc) {
+                            size_t j = 0;
+                            for (long k = 0; k < sz; k += 3) {
+                                uint32_t v = ((uint32_t)raw[k] << 16) |
+                                             ((k + 1 < sz) ? ((uint32_t)raw[k + 1] << 8) : 0u) |
+                                             ((k + 2 < sz) ? (uint32_t)raw[k + 2] : 0u);
+                                enc[j++] = b64[(v >> 18) & 63];
+                                enc[j++] = b64[(v >> 12) & 63];
+                                enc[j++] = (k + 1 < sz) ? b64[(v >> 6) & 63] : '=';
+                                enc[j++] = (k + 2 < sz) ? b64[v & 63] : '=';
+                            }
+                            enc[j] = '\0';
+                        }
+                    }
+                    free(raw);
+                }
+                fclose(pf);
+            }
+        }
+        g.gp.DisposeImage(gimg);
+    }
+    DeleteObject(hbm);
+    return enc;
+}
+
 /* ------------------------------------------------------------------------- */
 /* 3. Background Workers (Health, Live SSE Streaming Chat, Cancel, Enroll)   */
 /* ------------------------------------------------------------------------- */
@@ -590,11 +768,426 @@ static DWORD WINAPI health_worker(LPVOID arg) {
     return 0;
 }
 
+typedef struct {
+    uint64_t seq;
+    int      ok;
+    char     evidence[512];
+} AckWorkerArg;
+
+static DWORD WINAPI ack_worker_fn(LPVOID arg) {
+    AckWorkerArg *a = (AckWorkerArg *)arg;
+    if (a) {
+        char eev[768] = {0};
+        size_t o = 0;
+        for (size_t i = 0; a->evidence[i] && o + 2 < sizeof(eev); ++i) {
+            unsigned char c = (unsigned char)a->evidence[i];
+            if (c == '"' || c == '\\') { eev[o++] = '\\'; eev[o++] = (char)c; }
+            else if (c >= 0x20) eev[o++] = (char)c;
+        }
+        eev[o] = '\0';
+        char body[1024], resp[256];
+        snprintf(body, sizeof(body), "{\"seq\":%llu,\"ok\":%s,\"evidence\":\"%s\"}",
+                 (unsigned long long)a->seq, a->ok ? "true" : "false", eev);
+        (void)lila_http_json("POST", "/events/ack", body, resp, sizeof(resp));
+        free(a);
+    }
+    return 0;
+}
+
+static void post_event_ack(uint64_t seq, int ok, const char *evidence) {
+    if (seq == 0) return;
+    AckWorkerArg *a = (AckWorkerArg *)calloc(1, sizeof(AckWorkerArg));
+    if (!a) return;
+    a->seq = seq;
+    a->ok = ok ? 1 : 0;
+    snprintf(a->evidence, sizeof(a->evidence), "%s", evidence ? evidence : "");
+    HANDLE th = CreateThread(NULL, 0, ack_worker_fn, a, 0, NULL);
+    if (th) CloseHandle(th);
+    else free(a);
+}
+
+typedef struct {
+    uint64_t seq;
+    char    *b64;
+    char     evidence[512];
+} ScreenFrameArg;
+
+static DWORD WINAPI screen_frame_worker_fn(LPVOID arg) {
+    ScreenFrameArg *a = (ScreenFrameArg *)arg;
+    if (a) {
+        size_t blen = a->b64 ? strlen(a->b64) : 0;
+        char *body = (char *)calloc(1, blen + 1024);
+        if (body) {
+            snprintf(body, blen + 1024,
+                     "{\"seq\":%llu,\"image_base64\":\"%s\",\"evidence\":\"%s\"}",
+                     (unsigned long long)a->seq, a->b64 ? a->b64 : "", a->evidence);
+            char resp[256];
+            (void)lila_http_json("POST", "/screen/frame", body, resp, sizeof(resp));
+            free(body);
+        }
+        free(a->b64);
+        free(a);
+    }
+    return 0;
+}
+
+static DWORD WINAPI event_poll_thread_fn(LPVOID arg) {
+    (void)arg;
+    while (InterlockedCompareExchange(&g.ev_poll_stop, 1, 1) == 0) {
+        if (g.hwnd_main) {
+            char epath[64];
+            snprintf(epath, sizeof(epath), "/events?since=%llu", (unsigned long long)g.last_event_cursor);
+            char *ev_resp = (char *)calloc(1, 8192);
+            if (ev_resp) {
+                if (lila_http_json("GET", epath, NULL, ev_resp, 8192) == 0 && strstr(ev_resp, "\"seq\":")) {
+                    PostMessageW(g.hwnd_main, WM_LILA_BG_EVENT, 0, (LPARAM)ev_resp);
+                } else {
+                    free(ev_resp);
+                }
+            }
+        }
+        Sleep(400);
+    }
+    return 0;
+}
+
 static DWORD WINAPI cancel_worker(LPVOID arg) {
     (void)arg;
     char buf[256];
     (void)lila_http_json("POST", "/chat/cancel", "{}", buf, sizeof(buf));
     return 0;
+}
+
+static DWORD WINAPI kill_switch_worker(LPVOID arg) {
+    (void)arg;
+    INPUT rel[3];
+    memset(rel, 0, sizeof(rel));
+    WORD mods[3] = { VK_SHIFT, VK_CONTROL, VK_MENU };
+    for (int i = 0; i < 3; ++i) {
+        rel[i].type = INPUT_KEYBOARD;
+        rel[i].ki.wVk = mods[i];
+        rel[i].ki.dwFlags = KEYEVENTF_KEYUP;
+    }
+    SendInput(3, rel, sizeof(INPUT));
+    char buf[256];
+    (void)lila_http_json("POST", "/act/kill", "{}", buf, sizeof(buf));
+    return 0;
+}
+
+static WORD parse_vk_name(const char *s, int *is_mod) {
+    if (is_mod) *is_mod = 0;
+    if (!s || !s[0]) return 0;
+    if (_stricmp(s, "ctrl") == 0 || _stricmp(s, "control") == 0) { if (is_mod) *is_mod = 1; return VK_CONTROL; }
+    if (_stricmp(s, "alt") == 0 || _stricmp(s, "menu") == 0)     { if (is_mod) *is_mod = 1; return VK_MENU; }
+    if (_stricmp(s, "shift") == 0)                               { if (is_mod) *is_mod = 1; return VK_SHIFT; }
+    if (_stricmp(s, "win") == 0 || _stricmp(s, "super") == 0 || _stricmp(s, "meta") == 0 || _stricmp(s, "cmd") == 0) {
+        if (is_mod) *is_mod = 1; return VK_LWIN;
+    }
+    if (_stricmp(s, "enter") == 0 || _stricmp(s, "return") == 0) return VK_RETURN;
+    if (_stricmp(s, "tab") == 0) return VK_TAB;
+    if (_stricmp(s, "esc") == 0 || _stricmp(s, "escape") == 0) return VK_ESCAPE;
+    if (_stricmp(s, "space") == 0) return VK_SPACE;
+    if (_stricmp(s, "backspace") == 0 || _stricmp(s, "bs") == 0) return VK_BACK;
+    if (_stricmp(s, "delete") == 0 || _stricmp(s, "del") == 0) return VK_DELETE;
+    if (_stricmp(s, "insert") == 0 || _stricmp(s, "ins") == 0) return VK_INSERT;
+    if (_stricmp(s, "home") == 0) return VK_HOME;
+    if (_stricmp(s, "end") == 0) return VK_END;
+    if (_stricmp(s, "pageup") == 0 || _stricmp(s, "pgup") == 0) return VK_PRIOR;
+    if (_stricmp(s, "pagedown") == 0 || _stricmp(s, "pgdn") == 0) return VK_NEXT;
+    if (_stricmp(s, "up") == 0) return VK_UP;
+    if (_stricmp(s, "down") == 0) return VK_DOWN;
+    if (_stricmp(s, "left") == 0) return VK_LEFT;
+    if (_stricmp(s, "right") == 0) return VK_RIGHT;
+    if (_stricmp(s, "printscreen") == 0 || _stricmp(s, "prtsc") == 0) return VK_SNAPSHOT;
+    if (_stricmp(s, "capslock") == 0) return VK_CAPITAL;
+    if ((s[0] == 'f' || s[0] == 'F') && s[1] >= '1' && s[1] <= '9') {
+        int fn = atoi(s + 1);
+        if (fn >= 1 && fn <= 24) return (WORD)(VK_F1 + fn - 1);
+    }
+    if (s[0] && !s[1]) {
+        unsigned char c = (unsigned char)s[0];
+        if (c >= 'a' && c <= 'z') return (WORD)('A' + (c - 'a'));
+        if (c >= 'A' && c <= 'Z') return (WORD)c;
+        if (c >= '0' && c <= '9') return (WORD)c;
+        SHORT vk = VkKeyScanA((CHAR)c);
+        if (vk != -1) return (WORD)(vk & 0xFF);
+    }
+    return 0;
+}
+
+static int win32_send_key_combo(const char *spec) {
+    if (!spec || !spec[0]) return -1;
+    char buf[128];
+    snprintf(buf, sizeof(buf), "%s", spec);
+    WORD mods[4] = {0};
+    int nmods = 0;
+    WORD keys[8] = {0};
+    int nkeys = 0;
+
+    char *p = buf;
+    while (*p) {
+        while (*p == ' ' || *p == '+' || *p == ',') ++p;
+        if (!*p) break;
+        char *tok = p;
+        while (*p && *p != '+' && *p != ',') ++p;
+        if (*p) *p++ = '\0';
+        size_t tl = strlen(tok);
+        while (tl > 0 && tok[tl - 1] == ' ') tok[--tl] = '\0';
+        int is_mod = 0;
+        WORD vk = parse_vk_name(tok, &is_mod);
+        if (!vk) return -1;
+        if (is_mod && nmods < 4) mods[nmods++] = vk;
+        else if (nkeys < 8) keys[nkeys++] = vk;
+    }
+    if (nmods == 0 && nkeys == 0) return -1;
+    if (nkeys == 0 && nmods > 0) { keys[0] = mods[--nmods]; nkeys = 1; }
+
+    INPUT in[24];
+    memset(in, 0, sizeof(in));
+    int cnt = 0;
+    for (int i = 0; i < nmods && cnt < 24; ++i) {
+        in[cnt].type = INPUT_KEYBOARD; in[cnt].ki.wVk = mods[i]; ++cnt;
+    }
+    for (int i = 0; i < nkeys && cnt + 1 < 24; ++i) {
+        in[cnt].type = INPUT_KEYBOARD; in[cnt].ki.wVk = keys[i]; ++cnt;
+        in[cnt].type = INPUT_KEYBOARD; in[cnt].ki.wVk = keys[i]; in[cnt].ki.dwFlags = KEYEVENTF_KEYUP; ++cnt;
+    }
+    for (int i = nmods - 1; i >= 0 && cnt < 24; --i) {
+        in[cnt].type = INPUT_KEYBOARD; in[cnt].ki.wVk = mods[i]; in[cnt].ki.dwFlags = KEYEVENTF_KEYUP; ++cnt;
+    }
+    SendInput((UINT)cnt, in, sizeof(INPUT));
+    return 0;
+}
+
+static int win32_exec_os_act(const char *action, const char *detail, char *out_ev, size_t ev_cap) {
+    int ax = 0, ay = 0;
+    char txt[128] = {0};
+    if (detail && detail[0]) {
+        if (sscanf(detail, "%d,%d,%127[^\n]", &ax, &ay, txt) < 2) {
+            ax = 0; ay = 0;
+            snprintf(txt, sizeof(txt), "%s", detail);
+        }
+    }
+    int sw = GetSystemMetrics(SM_CXSCREEN);
+    int sh = GetSystemMetrics(SM_CYSCREEN);
+    if (sw <= 1) sw = 1920;
+    if (sh <= 1) sh = 1080;
+
+    if (strcmp(action, "click") == 0 || strcmp(action, "move") == 0) {
+        INPUT in[3];
+        memset(in, 0, sizeof(in));
+        in[0].type = INPUT_MOUSE;
+        in[0].mi.dx = (ax * 65535) / (sw - 1);
+        in[0].mi.dy = (ay * 65535) / (sh - 1);
+        in[0].mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE;
+        if (strcmp(action, "click") == 0) {
+            in[1].type = INPUT_MOUSE; in[1].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+            in[2].type = INPUT_MOUSE; in[2].mi.dwFlags = MOUSEEVENTF_LEFTUP;
+            SendInput(3, in, sizeof(INPUT));
+            snprintf(out_ev, ev_cap, "Clicked (%d,%d)", ax, ay);
+        } else {
+            SendInput(1, in, sizeof(INPUT));
+            snprintf(out_ev, ev_cap, "Moved cursor to (%d,%d)", ax, ay);
+        }
+        return 0;
+    } else if (strcmp(action, "scroll") == 0) {
+        INPUT in;
+        memset(&in, 0, sizeof(in));
+        in.type = INPUT_MOUSE;
+        in.mi.dwFlags = MOUSEEVENTF_WHEEL;
+        in.mi.mouseData = (DWORD)(ay != 0 ? ay : -120);
+        SendInput(1, &in, sizeof(INPUT));
+        snprintf(out_ev, ev_cap, "Scrolled (%d)", (int)in.mi.mouseData);
+        return 0;
+    } else if (strcmp(action, "key") == 0) {
+        if (win32_send_key_combo(txt) == 0) {
+            snprintf(out_ev, ev_cap, "Sent key: %s", txt);
+            return 0;
+        }
+        snprintf(out_ev, ev_cap, "unknown_key: %s", txt);
+        return -1;
+    } else if (strcmp(action, "type") == 0 && txt[0]) {
+        wchar_t wtxt[128] = {0};
+        int wlen = MultiByteToWideChar(CP_UTF8, 0, txt, -1, wtxt, 128);
+        for (int i = 0; i < wlen - 1; ++i) {
+            INPUT in[2];
+            memset(in, 0, sizeof(in));
+            in[0].type = INPUT_KEYBOARD; in[0].ki.wScan = (WORD)wtxt[i]; in[0].ki.dwFlags = KEYEVENTF_UNICODE;
+            in[1].type = INPUT_KEYBOARD; in[1].ki.wScan = (WORD)wtxt[i]; in[1].ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
+            SendInput(2, in, sizeof(INPUT));
+        }
+        snprintf(out_ev, ev_cap, "Typed %d chars", wlen > 0 ? wlen - 1 : 0);
+        return 0;
+    }
+    snprintf(out_ev, ev_cap, "unsupported_os_act: %s", action);
+    return -1;
+}
+
+typedef struct {
+    wchar_t needle[128];
+    HWND    found;
+    HWND    fg;
+    char    list_buf[450];
+    int     list_cnt;
+    int     mode; /* 0=match needle, 1=list_windows, 2=swap_next */
+} FocusWinCtx;
+
+static BOOL CALLBACK enum_focus_win_cb(HWND hwnd, LPARAM lp) {
+    FocusWinCtx *ctx = (FocusWinCtx *)lp;
+    if (!IsWindowVisible(hwnd) || hwnd == g.hwnd_main || hwnd == g.hwnd_drawer ||
+        hwnd == g.hwnd_peek || hwnd == g.hwnd_backdrop) return TRUE;
+    wchar_t title[256] = {0};
+    if (GetWindowTextW(hwnd, title, 256) <= 0) return TRUE;
+    if (wcscmp(title, L"Program Manager") == 0) return TRUE;
+
+    if (ctx->mode == 1) {
+        if (ctx->list_cnt < 10) {
+            char u8[96] = {0};
+            WideCharToMultiByte(CP_UTF8, 0, title, -1, u8, sizeof(u8), NULL, NULL);
+            size_t cur = strlen(ctx->list_buf);
+            snprintf(ctx->list_buf + cur, sizeof(ctx->list_buf) - cur, "%s%s", cur ? " | " : "", u8);
+            ctx->list_cnt++;
+        }
+        return TRUE;
+    }
+    if (ctx->mode == 2) {
+        if (hwnd != ctx->fg && !IsIconic(hwnd)) {
+            ctx->found = hwnd;
+            return FALSE;
+        }
+        return TRUE;
+    }
+    wchar_t low[256];
+    wcsncpy(low, title, 255); low[255] = L'\0';
+    _wcslwr(low);
+    if (wcsstr(low, ctx->needle) != NULL) {
+        ctx->found = hwnd;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static void get_win_title_u8(HWND h, char *out, size_t cap) {
+    wchar_t wt[128] = {0};
+    if (h && GetWindowTextW(h, wt, 128) > 0) {
+        WideCharToMultiByte(CP_UTF8, 0, wt, -1, out, (int)cap, NULL, NULL);
+    } else {
+        snprintf(out, cap, "window");
+    }
+}
+
+static void send_vk_tap(WORD vk, int count) {
+    for (int i = 0; i < count; ++i) {
+        INPUT in[2];
+        memset(in, 0, sizeof(in));
+        in[0].type = INPUT_KEYBOARD; in[0].ki.wVk = vk;
+        in[1].type = INPUT_KEYBOARD; in[1].ki.wVk = vk; in[1].ki.dwFlags = KEYEVENTF_KEYUP;
+        SendInput(2, in, sizeof(INPUT));
+    }
+}
+
+static int win32_exec_host_control(const char *action, const char *val, char *out_ev, size_t ev_cap) {
+    if (!action || !action[0]) { snprintf(out_ev, ev_cap, "missing_action"); return -1; }
+    if (strcmp(action, "media_next") == 0) {
+        send_vk_tap(0xB0, 1); snprintf(out_ev, ev_cap, "Sent media_next"); return 0;
+    } else if (strcmp(action, "media_prev") == 0) {
+        send_vk_tap(0xB1, 1); snprintf(out_ev, ev_cap, "Sent media_prev"); return 0;
+    } else if (strcmp(action, "media_play_pause") == 0) {
+        send_vk_tap(0xB3, 1); snprintf(out_ev, ev_cap, "Sent media_play_pause"); return 0;
+    } else if (strcmp(action, "volume_mute") == 0) {
+        send_vk_tap(0xAD, 1); snprintf(out_ev, ev_cap, "Toggled volume_mute"); return 0;
+    } else if (strcmp(action, "volume_up") == 0) {
+        send_vk_tap(0xAF, 5); snprintf(out_ev, ev_cap, "Increased volume"); return 0;
+    } else if (strcmp(action, "volume_down") == 0) {
+        send_vk_tap(0xAE, 5); snprintf(out_ev, ev_cap, "Decreased volume"); return 0;
+    } else if (strcmp(action, "volume_set") == 0) {
+        int pct = val ? atoi(val) : 50;
+        if (pct < 0) pct = 0;
+        if (pct > 100) pct = 100;
+        send_vk_tap(0xAE, 50);
+        if (pct > 0) send_vk_tap(0xAF, pct / 2);
+        snprintf(out_ev, ev_cap, "Set volume to %d%%", pct);
+        return 0;
+    } else if (strcmp(action, "brightness_set") == 0 ||
+               strcmp(action, "brightness_up") == 0 ||
+               strcmp(action, "brightness_down") == 0) {
+        wchar_t cmd[512];
+        if (strcmp(action, "brightness_set") == 0) {
+            int pct = val ? atoi(val) : 60;
+            if (pct < 10) pct = 10;
+            if (pct > 100) pct = 100;
+            _snwprintf(cmd, 512,
+                L"-NoProfile -WindowStyle Hidden -Command \"(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods).WmiSetBrightness(1,%d)\"",
+                pct);
+        } else {
+            int delta = (strcmp(action, "brightness_up") == 0) ? 15 : -15;
+            _snwprintf(cmd, 512,
+                L"-NoProfile -WindowStyle Hidden -Command \"$c=(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightness).CurrentBrightness;$n=[Math]::Max(10,[Math]::Min(100,$c+(%d)));(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods).WmiSetBrightness(1,$n)\"",
+                delta);
+        }
+        ShellExecuteW(NULL, L"open", L"powershell.exe", cmd, NULL, SW_HIDE);
+        snprintf(out_ev, ev_cap, "Adjusted brightness (%s)", action);
+        return 0;
+    } else if (strcmp(action, "list_windows") == 0) {
+        FocusWinCtx ctx;
+        memset(&ctx, 0, sizeof(ctx));
+        ctx.mode = 1;
+        EnumWindows(enum_focus_win_cb, (LPARAM)&ctx);
+        snprintf(out_ev, ev_cap, "%s", ctx.list_buf[0] ? ctx.list_buf : "no_visible_windows");
+        return 0;
+    } else if (strcmp(action, "swap_window") == 0) {
+        FocusWinCtx ctx;
+        memset(&ctx, 0, sizeof(ctx));
+        ctx.mode = 2;
+        ctx.fg = GetForegroundWindow();
+        EnumWindows(enum_focus_win_cb, (LPARAM)&ctx);
+        if (ctx.found) {
+            if (IsIconic(ctx.found)) ShowWindow(ctx.found, SW_RESTORE);
+            SetForegroundWindow(ctx.found);
+            char wt[128]; get_win_title_u8(ctx.found, wt, sizeof(wt));
+            snprintf(out_ev, ev_cap, "Swapped to: %s", wt);
+            return 0;
+        }
+        snprintf(out_ev, ev_cap, "no_other_window_to_swap");
+        return -1;
+    } else if (strcmp(action, "focus_window") == 0 ||
+               strcmp(action, "minimize_window") == 0 ||
+               strcmp(action, "maximize_window") == 0 ||
+               strcmp(action, "close_window") == 0) {
+        HWND target = NULL;
+        if (val && val[0]) {
+            FocusWinCtx ctx;
+            memset(&ctx, 0, sizeof(ctx));
+            MultiByteToWideChar(CP_UTF8, 0, val, -1, ctx.needle, 128);
+            _wcslwr(ctx.needle);
+            EnumWindows(enum_focus_win_cb, (LPARAM)&ctx);
+            target = ctx.found;
+        } else {
+            target = GetForegroundWindow();
+        }
+        if (!target) {
+            snprintf(out_ev, ev_cap, "window_not_found: %s", val ? val : "");
+            return -1;
+        }
+        char wt[128]; get_win_title_u8(target, wt, sizeof(wt));
+        if (strcmp(action, "focus_window") == 0) {
+            if (IsIconic(target)) ShowWindow(target, SW_RESTORE);
+            SetForegroundWindow(target);
+            snprintf(out_ev, ev_cap, "Focused: %s", wt);
+        } else if (strcmp(action, "minimize_window") == 0) {
+            ShowWindow(target, SW_MINIMIZE);
+            snprintf(out_ev, ev_cap, "Minimized: %s", wt);
+        } else if (strcmp(action, "maximize_window") == 0) {
+            ShowWindow(target, SW_MAXIMIZE);
+            snprintf(out_ev, ev_cap, "Maximized: %s", wt);
+        } else {
+            PostMessageW(target, WM_CLOSE, 0, 0);
+            snprintf(out_ev, ev_cap, "Closed: %s", wt);
+        }
+        return 0;
+    }
+    snprintf(out_ev, ev_cap, "unsupported_host_control: %s", action);
+    return -1;
 }
 
 typedef struct {
@@ -957,6 +1550,23 @@ static DWORD WINAPI sysinfo_worker(LPVOID arg) {
                 tp += 7;
             }
         }
+
+        memset(buf, 0, 16384);
+        if (lila_http_json("GET", "/tasks", NULL, buf, 16384) == 0) {
+            const char *kp = buf;
+            while ((kp = strstr(kp, "{\"id\":")) != NULL && si->task_count < SYSINFO_MAX_TASKS) {
+                LilaTaskInfo *tk = &si->tasks[si->task_count];
+                memset(tk, 0, sizeof(*tk));
+                (void)json_extract_str(kp, "id", tk->id, sizeof(tk->id));
+                (void)json_extract_str(kp, "kind", tk->kind, sizeof(tk->kind));
+                (void)json_extract_str(kp, "message", tk->message, sizeof(tk->message));
+                const char *ip = strstr(kp, "\"interval_sec\":");
+                const char *ke = strchr(kp, '}');
+                if (ip && (!ke || ip < ke)) tk->interval_sec = atoi(ip + 15);
+                si->task_count++;
+                kp += 6;
+            }
+        }
     }
 
     free(buf);
@@ -1300,6 +1910,9 @@ static LRESULT CALLBACK low_level_kbd_proc(int code, WPARAM wp, LPARAM lp) {
         int is_down = (wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN);
         int is_up   = (wp == WM_KEYUP   || wp == WM_SYSKEYUP);
         DWORD vk = kb->vkCode;
+        if (!(kb->flags & LLKHF_INJECTED) && is_down) {
+            g.last_human_input_ms = lila_hal_now_ms();
+        }
 
         if (g.ptt_enabled && vk == g.ptt_vk) {
             if (is_down && !g.ptt_key_down) {
@@ -1313,6 +1926,12 @@ static LRESULT CALLBACK low_level_kbd_proc(int code, WPARAM wp, LPARAM lp) {
         } else if (g.toggle_enabled && vk == g.toggle_vk && is_down) {
             PostMessageW(g.hwnd_main, WM_LILA_HOTKEY_TOG, 0, 0);
         } else if (vk == VK_ESCAPE && is_down) {
+            uint64_t now_esc = lila_hal_now_ms();
+            if (g.last_esc_ms > 0 && (now_esc - g.last_esc_ms) <= 1000u) {
+                InterlockedExchange(&g.act_killed, 1);
+                CreateThread(NULL, 0, kill_switch_worker, NULL, 0, NULL);
+            }
+            g.last_esc_ms = now_esc;
             if (g.voice_active || g.chat_busy) {
                 PostMessageW(g.hwnd_main, WM_LILA_HOTKEY_ESC, 0, 0);
             }
@@ -1544,11 +2163,11 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 trigger_sysinfo_refresh();
                 return 0;
             }
-            /* 5 Segmented Tab Pills (y in [58..90]) */
+            /* 6 Segmented Tab Pills (y in [58..90]) */
             if (y >= S(56) && y <= S(92)) {
                 int padX = S(16);
-                int tabW = (w - padX * 2 - S(24)) / 5;
-                for (int t = 0; t < 5; ++t) {
+                int tabW = (w - padX * 2 - S(30)) / 6;
+                for (int t = 0; t < 6; ++t) {
                     int tx0 = padX + t * (tabW + S(6));
                     if (x >= tx0 && x <= tx0 + tabW) {
                         g.drawer_tab = t;
@@ -1567,6 +2186,24 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 }
                 if (PtInRect(&g.drawer_dev_pair_rect, pt)) {
                     open_pair_device_modal();
+                    return 0;
+                }
+                if (PtInRect(&g.drawer_dev_copy_rect, pt)) {
+                    copy_text_to_clipboard(hwnd, g.qr_url);
+                    g.qr_copied_until_ms = lila_hal_now_ms() + 1800u;
+                    InvalidateRect(hwnd, NULL, FALSE);
+                    return 0;
+                }
+                if (PtInRect(&g.drawer_dev_ip_rect, pt)) {
+                    lila_companion_cycle_ip();
+                    refresh_companion_qr();
+                    InvalidateRect(hwnd, NULL, FALSE);
+                    return 0;
+                }
+                if (PtInRect(&g.drawer_dev_new_rect, pt)) {
+                    lila_companion_rotate_token();
+                    refresh_companion_qr();
+                    InvalidateRect(hwnd, NULL, FALSE);
                     return 0;
                 }
                 for (int i = 0; i < g.sysinfo.device_count; ++i) {
@@ -1616,15 +2253,16 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             int cardW = w - padX * 2;
             int body_top = S(100);
             int view_h = h - body_top - S(12);
-            int tabW = (cardW - S(24)) / 5;
+            int tabW = (cardW - S(30)) / 6;
 
             /* Estimate content height per tab for smooth mouse-wheel scroll */
             int total_content = S(440);
             if (g.drawer_tab == 0) total_content = S(490);
             else if (g.drawer_tab == 1) total_content = S(100) + ((si->mod_count + 1) / 2) * S(66) + S(70);
-            else if (g.drawer_tab == 2) total_content = S(96) + (si->device_count > 0 ? si->device_count : 1) * S(82) + S(30);
+            else if (g.drawer_tab == 2) total_content = S(96) + S(154) + (si->device_count > 0 ? si->device_count : 1) * S(82) + S(30);
             else if (g.drawer_tab == 3) total_content = S(96) + si->cap_item_count * S(58) + S(20);
             else if (g.drawer_tab == 4) total_content = S(190) + (si->pending_approvals + si->trace_count) * S(34) + S(40);
+            else if (g.drawer_tab == 5) total_content = S(96) + (si->task_count > 0 ? si->task_count : 1) * S(56) + S(30);
             g.drawer_max_scroll = (total_content > view_h) ? (total_content - view_h) : 0;
             if (g.drawer_scroll_y > g.drawer_max_scroll) g.drawer_scroll_y = g.drawer_max_scroll;
             if (g.drawer_scroll_y < 0) g.drawer_scroll_y = 0;
@@ -1649,8 +2287,8 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 LilaIconBtnStyle cb = { LILA_ICON_CLOSE, 0, 0, 0, 0, 0, 1, 0, 0, 0.0f, LILA_VIS_IDLE };
                 lila_draw_icon_button(&g.gp, gr, (float)(w - S(40)), (float)S(13), (float)S(28), (float)S(28), &cb);
 
-                /* 5 Segmented Tab Pills */
-                for (int t = 0; t < 5; ++t) {
+                /* 6 Segmented Tab Pills */
+                for (int t = 0; t < 6; ++t) {
                     int tx0 = padX + t * (tabW + S(6));
                     int sel = (g.drawer_tab == t);
                     lila_fill_rounded_box(&g.gp, gr, (float)tx0, (float)S(58), (float)tabW, (float)S(30),
@@ -1713,6 +2351,47 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                                           (float)S(94), (float)S(26), 10.0f * g.dpi_scale,
                                           GP_ARGB(255, 24, 68, 54), GP_ARGB(140, 94, 224, 160), 1.0f);
                     y += S(78);
+                    /* Phone Quick-Pair QR Card (Zero Termux) */
+                    draw_elevated_card(gr, (float)padX, (float)y, (float)cardW, (float)S(144), GP_ARGB(90, 94, 224, 160));
+                    {
+                        float qbox_x = (float)(padX + S(14));
+                        float qbox_y = (float)(y + S(14));
+                        float qbox_sz = (float)S(116);
+                        lila_fill_rounded_box(&g.gp, gr, qbox_x, qbox_y, qbox_sz, qbox_sz, 8.0f * g.dpi_scale,
+                                              GP_ARGB(255, 248, 250, 255), GP_ARGB(255, 248, 250, 255), 0.0f);
+                        if (g.qr_ready) {
+                            GpBrush *dark_br = NULL;
+                            if (g.gp.CreateSolidFill(GP_ARGB(255, 11, 15, 25), &dark_br) == 0 && dark_br) {
+                                float pad_q = (float)S(8);
+                                float mod_sz = (qbox_sz - 2.0f * pad_q) / (float)LILA_QR_SIZE;
+                                for (int ry = 0; ry < LILA_QR_SIZE; ++ry) {
+                                    for (int rx = 0; rx < LILA_QR_SIZE; ++rx) {
+                                        if (g.qr_mat[ry * LILA_QR_SIZE + rx]) {
+                                            g.gp.FillRectangle(gr, dark_br,
+                                                               qbox_x + pad_q + (float)rx * mod_sz,
+                                                               qbox_y + pad_q + (float)ry * mod_sz,
+                                                               mod_sz + 0.35f, mod_sz + 0.35f);
+                                        }
+                                    }
+                                }
+                                g.gp.DeleteBrush(dark_br);
+                            }
+                        }
+                        int bx0 = padX + S(142);
+                        g.drawer_dev_copy_rect = (RECT){ bx0, y + S(104), bx0 + S(76), y + S(130) };
+                        g.drawer_dev_ip_rect   = (RECT){ bx0 + S(82), y + S(104), bx0 + S(158), y + S(130) };
+                        g.drawer_dev_new_rect  = (RECT){ bx0 + S(164), y + S(104), bx0 + S(238), y + S(130) };
+                        lila_fill_rounded_box(&g.gp, gr, (float)g.drawer_dev_copy_rect.left, (float)g.drawer_dev_copy_rect.top,
+                                              (float)S(76), (float)S(26), 9.0f * g.dpi_scale,
+                                              GP_ARGB(255, 28, 42, 64), GP_ARGB(100, 70, 225, 255), 1.0f);
+                        lila_fill_rounded_box(&g.gp, gr, (float)g.drawer_dev_ip_rect.left, (float)g.drawer_dev_ip_rect.top,
+                                              (float)S(76), (float)S(26), 9.0f * g.dpi_scale,
+                                              GP_ARGB(255, 34, 40, 66), GP_ARGB(100, 124, 156, 255), 1.0f);
+                        lila_fill_rounded_box(&g.gp, gr, (float)g.drawer_dev_new_rect.left, (float)g.drawer_dev_new_rect.top,
+                                              (float)S(74), (float)S(26), 9.0f * g.dpi_scale,
+                                              GP_ARGB(255, 24, 60, 48), GP_ARGB(110, 94, 224, 160), 1.0f);
+                    }
+                    y += S(154);
                     for (int i = 0; i < si->device_count; ++i) {
                         const LilaDeviceInfo *dv = &si->devices[i];
                         int is_loc = (strcmp(dv->active_route, "local_offline") == 0);
@@ -1744,7 +2423,7 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                         g.drawer_cap_rects[i] = (RECT){ padX, y, padX + cardW, y + S(50) };
                         y += S(58);
                     }
-                } else {
+                } else if (g.drawer_tab == 4) {
                     /* Tab 4: Harness, Sandbox, Approvals & Verification Traces */
                     draw_elevated_card(gr, (float)padX, (float)y, (float)cardW, (float)S(72), GP_ARGB(60, 255, 184, 107));
                     y += S(82);
@@ -1753,6 +2432,14 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     y += appH + S(10);
                     int trH = S(46) + (si->trace_count > 0 ? si->trace_count * S(22) : S(24));
                     draw_elevated_card(gr, (float)padX, (float)y, (float)cardW, (float)trH, GP_ARGB(46, 124, 156, 255));
+                } else {
+                    /* Tab 5: Task Drawer (Reminders, Watches & Background Jobs) */
+                    draw_elevated_card(gr, (float)padX, (float)y, (float)cardW, (float)S(64), GP_ARGB(60, 70, 225, 255));
+                    y += S(74);
+                    for (int i = 0; i < si->task_count; ++i) {
+                        draw_elevated_card(gr, (float)padX, (float)y, (float)cardW, (float)S(48), GP_ARGB(50, 94, 224, 160));
+                        y += S(56);
+                    }
                 }
 
                 g.gp.ResetClip(gr);
@@ -1778,9 +2465,9 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             DrawTextW(mdc, L"Refresh", -1, &rr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
             /* Tab labels */
-            static const wchar_t *k_tabs[5] = { L"System Info", L"Hub", L"Devices", L"Capabilities", L"Harness" };
+            static const wchar_t *k_tabs[6] = { L"System", L"Hub", L"Devices", L"Caps", L"Harness", L"Tasks" };
             SelectObject(mdc, g.f_status);
-            for (int t = 0; t < 5; ++t) {
+            for (int t = 0; t < 6; ++t) {
                 int tx0 = padX + t * (tabW + S(6));
                 SetTextColor(mdc, (g.drawer_tab == t) ? RGB(245, 248, 255) : RGB(154, 165, 186));
                 RECT tabr = { tx0, S(58), tx0 + tabW, S(88) };
@@ -1941,6 +2628,34 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 SetTextColor(mdc, RGB(94, 224, 160));
                 DrawTextW(mdc, L"+ Pair Device", -1, &g.drawer_dev_pair_rect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                 y += S(78);
+                /* Phone Quick-Pair QR Card text */
+                {
+                    int qtx = padX + S(142);
+                    SelectObject(mdc, g.f_bold_sm);
+                    SetTextColor(mdc, RGB(94, 224, 160));
+                    RECT qh = { qtx, y + S(14), tw, y + S(32) };
+                    DrawTextW(mdc, L"SCAN WITH PHONE CAMERA (NO TERMUX)", -1, &qh, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
+
+                    SelectObject(mdc, g.f_status);
+                    SetTextColor(mdc, RGB(205, 214, 232));
+                    RECT qi = { qtx, y + S(36), tw, y + S(74) };
+                    DrawTextW(mdc, L"Same Wi-Fi or Hotspot · Offline OK\nTap Add to Home Screen for an app icon.", -1, &qi, DT_LEFT | DT_WORDBREAK);
+
+                    SelectObject(mdc, g.f_footer);
+                    SetTextColor(mdc, RGB(145, 165, 198));
+                    _snwprintf(wbuf, 256, L"%hs", g.qr_masked_url[0] ? g.qr_masked_url : "Starting LAN companion...");
+                    RECT qu = { qtx, y + S(78), tw, y + S(96) };
+                    DrawTextW(mdc, wbuf, -1, &qu, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
+
+                    int copied = (lila_hal_now_ms() < g.qr_copied_until_ms);
+                    SetTextColor(mdc, copied ? RGB(94, 224, 160) : RGB(215, 232, 252));
+                    DrawTextW(mdc, copied ? L"Copied!" : L"Copy Link", -1, &g.drawer_dev_copy_rect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                    SetTextColor(mdc, RGB(180, 200, 255));
+                    DrawTextW(mdc, L"Switch IP", -1, &g.drawer_dev_ip_rect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                    SetTextColor(mdc, RGB(94, 224, 160));
+                    DrawTextW(mdc, L"New Code", -1, &g.drawer_dev_new_rect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                }
+                y += S(154);
 
                 if (si->device_count == 0) {
                     SetTextColor(mdc, RGB(145, 158, 182));
@@ -2010,7 +2725,7 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     y += S(58);
                 }
 
-            } else {
+            } else if (g.drawer_tab == 4) {
                 /* Tab 3: Harness, Sandbox, Approvals & Verification Traces */
                 SelectObject(mdc, g.f_bold_sm);
                 SetTextColor(mdc, RGB(255, 184, 107));
@@ -2064,6 +2779,39 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                         MultiByteToWideChar(CP_UTF8, 0, si->trace_lines[i], -1, wbuf, 128);
                         RECT trc = { tx, y + S(34) + i * S(22), tw, y + S(54) + i * S(22) };
                         DrawTextW(mdc, wbuf, -1, &trc, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
+                    }
+                }
+            } else {
+                /* Tab 5: Task Drawer */
+                SelectObject(mdc, g.f_bold_sm);
+                SetTextColor(mdc, RGB(70, 225, 255));
+                RECT h1 = { tx, y + S(10), tw, y + S(28) };
+                DrawTextW(mdc, L"TASK DRAWER — BACKGROUND TASKS & REMINDERS", -1, &h1, DT_LEFT | DT_SINGLELINE);
+                SelectObject(mdc, g.f_status);
+                SetTextColor(mdc, RGB(180, 192, 214));
+                _snwprintf(wbuf, 128, L"%d active background task(s) / reminder(s)", si->task_count);
+                RECT s1 = { tx, y + S(32), tw, y + S(52) };
+                DrawTextW(mdc, wbuf, -1, &s1, DT_LEFT | DT_SINGLELINE);
+                y += S(74);
+
+                if (si->task_count == 0) {
+                    SetTextColor(mdc, RGB(145, 158, 182));
+                    RECT nt = { tx, y + S(10), tw, y + S(34) };
+                    DrawTextW(mdc, L"No active background tasks. Ask Lila to set a reminder or watch!", -1, &nt, DT_LEFT | DT_SINGLELINE);
+                } else {
+                    for (int i = 0; i < si->task_count; ++i) {
+                        const LilaTaskInfo *tk = &si->tasks[i];
+                        SelectObject(mdc, g.f_bold_sm);
+                        SetTextColor(mdc, RGB(94, 224, 160));
+                        _snwprintf(wbuf, 128, L"%hs  [%hs]  every %ds", tk->id, tk->kind, tk->interval_sec);
+                        RECT tn = { tx, y + S(6), tw, y + S(24) };
+                        DrawTextW(mdc, wbuf, -1, &tn, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
+                        SelectObject(mdc, g.f_footer);
+                        SetTextColor(mdc, RGB(215, 224, 240));
+                        _snwprintf(wbuf, 192, L"%hs", tk->message);
+                        RECT tm = { tx, y + S(24), tw, y + S(42) };
+                        DrawTextW(mdc, wbuf, -1, &tm, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
+                        y += S(56);
                     }
                 }
             }
@@ -2390,58 +3138,7 @@ static LRESULT CALLBACK highlight_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
                 ShowWindow(hwnd, SW_HIDE);
                 if (rw > 8 && rh > 8) {
                     Sleep(60); /* allow desktop to repaint before capture */
-                    HDC scr = GetDC(NULL);
-                    HDC mem = CreateCompatibleDC(scr);
-                    HBITMAP hbm = CreateCompatibleBitmap(scr, rw, rh);
-                    HGDIOBJ ob = SelectObject(mem, hbm);
-                    BitBlt(mem, 0, 0, rw, rh, scr, x1, y1, SRCCOPY | CAPTUREBLT);
-                    SelectObject(mem, ob);
-                    DeleteDC(mem);
-                    ReleaseDC(NULL, scr);
-
-                    GpImage *gimg = NULL;
-                    if (g.gp.CreateBitmapFromHBITMAP && g.gp.CreateBitmapFromHBITMAP(hbm, NULL, &gimg) == 0 && gimg) {
-                        static const GUID png_clsid = { 0x557cf406, 0x1a04, 0x11d3, { 0x9a, 0x73, 0x00, 0x00, 0xf8, 0x1e, 0xf3, 0x2e } };
-                        wchar_t tdir[MAX_PATH], tpath[MAX_PATH];
-                        GetTempPathW(MAX_PATH, tdir);
-                        _snwprintf(tpath, MAX_PATH, L"%slila_hl.png", tdir);
-                        if (g.gp.SaveImageToFile(gimg, tpath, &png_clsid, NULL) == 0) {
-                            FILE *pf = _wfopen(tpath, L"rb");
-                            if (pf) {
-                                fseek(pf, 0, SEEK_END);
-                                long sz = ftell(pf);
-                                fseek(pf, 0, SEEK_SET);
-                                if (sz > 0 && sz < 190000) {
-                                    uint8_t *raw = (uint8_t *)malloc((size_t)sz);
-                                    if (raw && fread(raw, 1, (size_t)sz, pf) == (size_t)sz) {
-                                        static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-                                        size_t out_len = ((size_t)sz + 2) / 3 * 4;
-                                        char *enc = (char *)malloc(out_len + 1);
-                                        if (enc) {
-                                            size_t j = 0;
-                                            for (long k = 0; k < sz; k += 3) {
-                                                uint32_t v = ((uint32_t)raw[k] << 16) |
-                                                             ((k + 1 < sz) ? ((uint32_t)raw[k + 1] << 8) : 0u) |
-                                                             ((k + 2 < sz) ? (uint32_t)raw[k + 2] : 0u);
-                                                enc[j++] = b64[(v >> 18) & 63];
-                                                enc[j++] = b64[(v >> 12) & 63];
-                                                enc[j++] = (k + 1 < sz) ? b64[(v >> 6) & 63] : '=';
-                                                enc[j++] = (k + 2 < sz) ? b64[v & 63] : '=';
-                                            }
-                                            enc[j] = '\0';
-                                            free(g.attached_image_b64);
-                                            g.attached_image_b64 = enc;
-                                        }
-                                    }
-                                    free(raw);
-                                }
-                                fclose(pf);
-                            }
-                        }
-                        g.gp.DisposeImage(gimg);
-                    }
-                    DeleteObject(hbm);
-                    snprintf(g.attached_label, sizeof(g.attached_label), "Screen PNG (%dx%d)", rw, rh);
+                    (void)capture_screen_region_b64(x1, y1, rw, rh);
                     set_expanded(1, 1);
                     InvalidateRect(g.hwnd_main, NULL, FALSE);
                 }
@@ -3925,13 +4622,225 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             if (ev_resp) {
                 const char *nc = strstr(ev_resp, "\"next_cursor\":");
                 if (nc) g.last_event_cursor = (uint64_t)strtoull(nc + 14, NULL, 10);
-                char title[64] = {0}, detail[256] = {0};
-                if (json_extract_str(ev_resp, "title", title, sizeof(title)) &&
-                    json_extract_str(ev_resp, "detail", detail, sizeof(detail)) && detail[0]) {
-                    snprintf(g.dyn_title, sizeof(g.dyn_title), "%s", title[0] ? title : "Lila Alert");
-                    snprintf(g.dyn_sub, sizeof(g.dyn_sub), "%.120s", detail);
-                    update_dynamic_island(1);
-                    show_peek_popup(detail);
+                const char *ep = strstr(ev_resp, "\"events\":[");
+                if (ep) {
+                    ep += 10;
+                    while (*ep) {
+                        while (*ep && *ep != '{' && *ep != ']') ++ep;
+                        if (*ep != '{') break;
+                        const char *obj_start = ep;
+                        int in_str = 0, esc = 0, depth = 0;
+                        while (*ep) {
+                            char ch = *ep++;
+                            if (esc) { esc = 0; continue; }
+                            if (ch == '\\' && in_str) { esc = 1; continue; }
+                            if (ch == '"') { in_str = !in_str; continue; }
+                            if (!in_str) {
+                                if (ch == '{') ++depth;
+                                else if (ch == '}' && --depth == 0) break;
+                            }
+                        }
+                        size_t olen = (size_t)(ep - obj_start);
+                        if (olen >= 512) olen = 511;
+                        char ev_obj[512];
+                        memcpy(ev_obj, obj_start, olen);
+                        ev_obj[olen] = '\0';
+
+                        char kind[32] = {0}, title[64] = {0}, detail[256] = {0};
+                        const char *sp = strstr(ev_obj, "\"seq\":");
+                        uint64_t ev_seq = sp ? (uint64_t)strtoull(sp + 6, NULL, 10) : 0;
+                        (void)json_extract_str(ev_obj, "kind", kind, sizeof(kind));
+                        (void)json_extract_str(ev_obj, "title", title, sizeof(title));
+                        (void)json_extract_str(ev_obj, "detail", detail, sizeof(detail));
+                        if (strcmp(kind, "host_open") == 0 && detail[0]) {
+                            wchar_t wtarget[512] = {0};
+                            MultiByteToWideChar(CP_UTF8, 0, detail, -1, wtarget, 512);
+                            HINSTANCE hres = ShellExecuteW(NULL, L"open", wtarget, NULL, NULL, SW_SHOWNORMAL);
+                            int hok = ((INT_PTR)hres > 32) ? 1 : 0;
+                            char evm[320];
+                            snprintf(evm, sizeof(evm), hok ? "Opened: %.250s" : "ShellExecuteW_failed: %.250s", detail);
+                            post_event_ack(ev_seq, hok, evm);
+                        } else if (strcmp(kind, "host_control") == 0) {
+                            char evm[512] = {0};
+                            int hrc = win32_exec_host_control(title, detail, evm, sizeof(evm));
+                            post_event_ack(ev_seq, (hrc == 0) ? 1 : 0, evm);
+                        } else if (strcmp(kind, "screen_observe") == 0) {
+                            int sw = GetSystemMetrics(SM_CXSCREEN);
+                            int sh = GetSystemMetrics(SM_CYSCREEN);
+                            if (sw <= 1) sw = 1920;
+                            if (sh <= 1) sh = 1080;
+                            int dw = 0, dh = 0;
+                            char *b64 = capture_scaled_screen_b64(0, 0, sw, sh, 960, 540, &dw, &dh);
+                            if (b64) {
+                                char fg_t[128];
+                                get_win_title_u8(GetForegroundWindow(), fg_t, sizeof(fg_t));
+                                ScreenFrameArg *sf = (ScreenFrameArg *)calloc(1, sizeof(ScreenFrameArg));
+                                if (sf) {
+                                    sf->seq = ev_seq;
+                                    sf->b64 = b64;
+                                    snprintf(sf->evidence, sizeof(sf->evidence),
+                                             "Captured %dx%d screen; foreground=%s", dw, dh, fg_t);
+                                    HANDLE th = CreateThread(NULL, 0, screen_frame_worker_fn, sf, 0, NULL);
+                                    if (th) CloseHandle(th);
+                                    else { free(sf->b64); free(sf); }
+                                } else {
+                                    free(b64);
+                                }
+                            } else {
+                                post_event_ack(ev_seq, 0, "screen_capture_failed");
+                            }
+                        } else if (strcmp(kind, "host_skill_exec") == 0 && detail[0]) {
+                            char spath[512] = {0}, sargs[256] = {0};
+                            const char *bar = strchr(detail, '|');
+                            if (bar) {
+                                size_t pl = (size_t)(bar - detail);
+                                if (pl >= sizeof(spath)) pl = sizeof(spath) - 1;
+                                memcpy(spath, detail, pl);
+                                spath[pl] = '\0';
+                                snprintf(sargs, sizeof(sargs), "%s", bar + 1);
+                            } else {
+                                snprintf(spath, sizeof(spath), "%s", detail);
+                            }
+                            wchar_t wcmd[1024] = {0}, wpath[512] = {0}, wargs[256] = {0};
+                            MultiByteToWideChar(CP_UTF8, 0, spath, -1, wpath, 512);
+                            MultiByteToWideChar(CP_UTF8, 0, sargs, -1, wargs, 256);
+                            if (strcmp(title, "sh") == 0) {
+                                _snwprintf(wcmd, 1024, L"-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \"%ls\" %ls", wpath, wargs);
+                                ShellExecuteW(NULL, L"open", L"powershell.exe", wcmd, NULL, SW_HIDE);
+                            } else {
+                                _snwprintf(wcmd, 1024, L"\"%ls\" %ls", wpath, wargs);
+                                ShellExecuteW(NULL, L"open", L"python.exe", wcmd, NULL, SW_HIDE);
+                            }
+                            show_peek_popup("Running verified skill on host");
+                        } else if (strcmp(kind, "host_attach") == 0 && detail[0]) {
+                            const char *bn = strrchr(detail, '\\');
+                            if (!bn) bn = strrchr(detail, '/');
+                            bn = bn ? bn + 1 : detail;
+                            snprintf(g.attached_label, sizeof(g.attached_label), "File: %.50s", bn);
+                            FILE *af = fopen(detail, "rb");
+                            if (af) {
+                                fseek(af, 0, SEEK_END);
+                                long sz = ftell(af);
+                                fseek(af, 0, SEEK_SET);
+                                const char *ext = strrchr(bn, '.');
+                                int is_img = ext && (_stricmp(ext, ".png") == 0 || _stricmp(ext, ".jpg") == 0 || _stricmp(ext, ".jpeg") == 0);
+                                if (is_img && sz > 0 && sz < 190000) {
+                                    uint8_t *raw = (uint8_t *)malloc((size_t)sz);
+                                    if (raw && fread(raw, 1, (size_t)sz, af) == (size_t)sz) {
+                                        static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+                                        size_t out_len = ((size_t)sz + 2) / 3 * 4;
+                                        char *enc = (char *)malloc(out_len + 1);
+                                        if (enc) {
+                                            size_t j = 0;
+                                            for (long k = 0; k < sz; k += 3) {
+                                                uint32_t v = ((uint32_t)raw[k] << 16) |
+                                                             ((k + 1 < sz) ? ((uint32_t)raw[k + 1] << 8) : 0u) |
+                                                             ((k + 2 < sz) ? (uint32_t)raw[k + 2] : 0u);
+                                                enc[j++] = b64[(v >> 18) & 63];
+                                                enc[j++] = b64[(v >> 12) & 63];
+                                                enc[j++] = (k + 1 < sz) ? b64[(v >> 6) & 63] : '=';
+                                                enc[j++] = (k + 2 < sz) ? b64[v & 63] : '=';
+                                            }
+                                            enc[j] = '\0';
+                                            free(g.attached_image_b64);
+                                            g.attached_image_b64 = enc;
+                                        }
+                                    }
+                                    free(raw);
+                                }
+                                fclose(af);
+                            }
+                            char msg[128];
+                            snprintf(msg, sizeof(msg), "Attached: %.80s", bn);
+                            show_peek_popup(msg);
+                            InvalidateRect(g.hwnd_main, NULL, FALSE);
+                        } else if (strcmp(kind, "ui_control") == 0) {
+                            if (strcmp(title, "summon") == 0) {
+                                set_expanded(1, 0);
+                                SetForegroundWindow(g.hwnd_main);
+                                if (detail[0]) show_peek_popup(detail);
+                            } else if (strcmp(title, "dismiss") == 0) {
+                                set_expanded(0, 1);
+                                if (g.hwnd_drawer) ShowWindow(g.hwnd_drawer, SW_HIDE);
+                            } else if (strcmp(title, "close_drawer") == 0) {
+                                if (g.hwnd_drawer) ShowWindow(g.hwnd_drawer, SW_HIDE);
+                            } else if (strcmp(title, "mute") == 0) {
+                                g.is_muted = 1;
+                                g.tts_replies_enabled = 0;
+                                InvalidateRect(g.hwnd_main, NULL, FALSE);
+                                show_peek_popup("Muted");
+                            } else if (strcmp(title, "unmute") == 0) {
+                                g.is_muted = 0;
+                                g.tts_replies_enabled = 1;
+                                InvalidateRect(g.hwnd_main, NULL, FALSE);
+                                show_peek_popup("Unmuted");
+                            } else if (strcmp(title, "start_highlight") == 0) {
+                                if (g.hwnd_highlight) {
+                                    int sw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+                                    int sh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+                                    int sx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+                                    int sy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+                                    SetWindowPos(g.hwnd_highlight, HWND_TOPMOST, sx, sy, sw, sh, SWP_SHOWWINDOW);
+                                    SetForegroundWindow(g.hwnd_highlight);
+                                    show_peek_popup("Drag any region to capture");
+                                }
+                            } else if (strcmp(title, "highlight_region") == 0) {
+                                int sw = GetSystemMetrics(SM_CXSCREEN);
+                                int sh = GetSystemMetrics(SM_CYSCREEN);
+                                if (sw <= 0) sw = 1920;
+                                if (sh <= 0) sh = 1080;
+                                int rx = 0, ry = 0, rw = sw / 3, rh = sh / 3;
+                                if (strcmp(detail, "full") == 0) {
+                                    rx = 0; ry = 0; rw = sw; rh = sh;
+                                } else if (detail[0] && strcmp(detail, "top_left") != 0) {
+                                    int px = 0, py = 0, pw = 0, ph = 0;
+                                    if (sscanf(detail, "%d,%d,%d,%d", &px, &py, &pw, &ph) == 4 && pw > 8 && ph > 8) {
+                                        rx = px; ry = py; rw = pw; rh = ph;
+                                    }
+                                }
+                                if (capture_screen_region_b64(rx, ry, rw, rh) == 0) {
+                                    show_peek_popup("Captured screen region — attached to chat");
+                                    InvalidateRect(g.hwnd_main, NULL, FALSE);
+                                }
+                            } else if (strcmp(title, "toast") == 0) {
+                                if (detail[0]) {
+                                    snprintf(g.dyn_title, sizeof(g.dyn_title), "Lila");
+                                    snprintf(g.dyn_sub, sizeof(g.dyn_sub), "%.120s", detail);
+                                    update_dynamic_island(1);
+                                    show_peek_popup(detail);
+                                }
+                            } else if (strcmp(title, "focus_tab") == 0) {
+                                int tab = 0;
+                                if (strcmp(detail, "hub") == 0) tab = 1;
+                                else if (strcmp(detail, "devices") == 0) tab = 2;
+                                else if (strcmp(detail, "capabilities") == 0) tab = 3;
+                                else if (strcmp(detail, "harness") == 0) tab = 4;
+                                else if (strcmp(detail, "tasks") == 0) tab = 5;
+                                g.drawer_tab = tab;
+                                g.drawer_scroll_y = 0;
+                                if (g.hwnd_drawer) {
+                                    ShowWindow(g.hwnd_drawer, SW_SHOW);
+                                    InvalidateRect(g.hwnd_drawer, NULL, FALSE);
+                                }
+                            }
+                        } else if (strcmp(kind, "os_act") == 0) {
+                            uint64_t now_act = lila_hal_now_ms();
+                            if (InterlockedCompareExchange(&g.act_killed, 1, 1) == 1 ||
+                                (g.last_human_input_ms > 0 && (now_act - g.last_human_input_ms) < LILA_ACT_HUMAN_YIELD_MS)) {
+                                show_peek_popup("Paused: human input priority");
+                                post_event_ack(ev_seq, 0, "blocked_human_or_kill_switch");
+                            } else {
+                                char evm[256] = {0};
+                                int arc = win32_exec_os_act(title, detail, evm, sizeof(evm));
+                                post_event_ack(ev_seq, (arc == 0) ? 1 : 0, evm);
+                            }
+                        } else if (title[0] && detail[0]) {
+                            snprintf(g.dyn_title, sizeof(g.dyn_title), "%s", title[0] ? title : "Lila Alert");
+                            snprintf(g.dyn_sub, sizeof(g.dyn_sub), "%.120s", detail);
+                            update_dynamic_island(1);
+                            show_peek_popup(detail);
+                        }
+                    }
                 }
             }
             free(ev_resp);
@@ -4203,6 +5112,8 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow) {
 
     if (lila_gdip_init(&g.gp) != 0) return 1;
     init_win_auth();
+    (void)lila_companion_srv_start(lila_http_json);
+    refresh_companion_qr();
     load_desktop_settings();
     ensure_wsl_daemon_alive();
     g.kbd_hook = SetWindowsHookExW(WH_KEYBOARD_LL, low_level_kbd_proc, hInst, 0);
@@ -4266,13 +5177,24 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow) {
         set_expanded(1, 0);
     }
 
+    g.ev_poll_stop = 0;
+    g.ev_poll_thread = CreateThread(NULL, 0, event_poll_thread_fn, NULL, 0, NULL);
+
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
 
+    InterlockedExchange(&g.ev_poll_stop, 1);
+    if (g.ev_poll_thread) {
+        WaitForSingleObject(g.ev_poll_thread, 1000);
+        CloseHandle(g.ev_poll_thread);
+        g.ev_poll_thread = NULL;
+    }
+
     if (g.kbd_hook) { UnhookWindowsHookEx(g.kbd_hook); g.kbd_hook = NULL; }
+    lila_companion_srv_stop();
     cleanup_win_auth();
     lila_gdip_shutdown(&g.gp);
     return 0;

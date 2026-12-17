@@ -369,12 +369,14 @@ static int schannel_json_once(
     int *out_should_close
 ) {
     *out_should_close = 1;
-    char req[8192];
     size_t blen = json_body ? strlen(json_body) : 0;
+    size_t req_cap = blen + 1024u;
+    char *req = (char *)malloc(req_cap);
+    if (!req) return -1;
     int rlen;
     if (json_body) {
         rlen = snprintf(
-            req, sizeof(req),
+            req, req_cap,
             "%s %s HTTP/1.1\r\n"
             "Host: 127.0.0.1:%u\r\n"
             "Authorization: Bearer %s\r\n"
@@ -387,7 +389,7 @@ static int schannel_json_once(
         );
     } else {
         rlen = snprintf(
-            req, sizeof(req),
+            req, req_cap,
             "%s %s HTTP/1.1\r\n"
             "Host: 127.0.0.1:%u\r\n"
             "Authorization: Bearer %s\r\n"
@@ -396,7 +398,9 @@ static int schannel_json_once(
             (auth && auth->bearer_token) ? auth->bearer_token : ""
         );
     }
-    if (rlen <= 0 || schannel_write(conn, req, (size_t)rlen) < 0) return -1;
+    int wrc = (rlen > 0 && (size_t)rlen < req_cap) ? schannel_write(conn, req, (size_t)rlen) : -1;
+    free(req);
+    if (wrc < 0) return -1;
 
     size_t raw_cap = (out_cap > 32768) ? (out_cap + 1024) : 32768;
     char *raw = (char *)malloc(raw_cap);

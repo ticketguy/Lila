@@ -49,6 +49,13 @@ static size_t inf_json_escape(const char *src, char *dst, size_t cap) {
     return o;
 }
 
+static int inf_hex_val(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+    if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+    return -1;
+}
+
 static int inf_json_get_string(const char *json, const char *key, char *out, size_t cap) {
     if (!json || !key || !out || cap == 0) return 0;
     char pat[128];
@@ -75,6 +82,28 @@ static int inf_json_get_string(const char *json, const char *key, char *out, siz
                 case '"':  out[i++] = '"';  break;
                 case '\\': out[i++] = '\\'; break;
                 case '/':  out[i++] = '/';  break;
+                case 'u': {
+                    int h0 = inf_hex_val(p[1]), h1 = p[1] ? inf_hex_val(p[2]) : -1;
+                    int h2 = (p[1] && p[2]) ? inf_hex_val(p[3]) : -1;
+                    int h3 = (p[1] && p[2] && p[3]) ? inf_hex_val(p[4]) : -1;
+                    if (h0 >= 0 && h1 >= 0 && h2 >= 0 && h3 >= 0) {
+                        unsigned cp = (unsigned)((h0 << 12) | (h1 << 8) | (h2 << 4) | h3);
+                        p += 4;
+                        if (cp < 0x80u) {
+                            out[i++] = (char)cp;
+                        } else if (cp < 0x800u && i + 2 < cap) {
+                            out[i++] = (char)(0xC0u | (cp >> 6));
+                            out[i++] = (char)(0x80u | (cp & 0x3Fu));
+                        } else if (i + 3 < cap) {
+                            out[i++] = (char)(0xE0u | (cp >> 12));
+                            out[i++] = (char)(0x80u | ((cp >> 6) & 0x3Fu));
+                            out[i++] = (char)(0x80u | (cp & 0x3Fu));
+                        }
+                    } else {
+                        out[i++] = 'u';
+                    }
+                    break;
+                }
                 default:   out[i++] = *p;   break;
             }
             p++;
@@ -636,6 +665,13 @@ static int build_oai_request_body(
             "\\n\\nIMPORTANT: Use the provided native function tools directly (do not print raw <tool_call> tags or dump full code in chat when asked to build/run/deliver something). "
             "You have real tools: host_open (open Windows/OS apps like File Explorer, URLs, or files), host_processes (inspect running host processes), "
             "web_search & web_fetch (live web search/fetch), capabilities_list (list all 12 C11 capabilities), devices_inspect (inspect host hardware/sensors AND all connected LilaHub devices), "
+            "ui_control (summon/dismiss/close_drawer/toast/focus_tab/mute/unmute/start_highlight/highlight_region), device_act (LIVE OS & paired-device input, full keyboard + modifier combos like alt+f4, win+d, alt+tab, ctrl+w, f1-f12), "
+            "host_files (search/attach files or images across user folders or any custom path), host_control (LIVE hardware/window control: minimize_window, maximize_window, close_window, swap_window, list_windows, focus_window, volume, media, brightness), "
+            "screen_observe (capture live screen/window PNG so you can visually see the user's screen and verify results), sensa_media (inspect audio/video/image media via Sensa), "
+            "Always verify your actions using the real host evidence returned (and screen_observe / list_windows when needed) before telling the user an action succeeded. "
+            "Recursive Learning Box & Root-Cause Protocol: never give up on a task or failure. (1) If no built-in tool fits, author a skill via skill_author and iterate in the sandbox until verified (exit_code==0); "
+            "(2) Promote & run sandbox-verified skills directly on the host device via skill_run(target='name@host'); "
+            "(3) On ANY failure, call harness_diagnose to inspect your before/after change journal, fix the root cause in the sandbox, and retry until it succeeds, "
             "plus sandbox_write -> sandbox_run -> artifact_create (deliver clickable apps/games).");
     }
     o += (size_t)snprintf(out_buf + o, out_cap - o, "\"}");
@@ -653,10 +689,11 @@ static int build_oai_request_body(
     /* Current user turn (text or multimodal with base64 PNG) */
     inf_json_escape(user_text, esc, 16384);
     if (params && params->image_base64 && params->image_base64[0]) {
+        const char *mime = (strncmp(params->image_base64, "/9j/", 4) == 0) ? "image/jpeg" : "image/png";
         o += (size_t)snprintf(out_buf + o, out_cap - o,
             ",{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"%s\"},"
-            "{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,%s\"}}]}]",
-            esc, params->image_base64);
+            "{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:%s;base64,%s\"}}]}]",
+            esc, mime, params->image_base64);
     } else {
         o += (size_t)snprintf(out_buf + o, out_cap - o, ",{\"role\":\"user\",\"content\":\"%s\"}]", esc);
     }
@@ -680,7 +717,17 @@ static int build_oai_request_body(
             "{\"type\":\"function\",\"function\":{\"name\":\"devices_inspect\",\"description\":\"Inspect live host hardware, thermals, fans, battery, components, and all connected LilaHub devices.\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}},"
             "{\"type\":\"function\",\"function\":{\"name\":\"file_search\",\"description\":\"Search workspace files for text (content) or list files (target dir).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}}}}},"
             "{\"type\":\"function\",\"function\":{\"name\":\"file_edit\",\"description\":\"Edit a workspace file using old\\n<<<REPLACE>>>\\nnew in content (requires owner approval).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"schedule_task\",\"description\":\"Schedule a background autonomous task (target=reminder|health_watch|file_watch|device_watch, content=target_or_message).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}}}"
+            "{\"type\":\"function\",\"function\":{\"name\":\"schedule_task\",\"description\":\"Schedule a background autonomous task (target=reminder|health_watch|file_watch|device_watch, content=target_or_message).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}}},"
+            "{\"type\":\"function\",\"function\":{\"name\":\"ui_control\",\"description\":\"Control the Lila Island UI (target=summon|dismiss|close_drawer|toast|focus_tab|mute|unmute|start_highlight|highlight_region, content=optional message, tab name system|hub|devices|capabilities|harness|tasks, or region top_left|full|x,y,w,h).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
+            "{\"type\":\"function\",\"function\":{\"name\":\"device_act\",\"description\":\"Perform a safe gated OS or paired-device action (target=local:click|local:type|local:key|local:scroll|<device_id>:<action>, content=x,y,text). Respects dry-run preview, Double-Esc kill switch, and human input priority.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
+            "{\"type\":\"function\",\"function\":{\"name\":\"skill_author\",\"description\":\"Skill Book: author and sandbox-verify a new reusable Python/sh skill (target=name or name:sh, content=script supporting --self-test).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}}},"
+            "{\"type\":\"function\",\"function\":{\"name\":\"skill_run\",\"description\":\"Run a sandbox-verified skill (target=name for sandbox, or target=name@host to promote & run natively on the host OS device, content=optional arg).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
+            "{\"type\":\"function\",\"function\":{\"name\":\"harness_diagnose\",\"description\":\"Inspect recent before/after change journal, verified skills, and live action status to diagnose root causes of any failure.\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}},"
+            "{\"type\":\"function\",\"function\":{\"name\":\"skill_list\",\"description\":\"List the Skill Book protocol rules and all verified dynamic skills.\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}},"
+            "{\"type\":\"function\",\"function\":{\"name\":\"host_files\",\"description\":\"Search user folders (Downloads, Desktop, Documents, Pictures, Videos, Music) recursively or any custom path/drive (e.g. C:\\\\Workstation) for files/images (target=path or filename query, content=optional 'attach').\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
+            "{\"type\":\"function\",\"function\":{\"name\":\"host_control\",\"description\":\"Control host OS windows, media, volume, or brightness (target=minimize_window|maximize_window|close_window|swap_window|list_windows|focus_window|volume_set|volume_up|volume_down|volume_mute|media_next|media_prev|media_play_pause|brightness_set|brightness_up|brightness_down, content=window title or 0-100).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
+            "{\"type\":\"function\",\"function\":{\"name\":\"screen_observe\",\"description\":\"Capture the live host screen (target=full or window:<title>) so you can visually see what is on screen and verify actions.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
+            "{\"type\":\"function\",\"function\":{\"name\":\"sensa_media\",\"description\":\"Inspect audio/video/image media file or URL using Sensa media kernels.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}}}"
             "]");
     }
 
@@ -1019,10 +1066,11 @@ static int build_ant_request_body(
     }
     inf_json_escape(user_text, esc, 16384);
     if (params && params->image_base64 && params->image_base64[0]) {
+        const char *mime = (strncmp(params->image_base64, "/9j/", 4) == 0) ? "image/jpeg" : "image/png";
         o += (size_t)snprintf(out_buf + o, out_cap - o,
-            "%s{\"role\":\"user\",\"content\":[{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"image/png\",\"data\":\"%s\"}},"
+            "%s{\"role\":\"user\",\"content\":[{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"%s\",\"data\":\"%s\"}},"
             "{\"type\":\"text\",\"text\":\"%s\"}]}]",
-            first ? "" : ",", params->image_base64, esc);
+            first ? "" : ",", mime, params->image_base64, esc);
     } else {
         o += (size_t)snprintf(out_buf + o, out_cap - o,
             "%s{\"role\":\"user\",\"content\":\"%s\"}]",
@@ -1047,7 +1095,17 @@ static int build_ant_request_body(
             "{\"name\":\"devices_inspect\",\"description\":\"Inspect live host hardware, thermals, fans, battery, components, and all connected LilaHub devices.\",\"input_schema\":{\"type\":\"object\",\"properties\":{}}},"
             "{\"name\":\"file_search\",\"description\":\"Search workspace files for text (content) or list files (target dir).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}}}},"
             "{\"name\":\"file_edit\",\"description\":\"Edit a workspace file using old\\n<<<REPLACE>>>\\nnew in content (requires owner approval).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}},"
-            "{\"name\":\"schedule_task\",\"description\":\"Schedule a background autonomous task (target=reminder|health_watch|file_watch|device_watch, content=target_or_message).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}}"
+            "{\"name\":\"schedule_task\",\"description\":\"Schedule a background autonomous task (target=reminder|health_watch|file_watch|device_watch, content=target_or_message).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}},"
+            "{\"name\":\"ui_control\",\"description\":\"Control the Lila Island UI (target=summon|dismiss|close_drawer|toast|focus_tab|mute|unmute|start_highlight|highlight_region, content=optional message, tab name system|hub|devices|capabilities|harness|tasks, or region top_left|full|x,y,w,h).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
+            "{\"name\":\"device_act\",\"description\":\"Perform a safe gated OS or paired-device action (target=local:click|local:type|local:key|local:scroll|<device_id>:<action>, content=x,y,text). Respects dry-run preview, Double-Esc kill switch, and human input priority.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
+            "{\"name\":\"skill_author\",\"description\":\"Skill Book: author and sandbox-verify a new reusable Python/sh skill (target=name or name:sh, content=script supporting --self-test).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}},"
+            "{\"name\":\"skill_run\",\"description\":\"Run a sandbox-verified skill (target=name for sandbox, or target=name@host to promote & run natively on the host OS device, content=optional arg).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
+            "{\"name\":\"harness_diagnose\",\"description\":\"Inspect recent before/after change journal, verified skills, and live action status to diagnose root causes of any failure.\",\"input_schema\":{\"type\":\"object\",\"properties\":{}}},"
+            "{\"name\":\"skill_list\",\"description\":\"List the Skill Book protocol rules and all verified dynamic skills.\",\"input_schema\":{\"type\":\"object\",\"properties\":{}}},"
+            "{\"name\":\"host_files\",\"description\":\"Search user folders (Downloads, Desktop, Documents, Pictures, Videos, Music) recursively or any custom path/drive (e.g. C:\\\\Workstation) for files/images (target=path or filename query, content=optional 'attach').\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
+            "{\"name\":\"host_control\",\"description\":\"Control host OS windows, media, volume, or brightness (target=minimize_window|maximize_window|close_window|swap_window|list_windows|focus_window|volume_set|volume_up|volume_down|volume_mute|media_next|media_prev|media_play_pause|brightness_set|brightness_up|brightness_down, content=window title or 0-100).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
+            "{\"name\":\"screen_observe\",\"description\":\"Capture the live host screen (target=full or window:<title>) so you can visually see what is on screen and verify actions.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
+            "{\"name\":\"sensa_media\",\"description\":\"Inspect audio/video/image media file or URL using Sensa media kernels.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}}"
             "]");
     }
 

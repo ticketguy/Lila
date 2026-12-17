@@ -42,11 +42,20 @@ typedef struct {
 } LilaBgEvent;
 
 typedef struct {
-    LilaTask    tasks[LILA_MAX_TASKS];
-    LilaBgEvent events[LILA_MAX_EVENTS];
-    int         event_count;
-    uint64_t    next_seq;
-    uint32_t    next_task_num;
+    uint64_t seq;
+    int      acked;
+    int      ok;
+    char     evidence[512];
+} LilaEventAck;
+
+typedef struct {
+    LilaTask     tasks[LILA_MAX_TASKS];
+    LilaBgEvent  events[LILA_MAX_EVENTS];
+    LilaEventAck acks[LILA_MAX_EVENTS];
+    int          event_count;
+    int          ack_count;
+    uint64_t     next_seq;
+    uint32_t     next_task_num;
 } LilaTaskEngine;
 
 void lila_tasks_init(LilaTaskEngine *eng);
@@ -62,6 +71,12 @@ int lila_tasks_add(
 );
 
 int lila_tasks_remove(LilaTaskEngine *eng, const char *task_id);
+
+uint64_t lila_tasks_emit_event(LilaTaskEngine *eng, const char *kind,
+                               const char *title, const char *detail);
+
+void lila_tasks_ack_event(LilaTaskEngine *eng, uint64_t seq, int ok, const char *evidence);
+int  lila_tasks_get_ack(const LilaTaskEngine *eng, uint64_t seq, int *out_ok, char *out_evidence, size_t cap);
 
 /* Evaluates due tasks; returns number of new events emitted */
 int lila_tasks_tick(LilaTaskEngine *eng, LilaHub *hub);

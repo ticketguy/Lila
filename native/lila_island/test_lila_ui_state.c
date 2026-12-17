@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "lila_ui_state.h"
+#include "lila_qr.h"
 
 int main(void) {
     LilaUiState ui;
@@ -40,6 +41,21 @@ int main(void) {
         lila_ui_push_message(&ui, i % 2, "Hello from pure C11 Island UI!");
     }
     assert(ui.msg_count == LILA_UI_MAX_MSGS);
+
+    /* Pure-C11 QR Version 4-L encoder tests */
+    uint8_t qr[LILA_QR_SIZE * LILA_QR_SIZE];
+    assert(lila_qr_encode("http://192.168.1.42:8768/?pair=a1b2c3d4e5f6", qr) == 0);
+    /* Top-left, top-right, bottom-left finder corners + centers */
+    assert(qr[0 * LILA_QR_SIZE + 0] == 1 && qr[3 * LILA_QR_SIZE + 3] == 1);
+    assert(qr[0 * LILA_QR_SIZE + (LILA_QR_SIZE - 1)] == 1 && qr[3 * LILA_QR_SIZE + (LILA_QR_SIZE - 4)] == 1);
+    assert(qr[(LILA_QR_SIZE - 1) * LILA_QR_SIZE + 0] == 1 && qr[(LILA_QR_SIZE - 4) * LILA_QR_SIZE + 3] == 1);
+    /* Alignment pattern center at (26,26) and dark module at (8,25) */
+    assert(qr[26 * LILA_QR_SIZE + 26] == 1);
+    assert(qr[25 * LILA_QR_SIZE + 8] == 1);
+    /* Reject empty or >78-byte payload */
+    assert(lila_qr_encode("", qr) == -1);
+    assert(lila_qr_encode("1234567890123456789012345678901234567890123456789012345678901234567890123456789", qr) == -1);
+    printf("[PASS] test_lila_qr (33x33 Version 4-L, finders + alignment + dark module verified)\n");
 
     printf("[PASS] test_lila_ui_state (state_size=%zu bytes, zero malloc, centered modal verified)\n",
            sizeof(LilaUiState));

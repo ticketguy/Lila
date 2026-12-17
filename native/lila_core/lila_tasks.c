@@ -25,8 +25,8 @@ static void json_esc(const char *src, char *dst, size_t cap) {
     dst[o] = '\0';
 }
 
-static void push_event(LilaTaskEngine *eng, const char *kind, const char *title, const char *detail) {
-    if (!eng) return;
+static uint64_t push_event(LilaTaskEngine *eng, const char *kind, const char *title, const char *detail) {
+    if (!eng) return 0;
     if (eng->event_count >= LILA_MAX_EVENTS) {
         memmove(&eng->events[0], &eng->events[1], sizeof(LilaBgEvent) * (LILA_MAX_EVENTS - 1));
         eng->event_count = LILA_MAX_EVENTS - 1;
@@ -38,6 +38,46 @@ static void push_event(LilaTaskEngine *eng, const char *kind, const char *title,
     snprintf(ev->kind, sizeof(ev->kind), "%s", kind ? kind : "task");
     snprintf(ev->title, sizeof(ev->title), "%s", title ? title : "Lila Background");
     snprintf(ev->detail, sizeof(ev->detail), "%s", detail ? detail : "");
+    return ev->seq;
+}
+
+uint64_t lila_tasks_emit_event(LilaTaskEngine *eng, const char *kind,
+                               const char *title, const char *detail) {
+    return push_event(eng, kind, title, detail);
+}
+
+void lila_tasks_ack_event(LilaTaskEngine *eng, uint64_t seq, int ok, const char *evidence) {
+    if (!eng || seq == 0) return;
+    for (int i = 0; i < eng->ack_count; ++i) {
+        if (eng->acks[i].seq == seq) {
+            eng->acks[i].acked = 1;
+            eng->acks[i].ok = ok ? 1 : 0;
+            snprintf(eng->acks[i].evidence, sizeof(eng->acks[i].evidence), "%.511s", evidence ? evidence : "");
+            return;
+        }
+    }
+    if (eng->ack_count >= LILA_MAX_EVENTS) {
+        memmove(&eng->acks[0], &eng->acks[1], sizeof(LilaEventAck) * (LILA_MAX_EVENTS - 1));
+        eng->ack_count = LILA_MAX_EVENTS - 1;
+    }
+    LilaEventAck *a = &eng->acks[eng->ack_count++];
+    memset(a, 0, sizeof(*a));
+    a->seq = seq;
+    a->acked = 1;
+    a->ok = ok ? 1 : 0;
+    snprintf(a->evidence, sizeof(a->evidence), "%.511s", evidence ? evidence : "");
+}
+
+int lila_tasks_get_ack(const LilaTaskEngine *eng, uint64_t seq, int *out_ok, char *out_evidence, size_t cap) {
+    if (!eng || seq == 0) return 0;
+    for (int i = 0; i < eng->ack_count; ++i) {
+        if (eng->acks[i].seq == seq && eng->acks[i].acked) {
+            if (out_ok) *out_ok = eng->acks[i].ok;
+            if (out_evidence && cap > 0) snprintf(out_evidence, cap, "%s", eng->acks[i].evidence);
+            return 1;
+        }
+    }
+    return 0;
 }
 
 void lila_tasks_init(LilaTaskEngine *eng) {
