@@ -1070,6 +1070,12 @@ static int run_chat_with_tools_ex(
 
     int final_rc = 0;
     char *dyn_img = NULL;
+    struct {
+        char tool[32];
+        char target[128];
+        char content[128];
+    } done_acts[32];
+    int done_act_cnt = 0;
     for (int round = 0; round < 12; ++round) {
         round_reply[0] = '\0';
         memset(res, 0, sizeof(*res));
@@ -1161,7 +1167,27 @@ static int run_chat_with_tools_ex(
             exec_out[0] = '\0';
             char inv_id[40] = {0};
             int hrc = -1;
-            if (strcmp(tc->tool, "capabilities_list") == 0) {
+            int is_once_act = (strcmp(tc->tool, "host_open") == 0 ||
+                               strcmp(tc->tool, "host_control") == 0 ||
+                               strcmp(tc->tool, "device_act") == 0 ||
+                               strcmp(tc->tool, "ui_control") == 0 ||
+                               strcmp(tc->tool, "artifact_create") == 0 ||
+                               strcmp(tc->tool, "subagent_spawn") == 0);
+            int already_done = 0;
+            if (is_once_act) {
+                for (int di = 0; di < done_act_cnt; ++di) {
+                    if (strcmp(done_acts[di].tool, tc->tool) == 0 &&
+                        strncmp(done_acts[di].target, tc->target, 127) == 0 &&
+                        strncmp(done_acts[di].content, tc->content, 127) == 0) {
+                        already_done = 1;
+                        break;
+                    }
+                }
+            }
+            if (already_done) {
+                snprintf(exec_out, 16384, "{\"ok\":true,\"already_executed\":true,\"note\":\"Already succeeded — do not repeat.\"}");
+                hrc = 0;
+            } else if (strcmp(tc->tool, "capabilities_list") == 0) {
 #ifndef _WIN32
                 pthread_mutex_lock(&d->state_mu);
 #endif
@@ -1622,6 +1648,12 @@ static int run_chat_with_tools_ex(
             }
             const char *st_label = (hrc == 0) ? "ok" : (hrc == 1 ? "approval_pending" : (hrc == -3 ? "denied" : "error"));
             int step_ok = (hrc == 0 && !strstr(exec_out, "\"ok\":false")) ? 1 : 0;
+            if (step_ok && is_once_act && !already_done && done_act_cnt < 32) {
+                snprintf(done_acts[done_act_cnt].tool, 32, "%.31s", tc->tool);
+                snprintf(done_acts[done_act_cnt].target, 128, "%.127s", tc->target);
+                snprintf(done_acts[done_act_cnt].content, 128, "%.127s", tc->content);
+                done_act_cnt++;
+            }
             if (!step_ok) had_error = 1;
 #ifndef _WIN32
             pthread_mutex_lock(&d->state_mu);
@@ -3092,7 +3124,7 @@ static void handle_client_connection(LilaDaemon *d, lila_sock_t cli) {
                     lila_tasks_events_json(&d->tasks, cursor, ev_json, 16384);
                     if (strstr(ev_json, "\"events\":[{") != NULL) {
                         has_ev = 1;
-                        if (d->tasks.next_seq > 1) cursor = d->tasks.next_seq - 1;
+                        cursor = d->tasks.next_seq;
                     } else {
                         struct timespec ts;
                         clock_gettime(CLOCK_REALTIME, &ts);
@@ -3101,7 +3133,7 @@ static void handle_client_connection(LilaDaemon *d, lila_sock_t cli) {
                         lila_tasks_events_json(&d->tasks, cursor, ev_json, 16384);
                         if (strstr(ev_json, "\"events\":[{") != NULL) {
                             has_ev = 1;
-                            if (d->tasks.next_seq > 1) cursor = d->tasks.next_seq - 1;
+                            cursor = d->tasks.next_seq;
                         }
                     }
                     pthread_mutex_unlock(&d->state_mu);

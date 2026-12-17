@@ -419,6 +419,7 @@ typedef struct {
     int             ctx_msg_idx;
     char           *attached_image_b64;
     uint64_t        last_event_cursor;
+    uint64_t        last_executed_seq;
     HANDLE          ev_poll_thread;
     HANDLE          dhash_thread;
     volatile LONG   ev_poll_stop;
@@ -5489,6 +5490,8 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                         char kind[32] = {0}, title[64] = {0}, detail[256] = {0};
                         const char *sp = strstr(ev_obj, "\"seq\":");
                         uint64_t ev_seq = sp ? (uint64_t)strtoull(sp + 6, NULL, 10) : 0;
+                        if (ev_seq > 0 && ev_seq <= g.last_executed_seq) continue;
+                        if (ev_seq > g.last_executed_seq) g.last_executed_seq = ev_seq;
                         (void)json_extract_str(ev_obj, "kind", kind, sizeof(kind));
                         (void)json_extract_str(ev_obj, "title", title, sizeof(title));
                         (void)json_extract_str(ev_obj, "detail", detail, sizeof(detail));
