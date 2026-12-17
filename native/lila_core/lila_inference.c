@@ -669,6 +669,7 @@ static int build_oai_request_body(
             "host_files (search/attach files or images across user folders or any custom path), host_control (LIVE hardware/window control: minimize_window, maximize_window, close_window, swap_window, list_windows, focus_window, volume, media, brightness), "
             "screen_observe (capture live screen/window PNG so you can visually see the user's screen and verify results), sensa_media (inspect audio/video/image media via Sensa), "
             "Always verify your actions using the real host evidence returned (and screen_observe / list_windows when needed) before telling the user an action succeeded. "
+            "Prefer built-in live tools first: use host_control(focus_window) + device_act(local:key, \\\"ctrl+w\\\") for closing a browser tab or local:move/local:click for mouse control instead of authoring taskkill/powershell skills. "
             "Recursive Learning Box & Root-Cause Protocol: never give up on a task or failure. (1) If no built-in tool fits, author a skill via skill_author and iterate in the sandbox until verified (exit_code==0); "
             "(2) Promote & run sandbox-verified skills directly on the host device via skill_run(target='name@host'); "
             "(3) On ANY failure, call harness_diagnose to inspect your before/after change journal, fix the root cause in the sandbox, and retry until it succeeds, "

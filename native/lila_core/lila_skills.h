@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-#define LILA_MAX_SKILLS 32
+#define LILA_MAX_SKILLS 128
 
 typedef struct {
     int  active;

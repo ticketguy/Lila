@@ -247,17 +247,17 @@ static void extract_json_str(const char *json, const char *key, char *out, size_
 }
 
 static void handle_client(SOCKET c, const char *peer_ip) {
-    DWORD tv = 2000;
+    DWORD tv = 5000;
     setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv, sizeof(tv));
 
-    char *buf = (char *)malloc(32768);
+    char *buf = (char *)malloc(327680);
     if (!buf) { closesocket(c); return; }
 
     int total = 0;
     int hdr_end = -1;
     int content_len = 0;
-    while (total < 32767) {
-        int n = recv(c, buf + total, 32767 - total, 0);
+    while (total < 327679) {
+        int n = recv(c, buf + total, 327679 - total, 0);
         if (n <= 0) break;
         total += n;
         buf[total] = '\0';
@@ -269,7 +269,7 @@ static void handle_client(SOCKET c, const char *peer_ip) {
                 if (ci_header_value(buf, "Content-Length", cl, sizeof(cl))) {
                     content_len = atoi(cl);
                     if (content_len < 0) content_len = 0;
-                    if (content_len > 24000) content_len = 24000;
+                    if (content_len > 300000) content_len = 300000;
                 }
             }
         }
@@ -369,7 +369,7 @@ static void handle_client(SOCKET c, const char *peer_ip) {
             char node_id[64], dtype[32], caps[128];
             extract_json_str(body, "node_id", node_id, sizeof(node_id), "phone-web");
             extract_json_str(body, "device_type", dtype, sizeof(dtype), "phone");
-            extract_json_str(body, "capabilities", caps, sizeof(caps), "chat,telemetry,vibrate,notify");
+            extract_json_str(body, "capabilities", caps, sizeof(caps), "chat,voice,camera,eye,telemetry,vibrate,notify");
             char reg_body[512];
             snprintf(reg_body, sizeof(reg_body),
                      "{\"node_id\":\"%s\",\"device_type\":\"%s\","
@@ -393,6 +393,16 @@ static void handle_client(SOCKET c, const char *peer_ip) {
             free(resp);
             const char *ok = "{\"ok\":true,\"cancelled\":true}";
             send_http(c, 200, "OK", "application/json", ok, strlen(ok));
+        } else if (strcmp(method, "POST") == 0 && strcmp(path, "/api/eye_frame") == 0) {
+            char *resp = (char *)calloc(1, 2048);
+            if (resp && g_srv.daemon_fn &&
+                g_srv.daemon_fn("POST", "/screen/frame", body, resp, 2048) == 0 && resp[0]) {
+                send_http(c, 200, "OK", "application/json", resp, strlen(resp));
+            } else {
+                const char *err = "{\"error\":\"daemon_unavailable\"}";
+                send_http(c, 502, "Bad Gateway", "application/json", err, strlen(err));
+            }
+            free(resp);
         } else if (strcmp(method, "POST") == 0 && strcmp(path, "/api/chat") == 0) {
             char *resp = (char *)calloc(1, 32768);
             if (resp && g_srv.daemon_fn &&

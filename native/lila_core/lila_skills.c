@@ -179,7 +179,26 @@ int lila_skills_author(
         }
         if (slot < 0 && !sb->skills[i].active) slot = i;
     }
-    if (slot < 0) return -2;
+    if (slot < 0) {
+        for (int i = 0; i < LILA_MAX_SKILLS; ++i) {
+            if (sb->skills[i].active && sb->skills[i].runs == 0) {
+                if (sb->skills[i].path[0]) remove(sb->skills[i].path);
+                memset(&sb->skills[i], 0, sizeof(sb->skills[i]));
+                if (sb->count > 0) sb->count--;
+                slot = i;
+                break;
+            }
+        }
+    }
+    if (slot < 0) {
+        if (verify_out && verify_cap > 0) {
+            snprintf(verify_out, verify_cap,
+                     "skill_book_full (%d/%d) — remove unused skill first",
+                     sb->count, LILA_MAX_SKILLS);
+        }
+        remove(spath);
+        return -2;
+    }
 
     LilaSkill *s = &sb->skills[slot];
     if (!s->active) sb->count++;

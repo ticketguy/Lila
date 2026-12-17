@@ -372,7 +372,7 @@ static int exec_tool_now(LilaHarness *h, const char *tool, const char *target_ar
             NULL
         };
         const char *argv_lnx[] = { "ps", "-eo", "pid,comm,%cpu,%mem", "--sort=-%cpu", NULL };
-        LilaExecRequest req = { is_wsl_env() ? argv_wsl : argv_lnx, NULL, 5000u, out_cap > 1 ? (out_cap - 1) : 0, 512u, 0 };
+        LilaExecRequest req = { is_wsl_env() ? argv_wsl : argv_lnx, NULL, 8000u, out_cap > 1 ? (out_cap - 1) : 0, 512u, 0 };
         LilaExecResult res;
         int rc = lila_sandbox_exec(&req, out_buf, out_cap, &res);
         record_trace(h, tool, (rc == 0 && res.exit_code == 0) ? "ok" : "error",
