@@ -4,10 +4,11 @@
 
 **Lila** is composed of independent, standalone-capable Pure-C11 engines connected together by **LilaHub (ABI v1)** with zero `.NET` and zero Python in the core daemon or desktop UI:
 
-1. **Windows Desktop Presence (`native/lila_island/lila_island.exe`, `~14 MB` RAM):**
-   - Translucent frosted-glass floating Island (collapsed `64×64` orb, tucked `22×56` hover-restoring edge tab, expanded `380×560` panel) + borderless floating Dynamic Island pill (`LWA_COLORKEY` transparency) + 5-tab **System Info & Harness Hub** (`520×600`: `System Info`, `Hub`, `Devices`, `Capabilities`, `Harness`).
-   - Connects over **persistent HTTP/1.1 Keep-Alive mTLS 1.2** (`lila_schannel.c` via native Windows Schannel + Credential Manager + `CurrentUser\MY` cert + constant-time SHA-256 server pin) with transparent auto-reconnect and a silent WSL2 keep-alive supervisor.
-   - Auto-loads persistent chat history, provides bubble context actions (`Copy`, `Reply`, `Forward`, `Highlight`) and clickable `Open <artifact>` pills, streams Kokoro-82M voice replies clause-by-clause via a 16-slot queue + `PlaySoundW`, and uses Windows `System.Speech` for PTT (`Right Ctrl` / Mic) and **Always-Active Voice Mode** (`Fn+P` / `Pause`).
+1. **Windows Desktop Presence & Native HTTPS Phone Companion (`native/lila_island/lila_island.exe`, `v2.9.0`):**
+   - Translucent frosted-glass floating Island + borderless floating Dynamic Island pill + **Ambient "No-UI" brain control** (`POST /ui/control` / `ui_control`) + **6-tab Hub & Tasks Drawer** (`System Info`, `Hub`, `Devices`, `Capabilities`, `Harness`, `Tasks`).
+   - Connects over **persistent HTTP/1.1 Keep-Alive mTLS 1.2** (`lila_schannel.c`) with `400 ms` background event polling + two-way `/events/ack`.
+   - Hosts the **Blue Knight Windows Driver** (`ui_tree`, `screen_observe` JPEG capture, `KEYEVENTF_UNICODE` typing, `double_click`, `right_click`, `drag`, clipboard, `host_control`) and the **Native Win32 SChannel HTTPS Phone Companion** (`lila_companion_srv.c` + `lila_qr.c` on `:8768` with direct camera `Eye`, `Mic`, and `File` upload).
+   - Auto-loads persistent chat history, provides bubble context actions (`Copy`, `Reply`, `Forward`, `Highlight`) and clickable `Open <artifact>` pills, streams Kokoro-82M voice replies clause-by-clause, and supports `Right Ctrl` / `Fn+P` Always-Active Voice.
 2. **Headless Pure-C11 Daemon, CLI & Relay (`native/lila-daemon-c11`, `native/lila-cli`, `native/lila-relay`):**
    - Uses a provider-neutral Pure-C11 inference interface (`lila_inference.h` / `lila_inference.c`): **ASI v2.7** (default, `liblila_asi.so` via `dlopen`, zero changes to `engine/asi/`), any **OpenAI-compatible HTTP/HTTPS endpoint** (local servers, custom routers, OpenAI, Gemini, OpenRouter, Groq), or **direct Anthropic `/v1/messages`** (`LILA_LLM_PROVIDER=anthropic`), served over persistent Keep-Alive mTLS REST + SSE on `https://127.0.0.1:8765`.
    - **Architectural rule:** The model only proposes actions; Lila's C11 harness (`lila_policy`, OIA approvals, `lila_sandbox`) authorizes and executes every tool call (`sandbox_write`, `sandbox_run`, `artifact_create`, etc.) and persists turns to `~/.local/share/lila/conversations/history.jsonl`.
@@ -47,8 +48,14 @@ flowchart LR
 
 | Endpoint | Module | Purpose |
 |---|---|---|
-| `GET /health`, `/status` | `lila_daemon` | Runtime state, ASI model, decode `tok/s`, prefill `ms`, mTLS, OIA, uptime |
-| `POST /chat`, `POST /chat/cancel` | `lila_asi_bridge` | JSON or live SSE token streaming with automatic live capability/hardware telemetry |
+| `GET /health`, `/status` | `lila_daemon` | Runtime state, ASI model, `harness_version`, `blue_knight_version`, `tok/s`, `prefill_ms`, mTLS, OIA |
+| `POST /chat`, `POST /chat/cancel` | `lila_asi_bridge` | JSON or live SSE token streaming (supports `image_base64` vision + 12-round tool loop) |
+| `GET /events`, `POST /events/ack` | `lila_tasks` | Real-time host action queue + two-way host execution evidence |
+| `POST /ui/tree`, `POST /screen/frame` | `lila-perception` | Blue Knight live UI accessibility tree + JPEG screen / Phone External Eye frames |
+| `GET /subagents`, `POST /subagents/spawn` | `lila-harness` | Thread-safe C11 background subagent workers (`subagent_spawn`/`status`/`list`) |
+| `GET /tasks`, `POST /tasks/add`, `/tasks/tick` | `lila_tasks` | Autonomous background reminders, health/file/device watches |
+| `POST /skills/author`, `GET /skills`, `POST /skills/run` | `lila-capabilities` | Unlimited Dynamic Skill Book with sandbox `--self-test`, anti-spam dedup, `@host` promotion |
+| `GET /harness/journal`, `POST /ui/control` | `lila-harness` | 16-entry before/after Change Journal + brain-controlled Island UI actions |
 | `GET /hub/status` | `lila_hub` | Auto-discovered standalones, drop-in plugins, and Edge/MCU nodes |
 | `GET /sentinel/triage` | `lila_system` | Live CPU model/cores/MHz/%, load, RAM/Swap, Disk, Daemon RSS, uptime |
 | `GET /sensa/status` | `lila_sensa` | Verified native C11 Sensa vision & audio kernel status (`8/8`) |

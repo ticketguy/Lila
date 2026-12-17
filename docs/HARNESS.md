@@ -66,3 +66,14 @@ If `LilaCore` is the brain that decides what it wants to do, the **Harness** (`s
   - `test_oia_approval_integration`, `test_oia_public_api`, `test_capability_manifests`, `test_approval_continuation`, `test_remaining_fixes_audit`, `test_daemon_background_scheduler`: **54 passed, 0 failed in 2.514s**.
 - **Standalone Capability Engine (Phases 1–3), `sandbox_run` & Combined Regression Run:**
   - `test_capability_engine`, `test_capability_engine_phases2_3`, `test_phase1_core_intelligence`, `test_conversation_reliability`, `test_static_prefix_and_lazy_tools`, `test_harness_completion`, `test_service_voice_api`, `test_daemon_approvals`, `test_daemon_m6_m8_http`, `test_m10_capability_learning`, `test_capability_manifests`, `test_remaining_fixes_audit`: **123 passed, 0 failed in 48.028s**.
+
+---
+
+## v2.9.0 Pure-C11 Harness, Blue Knight & Subagents Update
+- **Blue Knight Cross-OS Computer Use (`lila_act.c`, `lila_daemon.c`, `lila_island_win32.c`, `companion/lila_host_agent.py`):**
+  - `ui_tree` (`POST /ui/tree`) returns live semantic UI elements `{role, name, x, y, w, h}` on Windows (Win32 + UIA), macOS (`AXUIElement`), and Linux (`AT-SPI`).
+  - `device_act` supports `click`, `double_click`, `right_click`, `move`, `drag`, `scroll`, `key` (full modifier combos), `KEYEVENTF_UNICODE` `type`, `clipboard_set`, and `clipboard_get`, guarded by Double-`Esc` emergency kill switch, `1500 ms` Human Input Priority, and `lila_frame_dhash64` perception diffing.
+- **C11 Harness Subagent Spawner (`subagent_spawn`, `subagent_status`, `subagent_list`, `GET /subagents`, `POST /subagents/spawn`):**
+  - 16 thread-safe background worker slots executing `run_chat_with_tools` in parallel and emitting `subagent_done` events.
+- **Unlimited Dynamic Skill Book (`lila_skills.h/.c`) & 12-Round Root-Cause Loop:**
+  - Dynamically growing heap-allocated skill registry with `--self-test` sandbox verification, anti-spam code/description deduplication (`reused_existing_skill:<name>`), `@host` promotion, and a 16-entry before/after Change Journal (`harness_diagnose`, `GET /harness/journal`).

@@ -96,3 +96,12 @@ To avoid inline PowerShell `Add-Type` scripts being flagged by Windows AMSI or s
 
 ## Note on Earlier Draft Docs Corrected Here
 If you remember earlier notes mentioning `IIslandHost`, `IslandShellForm`, `ApprovalCardControl`, `Global\LilaDesktop.VoiceInput.<SID>`, target `"LilaDesktop/ApiToken"`, or claims that the Island lacked a `Speaking` state, equalizer, or `/tasks` feeds: those belonged to early prototypes. In the current codebase, Island hosting lives in `MainForm.cs` + `Island/*`, Credential Manager uses `"Lila.Desktop/127.0.0.1:8765"`, `Speaking`/equalizer/SSE `/events/stream`/`HarnessInspectorForm` are all live, and the Right Ctrl / Pause shortcut hold bug is fixed and regression-tested in `ShortcutAndLifecycleTests.cs`.
+
+---
+
+## v2.9.0 Pure-C11 Island, Blue Knight & HTTPS Phone Companion Update
+The legacy `.NET` `Lila.Desktop.exe` has been retired in favor of the Pure-C11 `native/lila_island/lila_island.exe`:
+- **6-Tab Hub & Tasks Drawer:** Separates **Tasks** (Tab 5) from **Harness** (Tab 4), alongside `System Info`, `Hub`, `Devices`, and `Capabilities`.
+- **Ambient "No-UI" Control (`POST /ui/control`):** Lets Lila summon, dismiss, close drawer, toast, switch tabs, mute/unmute, and highlight screen regions on demand.
+- **Native Win32 HTTPS Phone Companion (`lila_companion_srv.c` + `lila_companion_web.h` + `lila_qr.c`):** Auto-provisions a persistent `CN=LilaCompanion` SChannel TLS 1.2 cert in `CurrentUser\MY`, serves `https://<PC_IP>:8768/?pair=...` via Pure-C11 QR v4-L, prioritizes Hotspot `192.168.137.1` with `Switch IP`, and supports direct camera `Eye` (`POST /api/eye_frame`), `Mic` (`SpeechRecognition` + `speechSynthesis`), `File` upload, and `Stop` cancellation.
+- **Blue Knight Windows Driver (`lila_island_win32.c`):** Dedicated `400 ms` event poller + `/events/ack` executing `ui_tree` (Win32 + UIA), `screen_observe` (JPEG), `KEYEVENTF_UNICODE` typing, `double_click`, `right_click`, `drag`, clipboard, and `host_control`.
