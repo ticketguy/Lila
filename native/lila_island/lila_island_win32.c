@@ -831,6 +831,215 @@ static DWORD WINAPI screen_frame_worker_fn(LPVOID arg) {
     return 0;
 }
 
+typedef struct {
+    uint64_t seq;
+    char     target[128];
+} UiTreeArg;
+
+typedef struct {
+    char  *buf;
+    size_t cap;
+    size_t len;
+    int    count;
+} Win32TreeCtx;
+
+static BOOL CALLBACK win32_ui_tree_enum_cb(HWND hwnd, LPARAM lp) {
+    Win32TreeCtx *ctx = (Win32TreeCtx *)lp;
+    if (!ctx || ctx->len + 320 >= ctx->cap || ctx->count >= 48) return FALSE;
+    if (!IsWindowVisible(hwnd)) return TRUE;
+
+    wchar_t wtext[128] = {0}, wcls[64] = {0};
+    GetWindowTextW(hwnd, wtext, 128);
+    GetClassNameW(hwnd, wcls, 64);
+    if (!wtext[0] && !wcls[0]) return TRUE;
+
+    RECT rc;
+    if (!GetWindowRect(hwnd, &rc)) return TRUE;
+    int w = rc.right - rc.left;
+    int h = rc.bottom - rc.top;
+    if (w <= 0 || h <= 0) return TRUE;
+
+    char u8name[256] = {0}, u8role[128] = {0}, ename[512] = {0}, erole[256] = {0};
+    WideCharToMultiByte(CP_UTF8, 0, wtext, -1, u8name, sizeof(u8name), NULL, NULL);
+    WideCharToMultiByte(CP_UTF8, 0, wcls, -1, u8role, sizeof(u8role), NULL, NULL);
+    if (!u8name[0]) return TRUE;
+
+    json_escape_str(u8role, erole, sizeof(erole));
+    json_escape_str(u8name, ename, sizeof(ename));
+    int n = snprintf(ctx->buf + ctx->len, ctx->cap - ctx->len,
+                     "%s{\"role\":\"%s\",\"name\":\"%s\",\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d}",
+                     ctx->count > 0 ? "," : "",
+                     erole[0] ? erole : "Control", ename,
+                     (int)rc.left, (int)rc.top, w, h);
+    if (n > 0 && ctx->len + (size_t)n < ctx->cap) {
+        ctx->len += (size_t)n;
+        ctx->count++;
+    }
+    return TRUE;
+}
+
+typedef struct {
+    wchar_t needle[128];
+    HWND    found;
+} FindTreeWinCtx;
+
+static BOOL CALLBACK find_tree_win_cb(HWND hwnd, LPARAM lp) {
+    FindTreeWinCtx *ctx = (FindTreeWinCtx *)lp;
+    if (!IsWindowVisible(hwnd) || hwnd == g.hwnd_main || hwnd == g.hwnd_drawer ||
+        hwnd == g.hwnd_peek || hwnd == g.hwnd_backdrop) return TRUE;
+    wchar_t title[256] = {0};
+    if (GetWindowTextW(hwnd, title, 256) <= 0) return TRUE;
+    if (wcsstr(title, ctx->needle) != NULL) {
+        ctx->found = hwnd;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static int win32_ui_tree_uia_ps(HWND target_hwnd, char *out_elems, size_t out_cap) {
+    if (!out_elems || out_cap < 32) return 0;
+    out_elems[0] = '\0';
+
+    SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, TRUE };
+    HANDLE hRead = NULL, hWrite = NULL;
+    if (!CreatePipe(&hRead, &hWrite, &sa, 0)) return 0;
+    SetHandleInformation(hRead, HANDLE_FLAG_INHERIT, 0);
+
+    wchar_t cmd[2048];
+    _snwprintf(cmd, 2048,
+        L"powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command \""
+        L"Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes; "
+        L"$el = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]%llu); "
+        L"if ($el) { "
+        L"$cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::IsOffscreenProperty, $false); "
+        L"$all = $el.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond); "
+        L"$arr = New-Object System.Collections.ArrayList; "
+        L"foreach ($c in $all) { "
+        L"  if ($arr.Count -ge 45) { break } "
+        L"  $nm = $c.Current.Name; $rc = $c.Current.BoundingRectangle; "
+        L"  if ($nm -and $nm.Length -gt 0 -and $rc.Width -gt 0 -and $rc.Height -gt 0 -and -not [double]::IsInfinity($rc.X)) { "
+        L"    if ($nm.Length -gt 80) { $nm = $nm.Substring(0,80) } "
+        L"    $rl = $c.Current.ControlType.ProgrammaticName -replace '^ControlType\\.',''; "
+        L"    [void]$arr.Add(@{role=$rl;name=$nm;x=[int]$rc.X;y=[int]$rc.Y;w=[int]$rc.Width;h=[int]$rc.Height}); "
+        L"  } "
+        L"} "
+        L"ConvertTo-Json -InputObject @($arr) -Compress "
+        L"}\"",
+        (unsigned long long)(uintptr_t)target_hwnd);
+
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    memset(&si, 0, sizeof(si));
+    memset(&pi, 0, sizeof(pi));
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+    si.hStdOutput = hWrite;
+    si.hStdError  = hWrite;
+    si.wShowWindow = SW_HIDE;
+
+    if (!CreateProcessW(NULL, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
+        CloseHandle(hRead);
+        CloseHandle(hWrite);
+        return 0;
+    }
+    CloseHandle(hWrite);
+
+    WaitForSingleObject(pi.hProcess, 2600);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+
+    size_t tot = 0;
+    DWORD got = 0;
+    while (tot + 1 < out_cap && ReadFile(hRead, out_elems + tot, (DWORD)(out_cap - 1 - tot), &got, NULL) && got > 0) {
+        tot += got;
+    }
+    out_elems[tot] = '\0';
+    CloseHandle(hRead);
+
+    while (tot > 0 && (out_elems[tot - 1] == '\r' || out_elems[tot - 1] == '\n' || out_elems[tot - 1] == ' ')) {
+        out_elems[--tot] = '\0';
+    }
+    char *start = out_elems;
+    while (*start == ' ' || *start == '\r' || *start == '\n') start++;
+    if (start != out_elems) memmove(out_elems, start, strlen(start) + 1);
+    if (out_elems[0] != '[' && out_elems[0] != '{') {
+        out_elems[0] = '\0';
+        return 0;
+    }
+    return 1;
+}
+
+static void get_win_title_u8(HWND h, char *out, size_t cap);
+
+static DWORD WINAPI ui_tree_worker_fn(LPVOID arg) {
+    UiTreeArg *a = (UiTreeArg *)arg;
+    if (!a) return 0;
+
+    HWND target = GetForegroundWindow();
+    if (a->target[0] && strcmp(a->target, "foreground") != 0 &&
+        strcmp(a->target, "full") != 0 && strcmp(a->target, "uia") != 0) {
+        FindTreeWinCtx fc;
+        memset(&fc, 0, sizeof(fc));
+        MultiByteToWideChar(CP_UTF8, 0, a->target, -1, fc.needle, 128);
+        EnumWindows(find_tree_win_cb, (LPARAM)&fc);
+        if (fc.found) target = fc.found;
+    }
+
+    char fg_title[128] = {0}, efg[256] = {0};
+    get_win_title_u8(target, fg_title, sizeof(fg_title));
+    json_escape_str(fg_title, efg, sizeof(efg));
+
+    char *elems = (char *)calloc(1, 6656);
+    char *body  = (char *)calloc(1, 8192);
+    if (!elems || !body) {
+        free(elems);
+        free(body);
+        post_event_ack(a->seq, 0, "ui_tree_oom");
+        free(a);
+        return 0;
+    }
+
+    Win32TreeCtx ctx = { elems, 6600, 0, 0 };
+    if (target && strcmp(a->target, "uia") != 0) {
+        EnumChildWindows(target, win32_ui_tree_enum_cb, (LPARAM)&ctx);
+    }
+
+    int used_uia = 0;
+    char *uia_buf = NULL;
+    if (target && (ctx.count < 3 || strcmp(a->target, "uia") == 0)) {
+        uia_buf = (char *)calloc(1, 6656);
+        if (uia_buf && win32_ui_tree_uia_ps(target, uia_buf, 6600)) {
+            used_uia = 1;
+        }
+    }
+
+    if (used_uia && uia_buf && uia_buf[0]) {
+        const char *arr_open = (uia_buf[0] == '[') ? "" : "[";
+        const char *arr_close = (uia_buf[0] == '[') ? "" : "]";
+        snprintf(body, 8000,
+                 "{\"seq\":%llu,\"window\":\"%s\",\"source\":\"uia\",\"elements\":%s%s%s,"
+                 "\"evidence\":\"ui_tree(uia): %.80s\"}",
+                 (unsigned long long)a->seq, efg, arr_open, uia_buf, arr_close, efg);
+    } else {
+        snprintf(body, 8000,
+                 "{\"seq\":%llu,\"window\":\"%s\",\"source\":\"win32\",\"count\":%d,\"elements\":[%s],"
+                 "\"evidence\":\"ui_tree(win32): %d elements from %.80s\"}",
+                 (unsigned long long)a->seq, efg, ctx.count, elems, ctx.count, efg);
+    }
+
+    char resp[256] = {0};
+    int hrc = lila_http_json("POST", "/ui/tree", body, resp, sizeof(resp));
+    if (hrc != 0) {
+        post_event_ack(a->seq, 0, "ui_tree_post_failed");
+    }
+
+    free(uia_buf);
+    free(elems);
+    free(body);
+    free(a);
+    return 0;
+}
+
 static DWORD WINAPI event_poll_thread_fn(LPVOID arg) {
     (void)arg;
     while (InterlockedCompareExchange(&g.ev_poll_stop, 1, 1) == 0) {
@@ -961,9 +1170,13 @@ static int win32_send_key_combo(const char *spec) {
 
 static int win32_exec_os_act(const char *action, const char *detail, char *out_ev, size_t ev_cap) {
     int ax = 0, ay = 0;
-    char txt[128] = {0};
+    char txt[512] = {0};
+    int is_coord = (strcmp(action, "click") == 0 || strcmp(action, "double_click") == 0 ||
+                    strcmp(action, "right_click") == 0 || strcmp(action, "move") == 0 ||
+                    strcmp(action, "drag") == 0 || strcmp(action, "scroll") == 0);
     if (detail && detail[0]) {
-        if (sscanf(detail, "%d,%d,%127[^\n]", &ax, &ay, txt) < 2) {
+        int n = is_coord ? sscanf(detail, "%d,%d,%511[^\n]", &ax, &ay, txt) : 0;
+        if (n < 2) {
             ax = 0; ay = 0;
             snprintf(txt, sizeof(txt), "%s", detail);
         }
@@ -973,8 +1186,9 @@ static int win32_exec_os_act(const char *action, const char *detail, char *out_e
     if (sw <= 1) sw = 1920;
     if (sh <= 1) sh = 1080;
 
-    if (strcmp(action, "click") == 0 || strcmp(action, "move") == 0) {
-        INPUT in[3];
+    if (strcmp(action, "click") == 0 || strcmp(action, "double_click") == 0 ||
+        strcmp(action, "right_click") == 0 || strcmp(action, "move") == 0) {
+        INPUT in[5];
         memset(in, 0, sizeof(in));
         in[0].type = INPUT_MOUSE;
         in[0].mi.dx = (ax * 65535) / (sw - 1);
@@ -985,10 +1199,48 @@ static int win32_exec_os_act(const char *action, const char *detail, char *out_e
             in[2].type = INPUT_MOUSE; in[2].mi.dwFlags = MOUSEEVENTF_LEFTUP;
             SendInput(3, in, sizeof(INPUT));
             snprintf(out_ev, ev_cap, "Clicked (%d,%d)", ax, ay);
+        } else if (strcmp(action, "double_click") == 0) {
+            in[1].type = INPUT_MOUSE; in[1].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+            in[2].type = INPUT_MOUSE; in[2].mi.dwFlags = MOUSEEVENTF_LEFTUP;
+            in[3].type = INPUT_MOUSE; in[3].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+            in[4].type = INPUT_MOUSE; in[4].mi.dwFlags = MOUSEEVENTF_LEFTUP;
+            SendInput(5, in, sizeof(INPUT));
+            snprintf(out_ev, ev_cap, "Double-clicked (%d,%d)", ax, ay);
+        } else if (strcmp(action, "right_click") == 0) {
+            in[1].type = INPUT_MOUSE; in[1].mi.dwFlags = MOUSEEVENTF_RIGHTDOWN;
+            in[2].type = INPUT_MOUSE; in[2].mi.dwFlags = MOUSEEVENTF_RIGHTUP;
+            SendInput(3, in, sizeof(INPUT));
+            snprintf(out_ev, ev_cap, "Right-clicked (%d,%d)", ax, ay);
         } else {
             SendInput(1, in, sizeof(INPUT));
             snprintf(out_ev, ev_cap, "Moved cursor to (%d,%d)", ax, ay);
         }
+        return 0;
+    } else if (strcmp(action, "drag") == 0) {
+        int x2 = ax, y2 = ay;
+        if (sscanf(txt, "%d,%d", &x2, &y2) < 2) {
+            snprintf(out_ev, ev_cap, "drag_requires_x1_y1_x2_y2");
+            return -1;
+        }
+        INPUT in[2];
+        memset(in, 0, sizeof(in));
+        in[0].type = INPUT_MOUSE;
+        in[0].mi.dx = (ax * 65535) / (sw - 1);
+        in[0].mi.dy = (ay * 65535) / (sh - 1);
+        in[0].mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE;
+        in[1].type = INPUT_MOUSE;
+        in[1].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+        SendInput(2, in, sizeof(INPUT));
+        Sleep(35);
+        memset(in, 0, sizeof(in));
+        in[0].type = INPUT_MOUSE;
+        in[0].mi.dx = (x2 * 65535) / (sw - 1);
+        in[0].mi.dy = (y2 * 65535) / (sh - 1);
+        in[0].mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE;
+        in[1].type = INPUT_MOUSE;
+        in[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
+        SendInput(2, in, sizeof(INPUT));
+        snprintf(out_ev, ev_cap, "Dragged (%d,%d)->(%d,%d)", ax, ay, x2, y2);
         return 0;
     } else if (strcmp(action, "scroll") == 0) {
         INPUT in;
@@ -1007,17 +1259,66 @@ static int win32_exec_os_act(const char *action, const char *detail, char *out_e
         snprintf(out_ev, ev_cap, "unknown_key: %s", txt);
         return -1;
     } else if (strcmp(action, "type") == 0 && txt[0]) {
-        wchar_t wtxt[128] = {0};
-        int wlen = MultiByteToWideChar(CP_UTF8, 0, txt, -1, wtxt, 128);
+        wchar_t wtxt[512] = {0};
+        int wlen = MultiByteToWideChar(CP_UTF8, 0, txt, -1, wtxt, 512);
         for (int i = 0; i < wlen - 1; ++i) {
             INPUT in[2];
             memset(in, 0, sizeof(in));
-            in[0].type = INPUT_KEYBOARD; in[0].ki.wScan = (WORD)wtxt[i]; in[0].ki.dwFlags = KEYEVENTF_UNICODE;
-            in[1].type = INPUT_KEYBOARD; in[1].ki.wScan = (WORD)wtxt[i]; in[1].ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
+            if (wtxt[i] == L'\n') {
+                in[0].type = INPUT_KEYBOARD; in[0].ki.wVk = VK_RETURN;
+                in[1].type = INPUT_KEYBOARD; in[1].ki.wVk = VK_RETURN; in[1].ki.dwFlags = KEYEVENTF_KEYUP;
+            } else if (wtxt[i] == L'\t') {
+                in[0].type = INPUT_KEYBOARD; in[0].ki.wVk = VK_TAB;
+                in[1].type = INPUT_KEYBOARD; in[1].ki.wVk = VK_TAB; in[1].ki.dwFlags = KEYEVENTF_KEYUP;
+            } else if (wtxt[i] == L'\r') {
+                continue;
+            } else {
+                in[0].type = INPUT_KEYBOARD; in[0].ki.wScan = (WORD)wtxt[i]; in[0].ki.dwFlags = KEYEVENTF_UNICODE;
+                in[1].type = INPUT_KEYBOARD; in[1].ki.wScan = (WORD)wtxt[i]; in[1].ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
+            }
             SendInput(2, in, sizeof(INPUT));
         }
         snprintf(out_ev, ev_cap, "Typed %d chars", wlen > 0 ? wlen - 1 : 0);
         return 0;
+    } else if (strcmp(action, "clipboard_set") == 0) {
+        int wlen = MultiByteToWideChar(CP_UTF8, 0, txt, -1, NULL, 0);
+        if (wlen > 0 && OpenClipboard(NULL)) {
+            EmptyClipboard();
+            HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, (SIZE_T)wlen * sizeof(wchar_t));
+            if (hMem) {
+                wchar_t *dst = (wchar_t *)GlobalLock(hMem);
+                if (dst) {
+                    MultiByteToWideChar(CP_UTF8, 0, txt, -1, dst, wlen);
+                    GlobalUnlock(hMem);
+                    SetClipboardData(CF_UNICODETEXT, hMem);
+                } else {
+                    GlobalFree(hMem);
+                }
+            }
+            CloseClipboard();
+            snprintf(out_ev, ev_cap, "Clipboard set (%d chars)", wlen - 1);
+            return 0;
+        }
+        snprintf(out_ev, ev_cap, "clipboard_set_failed");
+        return -1;
+    } else if (strcmp(action, "clipboard_get") == 0) {
+        if (OpenClipboard(NULL)) {
+            HANDLE hData = GetClipboardData(CF_UNICODETEXT);
+            if (hData) {
+                const wchar_t *src = (const wchar_t *)GlobalLock(hData);
+                if (src) {
+                    WideCharToMultiByte(CP_UTF8, 0, src, -1, out_ev, (int)ev_cap, NULL, NULL);
+                    GlobalUnlock(hData);
+                    CloseClipboard();
+                    return 0;
+                }
+            }
+            CloseClipboard();
+            snprintf(out_ev, ev_cap, "(clipboard empty)");
+            return 0;
+        }
+        snprintf(out_ev, ev_cap, "clipboard_get_failed");
+        return -1;
     }
     snprintf(out_ev, ev_cap, "unsupported_os_act: %s", action);
     return -1;
@@ -4688,6 +4989,17 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                                 }
                             } else {
                                 post_event_ack(ev_seq, 0, "screen_capture_failed");
+                            }
+                        } else if (strcmp(kind, "ui_tree") == 0) {
+                            UiTreeArg *ut = (UiTreeArg *)calloc(1, sizeof(UiTreeArg));
+                            if (ut) {
+                                ut->seq = ev_seq;
+                                snprintf(ut->target, sizeof(ut->target), "%s", title);
+                                HANDLE th = CreateThread(NULL, 0, ui_tree_worker_fn, ut, 0, NULL);
+                                if (th) CloseHandle(th);
+                                else { free(ut); post_event_ack(ev_seq, 0, "ui_tree_thread_failed"); }
+                            } else {
+                                post_event_ack(ev_seq, 0, "ui_tree_oom");
                             }
                         } else if (strcmp(kind, "host_skill_exec") == 0 && detail[0]) {
                             char spath[512] = {0}, sargs[256] = {0};

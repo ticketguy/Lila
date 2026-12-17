@@ -524,11 +524,55 @@ static void test_skill_book_and_dynamic_capabilities(void) {
 }
 #endif
 
+static void test_blue_knight_ui_tree_and_act(void) {
+    LilaPolicyDecision pd = lila_policy_for("ui_tree");
+    assert(pd.known_tool == 1);
+    assert(pd.mode == LILA_POLICY_AUTO);
+    assert(pd.risk == LILA_RISK_LOW);
+    assert(lila_act_is_known_action("double_click") == 1);
+    assert(lila_act_is_known_action("right_click") == 1);
+    assert(lila_act_is_known_action("drag") == 1);
+    assert(lila_act_is_known_action("clipboard_set") == 1);
+    assert(lila_act_is_known_action("clipboard_get") == 1);
+    assert(lila_act_is_known_action("unknown_xyz") == 0);
+
+    const char *tok = "0123456789abcdef0123456789abcdef0123456789abcdef";
+    LilaDaemonConfig cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.port = 18769;
+    cfg.api_token = tok;
+    LilaDaemon *d = lila_daemon_create(&cfg);
+    assert(d != NULL);
+
+    const char *tbody = "{\"seq\":1,\"window\":\"TestWin\",\"elements\":[{\"role\":\"Button\",\"name\":\"OK\",\"x\":10,\"y\":20,\"w\":60,\"h\":24}],\"evidence\":\"ui_tree(win32): 1 elements\"}";
+    char req[4096], resp[4096];
+    snprintf(req, sizeof(req),
+             "POST /ui/tree HTTP/1.1\r\nAuthorization: Bearer %s\r\nContent-Length: %zu\r\n\r\n%s",
+             tok, strlen(tbody), tbody);
+    assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
+    assert(strstr(resp, "\"ok\":true") != NULL);
+
+    snprintf(req, sizeof(req),
+             "GET /subagents HTTP/1.1\r\nAuthorization: Bearer %s\r\n\r\n", tok);
+    assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
+    assert(strstr(resp, "\"subagents\":[") != NULL);
+
+    snprintf(req, sizeof(req),
+             "GET /health HTTP/1.1\r\nAuthorization: Bearer %s\r\n\r\n", tok);
+    assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
+    assert(strstr(resp, "\"harness_version\":\"2.9.0\"") != NULL);
+    assert(strstr(resp, "\"blue_knight_version\":\"2.9.0\"") != NULL);
+
+    lila_daemon_destroy(d);
+    printf("[PASS] test_blue_knight_ui_tree_and_act (policy + act_actions + POST /ui/tree + /subagents + v2.9.0)\n");
+}
+
 int main(void) {
     test_sha256_rfc6234_vector();
     test_harness_policy_and_redaction();
     test_oia_enroll_verify_and_lockout();
     test_daemon_http_routes();
+    test_blue_knight_ui_tree_and_act();
 #ifndef _WIN32
     test_openai_compat_and_policy_orchestration();
     test_anthropic_direct_and_policy_orchestration();

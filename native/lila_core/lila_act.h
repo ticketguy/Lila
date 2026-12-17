@@ -71,6 +71,7 @@ int lila_act_record(
 );
 
 int lila_act_status_json(const LilaActEngine *a, uint64_t now_ms, char *out, size_t cap);
+int lila_act_is_known_action(const char *action);
 
 /* Changed-frame perceptual hash (9x8 luma grid -> 64-bit dHash) */
 uint64_t lila_frame_dhash64(const uint8_t *bgra, int width, int height, int stride);

@@ -86,6 +86,18 @@ int lila_hal_random_bytes(uint8_t *out, size_t len) {
 /* 2. Daemon State & Zero-Dependency Tiny JSON Helpers                       */
 /* ------------------------------------------------------------------------- */
 
+#define LILA_MAX_SUBAGENTS 16
+typedef struct {
+    int      active;
+    char     id[24];
+    char     role[64];
+    char     prompt[1024];
+    char     status[16]; /* "running", "done", "error" */
+    char     result[16384];
+    uint64_t started_ms;
+    uint64_t finished_ms;
+} LilaSubagentSlot;
+
 struct LilaDaemon {
     LilaDaemonConfig    cfg;
     char                token[256];
@@ -115,6 +127,11 @@ struct LilaDaemon {
     uint64_t            next_change_seq;
     char               *latest_screen_b64;
     uint64_t            latest_screen_seq;
+    char               *latest_ui_tree_json;
+    uint64_t            latest_ui_tree_seq;
+    LilaSubagentSlot   *subagents;
+    uint32_t            next_subagent_num;
+    int                 active_subagents;
     LilaContextWindow   chat_ctx;
     LilaInference      *infer;
     LilaTlsContext     *tls;
@@ -469,15 +486,16 @@ LilaDaemon *lila_daemon_create(const LilaDaemonConfig *cfg) {
     /* Register core Pure-C11 standalones on the LilaHub Connector Board (auto-discovered, zero settings) */
     const LilaPluginDescriptorV1 builtin_mods[] = {
         { LILA_HUB_ABI_VERSION, LILA_MOD_ASI,          "lila-asi",          iinfo.engine_version[0] ? iinfo.engine_version : "2.7.0", "Inference C11 backend", NULL, NULL, NULL },
-        { LILA_HUB_ABI_VERSION, LILA_MOD_OIA,          "lila-oia",          "1.0.0", "C11 PBKDF2-SHA256 OIA",            NULL, NULL, NULL },
-        { LILA_HUB_ABI_VERSION, LILA_MOD_SANDBOX,      "lila-sandbox",      "1.0.0", "C11 isolation broker",             NULL, NULL, NULL },
-        { LILA_HUB_ABI_VERSION, LILA_MOD_SENTINEL,     "lila-sentinel",     "1.0.0", "C11 host health triage",           NULL, NULL, NULL },
-        { LILA_HUB_ABI_VERSION, LILA_MOD_PERCEPTION,   "lila-perception",   "1.0.0", "C11 gesture tokens",               NULL, NULL, NULL },
-        { LILA_HUB_ABI_VERSION, LILA_MOD_VTALKS,       "lila-vtalks",       "1.0.0", "C11 full-duplex DSP & voice",      NULL, NULL, NULL },
-        { LILA_HUB_ABI_VERSION, LILA_MOD_SENSA,        "lila-sensa",        "1.0.0", "C11 Sensa vision & audio kernels", NULL, NULL, NULL },
-        { LILA_HUB_ABI_VERSION, LILA_MOD_CAPABILITIES, "lila-capabilities", "1.0.0", "Standalone C11 capability engine", NULL, NULL, NULL },
-        { LILA_HUB_ABI_VERSION, LILA_MOD_HARNESS,      "lila-harness",      "1.0.0", "Standalone C11 tool harness",      NULL, NULL, NULL },
+        { LILA_HUB_ABI_VERSION, LILA_MOD_OIA,          "lila-oia",          "1.0.0", "C11 PBKDF2-SHA256 OIA",                      NULL, NULL, NULL },
+        { LILA_HUB_ABI_VERSION, LILA_MOD_SANDBOX,      "lila-sandbox",      "2.8.0", "C11 recursive learning isolation broker",    NULL, NULL, NULL },
+        { LILA_HUB_ABI_VERSION, LILA_MOD_SENTINEL,     "lila-sentinel",     "1.0.0", "C11 host health triage",                     NULL, NULL, NULL },
+        { LILA_HUB_ABI_VERSION, LILA_MOD_PERCEPTION,   "lila-perception",   "2.9.0", "C11 Blue Knight UI tree + dHash64 + Eye",    NULL, NULL, NULL },
+        { LILA_HUB_ABI_VERSION, LILA_MOD_VTALKS,       "lila-vtalks",       "1.0.0", "C11 full-duplex DSP & voice",                NULL, NULL, NULL },
+        { LILA_HUB_ABI_VERSION, LILA_MOD_SENSA,        "lila-sensa",        "1.0.0", "C11 Sensa vision & audio kernels",           NULL, NULL, NULL },
+        { LILA_HUB_ABI_VERSION, LILA_MOD_CAPABILITIES, "lila-capabilities", "2.9.0", "C11 capability engine + unlimited Skill Book", NULL, NULL, NULL },
+        { LILA_HUB_ABI_VERSION, LILA_MOD_HARNESS,      "lila-harness",      "2.9.0", "C11 Blue Knight OS control + Subagents",     NULL, NULL, NULL },
     };
+    d->subagents = (LilaSubagentSlot *)calloc(LILA_MAX_SUBAGENTS, sizeof(LilaSubagentSlot));
     for (size_t i = 0; i < sizeof(builtin_mods) / sizeof(builtin_mods[0]); ++i) {
         lila_hub_register_static(&d->hub, &builtin_mods[i], "builtin-c11");
     }
@@ -510,6 +528,17 @@ LilaDaemon *lila_daemon_create(const LilaDaemonConfig *cfg) {
 void lila_daemon_destroy(LilaDaemon *d) {
     if (!d) return;
     d->stop_flag = 1;
+    d->cancel_flag = 1;
+#ifndef _WIN32
+    for (int w = 0; w < 40; ++w) {
+        pthread_mutex_lock(&d->state_mu);
+        int rem = d->active_subagents;
+        pthread_mutex_unlock(&d->state_mu);
+        if (rem <= 0) break;
+        struct timespec ts_w = { 0, 50000000L };
+        nanosleep(&ts_w, NULL);
+    }
+#endif
     if (d->listen_fd != LILA_INVALID_SOCK) {
         lila_close_sock(d->listen_fd);
         d->listen_fd = LILA_INVALID_SOCK;
@@ -537,6 +566,8 @@ void lila_daemon_destroy(LilaDaemon *d) {
     lila_hub_shutdown(&d->hub);
     lila_skills_free(&d->skills);
     free(d->latest_screen_b64);
+    free(d->latest_ui_tree_json);
+    free(d->subagents);
 #ifndef _WIN32
     pthread_mutex_destroy(&d->state_mu);
     pthread_mutex_destroy(&d->asi_mu);
@@ -561,6 +592,188 @@ void lila_daemon_request_stop(LilaDaemon *d) {
 /* ------------------------------------------------------------------------- */
 /* 3. HTTP Router (Headless + Live Socket + SSE Streaming /chat)             */
 /* ------------------------------------------------------------------------- */
+
+typedef struct ConnIo ConnIo;
+
+static int run_chat_with_tools(
+    LilaDaemon *d,
+    const char *user_text,
+    const char *image_b64,
+    LilaAsiTokenCallback on_token,
+    void *token_ctx,
+    ConnIo *sse_io,
+    char *out_reply,
+    size_t out_cap,
+    char *out_tools_json,
+    size_t out_tools_cap,
+    LilaAsiGenStats *out_stats
+);
+
+typedef struct {
+    LilaDaemon *d;
+    int         slot;
+} LilaSubagentArg;
+
+#ifndef _WIN32
+static void *subagent_worker_fn(void *arg) {
+    LilaSubagentArg *sa = (LilaSubagentArg *)arg;
+    if (!sa || !sa->d || !sa->d->subagents) { free(sa); return NULL; }
+    LilaDaemon *d = sa->d;
+    int idx = sa->slot;
+    free(sa);
+
+    char prompt_copy[1024] = {0};
+    char id_copy[24] = {0};
+    char role_copy[64] = {0};
+    pthread_mutex_lock(&d->state_mu);
+    snprintf(prompt_copy, sizeof(prompt_copy), "%s", d->subagents[idx].prompt);
+    snprintf(id_copy, sizeof(id_copy), "%s", d->subagents[idx].id);
+    snprintf(role_copy, sizeof(role_copy), "%s", d->subagents[idx].role);
+    pthread_mutex_unlock(&d->state_mu);
+
+    char *reply = (char *)calloc(1, 16384);
+    int rc = -1;
+    if (reply && !d->stop_flag) {
+        LilaAsiGenStats st;
+        memset(&st, 0, sizeof(st));
+        rc = run_chat_with_tools(d, prompt_copy, NULL, NULL, NULL, NULL, reply, 16384, NULL, 0, &st);
+    }
+
+    pthread_mutex_lock(&d->state_mu);
+    if (d->subagents && idx >= 0 && idx < LILA_MAX_SUBAGENTS) {
+        snprintf(d->subagents[idx].status, sizeof(d->subagents[idx].status), "%s", (rc == 0) ? "done" : "error");
+        snprintf(d->subagents[idx].result, sizeof(d->subagents[idx].result), "%s",
+                 (reply && reply[0]) ? reply : (rc == 0 ? "Completed." : "subagent_execution_failed"));
+        d->subagents[idx].finished_ms = lila_hal_now_ms();
+        if (d->active_subagents > 0) d->active_subagents--;
+        char msg[256];
+        snprintf(msg, sizeof(msg), "Subagent %s (%s): %s", id_copy, role_copy, d->subagents[idx].status);
+        lila_tasks_emit_event(&d->tasks, "subagent_done", id_copy, msg);
+    }
+    pthread_mutex_unlock(&d->state_mu);
+    free(reply);
+    return NULL;
+}
+#endif
+
+static int subagent_spawn_internal(LilaDaemon *d, const char *role, const char *prompt, char *out_id, size_t id_cap) {
+    if (!d || !d->subagents || !prompt || !prompt[0]) return -1;
+#ifndef _WIN32
+    pthread_mutex_lock(&d->state_mu);
+#endif
+    int slot = -1;
+    for (int i = 0; i < LILA_MAX_SUBAGENTS; ++i) {
+        if (!d->subagents[i].active) { slot = i; break; }
+    }
+    if (slot < 0) {
+        uint64_t oldest = UINT64_MAX;
+        for (int i = 0; i < LILA_MAX_SUBAGENTS; ++i) {
+            if (strcmp(d->subagents[i].status, "running") != 0 && d->subagents[i].started_ms < oldest) {
+                oldest = d->subagents[i].started_ms;
+                slot = i;
+            }
+        }
+    }
+    if (slot < 0) {
+#ifndef _WIN32
+        pthread_mutex_unlock(&d->state_mu);
+#endif
+        return -2;
+    }
+    LilaSubagentSlot *s = &d->subagents[slot];
+    memset(s, 0, sizeof(*s));
+    s->active = 1;
+    d->next_subagent_num++;
+    snprintf(s->id, sizeof(s->id), "sa_%u", d->next_subagent_num);
+    snprintf(s->role, sizeof(s->role), "%s", (role && role[0]) ? role : "worker");
+    snprintf(s->prompt, sizeof(s->prompt), "%s", prompt);
+    snprintf(s->status, sizeof(s->status), "running");
+    s->started_ms = lila_hal_now_ms();
+    if (out_id && id_cap > 0) snprintf(out_id, id_cap, "%s", s->id);
+    d->active_subagents++;
+#ifndef _WIN32
+    pthread_mutex_unlock(&d->state_mu);
+    LilaSubagentArg *sa = (LilaSubagentArg *)malloc(sizeof(LilaSubagentArg));
+    if (!sa) return -1;
+    sa->d = d;
+    sa->slot = slot;
+    pthread_t th;
+    if (pthread_create(&th, NULL, subagent_worker_fn, sa) == 0) {
+        pthread_detach(th);
+        return 0;
+    }
+    free(sa);
+    pthread_mutex_lock(&d->state_mu);
+    snprintf(s->status, sizeof(s->status), "error");
+    snprintf(s->result, sizeof(s->result), "pthread_create_failed");
+    if (d->active_subagents > 0) d->active_subagents--;
+    pthread_mutex_unlock(&d->state_mu);
+    return -1;
+#else
+    return 0;
+#endif
+}
+
+static void subagent_list_json(LilaDaemon *d, char *out, size_t cap) {
+    if (!d || !out || cap < 32) return;
+#ifndef _WIN32
+    pthread_mutex_lock(&d->state_mu);
+#endif
+    size_t o = (size_t)snprintf(out, cap, "{\"active\":%d,\"subagents\":[", d->active_subagents);
+    int first = 1;
+    if (d->subagents) {
+        for (int i = 0; i < LILA_MAX_SUBAGENTS && o + 256 < cap; ++i) {
+            const LilaSubagentSlot *s = &d->subagents[i];
+            if (!s->active) continue;
+            char erole[160], eres[512];
+            json_escape(s->role, erole, sizeof(erole));
+            json_escape(s->result, eres, sizeof(eres));
+            o += (size_t)snprintf(
+                out + o, cap - o,
+                "%s{\"id\":\"%s\",\"role\":\"%s\",\"status\":\"%s\",\"started_ms\":%llu,\"finished_ms\":%llu,\"result_preview\":\"%.240s\"}",
+                first ? "" : ",", s->id, erole, s->status,
+                (unsigned long long)s->started_ms, (unsigned long long)s->finished_ms, eres);
+            first = 0;
+        }
+    }
+#ifndef _WIN32
+    pthread_mutex_unlock(&d->state_mu);
+#endif
+    if (o + 3 < cap) { out[o++] = ']'; out[o++] = '}'; out[o] = '\0'; }
+}
+
+static int subagent_status_json(LilaDaemon *d, const char *id, char *out, size_t cap) {
+    if (!d || !d->subagents || !id || !id[0] || !out || cap < 64) return -1;
+#ifndef _WIN32
+    pthread_mutex_lock(&d->state_mu);
+#endif
+    int found = 0;
+    for (int i = 0; i < LILA_MAX_SUBAGENTS; ++i) {
+        const LilaSubagentSlot *s = &d->subagents[i];
+        if (s->active && strcmp(s->id, id) == 0) {
+            char erole[160];
+            char *eres = (char *)calloc(1, 8192);
+            json_escape(s->role, erole, sizeof(erole));
+            if (eres) json_escape(s->result, eres, 8192);
+            snprintf(out, cap,
+                     "{\"ok\":true,\"id\":\"%s\",\"role\":\"%s\",\"status\":\"%s\",\"started_ms\":%llu,\"finished_ms\":%llu,\"result\":\"%s\"}",
+                     s->id, erole, s->status,
+                     (unsigned long long)s->started_ms, (unsigned long long)s->finished_ms,
+                     eres ? eres : "");
+            free(eres);
+            found = 1;
+            break;
+        }
+    }
+#ifndef _WIN32
+    pthread_mutex_unlock(&d->state_mu);
+#endif
+    if (!found) {
+        snprintf(out, cap, "{\"ok\":false,\"error\":\"subagent_not_found\"}");
+        return -1;
+    }
+    return 0;
+}
 
 /* Live Chat Capability Skill Controller: activates matching capabilities & injects verified
  * real hardware/hub/harness telemetry into Lila's prompt context for this turn, then reclaims. */
@@ -679,7 +892,6 @@ static void reclaim_chat_capabilities(LilaDaemon *d) {
 #endif
 }
 
-typedef struct ConnIo ConnIo;
 static int conn_write(ConnIo *io, const void *buf, int len);
 
 static void wait_for_host_ack(LilaDaemon *d, uint64_t seq, int timeout_ms,
@@ -708,6 +920,8 @@ static void wait_for_host_ack(LilaDaemon *d, uint64_t seq, int timeout_ms,
         waited += 50;
     }
 }
+
+typedef struct ConnIo ConnIo;
 
 static int run_chat_with_tools(
     LilaDaemon *d,
@@ -1107,6 +1321,54 @@ static int run_chat_with_tools(
                 snprintf(exec_out, 16384, "{\"ok\":%s,\"vision_attached\":%s,\"evidence\":\"%s\"}",
                          ack_ok ? "true" : "false", dyn_img ? "true" : "false", eev);
                 hrc = 0;
+            } else if (strcmp(tc->tool, "ui_tree") == 0) {
+                const char *tgt = tc->target[0] ? tc->target : "foreground";
+                uint64_t seq = 0;
+#ifndef _WIN32
+                pthread_mutex_lock(&d->state_mu);
+#endif
+                seq = lila_tasks_emit_event(&d->tasks, "ui_tree", tgt, tc->content);
+#ifndef _WIN32
+                pthread_mutex_unlock(&d->state_mu);
+#endif
+                int ack_ok = 0;
+                char ev[512] = {0}, eev[768] = {0};
+                wait_for_host_ack(d, seq, 4000, &ack_ok, ev, sizeof(ev));
+                char *tree_json = NULL;
+                if (ack_ok) {
+#ifndef _WIN32
+                    pthread_mutex_lock(&d->state_mu);
+#endif
+                    if (d->latest_ui_tree_json && d->latest_ui_tree_json[0] && d->latest_ui_tree_seq == seq) {
+                        tree_json = strdup(d->latest_ui_tree_json);
+                    }
+#ifndef _WIN32
+                    pthread_mutex_unlock(&d->state_mu);
+#endif
+                }
+                json_escape(ev, eev, sizeof(eev));
+                if (tree_json) {
+                    snprintf(exec_out, 16384, "{\"ok\":%s,\"evidence\":\"%s\",\"tree\":%s}",
+                             ack_ok ? "true" : "false", eev, tree_json);
+                    free(tree_json);
+                } else {
+                    snprintf(exec_out, 16384, "{\"ok\":%s,\"evidence\":\"%s\"}",
+                             ack_ok ? "true" : "false", eev);
+                }
+                hrc = 0;
+            } else if (strcmp(tc->tool, "subagent_spawn") == 0) {
+                char sid[24] = {0};
+                int src = subagent_spawn_internal(d, tc->target, tc->content, sid, sizeof(sid));
+                char erole[160];
+                json_escape(tc->target[0] ? tc->target : "worker", erole, sizeof(erole));
+                snprintf(exec_out, 16384, "{\"ok\":%s,\"id\":\"%s\",\"role\":\"%s\",\"status\":\"%s\"}",
+                         (src == 0) ? "true" : "false", sid, erole, (src == 0) ? "running" : "error");
+                hrc = (src == 0) ? 0 : -1;
+            } else if (strcmp(tc->tool, "subagent_status") == 0) {
+                hrc = subagent_status_json(d, tc->target, exec_out, 16384);
+            } else if (strcmp(tc->tool, "subagent_list") == 0) {
+                subagent_list_json(d, exec_out, 16384);
+                hrc = 0;
             } else if (strcmp(tc->tool, "ui_control") == 0) {
                 const char *act = tc->target[0] ? tc->target : "toast";
 #ifndef _WIN32
@@ -1132,7 +1394,10 @@ static int run_chat_with_tools(
                     snprintf(act, sizeof(act), "%s", tc->target);
                 }
                 if (tc->content[0]) {
-                    int n = sscanf(tc->content, "%d,%d,%127[^\n]", &ax, &ay, txt);
+                    int is_coord = (strcmp(act, "click") == 0 || strcmp(act, "double_click") == 0 ||
+                                    strcmp(act, "right_click") == 0 || strcmp(act, "move") == 0 ||
+                                    strcmp(act, "drag") == 0 || strcmp(act, "scroll") == 0);
+                    int n = is_coord ? sscanf(tc->content, "%d,%d,%127[^\n]", &ax, &ay, txt) : 0;
                     if (n < 2) {
                         ax = 0; ay = 0;
                         snprintf(txt, sizeof(txt), "%s", tc->content);
@@ -1367,6 +1632,7 @@ int lila_daemon_handle_http(
             "\"model\":\"%s\",\"provider\":\"%s\",\"inference_ready\":%s,"
             "\"error\":null,\"runtime\":\"lila-c11\","
             "\"asi_loaded\":%s,\"engine_version\":\"%s\","
+            "\"harness_version\":\"2.9.0\",\"blue_knight_version\":\"2.9.0\","
             "\"cartridge_version\":%u,\"n_layers\":%u,\"hidden_size\":%u,"
             "\"model_size_mb\":%llu,\"prefix_cache_ready\":%s,"
             "\"tls\":%s,\"uptime_ms\":%llu,"
@@ -1678,6 +1944,46 @@ int lila_daemon_handle_http(
 #endif
         free(img);
         return write_http_json(resp_buf, resp_cap, 200, "OK", "{\"ok\":true}");
+    }
+    if (strcmp(method, "POST") == 0 && strcmp(path, "/ui/tree") == 0) {
+        int seq_i = json_get_int(body, "seq", 0);
+        char ev[512] = {0};
+        (void)json_get_string(body, "evidence", ev, sizeof(ev));
+        size_t blen = strlen(body);
+        int has_tree = (body[0] == '{' && blen > 2 && blen <= 8192);
+#ifndef _WIN32
+        pthread_mutex_lock(&d->state_mu);
+#endif
+        if (has_tree) {
+            free(d->latest_ui_tree_json);
+            d->latest_ui_tree_json = strdup(body);
+            d->latest_ui_tree_seq = (uint64_t)(seq_i > 0 ? seq_i : 0);
+        }
+        if (seq_i > 0) {
+            lila_tasks_ack_event(&d->tasks, (uint64_t)seq_i, has_tree ? 1 : 0,
+                                 ev[0] ? ev : (has_tree ? "ui_tree_captured" : "ui_tree_empty"));
+        }
+#ifndef _WIN32
+        pthread_mutex_unlock(&d->state_mu);
+#endif
+        return write_http_json(resp_buf, resp_cap, 200, "OK", "{\"ok\":true}");
+    }
+    if (strcmp(method, "GET") == 0 && strcmp(path, "/subagents") == 0) {
+        subagent_list_json(d, json, sizeof(json));
+        return write_http_json(resp_buf, resp_cap, 200, "OK", json);
+    }
+    if (strcmp(method, "POST") == 0 && strcmp(path, "/subagents/spawn") == 0) {
+        char role[64] = "worker", prompt[1024] = {0};
+        (void)json_get_string(body, "role", role, sizeof(role));
+        (void)json_get_string(body, "prompt", prompt, sizeof(prompt));
+        if (!prompt[0]) {
+            return write_http_json(resp_buf, resp_cap, 400, "Bad Request", "{\"ok\":false,\"error\":\"prompt_required\"}");
+        }
+        char sid[24] = {0};
+        int src = subagent_spawn_internal(d, role, prompt, sid, sizeof(sid));
+        snprintf(json, sizeof(json), "{\"ok\":%s,\"id\":\"%s\",\"status\":\"%s\"}",
+                 (src == 0) ? "true" : "false", sid, (src == 0) ? "running" : "error");
+        return write_http_json(resp_buf, resp_cap, (src == 0) ? 200 : 503, (src == 0) ? "OK" : "Service Unavailable", json);
     }
     if (strcmp(method, "GET") == 0 && strcmp(path, "/tasks") == 0) {
 #ifndef _WIN32

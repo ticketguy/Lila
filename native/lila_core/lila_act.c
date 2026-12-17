@@ -150,6 +150,18 @@ int lila_act_status_json(const LilaActEngine *a, uint64_t now_ms, char *out, siz
     return 0;
 }
 
+int lila_act_is_known_action(const char *action) {
+    if (!action || !action[0]) return 0;
+    static const char *const k_actions[] = {
+        "click", "double_click", "right_click", "move", "drag",
+        "scroll", "key", "type", "clipboard_set", "clipboard_get", "noop"
+    };
+    for (size_t i = 0; i < sizeof(k_actions) / sizeof(k_actions[0]); ++i) {
+        if (strcmp(action, k_actions[i]) == 0) return 1;
+    }
+    return 0;
+}
+
 uint64_t lila_frame_dhash64(const uint8_t *bgra, int width, int height, int stride) {
     if (!bgra || width <= 0 || height <= 0 || stride < width * 4) return 0;
     uint32_t grid[8][9];

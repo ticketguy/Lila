@@ -80,7 +80,7 @@ static const char LILA_COMPANION_HTML[] =
     "button.stop{background:linear-gradient(135deg,#d9485f,#b83248);display:none}\n"
     "button:disabled{opacity:.5}\n"
     "</style></head><body>\n"
-    "<header><div class='title'><span class='orb'></span>Lila</div>"
+    "<header><div class='title'><span class='orb'></span>Lila <small style='font-size:10px;color:#7f8ca6;font-weight:500'>v2.9</small></div>"
     "<div class='hright'><button id='spkBtn' type='button' class='pill'>Speak: Off</button>"
     "<button id='eyeBtn' type='button' class='pill'>Eye</button>"
     "<span id='st' class='badge'>Connecting...</span></div></header>\n"
