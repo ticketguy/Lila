@@ -75,9 +75,13 @@ typedef struct LilaHarness {
     LilaActionClock6    clocks[LILA_HARNESS_MAX_CLOCKS];
     int                 clock_count;
     uint64_t            clock_seq;
+    char                active_sandbox_dir[384];
+    uint64_t            sandbox_seq;
 } LilaHarness;
 
 void lila_harness_init(LilaHarness *h);
+void lila_harness_sandbox_begin(LilaHarness *h, char *out_id, size_t id_cap);
+void lila_harness_sandbox_end(LilaHarness *h);
 
 /* Translate Windows path `C:\foo\bar` -> `/mnt/c/foo/bar` on Linux/WSL (safe passthrough otherwise) */
 void lila_harness_translate_path(const char *in_path, char *out_path, size_t out_cap);

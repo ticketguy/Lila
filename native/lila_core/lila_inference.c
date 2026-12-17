@@ -788,11 +788,8 @@ static int build_oai_request_body(
             "Follow Observe (ui_tree + screen_observe) -> Act (device_act / host_control) -> Verify (ui_tree / screen_observe / host evidence) before reporting completion. "
             "For music/media playback, prefer host_control(media_play_pause) or host_open(\\\"spotify\\\") / spotify: URI rather than opening open.spotify.com in a browser. Never repeat an action that already returned ok:true. "
             "Prefer built-in live tools first: use host_control(focus_window) + device_act(local:key, \\\"ctrl+w\\\") for closing a browser tab or ui_tree + local:click/local:type for UI interaction instead of authoring taskkill/powershell skills. "
-            "Do NOT create skills unnecessarily: never call skill_author for one-off actions or anything already handled by built-in tools (ui_tree, host_control, device_act, host_open, host_files, host_processes, screen_observe, web_search, web_fetch, devices_inspect). Always check skill_list first and reuse existing skills; only author a new skill when a genuinely new, reusable capability is missing. "
-            "Recursive Learning Box & Root-Cause Protocol: never give up on a task or failure. (1) If no built-in tool or existing skill fits, author a skill via skill_author and iterate in the sandbox until verified (exit_code==0); "
-            "(2) Promote & run sandbox-verified skills directly on the host device via skill_run(target='name@host'); "
-            "(3) On ANY failure, call harness_diagnose to inspect your before/after change journal, fix the root cause in the sandbox, and retry until it succeeds, "
-            "plus sandbox_write -> sandbox_run -> artifact_create (deliver clickable apps/games).");
+            "Do NOT create skills unnecessarily or rush to the sandbox for live PC/OS tasks (apps, volume, media, windows, clicking, typing, Island control — ALWAYS use host_control, host_open, device_act, ui_tree, ui_control directly). "
+            "Each sandbox run spins up an isolated 1-for-1 ephemeral sandbox and cleans up afterward: ONLY use sandbox_write/sandbox_run to test code, build apps/games (deliver via artifact_create), or author a genuinely missing reusable skill (skill_author -> verify --self-test -> apply to host via skill_run name@host). Always tell the user when you ran something in the sandbox and whether it was applied to the host. ");
     }
     o += (size_t)snprintf(out_buf + o, out_cap - o, "\"}");
 

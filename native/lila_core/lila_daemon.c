@@ -1076,6 +1076,8 @@ static int run_chat_with_tools_ex(
         char content[128];
     } done_acts[32];
     int done_act_cnt = 0;
+    int sb_started = 0;
+    char sb_id[32] = {0};
     for (int round = 0; round < 12; ++round) {
         round_reply[0] = '\0';
         memset(res, 0, sizeof(*res));
@@ -1187,6 +1189,29 @@ static int run_chat_with_tools_ex(
             if (already_done) {
                 snprintf(exec_out, 16384, "{\"ok\":true,\"already_executed\":true,\"note\":\"Already succeeded — do not repeat.\"}");
                 hrc = 0;
+            } else {
+                int is_sb_tool = (strcmp(tc->tool, "sandbox_write") == 0 ||
+                                  strcmp(tc->tool, "sandbox_run") == 0 ||
+                                  strcmp(tc->tool, "skill_author") == 0);
+                if (is_sb_tool) {
+#ifndef _WIN32
+                    pthread_mutex_lock(&d->state_mu);
+#endif
+                    if (!sb_started) {
+                        lila_harness_sandbox_begin(&d->harness, sb_id, sizeof(sb_id));
+                        sb_started = 1;
+                    }
+                    char sbox_msg[192];
+                    snprintf(sbox_msg, sizeof(sbox_msg), "Running in isolated sandbox (%s): %s %.80s",
+                             sb_id[0] ? sb_id : "sb", tc->tool, tc->target);
+                    (void)emit_event_and_wake(d, "ui_control", "toast", sbox_msg);
+#ifndef _WIN32
+                    pthread_mutex_unlock(&d->state_mu);
+#endif
+                }
+            }
+            if (already_done) {
+                /* already populated */
             } else if (strcmp(tc->tool, "capabilities_list") == 0) {
 #ifndef _WIN32
                 pthread_mutex_lock(&d->state_mu);
@@ -1770,8 +1795,8 @@ static int run_chat_with_tools_ex(
                      "%sRecent Before/After Change Journal:\n%s\n"
                      "ROOT-CAUSE PROTOCOL: 1) Briefly tell the user what failed and why; "
                      "2) Compare before vs after state (use harness_diagnose if needed); "
-                     "3) Fix & iterate in the sandbox (or author a helper skill via skill_author); "
-                     "4) Once verified, apply/promote to the host (skill_run with name@host or host_control).",
+                     "3) NEVER use sandbox_* for live PC/OS actions (use host_control, host_open, device_act, ui_tree, ui_control directly); "
+                     "4) Only use the 1-for-1 sandbox for code/apps or authoring a missing skill (skill_author -> skill_run name@host to apply).",
                      combined_results, jctx);
         } else {
             snprintf(cur_prompt, 24576,
@@ -1784,6 +1809,15 @@ static int run_chat_with_tools_ex(
     if (out_tools_json && out_tools_cap > tj_len + 2) {
         out_tools_json[tj_len++] = ']';
         out_tools_json[tj_len] = '\0';
+    }
+    if (sb_started) {
+#ifndef _WIN32
+        pthread_mutex_lock(&d->state_mu);
+#endif
+        lila_harness_sandbox_end(&d->harness);
+#ifndef _WIN32
+        pthread_mutex_unlock(&d->state_mu);
+#endif
     }
     if (cap_ctx[0]) reclaim_chat_capabilities(d);
 

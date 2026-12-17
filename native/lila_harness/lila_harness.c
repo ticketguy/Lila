@@ -131,6 +131,48 @@ void lila_harness_init(LilaHarness *h) {
     if (h) memset(h, 0, sizeof(*h));
 }
 
+static void rm_rf_dir(const char *path) {
+#ifndef _WIN32
+    if (!path || !path[0]) return;
+    DIR *dp = opendir(path);
+    if (!dp) { rmdir(path); return; }
+    struct dirent *de;
+    while ((de = readdir(dp)) != NULL) {
+        if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) continue;
+        char sub[512];
+        snprintf(sub, sizeof(sub), "%s/%s", path, de->d_name);
+        struct stat st;
+        if (lstat(sub, &st) == 0 && S_ISDIR(st.st_mode)) rm_rf_dir(sub);
+        else unlink(sub);
+    }
+    closedir(dp);
+    rmdir(path);
+#else
+    (void)path;
+#endif
+}
+
+void lila_harness_sandbox_begin(LilaHarness *h, char *out_id, size_t id_cap) {
+    if (!h) return;
+    if (h->active_sandbox_dir[0]) lila_harness_sandbox_end(h);
+    char base[384];
+    get_lila_sub_dir("sandbox_work", base, sizeof(base));
+    h->sandbox_seq++;
+    char sid[32];
+    snprintf(sid, sizeof(sid), "sb_%llu", (unsigned long long)h->sandbox_seq);
+    snprintf(h->active_sandbox_dir, sizeof(h->active_sandbox_dir), "%.340s/%s", base, sid);
+#ifndef _WIN32
+    mkdir(h->active_sandbox_dir, 0700);
+#endif
+    if (out_id && id_cap > 0) snprintf(out_id, id_cap, "%s", sid);
+}
+
+void lila_harness_sandbox_end(LilaHarness *h) {
+    if (!h || !h->active_sandbox_dir[0]) return;
+    rm_rf_dir(h->active_sandbox_dir);
+    h->active_sandbox_dir[0] = '\0';
+}
+
 void lila_harness_translate_path(const char *in_path, char *out_path, size_t out_cap) {
     if (!in_path || !out_path || out_cap == 0) return;
 #ifndef _WIN32
@@ -188,7 +230,11 @@ static int exec_tool_now(LilaHarness *h, const char *tool, const char *target_ar
         }
         int is_art = (strcmp(tool, "artifact_create") == 0);
         char dir[384], full_path[512];
-        get_lila_sub_dir(is_art ? "artifacts" : "sandbox_work", dir, sizeof(dir));
+        if (!is_art && h && h->active_sandbox_dir[0]) {
+            snprintf(dir, sizeof(dir), "%s", h->active_sandbox_dir);
+        } else {
+            get_lila_sub_dir(is_art ? "artifacts" : "sandbox_work", dir, sizeof(dir));
+        }
         snprintf(full_path, sizeof(full_path), "%s/%s", dir, safe_name);
         FILE *f = fopen(full_path, "wb");
         if (!f) {
@@ -237,7 +283,11 @@ static int exec_tool_now(LilaHarness *h, const char *tool, const char *target_ar
             return -1;
         }
         char sbox_dir[384];
-        get_lila_sub_dir("sandbox_work", sbox_dir, sizeof(sbox_dir));
+        if (h && h->active_sandbox_dir[0]) {
+            snprintf(sbox_dir, sizeof(sbox_dir), "%s", h->active_sandbox_dir);
+        } else {
+            get_lila_sub_dir("sandbox_work", sbox_dir, sizeof(sbox_dir));
+        }
         char copy[768];
         if (content_arg && content_arg[0]) {
             snprintf(copy, sizeof(copy), "%s %s", target_arg, content_arg);
