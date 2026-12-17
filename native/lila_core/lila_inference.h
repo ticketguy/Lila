@@ -61,6 +61,7 @@ typedef struct {
     uint32_t hidden_size;
     uint64_t model_size_mb;
     int      prefix_cache_ready;
+    int      has_asiv;
 } LilaInferInfo;
 
 typedef struct {
@@ -130,6 +131,7 @@ int  lila_infer_chat(
     LilaInferResult *out_res
 );
 void lila_infer_close(LilaInference *inf);
+int  lila_infer_fast_decide(LilaInference *inf, const char *question, char *out_verdict, size_t cap);
 
 #ifdef __cplusplus
 }

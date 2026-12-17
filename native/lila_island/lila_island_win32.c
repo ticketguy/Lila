@@ -1697,6 +1697,15 @@ static int win32_send_key_combo(const char *spec) {
     return 0;
 }
 
+static void win32_norm_virtual_xy(int x, int y, int vx, int vy, int vw, int vh, LONG *out_dx, LONG *out_dy) {
+    long long dx = ((long long)(x - vx) * 65535LL) / (long long)(vw - 1);
+    long long dy = ((long long)(y - vy) * 65535LL) / (long long)(vh - 1);
+    if (dx < 0) dx = 0; else if (dx > 65535) dx = 65535;
+    if (dy < 0) dy = 0; else if (dy > 65535) dy = 65535;
+    *out_dx = (LONG)dx;
+    *out_dy = (LONG)dy;
+}
+
 static int win32_exec_os_act(const char *action, const char *detail, char *out_ev, size_t ev_cap) {
     int ax = 0, ay = 0;
     char txt[512] = {0};
@@ -1710,19 +1719,22 @@ static int win32_exec_os_act(const char *action, const char *detail, char *out_e
             snprintf(txt, sizeof(txt), "%s", detail);
         }
     }
-    int sw = GetSystemMetrics(SM_CXSCREEN);
-    int sh = GetSystemMetrics(SM_CYSCREEN);
-    if (sw <= 1) sw = 1920;
-    if (sh <= 1) sh = 1080;
+    int vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+    int vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    int vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+    int vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+    if (vw <= 1) vw = GetSystemMetrics(SM_CXSCREEN);
+    if (vh <= 1) vh = GetSystemMetrics(SM_CYSCREEN);
+    if (vw <= 1) vw = 1920;
+    if (vh <= 1) vh = 1080;
 
     if (strcmp(action, "click") == 0 || strcmp(action, "double_click") == 0 ||
         strcmp(action, "right_click") == 0 || strcmp(action, "move") == 0) {
         INPUT in[5];
         memset(in, 0, sizeof(in));
         in[0].type = INPUT_MOUSE;
-        in[0].mi.dx = (ax * 65535) / (sw - 1);
-        in[0].mi.dy = (ay * 65535) / (sh - 1);
-        in[0].mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE;
+        win32_norm_virtual_xy(ax, ay, vx, vy, vw, vh, &in[0].mi.dx, &in[0].mi.dy);
+        in[0].mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
         if (strcmp(action, "click") == 0) {
             in[1].type = INPUT_MOUSE; in[1].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
             in[2].type = INPUT_MOUSE; in[2].mi.dwFlags = MOUSEEVENTF_LEFTUP;
@@ -1754,18 +1766,16 @@ static int win32_exec_os_act(const char *action, const char *detail, char *out_e
         INPUT in[2];
         memset(in, 0, sizeof(in));
         in[0].type = INPUT_MOUSE;
-        in[0].mi.dx = (ax * 65535) / (sw - 1);
-        in[0].mi.dy = (ay * 65535) / (sh - 1);
-        in[0].mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE;
+        win32_norm_virtual_xy(ax, ay, vx, vy, vw, vh, &in[0].mi.dx, &in[0].mi.dy);
+        in[0].mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
         in[1].type = INPUT_MOUSE;
         in[1].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
         SendInput(2, in, sizeof(INPUT));
         Sleep(35);
         memset(in, 0, sizeof(in));
         in[0].type = INPUT_MOUSE;
-        in[0].mi.dx = (x2 * 65535) / (sw - 1);
-        in[0].mi.dy = (y2 * 65535) / (sh - 1);
-        in[0].mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE;
+        win32_norm_virtual_xy(x2, y2, vx, vy, vw, vh, &in[0].mi.dx, &in[0].mi.dy);
+        in[0].mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
         in[1].type = INPUT_MOUSE;
         in[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
         SendInput(2, in, sizeof(INPUT));

@@ -2,6 +2,23 @@
 
 All version bumps strictly reflect the components that shipped major new capabilities. Unchanged subsystems remain at their baseline versions, and `lila-asi` is always probed dynamically from `liblila_asi.so`.
 
+## v3.0.0 — Full-Duplex vTalks AEC, `.asiv` Vision Bridge, DPI-Exact Blue Knight & Close↔Far Relay Failover
+
+### `lila-vtalks` (`1.0.0` → `2.0.0`)
+- **Zero-Allocation NLMS AEC + Double-Talk Detector (`vtalks_dsp.h/.c`):** Added `vtalks_dsp_feed_playback_ref()` + partitioned-block NLMS AEC strictly first in frame processing, freezing adaptation during double-talk (`ERLE = 34.40–36.97 dB`).
+- **Deterministic Turn-Taking & Barge-In (`vtalks_dsp_turn_eval()`):** Distinguishes `< 350 ms` voiced backchannels from `>= 420 ms` barge-in with `70 ms` raised-cosine fade-out (`vtalks_dsp_apply_cosine_fade()`).
+- **VTalks-StressBridge Baseline & Prosody Tags (`vtalks_dsp_prosody_tag()`):** Tracks rolling speaker `median_f0` and `normal_db` and emits outlier prosody tags (`[+dB, +Hz, dur]`, `[whisper]`, `[tense]`).
+
+### `lila-harness` & `lila-perception` (`2.10.0` → `3.0.0`)
+- **`.asiv` Vision Cartridge Auto-Discovery & Fast Local Decision:** Added `has_asiv` / `asiv_path` in `LilaAsiMeta` + `GET /health`, `lila_asi_bridge_describe_image()` wired into `asi_vt_chat`, and `lila_infer_fast_decide()` (`engine/asi/` untouched at `ASI_DIFF=0`).
+- **DPI-Aware Virtual-Screen Scaling (`lila_island_win32.c`):** Added `win32_norm_virtual_xy()` (`SM_XVIRTUALSCREEN`/`SM_CXVIRTUALSCREEN` + `MOUSEEVENTF_VIRTUALDESK`) for pixel-exact mouse actions across DPI scaling and multi-monitor setups.
+- **Six-Clock Outerflow Benchmark CLI (`deploy/lila_bench.py`):** Stdlib-only replay & p50/p95/max benchmark CLI for `runs/blue_knight.jsonl` and `GET /harness/clocks` (`--json` for Outerflow).
+
+### `lila-hub` (`1.0.0` → `2.0.0`)
+- **Automatic Close (LAN) ↔ Far (`lila-relay`) Failover (`lila_hub.h/.c`, `lila_relay.c`):** `lila_hub_edge_send_cmd()` probes `local_host:local_port` first and automatically fails over to `relay_url` (`POST /relay/push/<node_id>`). Added `GET /health` and `GET /relay/status` to `lila-relay` plus `deploy/relay_server_setup.md`.
+
+---
+
 ## v2.10.0 — True Parallel Local/Cloud Subagents + Freefall Real-Time Interaction Upgrades
 
 ### `lila-harness` (`2.9.0` → `2.10.0`)

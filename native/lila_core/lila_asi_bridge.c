@@ -83,6 +83,10 @@ typedef int32_t (*fn_tok_eos_t)(const void *);
 typedef int32_t (*fn_tok_find_t)(const void *, const char *, size_t);
 typedef int32_t (*fn_tok_encode_t)(const void *, const char *, size_t, uint32_t, int32_t *, uint32_t);
 typedef int32_t (*fn_tok_decode_t)(const void *, const int32_t *, uint32_t, char *, size_t);
+typedef void   *(*fn_vision_open_t)(const char *, char *, size_t);
+typedef void    (*fn_vision_close_t)(void *);
+typedef int     (*fn_vision_check_compat_t)(const void *, const BridgeAsiModelConfig *, char *, size_t);
+typedef int     (*fn_vision_has_graph_t)(const void *);
 
 struct LilaAsiBridge {
     lila_dl_t            dl;
@@ -125,6 +129,15 @@ struct LilaAsiBridge {
     fn_tok_find_t        p_tok_find;
     fn_tok_encode_t      p_tok_encode;
     fn_tok_decode_t      p_tok_decode;
+
+    /* Optional .asiv vision cartridge */
+    void                    *vmodel;
+    int                      has_asiv;
+    char                     asiv_path[256];
+    fn_vision_open_t         p_vision_open;
+    fn_vision_close_t        p_vision_close;
+    fn_vision_check_compat_t p_vision_check_compat;
+    fn_vision_has_graph_t    p_vision_has_graph;
 };
 
 #define LOAD_SYM(dst, type, name) do { \
@@ -205,9 +218,13 @@ LilaAsiBridge *lila_asi_bridge_open(const LilaAsiBridgeConfig *cfg, char *err_bu
     LOAD_SYM(b->p_tok_encode,  fn_tok_encode_t,  "lila_asi_tok_encode");
     LOAD_SYM(b->p_tok_decode,  fn_tok_decode_t,  "lila_asi_tok_decode");
 
-    LOAD_OPT_SYM(b->p_model_header,   "lila_asi_model_header");
-    LOAD_OPT_SYM(b->p_save_prefix,    "lila_asi_session_save_prefix");
-    LOAD_OPT_SYM(b->p_restore_prefix, "lila_asi_session_restore_prefix");
+    LOAD_OPT_SYM(b->p_model_header,        "lila_asi_model_header");
+    LOAD_OPT_SYM(b->p_save_prefix,         "lila_asi_session_save_prefix");
+    LOAD_OPT_SYM(b->p_restore_prefix,      "lila_asi_session_restore_prefix");
+    LOAD_OPT_SYM(b->p_vision_open,         "lila_asi_vision_open");
+    LOAD_OPT_SYM(b->p_vision_close,        "lila_asi_vision_close");
+    LOAD_OPT_SYM(b->p_vision_check_compat, "lila_asi_vision_check_compat");
+    LOAD_OPT_SYM(b->p_vision_has_graph,    "lila_asi_vision_has_graph");
 
     /* Dynamically probe engine version from exported v2.7 symbols (zero hardcode) */
     if (lila_dlsym(b->dl, "lila_asi_cp_fork") != NULL || b->p_save_prefix != NULL) {
@@ -271,6 +288,47 @@ LilaAsiBridge *lila_asi_bridge_open(const LilaAsiBridgeConfig *cfg, char *err_bu
     if (bslash && bslash + 1 > base) base = bslash + 1;
     snprintf(b->model_name, sizeof(b->model_name), "%s", base);
 
+    /* Auto-probe for a matching .asiv vision cartridge */
+    {
+        char candidates[3][512];
+        memset(candidates, 0, sizeof(candidates));
+
+        size_t mlen = strlen(cfg->model_path);
+        if (mlen > 4 && strcmp(cfg->model_path + mlen - 4, ".asi") == 0) {
+            snprintf(candidates[0], sizeof(candidates[0]), "%.*s.asiv", (int)(mlen - 4), cfg->model_path);
+        } else {
+            snprintf(candidates[0], sizeof(candidates[0]), "%s.asiv", cfg->model_path);
+        }
+
+        if (base > cfg->model_path) {
+            size_t dlen = (size_t)(base - cfg->model_path);
+            snprintf(candidates[1], sizeof(candidates[1]), "%.*slila_vision.asiv", (int)dlen, cfg->model_path);
+        }
+        snprintf(candidates[2], sizeof(candidates[2]), "models/lila_vision.asiv");
+
+        for (int ci = 0; ci < 3; ++ci) {
+            if (!candidates[ci][0]) continue;
+            FILE *vf = fopen(candidates[ci], "rb");
+            if (vf) {
+                fclose(vf);
+                b->has_asiv = 1;
+                snprintf(b->asiv_path, sizeof(b->asiv_path), "%.255s", candidates[ci]);
+                break;
+            }
+        }
+
+        if (b->has_asiv && b->p_vision_open) {
+            char verr[256] = {0};
+            b->vmodel = b->p_vision_open(b->asiv_path, verr, sizeof(verr));
+            if (b->vmodel && b->p_vision_check_compat) {
+                if (b->p_vision_check_compat(b->vmodel, &b->info, verr, sizeof(verr)) != 0) {
+                    if (b->p_vision_close) b->p_vision_close(b->vmodel);
+                    b->vmodel = NULL;
+                }
+            }
+        }
+    }
+
     prewarm_system_prefix(b);
     return b;
 }
@@ -279,6 +337,7 @@ void lila_asi_bridge_close(LilaAsiBridge *b) {
     if (!b) return;
     if (b->sys_prefix_ids) { free(b->sys_prefix_ids); b->sys_prefix_ids = NULL; }
     if (b->logits)  { free(b->logits); b->logits = NULL; }
+    if (b->vmodel && b->p_vision_close) { b->p_vision_close(b->vmodel); b->vmodel = NULL; }
     if (b->tok && b->p_tok_free)         { b->p_tok_free(b->tok); b->tok = NULL; }
     if (b->session && b->p_sess_free)    { b->p_sess_free(b->session); b->session = NULL; }
     if (b->model && b->p_close)          { b->p_close(b->model); b->model = NULL; }
@@ -311,6 +370,8 @@ void lila_asi_bridge_meta(const LilaAsiBridge *b, LilaAsiMeta *out) {
     out->max_ctx            = b->max_ctx;
     out->total_size_mb      = (uint64_t)(b->hdr.total_size / (1024ULL * 1024ULL));
     out->prefix_cache_ready = b->prefix_cache_ready;
+    out->has_asiv           = b->has_asiv;
+    snprintf(out->asiv_path, sizeof(out->asiv_path), "%.255s", b->asiv_path);
 }
 
 void lila_asi_bridge_set_transient_context(LilaAsiBridge *b, const char *ctx_text) {
@@ -320,6 +381,95 @@ void lila_asi_bridge_set_transient_context(LilaAsiBridge *b, const char *ctx_tex
     } else {
         b->transient_ctx[0] = '\0';
     }
+}
+
+static int b64_char_val(unsigned char c) {
+    if (c >= 'A' && c <= 'Z') return c - 'A';
+    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+    if (c >= '0' && c <= '9') return c - '0' + 52;
+    if (c == '+' || c == '-') return 62;
+    if (c == '/' || c == '_') return 63;
+    return -1;
+}
+
+static size_t b64_decode_prefix(const char *src, uint8_t *dst, size_t dst_cap) {
+    size_t out = 0;
+    uint32_t acc = 0;
+    int bits = 0;
+    for (const unsigned char *p = (const unsigned char *)src; *p && out < dst_cap; ++p) {
+        if (*p == '=') break;
+        int v = b64_char_val(*p);
+        if (v < 0) continue;
+        acc = (acc << 6) | (uint32_t)v;
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            dst[out++] = (uint8_t)((acc >> bits) & 0xFFu);
+        }
+    }
+    return out;
+}
+
+int lila_asi_bridge_describe_image(LilaAsiBridge *b, const char *image_b64, char *out_desc, size_t out_cap) {
+    if (!out_desc || out_cap < 2) return -1;
+    if (!image_b64 || !image_b64[0]) {
+        snprintf(out_desc, out_cap, "no image payload");
+        return 0;
+    }
+
+    const char *b64 = image_b64;
+    const char *marker = strstr(b64, ";base64,");
+    if (marker && (size_t)(marker - b64) < 64u) {
+        b64 = marker + 8;
+    }
+
+    size_t b64_len = strlen(b64);
+    size_t approx_bytes = (b64_len * 3u) / 4u;
+
+    uint8_t hdr[32];
+    memset(hdr, 0, sizeof(hdr));
+    size_t n_hdr = b64_decode_prefix(b64, hdr, sizeof(hdr));
+
+    const char *fmt = "image/base64";
+    uint32_t w = 0, h = 0;
+    if (n_hdr >= 24 && hdr[0] == 0x89 && hdr[1] == 'P' && hdr[2] == 'N' && hdr[3] == 'G') {
+        fmt = "PNG";
+        w = ((uint32_t)hdr[16] << 24) | ((uint32_t)hdr[17] << 16) | ((uint32_t)hdr[18] << 8) | (uint32_t)hdr[19];
+        h = ((uint32_t)hdr[20] << 24) | ((uint32_t)hdr[21] << 16) | ((uint32_t)hdr[22] << 8) | (uint32_t)hdr[23];
+    } else if (n_hdr >= 3 && hdr[0] == 0xFF && hdr[1] == 0xD8 && hdr[2] == 0xFF) {
+        fmt = "JPEG";
+    } else if (n_hdr >= 12 && memcmp(hdr, "RIFF", 4) == 0 && memcmp(hdr + 8, "WEBP", 4) == 0) {
+        fmt = "WEBP";
+    } else if (n_hdr >= 10 && memcmp(hdr, "GIF8", 4) == 0) {
+        fmt = "GIF";
+        w = (uint32_t)hdr[6] | ((uint32_t)hdr[7] << 8);
+        h = (uint32_t)hdr[8] | ((uint32_t)hdr[9] << 8);
+    }
+
+    if (b && b->vmodel) {
+        int has_graph = b->p_vision_has_graph ? b->p_vision_has_graph(b->vmodel) : 0;
+        if (w > 0 && h > 0) {
+            snprintf(out_desc, out_cap,
+                     "ASIV vision cartridge loaded (%s, graph=%d); attached %s image (%ux%u, ~%zu bytes)",
+                     b->asiv_path, has_graph, fmt, w, h, approx_bytes);
+        } else {
+            snprintf(out_desc, out_cap,
+                     "ASIV vision cartridge loaded (%s, graph=%d); attached %s image (~%zu bytes)",
+                     b->asiv_path, has_graph, fmt, approx_bytes);
+        }
+    } else {
+        const char *asiv_state = (b && b->has_asiv) ? "detected_unloaded" : "absent";
+        if (w > 0 && h > 0) {
+            snprintf(out_desc, out_cap,
+                     "attached %s image (%ux%u, ~%zu bytes; asiv=%s, text-only ASI fallback)",
+                     fmt, w, h, approx_bytes, asiv_state);
+        } else {
+            snprintf(out_desc, out_cap,
+                     "attached %s image (~%zu bytes; asiv=%s, text-only ASI fallback)",
+                     fmt, approx_bytes, asiv_state);
+        }
+    }
+    return 0;
 }
 
 /* Exact 8-token x 3 consecutive loop detector (prevents runaway repetition without artificial token caps) */

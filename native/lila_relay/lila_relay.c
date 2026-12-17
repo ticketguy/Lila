@@ -6,8 +6,10 @@
  * dependencies). Run on any VPS/server (`./lila-relay --port 8770 --token ...`).
  *
  * Protocol:
+ *   GET  /health                -> unauthenticated health check
  *   POST /relay/register        -> register remote device (Bearer token + JSON)
- *   POST /relay/cmd/<node_id>   -> coordinator queues command, waits up to 10s for reply
+ *   POST /relay/push/<node_id>  -> coordinator pushes command, waits up to 8s for reply
+ *   POST /relay/cmd/<node_id>   -> alias for /relay/push/<node_id>
  *   GET  /relay/poll/<node_id>  -> device polls for pending command
  *   POST /relay/reply/<node_id> -> device posts command execution result
  *   GET  /relay/status          -> list online relayed devices
@@ -118,6 +120,22 @@ static void *handle_conn(void *arg) {
     const char *body = strstr(req, "\r\n\r\n");
     body = body ? (body + 4) : "";
 
+    if (strcmp(method, "GET") == 0 && strcmp(path, "/health") == 0) {
+        int active_count = 0;
+        pthread_mutex_lock(&g_mu);
+        for (int i = 0; i < RELAY_MAX_DEVICES; ++i) {
+            if (g_slots[i].active) active_count++;
+        }
+        pthread_mutex_unlock(&g_mu);
+        char out[256];
+        snprintf(out, sizeof(out),
+            "{\"ok\":true,\"status\":\"healthy\",\"service\":\"lila-relay\",\"devices\":%d}",
+            active_count);
+        send_json(fd, 200, "OK", out);
+        close(fd);
+        return NULL;
+    }
+
     if (!check_auth(req)) {
         send_json(fd, 401, "Unauthorized", "{\"error\":\"unauthorized\"}");
         close(fd);
@@ -128,7 +146,11 @@ static void *handle_conn(void *arg) {
         char out[8192];
         pthread_mutex_lock(&g_mu);
         uint64_t now = now_ms();
-        size_t o = (size_t)snprintf(out, sizeof(out), "{\"devices\":[");
+        int count = 0;
+        for (int i = 0; i < RELAY_MAX_DEVICES; ++i) {
+            if (g_slots[i].active) count++;
+        }
+        size_t o = (size_t)snprintf(out, sizeof(out), "{\"ok\":true,\"count\":%d,\"devices\":[", count);
         int first = 1;
         for (int i = 0; i < RELAY_MAX_DEVICES && o + 200 < sizeof(out); ++i) {
             if (!g_slots[i].active) continue;
@@ -204,9 +226,13 @@ static void *handle_conn(void *arg) {
         return NULL;
     }
 
-    if (strcmp(method, "POST") == 0 && (strncmp(path, "/relay/cmd/", 11) == 0 || strcmp(path, "/cmd") == 0)) {
+    if (strcmp(method, "POST") == 0 &&
+        (strncmp(path, "/relay/push/", 12) == 0 ||
+         strncmp(path, "/relay/cmd/", 11) == 0 ||
+         strcmp(path, "/cmd") == 0)) {
         char nid[64] = {0};
-        if (strncmp(path, "/relay/cmd/", 11) == 0) snprintf(nid, sizeof(nid), "%.63s", path + 11);
+        if (strncmp(path, "/relay/push/", 12) == 0)     snprintf(nid, sizeof(nid), "%.63s", path + 12);
+        else if (strncmp(path, "/relay/cmd/", 11) == 0) snprintf(nid, sizeof(nid), "%.63s", path + 11);
         else (void)json_str(body, "node_id", nid, sizeof(nid));
         if (!nid[0]) { send_json(fd, 400, "Bad Request", "{\"error\":\"missing_node_id\"}"); close(fd); return NULL; }
 

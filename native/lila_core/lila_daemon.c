@@ -494,11 +494,11 @@ LilaDaemon *lila_daemon_create(const LilaDaemonConfig *cfg) {
         { LILA_HUB_ABI_VERSION, LILA_MOD_OIA,          "lila-oia",          "1.0.0", "C11 PBKDF2-SHA256 OIA",                      NULL, NULL, NULL },
         { LILA_HUB_ABI_VERSION, LILA_MOD_SANDBOX,      "lila-sandbox",      "2.8.0", "C11 recursive learning isolation broker",    NULL, NULL, NULL },
         { LILA_HUB_ABI_VERSION, LILA_MOD_SENTINEL,     "lila-sentinel",     "1.0.0", "C11 host health triage",                     NULL, NULL, NULL },
-        { LILA_HUB_ABI_VERSION, LILA_MOD_PERCEPTION,   "lila-perception",   "2.10.0", "C11 Blue Knight UI tree + dHash64 + Eye",    NULL, NULL, NULL },
-        { LILA_HUB_ABI_VERSION, LILA_MOD_VTALKS,       "lila-vtalks",       "1.0.0", "C11 full-duplex DSP & voice",                NULL, NULL, NULL },
+        { LILA_HUB_ABI_VERSION, LILA_MOD_PERCEPTION,   "lila-perception",   "3.0.0", "C11 Blue Knight UI tree + DPI + dHash64 + Eye", NULL, NULL, NULL },
+        { LILA_HUB_ABI_VERSION, LILA_MOD_VTALKS,       "lila-vtalks",       "2.0.0", "C11 Full-Duplex AEC+DTD + Turn-Taking + StressBridge", NULL, NULL, NULL },
         { LILA_HUB_ABI_VERSION, LILA_MOD_SENSA,        "lila-sensa",        "1.0.0", "C11 Sensa vision & audio kernels",           NULL, NULL, NULL },
         { LILA_HUB_ABI_VERSION, LILA_MOD_CAPABILITIES, "lila-capabilities", "2.9.0", "C11 capability engine + unlimited Skill Book", NULL, NULL, NULL },
-        { LILA_HUB_ABI_VERSION, LILA_MOD_HARNESS,      "lila-harness",      "2.10.0", "C11 Blue Knight + Parallel Subagents + MCP + 6-Clock", NULL, NULL, NULL },
+        { LILA_HUB_ABI_VERSION, LILA_MOD_HARNESS,      "lila-harness",      "3.0.0", "C11 Blue Knight + Parallel Subagents + MCP + 6-Clock + Relay", NULL, NULL, NULL },
     };
     d->subagents_cap = 16;
     d->subagents = (LilaSubagentSlot *)calloc((size_t)d->subagents_cap, sizeof(LilaSubagentSlot));
@@ -1877,8 +1877,8 @@ int lila_daemon_handle_http(
             "{\"status\":\"running\",\"ready\":true,\"voice_enabled\":true,"
             "\"model\":\"%s\",\"provider\":\"%s\",\"inference_ready\":%s,"
             "\"error\":null,\"runtime\":\"lila-c11\","
-            "\"asi_loaded\":%s,\"engine_version\":\"%s\","
-            "\"harness_version\":\"2.10.0\",\"blue_knight_version\":\"2.10.0\","
+            "\"asi_loaded\":%s,\"has_asiv\":%s,\"engine_version\":\"%s\","
+            "\"harness_version\":\"3.0.0\",\"blue_knight_version\":\"3.0.0\","
             "\"cartridge_version\":%u,\"n_layers\":%u,\"hidden_size\":%u,"
             "\"model_size_mb\":%llu,\"prefix_cache_ready\":%s,"
             "\"tls\":%s,\"uptime_ms\":%llu,"
@@ -1887,6 +1887,7 @@ int lila_daemon_handle_http(
             iinfo.provider,
             inf_ok ? "true" : "false",
             (strcmp(iinfo.provider, "asi") == 0 && inf_ok) ? "true" : "false",
+            iinfo.has_asiv ? "true" : "false",
             iinfo.engine_version[0] ? iinfo.engine_version : "2.7.0",
             iinfo.cartridge_version, iinfo.n_layers, iinfo.hidden_size,
             (unsigned long long)iinfo.model_size_mb,

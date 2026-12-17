@@ -258,6 +258,7 @@ static void asi_vt_get_info(const LilaInference *inf, LilaInferInfo *out) {
     LilaAsiMeta meta;
     lila_asi_bridge_meta(im->bridge, &meta);
     out->ready = lila_asi_bridge_is_ready(im->bridge);
+    out->has_asiv = meta.has_asiv;
     snprintf(out->engine_version, sizeof(out->engine_version), "%s", meta.engine_version);
     snprintf(out->model_name, sizeof(out->model_name), "%s", meta.model_name);
     out->cartridge_version = meta.cartridge_version;
@@ -302,6 +303,20 @@ static int asi_vt_chat(
     LilaAsiGenStats st;
     memset(&st, 0, sizeof(st));
 
+    const char *eff_prompt = user_text ? user_text : "";
+    char *vis_prompt = NULL;
+    if (params && params->image_base64 && params->image_base64[0]) {
+        char desc[512];
+        if (lila_asi_bridge_describe_image(im->bridge, params->image_base64, desc, sizeof(desc)) == 0 && desc[0]) {
+            size_t vcap = strlen(desc) + strlen(eff_prompt) + 32u;
+            vis_prompt = (char *)malloc(vcap);
+            if (vis_prompt) {
+                snprintf(vis_prompt, vcap, "[Visual Context]: %s\n%s", desc, eff_prompt);
+                eff_prompt = vis_prompt;
+            }
+        }
+    }
+
     AsiStreamWrap wrap;
     LilaAsiTokenCallback eff_cb = on_token;
     void *eff_ctx = user_ctx;
@@ -317,15 +332,16 @@ static int asi_vt_chat(
 
     int rc = (params && params->parallel_worker == 1)
         ? lila_asi_bridge_chat_parallel(
-            im->bridge, ctx, user_text, max_tok, temp,
+            im->bridge, ctx, eff_prompt, max_tok, temp,
             cancel_flag, eff_cb, eff_ctx,
             out_res->text, out_res->text_cap, &st
         )
         : lila_asi_bridge_chat_ex(
-            im->bridge, ctx, user_text, max_tok, temp,
+            im->bridge, ctx, eff_prompt, max_tok, temp,
             cancel_flag, eff_cb, eff_ctx,
             out_res->text, out_res->text_cap, &st
         );
+    free(vis_prompt);
     if (params && params->on_stream_action) {
         stream_action_flush(&wrap.action_acc);
     }
@@ -1441,4 +1457,32 @@ int lila_infer_chat(
 
 void lila_infer_close(LilaInference *inf) {
     if (inf && inf->vt && inf->vt->destroy) inf->vt->destroy(inf);
+}
+
+int lila_infer_fast_decide(LilaInference *inf, const char *question, char *out_verdict, size_t cap) {
+    if (!inf || !question || !question[0] || !out_verdict || cap < 2) return -1;
+    out_verdict[0] = '\0';
+
+    char buf[256];
+    memset(buf, 0, sizeof(buf));
+
+    LilaInferParams p;
+    memset(&p, 0, sizeof(p));
+    p.max_new_tokens = 24u;
+    p.temperature    = 0.1f;
+    p.enable_tools   = 0;
+
+    LilaInferResult res;
+    memset(&res, 0, sizeof(res));
+    res.text     = buf;
+    res.text_cap = sizeof(buf);
+
+    LilaContextWindow tmp_ctx;
+    lila_context_init(&tmp_ctx);
+
+    int rc = lila_infer_chat(inf, &tmp_ctx, question, &p, NULL, NULL, NULL, &res);
+    if (rc == 0) {
+        snprintf(out_verdict, cap, "%s", buf);
+    }
+    return rc;
 }

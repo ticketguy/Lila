@@ -20,6 +20,7 @@
 
 #include <math.h>
 #include <stdatomic.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -35,6 +36,8 @@
 #define AEC_BLK      256
 #define AEC_PARTS    8
 #define AEC_QUEUE    512
+#define AEC_REF_RING_CAP 2048
+#define SPK_F0_MEDIAN_CAP 32
 /* Level 1 VTalks-StressBridge prosody ring: 1024 x 10 ms = 10.24 s aligned history */
 #define STRESS_RING_CAP 1024
 
@@ -102,6 +105,10 @@ struct VTalksDspState {
 
     /* Turn-taking & assistant playback awareness */
     int assistant_speaking;
+    int active_speech_frames_in_burst;
+    int last_burst_voiced_frames;
+    float last_eou_prob;
+    float last_high_ratio;
 
     /* Pre-allocated FFT scratch arrays (zero stack bloat / zero malloc) */
     float fft_re[VTALKS_FFT_N];
@@ -129,10 +136,17 @@ struct VTalksDspState {
     int   aec_dtd_hold;
     float aec_erle_db;
     int   aec_double_talk;
+    VTalksRingBuf aec_ref_rb;
+    float aec_ref_ring_buf[AEC_REF_RING_CAP];
 
     /* Level 4: Zero-Config Online Speaker Self-Calibration (adapts over first 3-5 s) */
     float spk_f0_base_hz;
     float spk_db_base;
+    float spk_median_f0;
+    float spk_normal_db;
+    float spk_f0_ring[SPK_F0_MEDIAN_CAP];
+    int   spk_f0_ring_head;
+    int   spk_f0_ring_count;
     int   spk_f0_frames;
     int   spk_db_frames;
 
@@ -305,6 +319,7 @@ void vtalks_dsp_reset(VTalksDspState *s) {
     /* Pre-seed 96 zeros in AEC output queue so first 160-sample frame aligns cleanly (16ms latency) */
     s->aec_out_len = 0;
     s->aec_in_len = 0;
+    vtalks_ring_init(&s->aec_ref_rb, s->aec_ref_ring_buf, AEC_REF_RING_CAP);
 }
 
 int vtalks_dsp_init(VTalksDspState *state, const VTalksDspConfig *cfg) {
@@ -558,10 +573,9 @@ static void aec_process_block256(VTalksDspState *s, const float *mic256, const f
     }
     s->aec_double_talk = double_talk;
 
-    /* 5. Constrained Frequency-Domain NLMS weight update (signal-scaled reg avoids speech HF starvation!) */
-    if (p_ref_tail < 1e-6f) return;
-    float base_mu = (s->aec_blocks < 40) ? fminf(0.75f, s->cfg.aec_step_size * 1.25f) : s->cfg.aec_step_size;
-    float mu = (double_talk || s->aec_dtd_hold > 0) ? (s->cfg.aec_step_size * 0.02f) : base_mu;
+    /* 5. Constrained Frequency-Domain NLMS weight update (freeze completely on double-talk!) */
+    if (p_ref_tail < 1e-6f || double_talk || s->aec_dtd_hold > 0) return;
+    float mu = (s->aec_blocks < 40) ? fminf(0.75f, s->cfg.aec_step_size * 1.25f) : s->cfg.aec_step_size;
 
     /* Overlap-save error FFT: [256 zeros | err256] */
     memset(s->fft_re, 0, (size_t)B * sizeof(float));
@@ -693,6 +707,12 @@ int vtalks_dsp_process_frame_with_ref_f32(
     const int NBINS = VTALKS_FFT_BINS;
 
     /* 0. Stage 1: Optional C11 MDF Acoustic Echo Cancellation (strictly BEFORE Denoise & AGC!) */
+    float aec_ref_local[VTALKS_FRAME_SAMPLES];
+    if (ref_160 == NULL && s->cfg.enable_aec &&
+        vtalks_ring_available_read(&s->aec_ref_rb) >= (uint32_t)HOP) {
+        vtalks_ring_read(&s->aec_ref_rb, aec_ref_local, (uint32_t)HOP);
+        ref_160 = aec_ref_local;
+    }
     float aec_stage_buf[VTALKS_FRAME_SAMPLES];
     const float *in_160 = mic_160;
     if (ref_160 != NULL && s->cfg.enable_aec) {
@@ -988,6 +1008,7 @@ int vtalks_dsp_process_frame_with_ref_f32(
             if (s->vad_silence_frames > 28 || s->vad_last_burst_frames == 0) {
                 s->vad_speech_frames = 0;
                 s->voiced_frames_in_burst = 0;
+                s->active_speech_frames_in_burst = 0;
                 s->hist_len = 0;
                 s->hist_head = 0;
             } else {
@@ -996,6 +1017,7 @@ int vtalks_dsp_process_frame_with_ref_f32(
         }
         s->vad_speech_frames++;
         s->vad_silence_frames = 0;
+        if (raw_speech) s->active_speech_frames_in_burst++;
         if (f0_hz > 0.0f) s->voiced_frames_in_burst++;
 
         /* Push into 400 ms prosody ring */
@@ -1016,6 +1038,7 @@ int vtalks_dsp_process_frame_with_ref_f32(
             /* Transition speech -> silence: snapshot pre-pause F0 slope & energy drop */
             s->vad_in_speech = 0;
             s->vad_last_burst_frames = s->vad_speech_frames;
+            s->last_burst_voiced_frames = s->voiced_frames_in_burst;
             s->last_f0_slope = compute_hist_f0_slope(s);
             /* Last 200 ms average dB vs EMA */
             int tail_n = (s->hist_len < 20) ? s->hist_len : 20;
@@ -1053,7 +1076,7 @@ int vtalks_dsp_process_frame_with_ref_f32(
         }
     }
 
-    /* Level 4: Zero-Config Online Speaker Self-Calibration (pre-AGC loudness & voiced F0) */
+    /* Level 4: Zero-Config Online Speaker Self-Calibration (pre-AGC loudness & rolling median F0) */
     if (raw_speech && vad_active) {
         if (s->spk_db_frames == 0) {
             s->spk_db_base = in_rms_db;
@@ -1062,18 +1085,38 @@ int vtalks_dsp_process_frame_with_ref_f32(
             float a_db = (s->spk_db_frames < 300) ? 0.05f : 0.004f;
             s->spk_db_base = (1.0f - a_db) * s->spk_db_base + a_db * in_rms_db;
         }
+        s->spk_normal_db = s->spk_db_base;
         s->spk_db_frames++;
 
         if (f0_hz >= s->cfg.yin_f0_min_hz && f0_hz <= s->cfg.yin_f0_max_hz) {
+            s->spk_f0_ring[s->spk_f0_ring_head] = f0_hz;
+            s->spk_f0_ring_head = (s->spk_f0_ring_head + 1) % SPK_F0_MEDIAN_CAP;
+            if (s->spk_f0_ring_count < SPK_F0_MEDIAN_CAP) s->spk_f0_ring_count++;
+
+            float sorted[SPK_F0_MEDIAN_CAP];
+            for (int i = 0; i < s->spk_f0_ring_count; ++i) sorted[i] = s->spk_f0_ring[i];
+            for (int i = 1; i < s->spk_f0_ring_count; ++i) {
+                float key = sorted[i];
+                int j = i - 1;
+                while (j >= 0 && sorted[j] > key) {
+                    sorted[j + 1] = sorted[j];
+                    j--;
+                }
+                sorted[j + 1] = key;
+            }
+            s->spk_median_f0 = sorted[s->spk_f0_ring_count / 2];
+
             if (s->spk_f0_frames == 0) {
                 s->spk_f0_base_hz = f0_hz;
             } else {
                 float a_f0 = (s->spk_f0_frames < 200) ? 0.06f : 0.005f;
-                s->spk_f0_base_hz = (1.0f - a_f0) * s->spk_f0_base_hz + a_f0 * f0_hz;
+                s->spk_f0_base_hz = (1.0f - a_f0) * s->spk_f0_base_hz + a_f0 * s->spk_median_f0;
             }
             s->spk_f0_frames++;
         }
     }
+    s->last_eou_prob = eou_prob;
+    s->last_high_ratio = high_ratio;
 
     /* Level 1: Push 10 ms frame into VTalks-StressBridge prosody ring buffer */
     {
@@ -1584,4 +1627,93 @@ uint16_t vtalks_crc16_ccitt(const uint8_t *data, size_t len) {
         }
     }
     return crc;
+}
+
+void vtalks_dsp_feed_playback_ref(VTalksDsp *dsp, const float *ref_pcm, size_t n) {
+    if (!dsp || !ref_pcm || n == 0) return;
+    uint32_t avail = vtalks_ring_available_write(&dsp->aec_ref_rb);
+    uint32_t to_write = (n > (size_t)avail) ? avail : (uint32_t)n;
+    if (to_write > 0) {
+        vtalks_ring_write(&dsp->aec_ref_rb, ref_pcm, to_write);
+    }
+}
+
+VTalksTurnEvent vtalks_dsp_turn_eval(VTalksDsp *dsp, int tts_active, float *out_eot_prob) {
+    if (!dsp) {
+        if (out_eot_prob) *out_eot_prob = 0.0f;
+        return VTALKS_TURN_NONE;
+    }
+    dsp->assistant_speaking = tts_active ? 1 : 0;
+    if (out_eot_prob) {
+        *out_eot_prob = dsp->last_eou_prob;
+    }
+    if (!tts_active) {
+        return VTALKS_TURN_NONE;
+    }
+
+    if (dsp->vad_in_speech) {
+        int burst_ms = dsp->vad_speech_frames * 10;
+        /* Speech-density barge-in: >= 420 ms burst with active speech density */
+        if (burst_ms >= 420 && dsp->active_speech_frames_in_burst * 2 >= dsp->vad_speech_frames) {
+            return VTALKS_TURN_BARGE_IN;
+        }
+        /* Short voiced nod during TTS: < 350 ms */
+        if (burst_ms > 0 && burst_ms < 350 && dsp->voiced_frames_in_burst > 0) {
+            return VTALKS_TURN_BACKCHANNEL;
+        }
+    } else if (dsp->vad_last_burst_frames > 0 && (dsp->vad_silence_frames * 10) < 400) {
+        int last_ms = dsp->vad_last_burst_frames * 10;
+        if (last_ms < 350 && dsp->last_burst_voiced_frames > 0) {
+            return VTALKS_TURN_BACKCHANNEL;
+        }
+    }
+    return VTALKS_TURN_NONE;
+}
+
+void vtalks_dsp_apply_cosine_fade(float *pcm, size_t n, int sample_rate, float fade_ms) {
+    if (!pcm || n == 0) return;
+    if (sample_rate <= 0) sample_rate = VTALKS_SAMPLE_RATE;
+    if (fade_ms <= 0.0f) fade_ms = 70.0f;
+    size_t fade_samples = (size_t)((fade_ms * (float)sample_rate) / 1000.0f + 0.5f);
+    if (fade_samples < 2) fade_samples = 2;
+    const float inv_n = 1.0f / (float)(fade_samples - 1);
+    size_t limit = (n < fade_samples) ? n : fade_samples;
+    for (size_t i = 0; i < limit; ++i) {
+        float gain = 0.5f * (1.0f + cosf((float)VTALKS_PI * (float)i * inv_n));
+        pcm[i] *= gain;
+    }
+    for (size_t i = limit; i < n; ++i) {
+        pcm[i] = 0.0f;
+    }
+}
+
+int vtalks_dsp_prosody_tag(
+    const VTalksDsp *dsp,
+    float word_db,
+    float word_f0,
+    float dur_ratio,
+    char *out,
+    size_t cap
+) {
+    if (!dsp || !out || cap == 0) return -1;
+    out[0] = '\0';
+
+    float base_db = (dsp->spk_db_frames > 0) ? dsp->spk_normal_db : word_db;
+    float base_f0 = (dsp->spk_f0_frames > 0) ? dsp->spk_f0_base_hz : word_f0;
+    float delta_db = word_db - base_db;
+    float delta_f0 = (word_f0 > 0.0f && base_f0 > 0.0f) ? (word_f0 - base_f0) : 0.0f;
+
+    /* Whispered / very soft unvoiced delivery */
+    if (word_f0 <= 0.0f && (delta_db <= -5.0f || word_db < -42.0f)) {
+        return snprintf(out, cap, "[whisper]");
+    }
+    /* Tense delivery: elevated high-frequency vocal effort without elongation */
+    if (dsp->last_high_ratio > 0.14f && (delta_db >= 2.0f || delta_f0 >= 15.0f) && dur_ratio < 1.20f) {
+        return snprintf(out, cap, "[tense]");
+    }
+    /* Quantitative prosodic outlier tag */
+    if (fabsf(delta_db) >= 2.5f || fabsf(delta_f0) >= 15.0f || dur_ratio >= 1.25f || dur_ratio <= 0.75f) {
+        return snprintf(out, cap, "[%+.1fdB, %+.0fHz, %.2fx_dur]", delta_db, delta_f0, dur_ratio);
+    }
+    return 0;
 }

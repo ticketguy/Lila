@@ -68,8 +68,9 @@ typedef struct LilaEdgeNode {
     uint16_t port;                   /* Close LAN port */
     char     relay_host[128];        /* Far remote relay host (when away from LAN) */
     uint16_t relay_port;             /* Far remote relay port */
-    char     transport_mode[16];     /* "auto", "local_only", "relay_only" */
-    char     active_route[20];       /* "local_offline", "relay_online", "offline" */
+    char     relay_url[256];         /* Optional Far Relay base URL (e.g. "http://vps:8770") */
+    char     transport_mode[16];     /* "auto", "local_only", "relay_only", "local_offline", "far_relay" */
+    char     active_route[20];       /* "local_offline", "far_relay", "relay_online", "offline" */
     int      last_rtt_ms;
     char     auth_token[128];
     char     capabilities[128];      /* e.g. "gpio_write,gpio_read,sensor_read,command" */
@@ -109,6 +110,7 @@ int  lila_hub_register_device(LilaHub *hub, const char *node_id, const char *dev
                               const char *transport_mode, const char *auth_token,
                               const char *capabilities);
 int  lila_hub_remove_device(LilaHub *hub, const char *node_id);
+int  lila_hub_set_device_relay_url(LilaHub *hub, const char *node_id, const char *relay_url);
 const LilaEdgeNode *lila_hub_find_edge(const LilaHub *hub, const char *node_id);
 
 /* Probe all devices (400ms LAN check first, fallback to Relay if auto) */

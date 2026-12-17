@@ -36,12 +36,17 @@ extern "C" {
 typedef enum VTalksTurnCode {
     VTALKS_TURN_SILENCE     = 0,
     VTALKS_TURN_SPEAKING    = 1,
-    VTALKS_TURN_BRIEF_PAUSE = 2,
     VTALKS_TURN_YIELDING    = 3,
     VTALKS_TURN_COMPLETED   = 4,
-    VTALKS_TURN_BACKCHANNEL = 5,
-    VTALKS_TURN_BARGE_IN    = 6
+    VTALKS_TURN_BRIEF_PAUSE = 7
 } VTalksTurnCode;
+
+/* Deterministic turn-taking / barge-in & backchannel event */
+typedef enum {
+    VTALKS_TURN_NONE        = 0,
+    VTALKS_TURN_BACKCHANNEL = 1,
+    VTALKS_TURN_BARGE_IN    = 2
+} VTalksTurnEvent;
 
 /* Voice quality classification enum */
 typedef enum VTalksVoiceQuality {
@@ -145,6 +150,7 @@ typedef struct VTalksWordStress {
 
 /* Opaque handle for heap users; static-arena users can query vtalks_dsp_state_size() */
 typedef struct VTalksDspState VTalksDspState;
+typedef struct VTalksDspState VTalksDsp;
 
 /* Configuration defaults & static-arena size query */
 void   vtalks_dsp_default_config(VTalksDspConfig *cfg);
@@ -160,6 +166,18 @@ void            vtalks_dsp_destroy(VTalksDspState *state);
 
 /* Notify DSP whether assistant is currently speaking (enables barge-in vs backchannel mode) */
 void vtalks_dsp_set_assistant_speaking(VTalksDspState *state, int is_speaking);
+
+/* Feed speaker playback reference PCM into pre-allocated AEC ring buffer (zero malloc) */
+void vtalks_dsp_feed_playback_ref(VTalksDsp *dsp, const float *ref_pcm, size_t n);
+
+/* Deterministic turn-taking / barge-in & backchannel reflex evaluation */
+VTalksTurnEvent vtalks_dsp_turn_eval(VTalksDsp *dsp, int tts_active, float *out_eot_prob);
+
+/* 70 ms raised-cosine fade-out helper (zero malloc) */
+void vtalks_dsp_apply_cosine_fade(float *pcm, size_t n, int sample_rate, float fade_ms);
+
+/* Emit VTalks-StressBridge prosody outlier tag (e.g. "[+4.1dB, +38Hz, 1.38x_dur]", "[whisper]", "[tense]") */
+int vtalks_dsp_prosody_tag(const VTalksDsp *dsp, float word_db, float word_f0, float dur_ratio, char *out, size_t cap);
 
 /*
  * Process one exact 10 ms frame (160 float32 samples in [-1, 1]) with optional

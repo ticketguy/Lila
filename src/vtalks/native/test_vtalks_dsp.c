@@ -263,7 +263,7 @@ static void test_mdf_aec_echo_and_double_talk(void) {
            dt_ms / (double)total_frames, 10.0 / (dt_ms / (double)total_frames));
     fflush(stdout);
 
-    assert(erle_db >= 14.0);
+    assert(erle_db >= 15.0);
     assert(dtd_frames >= 20);
     assert(dt_rms >= 0.08);
 
@@ -369,11 +369,169 @@ static void test_frequency_emotion_sculptor(void) {
     free(in_pcm); free(out_wh); free(out_ex);
 }
 
+static void test_aec_feed_playback_ref_and_dtd_freeze(void) {
+    VTalksDspConfig cfg;
+    vtalks_dsp_default_config(&cfg);
+    cfg.enable_denoise = 0;
+    cfg.enable_agc = 0;
+    VTalksDsp *dsp = vtalks_dsp_create(&cfg);
+    assert(dsp != NULL);
+    vtalks_dsp_set_assistant_speaking(dsp, 1);
+
+    /* 3.0 s: 0..1.8s pure echo (converge), 1.8..2.4s double-talk (DTD freeze), 2.4..3.0s pure echo (must still cancel >= 15 dB immediately) */
+    const int total_frames = 300;
+    const int n_samples = total_frames * VTALKS_FRAME_SAMPLES;
+    float *ref = (float *)calloc((size_t)n_samples, sizeof(float));
+    float *mic = (float *)calloc((size_t)n_samples, sizeof(float));
+    float *out = (float *)calloc((size_t)n_samples, sizeof(float));
+    assert(ref && mic && out);
+
+    float lp = 0.0f;
+    for (int i = 0; i < n_samples; ++i) {
+        lp = 0.72f * lp + 0.28f * (0.25f * rand_gauss());
+        ref[i] = lp;
+    }
+    for (int i = 0; i < n_samples; ++i) {
+        float echo = 0.0f;
+        if (i >= 200) echo += 0.42f * ref[i - 200];
+        if (i >= 560) echo -= 0.18f * ref[i - 560];
+        float near_end = 0.0f;
+        float t = (float)i / 16000.0f;
+        if (t >= 1.8f && t < 2.4f) {
+            near_end = 0.16f * sinf(2.0f * (float)M_PI * 150.0f * t);
+        }
+        mic[i] = echo + near_end;
+    }
+
+    int dtd_hits = 0;
+    for (int f = 0; f < total_frames; ++f) {
+        int off = f * VTALKS_FRAME_SAMPLES;
+        VTalksFrameResult res;
+        vtalks_dsp_feed_playback_ref(dsp, ref + off, VTALKS_FRAME_SAMPLES);
+        assert(vtalks_dsp_process_frame_f32(dsp, mic + off, out + off, &res) == 0);
+        if (f >= 185 && f < 235 && res.aec_double_talk) {
+            dtd_hits++;
+        }
+    }
+
+    /* Post-DTD pure echo (2.5s..3.0s) must still have >= 15 dB ERLE because DTD froze weights */
+    double mic_e = 0.0, out_e = 0.0;
+    for (int i = 40000; i < n_samples; ++i) {
+        mic_e += (double)mic[i] * mic[i];
+        out_e += (double)out[i] * out[i];
+    }
+    double post_dtd_erle = 10.0 * log10((mic_e + 1e-12) / (out_e + 1e-12));
+    printf("[PASS] test_aec_feed_playback_ref_and_dtd_freeze (post_dtd_erle=%.2f dB, dtd_hits=%d/50)\n",
+           post_dtd_erle, dtd_hits);
+    assert(dtd_hits >= 15);
+    assert(post_dtd_erle >= 15.0);
+
+    free(ref); free(mic); free(out);
+    vtalks_dsp_destroy(dsp);
+}
+
+static void test_turn_eval_backchannel_vs_barge_in_and_fade(void) {
+    VTalksDspConfig cfg;
+    vtalks_dsp_default_config(&cfg);
+    VTalksDsp *dsp = vtalks_dsp_create(&cfg);
+    assert(dsp != NULL);
+
+    float in[VTALKS_FRAME_SAMPLES], out[VTALKS_FRAME_SAMPLES];
+    VTalksFrameResult res;
+    float eot_prob = 0.0f;
+    double ph = 0.0;
+
+    /* 150 ms noise bootstrap */
+    for (int f = 0; f < 15; ++f) {
+        for (int i = 0; i < VTALKS_FRAME_SAMPLES; ++i) in[i] = 0.002f * rand_gauss();
+        assert(vtalks_dsp_process_frame_f32(dsp, in, out, &res) == 0);
+    }
+
+    /* 220 ms voiced nod (< 350 ms) during TTS -> VTALKS_TURN_BACKCHANNEL */
+    for (int f = 0; f < 22; ++f) {
+        for (int i = 0; i < VTALKS_FRAME_SAMPLES; ++i) {
+            ph += 2.0 * M_PI * 135.0 / 16000.0;
+            in[i] = 0.06f * (sinf((float)ph) + 0.5f * sinf(2.0f * (float)ph));
+        }
+        assert(vtalks_dsp_process_frame_f32(dsp, in, out, &res) == 0);
+    }
+    VTalksTurnEvent ev_bc = vtalks_dsp_turn_eval(dsp, 1, &eot_prob);
+    assert(ev_bc == VTALKS_TURN_BACKCHANNEL);
+    assert(eot_prob >= 0.0f && eot_prob <= 1.0f);
+
+    /* Continue speech past 420 ms (another 300 ms -> total ~520 ms) -> VTALKS_TURN_BARGE_IN */
+    for (int f = 0; f < 30; ++f) {
+        for (int i = 0; i < VTALKS_FRAME_SAMPLES; ++i) {
+            ph += 2.0 * M_PI * 135.0 / 16000.0;
+            in[i] = 0.06f * (sinf((float)ph) + 0.5f * sinf(2.0f * (float)ph));
+        }
+        assert(vtalks_dsp_process_frame_f32(dsp, in, out, &res) == 0);
+    }
+    VTalksTurnEvent ev_bi = vtalks_dsp_turn_eval(dsp, 1, &eot_prob);
+    assert(ev_bi == VTALKS_TURN_BARGE_IN);
+
+    /* 70 ms cosine fade-out helper */
+    float fade_buf[2400];
+    for (int i = 0; i < 2400; ++i) fade_buf[i] = 1.0f;
+    vtalks_dsp_apply_cosine_fade(fade_buf, 2400, 16000, 70.0f);
+    assert(fabsf(fade_buf[0] - 1.0f) < 1e-5f);
+    assert(fabsf(fade_buf[560] - 0.5f) < 0.01f);
+    for (int i = 1120; i < 2400; ++i) assert(fade_buf[i] == 0.0f);
+
+    printf("[PASS] test_turn_eval_backchannel_vs_barge_in_and_fade (bc=%d, bi=%d, eot=%.2f)\n",
+           (int)ev_bc, (int)ev_bi, eot_prob);
+    vtalks_dsp_destroy(dsp);
+}
+
+static void test_prosody_tags_and_baseline(void) {
+    VTalksDspConfig cfg;
+    vtalks_dsp_default_config(&cfg);
+    VTalksDsp *dsp = vtalks_dsp_create(&cfg);
+    assert(dsp != NULL);
+
+    float in[VTALKS_FRAME_SAMPLES], out[VTALKS_FRAME_SAMPLES];
+    VTalksFrameResult res;
+    double ph = 0.0;
+
+    /* 150 ms noise + 1.0 s baseline 120 Hz speech */
+    for (int f = 0; f < 15; ++f) {
+        for (int i = 0; i < VTALKS_FRAME_SAMPLES; ++i) in[i] = 0.001f * rand_gauss();
+        assert(vtalks_dsp_process_frame_f32(dsp, in, out, &res) == 0);
+    }
+    for (int f = 0; f < 100; ++f) {
+        for (int i = 0; i < VTALKS_FRAME_SAMPLES; ++i) {
+            ph += 2.0 * M_PI * 120.0 / 16000.0;
+            in[i] = 0.04f * (sinf((float)ph) + 0.5f * sinf(2.0f * (float)ph));
+        }
+        assert(vtalks_dsp_process_frame_f32(dsp, in, out, &res) == 0);
+    }
+
+    char tag[64];
+    int n_out = vtalks_dsp_prosody_tag(
+        dsp, res.speaker_db_base + 4.1f, res.speaker_f0_base_hz + 38.0f, 1.38f, tag, sizeof(tag)
+    );
+    assert(n_out > 0);
+    assert(strcmp(tag, "[+4.1dB, +38Hz, 1.38x_dur]") == 0);
+
+    int n_wh = vtalks_dsp_prosody_tag(dsp, res.speaker_db_base - 8.0f, 0.0f, 1.0f, tag, sizeof(tag));
+    assert(n_wh > 0 && strcmp(tag, "[whisper]") == 0);
+
+    int n_norm = vtalks_dsp_prosody_tag(dsp, res.speaker_db_base, res.speaker_f0_base_hz, 1.0f, tag, sizeof(tag));
+    assert(n_norm == 0 && tag[0] == '\0');
+
+    printf("[PASS] test_prosody_tags_and_baseline (base_f0=%.1f Hz, base_db=%.1f dB)\n",
+           res.speaker_f0_base_hz, res.speaker_db_base);
+    vtalks_dsp_destroy(dsp);
+}
+
 int main(void) {
     test_ring_buffer_and_vtap1();
     test_ducker_and_word_cut();
     test_denoise_yin_vad_and_speed();
     test_mdf_aec_echo_and_double_talk();
+    test_aec_feed_playback_ref_and_dtd_freeze();
+    test_turn_eval_backchannel_vs_barge_in_and_fade();
+    test_prosody_tags_and_baseline();
     test_stress_bridge_cuda_code_problem();
     test_frequency_emotion_sculptor();
     printf("ALL C11 VTALKS_DSP TESTS PASSED!\n");

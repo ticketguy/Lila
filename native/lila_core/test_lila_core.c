@@ -560,8 +560,8 @@ static void test_blue_knight_ui_tree_and_act(void) {
     snprintf(req, sizeof(req),
              "GET /health HTTP/1.1\r\nAuthorization: Bearer %s\r\n\r\n", tok);
     assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
-    assert(strstr(resp, "\"harness_version\":\"2.10.0\"") != NULL);
-    assert(strstr(resp, "\"blue_knight_version\":\"2.10.0\"") != NULL);
+    assert(strstr(resp, "\"harness_version\":\"3.0.0\"") != NULL);
+    assert(strstr(resp, "\"blue_knight_version\":\"3.0.0\"") != NULL);
 
     snprintf(req, sizeof(req),
              "GET /harness/clocks HTTP/1.1\r\nAuthorization: Bearer %s\r\n\r\n", tok);

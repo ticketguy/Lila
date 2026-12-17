@@ -1039,8 +1039,33 @@ def package_lila_hub() -> Path:
     if out_dir.exists():
         shutil.rmtree(out_dir)
     (out_dir / "lila_hub").mkdir(parents=True, exist_ok=True)
-    for rel in ("lila_hal.h", "lila_hub/lila_hub.h", "lila_hub/lila_hub.c"):
-        shutil.copy2(REPO_ROOT / "native" / rel, out_dir / rel)
+    (out_dir / "lila_core").mkdir(parents=True, exist_ok=True)
+    (out_dir / "lila_relay").mkdir(parents=True, exist_ok=True)
+    for rel in (
+        "lila_hal.h",
+        "lila_hub/lila_hub.h",
+        "lila_hub/lila_hub.c",
+        "lila_core/lila_mcp.h",
+        "lila_core/lila_mcp.c",
+        "lila_relay/lila_relay.c",
+    ):
+        src = REPO_ROOT / "native" / rel
+        if src.is_file():
+            shutil.copy2(src, out_dir / rel)
+
+    relay_doc = REPO_ROOT / "deploy" / "relay_server_setup.md"
+    if relay_doc.is_file():
+        shutil.copy2(relay_doc, out_dir / "relay_server_setup.md")
+
+    for bench_cand in (
+        REPO_ROOT / "lila_bench.py",
+        REPO_ROOT / "tests" / "lila_bench.py",
+        REPO_ROOT / "engine" / "tests" / "lila_bench.py",
+        REPO_ROOT / "deploy" / "lila_bench.py",
+    ):
+        if bench_cand.is_file():
+            shutil.copy2(bench_cand, out_dir / "lila_bench.py")
+            break
 
     (out_dir / "test_hub.c").write_text(
         '#include "lila_hub/lila_hub.h"\n#include <assert.h>\n#include <stdio.h>\n#include <string.h>\n'

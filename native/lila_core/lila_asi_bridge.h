@@ -47,6 +47,8 @@ typedef struct {
     uint64_t total_size_mb;
     int      prefix_cache_ready;
     char     model_name[128];
+    int      has_asiv;
+    char     asiv_path[256];
 } LilaAsiMeta;
 
 typedef void (*LilaAsiTokenCallback)(const char *utf8_piece, size_t len, void *user_ctx);
@@ -60,6 +62,9 @@ void           lila_asi_bridge_meta(const LilaAsiBridge *b, LilaAsiMeta *out);
 
 /* Attach transient verified capability/hardware telemetry for the next chat turn (NULL to clear) */
 void           lila_asi_bridge_set_transient_context(LilaAsiBridge *b, const char *ctx_text);
+
+/* Describe a base64-encoded image using the loaded .asiv vision cartridge or a structured fallback */
+int            lila_asi_bridge_describe_image(LilaAsiBridge *b, const char *image_b64, char *out_desc, size_t out_cap);
 
 /* Generate a chat reply in pure C11.
  * - ctx: optional persistent LilaContextWindow (NULL uses internal bridge context).

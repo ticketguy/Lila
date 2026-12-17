@@ -206,6 +206,42 @@ int lila_hub_invoke(LilaHub *hub, const char *module_id, const char *action,
     return m->desc.invoke_fn(action, json_args ? json_args : "{}", out_json, out_cap);
 }
 
+static int parse_relay_url(const char *url, char *out_host, size_t host_cap,
+                           uint16_t *out_port, char *out_base, size_t base_cap) {
+    if (!url || !url[0] || !out_host || host_cap == 0 || !out_port || !out_base || base_cap == 0) return -1;
+    const char *p = url;
+    uint16_t def_port = 8770;
+    if (strncmp(p, "http://", 7) == 0)       { p += 7; def_port = 80; }
+    else if (strncmp(p, "https://", 8) == 0) { p += 8; def_port = 443; }
+    if (!p[0]) return -1;
+
+    const char *slash = strchr(p, '/');
+    const char *colon = strchr(p, ':');
+    if (colon && (!slash || colon < slash)) {
+        size_t hlen = (size_t)(colon - p);
+        if (hlen == 0 || hlen >= host_cap) return -1;
+        memcpy(out_host, p, hlen);
+        out_host[hlen] = '\0';
+        int pv = atoi(colon + 1);
+        *out_port = (pv > 0 && pv <= 65535) ? (uint16_t)pv : def_port;
+    } else {
+        size_t hlen = slash ? (size_t)(slash - p) : strlen(p);
+        if (hlen == 0 || hlen >= host_cap) return -1;
+        memcpy(out_host, p, hlen);
+        out_host[hlen] = '\0';
+        *out_port = def_port;
+    }
+
+    if (slash && slash[1]) {
+        snprintf(out_base, base_cap, "%s", slash);
+        size_t bl = strlen(out_base);
+        while (bl > 0 && out_base[bl - 1] == '/') out_base[--bl] = '\0';
+    } else {
+        out_base[0] = '\0';
+    }
+    return 0;
+}
+
 int lila_hub_register_device(LilaHub *hub, const char *node_id, const char *device_type,
                              const char *local_host, uint16_t local_port,
                              const char *relay_host, uint16_t relay_port,
@@ -213,7 +249,7 @@ int lila_hub_register_device(LilaHub *hub, const char *node_id, const char *devi
                              const char *capabilities) {
     if (!hub || !node_id || !node_id[0]) return -1;
     if ((!local_host || !local_host[0] || local_port == 0) &&
-        (!relay_host || !relay_host[0] || relay_port == 0)) {
+        (!relay_host || !relay_host[0])) {
         return -1;
     }
     LilaEdgeNode *e = NULL;
@@ -238,8 +274,21 @@ int lila_hub_register_device(LilaHub *hub, const char *node_id, const char *devi
     snprintf(e->device_type,    sizeof(e->device_type),    "%s", (device_type && device_type[0]) ? device_type : "smart_device");
     snprintf(e->host,           sizeof(e->host),           "%s", local_host ? local_host : "");
     e->port       = local_port;
-    snprintf(e->relay_host,     sizeof(e->relay_host),     "%s", relay_host ? relay_host : "");
-    e->relay_port = relay_port;
+    if (relay_host && (strncmp(relay_host, "http://", 7) == 0 || strncmp(relay_host, "https://", 8) == 0)) {
+        char parsed_host[128] = {0}, parsed_base[128] = {0};
+        uint16_t parsed_port = 0;
+        snprintf(e->relay_url, sizeof(e->relay_url), "%s", relay_host);
+        if (parse_relay_url(relay_host, parsed_host, sizeof(parsed_host), &parsed_port, parsed_base, sizeof(parsed_base)) == 0) {
+            snprintf(e->relay_host, sizeof(e->relay_host), "%s", parsed_host);
+            e->relay_port = (relay_port > 0) ? relay_port : parsed_port;
+        }
+    } else {
+        snprintf(e->relay_host, sizeof(e->relay_host), "%s", relay_host ? relay_host : "");
+        e->relay_port = relay_port;
+        if (relay_host && relay_host[0] && relay_port > 0) {
+            snprintf(e->relay_url, sizeof(e->relay_url), "http://%s:%u", relay_host, (unsigned)relay_port);
+        }
+    }
     snprintf(e->transport_mode, sizeof(e->transport_mode), "%s", (transport_mode && transport_mode[0]) ? transport_mode : "auto");
     snprintf(e->active_route,   sizeof(e->active_route),   "offline");
     e->last_rtt_ms = -1;
@@ -260,6 +309,27 @@ int lila_hub_remove_device(LilaHub *hub, const char *node_id) {
     for (int i = 0; i < hub->edge_count; ++i) {
         if (hub->edges[i].active && strcmp(hub->edges[i].node_id, node_id) == 0) {
             memset(&hub->edges[i], 0, sizeof(hub->edges[i]));
+            (void)lila_hub_save_devices(hub);
+            return 0;
+        }
+    }
+    return -1;
+}
+
+int lila_hub_set_device_relay_url(LilaHub *hub, const char *node_id, const char *relay_url) {
+    if (!hub || !node_id || !node_id[0]) return -1;
+    for (int i = 0; i < hub->edge_count; ++i) {
+        if (hub->edges[i].active && strcmp(hub->edges[i].node_id, node_id) == 0) {
+            LilaEdgeNode *e = &hub->edges[i];
+            snprintf(e->relay_url, sizeof(e->relay_url), "%s", relay_url ? relay_url : "");
+            if (e->relay_url[0]) {
+                char h[128] = {0}, base[128] = {0};
+                uint16_t p = 0;
+                if (parse_relay_url(e->relay_url, h, sizeof(h), &p, base, sizeof(base)) == 0) {
+                    snprintf(e->relay_host, sizeof(e->relay_host), "%s", h);
+                    e->relay_port = p;
+                }
+            }
             (void)lila_hub_save_devices(hub);
             return 0;
         }
@@ -367,10 +437,10 @@ int lila_hub_save_devices(const LilaHub *hub) {
     for (int i = 0; i < hub->edge_count; ++i) {
         const LilaEdgeNode *e = &hub->edges[i];
         if (!e->active) continue;
-        fprintf(f, "%s\t%s\t%s\t%u\t%s\t%u\t%s\t%s\t%s\n",
+        fprintf(f, "%s\t%s\t%s\t%u\t%s\t%u\t%s\t%s\t%s\t%s\n",
                 e->node_id, e->device_type, e->host, (unsigned)e->port,
                 e->relay_host, (unsigned)e->relay_port, e->transport_mode,
-                e->auth_token, e->capabilities);
+                e->auth_token, e->capabilities, e->relay_url);
     }
     fclose(f);
     return 0;
@@ -390,11 +460,11 @@ int lila_hub_load_devices(LilaHub *hub) {
     while (fgets(line, sizeof(line), f) && hub->edge_count < LILA_HUB_MAX_EDGE_NODES) {
         line[strcspn(line, "\r\n")] = '\0';
         if (!line[0]) continue;
-        char *cols[9] = {0};
+        char *cols[10] = {0};
         int nc = 0;
         char *p = line;
         cols[nc++] = p;
-        while (*p && nc < 9) {
+        while (*p && nc < 10) {
             if (*p == '\t') { *p = '\0'; cols[nc++] = p + 1; }
             p++;
         }
@@ -413,6 +483,11 @@ int lila_hub_load_devices(LilaHub *hub) {
             e->last_rtt_ms = -1;
             if (nc > 7) snprintf(e->auth_token, sizeof(e->auth_token), "%s", cols[7]);
             snprintf(e->capabilities, sizeof(e->capabilities), "%s", (nc > 8 && cols[8][0]) ? cols[8] : "command");
+            if (nc > 9 && cols[9][0]) {
+                snprintf(e->relay_url, sizeof(e->relay_url), "%s", cols[9]);
+            } else if (nc > 4 && cols[4][0] && e->relay_port > 0) {
+                snprintf(e->relay_url, sizeof(e->relay_url), "http://%s:%u", cols[4], (unsigned)e->relay_port);
+            }
             loaded++;
         }
     }
@@ -421,46 +496,17 @@ int lila_hub_load_devices(LilaHub *hub) {
 #endif
 }
 
-int lila_hub_edge_send_cmd(LilaHub *hub, const char *node_id, const char *action,
-                           const char *params_json, char *out_resp, size_t out_cap) {
-#if defined(LILA_HUB_BAREMETAL) || defined(_WIN32)
-    (void)hub; (void)node_id; (void)action; (void)params_json; (void)out_resp; (void)out_cap;
-    return -1;
-#else
-    LilaEdgeNode *e = NULL;
-    if (hub && node_id) {
-        for (int i = 0; i < hub->edge_count; ++i) {
-            if (hub->edges[i].active && strcmp(hub->edges[i].node_id, node_id) == 0) { e = &hub->edges[i]; break; }
-        }
-    }
-    if (!e || !action || !out_resp || out_cap < 16) return -1;
-
-    /* Pick Close (No-Internet LAN) first, then Far (Own Relay) if allowed */
-    const char *tgt_host = NULL;
-    uint16_t    tgt_port = 0;
-    int         via_relay = 0;
-    int allow_local = (strcmp(e->transport_mode, "relay_only") != 0);
-    int allow_relay = (strcmp(e->transport_mode, "local_only") != 0);
-    int rtt = -1;
-    if (allow_local && e->host[0] && e->port > 0 && tcp_probe_ms(e->host, e->port, 350, &rtt) == 0) {
-        tgt_host = e->host; tgt_port = e->port; via_relay = 0;
-        snprintf(e->active_route, sizeof(e->active_route), "local_offline");
-        e->last_rtt_ms = rtt;
-    } else if (allow_relay && e->relay_host[0] && e->relay_port > 0) {
-        tgt_host = e->relay_host; tgt_port = e->relay_port; via_relay = 1;
-        snprintf(e->active_route, sizeof(e->active_route), "relay_online");
-    } else {
-        snprintf(e->active_route, sizeof(e->active_route), "offline");
-        return -3;
-    }
-
+#if !defined(LILA_HUB_BAREMETAL) && !defined(_WIN32)
+static int http_post_json(const char *host, uint16_t port, const char *path,
+                          const char *auth_token, const char *body, int blen,
+                          char *out_resp, size_t out_cap) {
     struct addrinfo hints, *res = NULL;
     memset(&hints, 0, sizeof(hints));
     hints.ai_family   = AF_INET;
     hints.ai_socktype = SOCK_STREAM;
     char pstr[16];
-    snprintf(pstr, sizeof(pstr), "%u", (unsigned)tgt_port);
-    if (getaddrinfo(tgt_host, pstr, &hints, &res) != 0 || !res) return -2;
+    snprintf(pstr, sizeof(pstr), "%u", (unsigned)port);
+    if (getaddrinfo(host, pstr, &hints, &res) != 0 || !res) return -2;
 
     int fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
     if (fd < 0) { freeaddrinfo(res); return -1; }
@@ -471,30 +517,22 @@ int lila_hub_edge_send_cmd(LilaHub *hub, const char *node_id, const char *action
     if (connect(fd, res->ai_addr, res->ai_addrlen) != 0) {
         close(fd);
         freeaddrinfo(res);
-        snprintf(e->active_route, sizeof(e->active_route), "offline");
         return -3;
     }
     freeaddrinfo(res);
 
-    char cmd_path[128];
-    if (via_relay) snprintf(cmd_path, sizeof(cmd_path), "/relay/cmd/%s", e->node_id);
-    else           snprintf(cmd_path, sizeof(cmd_path), "/cmd");
-
-    char body[1024];
-    int blen = snprintf(body, sizeof(body), "{\"node_id\":\"%s\",\"action\":\"%s\",\"params\":%s}",
-                        e->node_id, action, (params_json && params_json[0]) ? params_json : "{}");
     char req[1536];
     int rlen;
-    if (e->auth_token[0]) {
+    if (auth_token && auth_token[0]) {
         rlen = snprintf(req, sizeof(req),
             "POST %s HTTP/1.1\r\nHost: %s:%u\r\nAuthorization: Bearer %s\r\n"
             "Content-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s",
-            cmd_path, tgt_host, (unsigned)tgt_port, e->auth_token, blen, body);
+            path, host, (unsigned)port, auth_token, blen, body);
     } else {
         rlen = snprintf(req, sizeof(req),
             "POST %s HTTP/1.1\r\nHost: %s:%u\r\nContent-Type: application/json\r\n"
             "Content-Length: %d\r\nConnection: close\r\n\r\n%s",
-            cmd_path, tgt_host, (unsigned)tgt_port, blen, body);
+            path, host, (unsigned)port, blen, body);
     }
     if (rlen <= 0 || send(fd, req, (size_t)rlen, 0) <= 0) { close(fd); return -4; }
 
@@ -511,6 +549,69 @@ int lila_hub_edge_send_cmd(LilaHub *hub, const char *node_id, const char *action
     const char *sep = strstr(raw, "\r\n\r\n");
     snprintf(out_resp, out_cap, "%s", sep ? (sep + 4) : raw);
     return 0;
+}
+#endif
+
+int lila_hub_edge_send_cmd(LilaHub *hub, const char *node_id, const char *action,
+                           const char *params_json, char *out_resp, size_t out_cap) {
+#if defined(LILA_HUB_BAREMETAL) || defined(_WIN32)
+    (void)hub; (void)node_id; (void)action; (void)params_json; (void)out_resp; (void)out_cap;
+    return -1;
+#else
+    LilaEdgeNode *e = NULL;
+    if (hub && node_id) {
+        for (int i = 0; i < hub->edge_count; ++i) {
+            if (hub->edges[i].active && strcmp(hub->edges[i].node_id, node_id) == 0) { e = &hub->edges[i]; break; }
+        }
+    }
+    if (!e || !action || !out_resp || out_cap < 16) return -1;
+
+    char body[1024];
+    int blen = snprintf(body, sizeof(body), "{\"node_id\":\"%s\",\"action\":\"%s\",\"params\":%s}",
+                        e->node_id, action, (params_json && params_json[0]) ? params_json : "{}");
+    if (blen <= 0 || (size_t)blen >= sizeof(body)) return -1;
+
+    int allow_local = (strcmp(e->transport_mode, "relay_only") != 0);
+    int allow_relay = (strcmp(e->transport_mode, "local_only") != 0);
+    int rtt = -1;
+
+    /* 1. Try Close (No-Internet LAN) local_host:local_port first */
+    if (allow_local && e->host[0] && e->port > 0 && tcp_probe_ms(e->host, e->port, 350, &rtt) == 0) {
+        if (http_post_json(e->host, e->port, "/cmd", e->auth_token, body, blen, out_resp, out_cap) == 0) {
+            snprintf(e->transport_mode, sizeof(e->transport_mode), "local_offline");
+            snprintf(e->active_route,   sizeof(e->active_route),   "local_offline");
+            e->last_rtt_ms = rtt;
+            return 0;
+        }
+    }
+
+    /* 2. Failover to Far (lila-relay) via relay_url (POST /relay/push/<node_id>) */
+    if (allow_relay && (e->relay_url[0] || (e->relay_host[0] && e->relay_port > 0))) {
+        char r_host[128] = {0}, r_base[128] = {0};
+        uint16_t r_port = 0;
+        if (e->relay_url[0]) {
+            if (parse_relay_url(e->relay_url, r_host, sizeof(r_host), &r_port, r_base, sizeof(r_base)) != 0) {
+                snprintf(e->active_route, sizeof(e->active_route), "offline");
+                return -2;
+            }
+        } else {
+            snprintf(r_host, sizeof(r_host), "%s", e->relay_host);
+            r_port = e->relay_port;
+        }
+        char cmd_path[256];
+        snprintf(cmd_path, sizeof(cmd_path), "%s/relay/push/%s", r_base, e->node_id);
+        int rc = http_post_json(r_host, r_port, cmd_path, e->auth_token, body, blen, out_resp, out_cap);
+        if (rc == 0) {
+            snprintf(e->transport_mode, sizeof(e->transport_mode), "far_relay");
+            snprintf(e->active_route,   sizeof(e->active_route),   "far_relay");
+            return 0;
+        }
+        snprintf(e->active_route, sizeof(e->active_route), "offline");
+        return rc;
+    }
+
+    snprintf(e->active_route, sizeof(e->active_route), "offline");
+    return -3;
 #endif
 }
 
@@ -521,7 +622,8 @@ int lila_hub_devices_json(const LilaHub *hub, char *out_buf, size_t out_cap) {
         if (!hub->edges[i].active) continue;
         total++;
         if (strcmp(hub->edges[i].active_route, "local_offline") == 0) local_n++;
-        else if (strcmp(hub->edges[i].active_route, "relay_online") == 0) relay_n++;
+        else if (strcmp(hub->edges[i].active_route, "relay_online") == 0 ||
+                 strcmp(hub->edges[i].active_route, "far_relay") == 0) relay_n++;
     }
     size_t o = (size_t)snprintf(out_buf, out_cap,
         "{\"summary\":{\"total\":%d,\"close_local\":%d,\"far_relay\":%d},\"devices\":[",
