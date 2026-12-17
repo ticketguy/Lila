@@ -438,8 +438,10 @@ def package_lila_island() -> Path:
     (out_dir / "lila_core").mkdir(parents=True, exist_ok=True)
     for rel in (
         "lila_hal.h",
+        "lila_companion_web.h",
         "lila_core/lila_oia.h",
         "lila_core/lila_oia.c",
+        "lila_core/lila_act.h",
         "lila_island/lila_gdip.h",
         "lila_island/lila_island_render.h",
         "lila_island/lila_island_render.c",
@@ -447,6 +449,10 @@ def package_lila_island() -> Path:
         "lila_island/lila_schannel.c",
         "lila_island/lila_ui_state.h",
         "lila_island/lila_ui_state.c",
+        "lila_island/lila_qr.h",
+        "lila_island/lila_qr.c",
+        "lila_island/lila_companion_srv.h",
+        "lila_island/lila_companion_srv.c",
         "lila_island/lila_island_win32.c",
         "lila_island/test_lila_ui_state.c",
     ):
@@ -455,12 +461,12 @@ def package_lila_island() -> Path:
     (out_dir / "Makefile").write_text(
         "CC ?= gcc\nZIG ?= zig\nCFLAGS := -O3 -std=c11 -Wall -Wextra -Werror\n\n"
         "test: test_lila_ui_state\n\t./test_lila_ui_state\n\n"
-        "test_lila_ui_state: lila_island/test_lila_ui_state.c lila_island/lila_ui_state.c\n"
+        "test_lila_ui_state: lila_island/test_lila_ui_state.c lila_island/lila_qr.c lila_island/lila_ui_state.c\n"
         "\t$(CC) $(CFLAGS) $^ -o $@ -lm\n\n"
         "win32:\n"
         "\t$(ZIG) cc -target x86_64-windows-gnu -O3 -std=c11 -Wall -Wextra -Werror -Wl,--subsystem,windows "
         "lila_island/lila_island_win32.c lila_island/lila_island_render.c lila_island/lila_schannel.c "
-        "lila_island/lila_ui_state.c lila_core/lila_oia.c -o lila_island.exe "
+        "lila_island/lila_ui_state.c lila_island/lila_qr.c lila_island/lila_companion_srv.c lila_core/lila_oia.c -o lila_island.exe "
         "-lgdi32 -luser32 -lshell32 -lcomdlg32 -ladvapi32 -lcrypt32 -lsecur32 -lws2_32 -lwinmm -lm\n",
         encoding="utf-8",
     )
