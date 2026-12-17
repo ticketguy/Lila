@@ -1,13 +1,21 @@
 #define WIN32_LEAN_AND_MEAN
+#define SECURITY_WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <wincrypt.h>
+#include <security.h>
+#include <schannel.h>
+
+#ifndef SP_PROT_TLS1_2_SERVER
+#define SP_PROT_TLS1_2_SERVER 0x00000400
+#endif
 
 #include "lila_companion_srv.h"
 #include "../lila_companion_web.h"
 
 #include <ctype.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,7 +33,98 @@ static struct {
     int                   ip_count;
     int                   ip_idx;
     char                  token[24];
+    HCERTSTORE            cert_store;
+    PCCERT_CONTEXT        cert_ctx;
+    CredHandle            tls_cred;
+    int                   tls_ready;
 } g_srv;
+
+static void init_tls_server_cred(void) {
+    if (g_srv.tls_ready) return;
+    HCERTSTORE store = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0,
+                                     CERT_SYSTEM_STORE_CURRENT_USER, L"MY");
+    if (!store) return;
+
+    PCCERT_CONTEXT cert = CertFindCertificateInStore(
+        store, X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, 0,
+        CERT_FIND_SUBJECT_STR_W, L"LilaCompanion", NULL);
+
+    if (!cert) {
+        HCRYPTPROV hProv = 0;
+        if (!CryptAcquireContextW(&hProv, L"LilaCompanionTLSKey",
+                                  MS_ENH_RSA_AES_PROV_W, PROV_RSA_AES, CRYPT_NEWKEYSET)) {
+            if (GetLastError() == (DWORD)NTE_EXISTS) {
+                (void)CryptAcquireContextW(&hProv, L"LilaCompanionTLSKey",
+                                           MS_ENH_RSA_AES_PROV_W, PROV_RSA_AES, 0);
+            }
+        }
+        if (hProv) {
+            HCRYPTKEY hKey = 0;
+            if (!CryptGetUserKey(hProv, AT_KEYEXCHANGE, &hKey)) {
+                (void)CryptGenKey(hProv, AT_KEYEXCHANGE, (2048u << 16) | CRYPT_EXPORTABLE, &hKey);
+            }
+            if (hKey) CryptDestroyKey(hKey);
+
+            DWORD subj_len = 0;
+            if (CertStrToNameW(X509_ASN_ENCODING, L"CN=LilaCompanion",
+                               CERT_X500_NAME_STR, NULL, NULL, &subj_len, NULL) && subj_len > 0) {
+                BYTE *subj_buf = (BYTE *)malloc(subj_len);
+                if (subj_buf && CertStrToNameW(X509_ASN_ENCODING, L"CN=LilaCompanion",
+                                               CERT_X500_NAME_STR, NULL, subj_buf, &subj_len, NULL)) {
+                    CERT_NAME_BLOB subjBlob = { subj_len, subj_buf };
+                    CRYPT_KEY_PROV_INFO kpi;
+                    memset(&kpi, 0, sizeof(kpi));
+                    kpi.pwszContainerName = (LPWSTR)L"LilaCompanionTLSKey";
+                    kpi.pwszProvName = (LPWSTR)MS_ENH_RSA_AES_PROV_W;
+                    kpi.dwProvType = PROV_RSA_AES;
+                    kpi.dwKeySpec = AT_KEYEXCHANGE;
+
+                    CRYPT_ALGORITHM_IDENTIFIER sigAlg;
+                    memset(&sigAlg, 0, sizeof(sigAlg));
+                    sigAlg.pszObjId = (LPSTR)szOID_RSA_SHA256RSA;
+
+                    SYSTEMTIME stNow, stExp;
+                    GetSystemTime(&stNow);
+                    stExp = stNow;
+                    stExp.wYear += 5;
+
+                    PCCERT_CONTEXT tmp = CertCreateSelfSignCertificate(
+                        hProv, &subjBlob, 0, &kpi, &sigAlg, &stNow, &stExp, NULL);
+                    if (tmp) {
+                        (void)CertAddCertificateContextToStore(
+                            store, tmp, CERT_STORE_ADD_REPLACE_EXISTING, &cert);
+                        CertFreeCertificateContext(tmp);
+                    }
+                }
+                free(subj_buf);
+            }
+            CryptReleaseContext(hProv, 0);
+        }
+    }
+
+    if (!cert) {
+        CertCloseStore(store, 0);
+        return;
+    }
+
+    SCHANNEL_CRED sc;
+    memset(&sc, 0, sizeof(sc));
+    sc.dwVersion = SCHANNEL_CRED_VERSION;
+    sc.cCreds = 1;
+    sc.paCred = &cert;
+    sc.grbitEnabledProtocols = SP_PROT_TLS1_2_SERVER;
+    sc.dwFlags = SCH_CRED_NO_DEFAULT_CREDS;
+
+    if (AcquireCredentialsHandleW(NULL, (LPWSTR)UNISP_NAME_W, SECPKG_CRED_INBOUND,
+                                  NULL, &sc, NULL, NULL, &g_srv.tls_cred, NULL) == SEC_E_OK) {
+        g_srv.cert_store = store;
+        g_srv.cert_ctx = cert;
+        g_srv.tls_ready = 1;
+    } else {
+        CertFreeCertificateContext(cert);
+        CertCloseStore(store, 0);
+    }
+}
 
 static void gen_pair_token(char out[24]) {
     unsigned char raw[6] = {0};
@@ -167,7 +266,197 @@ static void detect_lan_ips(void) {
     snprintf(g_srv.lan_ip, sizeof(g_srv.lan_ip), "%s", g_srv.ips[g_srv.ip_idx]);
 }
 
-static void send_http_ex(SOCKET c, int code, const char *status,
+typedef struct {
+    SOCKET                    s;
+    int                       is_tls;
+    int                       has_ctxt;
+    CtxtHandle                ctxt;
+    SecPkgContext_StreamSizes sizes;
+    uint8_t                   enc_buf[32768];
+    size_t                    enc_len;
+    uint8_t                   dec_buf[32768];
+    size_t                    dec_pos;
+    size_t                    dec_len;
+} CompConn;
+
+static int raw_send_all(SOCKET s, const char *data, size_t len) {
+    size_t sent = 0;
+    while (sent < len) {
+        int n = send(s, data + sent, (int)(len - sent), 0);
+        if (n <= 0) return -1;
+        sent += (size_t)n;
+    }
+    return 0;
+}
+
+static int comp_tls_accept(CompConn *cc) {
+    SECURITY_STATUS st = SEC_E_INCOMPLETE_MESSAGE;
+    while (1) {
+        if (st == SEC_E_INCOMPLETE_MESSAGE || cc->enc_len == 0) {
+            if (cc->enc_len >= sizeof(cc->enc_buf)) return -1;
+            int n = recv(cc->s, (char *)cc->enc_buf + cc->enc_len,
+                         (int)(sizeof(cc->enc_buf) - cc->enc_len), 0);
+            if (n <= 0) return -1;
+            cc->enc_len += (size_t)n;
+        }
+
+        SecBuffer inBufs[2];
+        inBufs[0].BufferType = SECBUFFER_TOKEN;
+        inBufs[0].cbBuffer = (unsigned long)cc->enc_len;
+        inBufs[0].pvBuffer = cc->enc_buf;
+        inBufs[1].BufferType = SECBUFFER_EMPTY;
+        inBufs[1].cbBuffer = 0;
+        inBufs[1].pvBuffer = NULL;
+        SecBufferDesc inDesc = { SECBUFFER_VERSION, 2, inBufs };
+
+        SecBuffer outBufs[1];
+        outBufs[0].BufferType = SECBUFFER_TOKEN;
+        outBufs[0].cbBuffer = 0;
+        outBufs[0].pvBuffer = NULL;
+        SecBufferDesc outDesc = { SECBUFFER_VERSION, 1, outBufs };
+
+        DWORD attrs = 0;
+        DWORD req = ASC_REQ_STREAM | ASC_REQ_REPLAY_DETECT |
+                    ASC_REQ_SEQUENCE_DETECT | ASC_REQ_CONFIDENTIALITY |
+                    ASC_REQ_ALLOCATE_MEMORY;
+        st = AcceptSecurityContext(&g_srv.tls_cred,
+                                   cc->has_ctxt ? &cc->ctxt : NULL,
+                                   &inDesc, req, 0, &cc->ctxt,
+                                   &outDesc, &attrs, NULL);
+        if (st == SEC_E_OK || st == SEC_I_CONTINUE_NEEDED) cc->has_ctxt = 1;
+
+        if (outBufs[0].pvBuffer && outBufs[0].cbBuffer > 0) {
+            int sret = raw_send_all(cc->s, (const char *)outBufs[0].pvBuffer, outBufs[0].cbBuffer);
+            FreeContextBuffer(outBufs[0].pvBuffer);
+            if (sret != 0) return -1;
+        }
+
+        if (st == SEC_E_INCOMPLETE_MESSAGE) continue;
+
+        if (inBufs[1].BufferType == SECBUFFER_EXTRA && inBufs[1].cbBuffer > 0 &&
+            inBufs[1].cbBuffer <= cc->enc_len) {
+            size_t extra = inBufs[1].cbBuffer;
+            memmove(cc->enc_buf, cc->enc_buf + (cc->enc_len - extra), extra);
+            cc->enc_len = extra;
+        } else if (st != SEC_E_INCOMPLETE_MESSAGE) {
+            cc->enc_len = 0;
+        }
+
+        if (st == SEC_E_OK) {
+            if (QueryContextAttributesW(&cc->ctxt, SECPKG_ATTR_STREAM_SIZES, &cc->sizes) != SEC_E_OK) {
+                return -1;
+            }
+            cc->is_tls = 1;
+            return 0;
+        }
+        if (st != SEC_I_CONTINUE_NEEDED) return -1;
+    }
+}
+
+static int comp_recv(CompConn *cc, char *out, int cap) {
+    if (!cc || !out || cap <= 0) return -1;
+    if (!cc->is_tls) return recv(cc->s, out, cap, 0);
+
+    while (1) {
+        if (cc->dec_pos < cc->dec_len) {
+            size_t avail = cc->dec_len - cc->dec_pos;
+            size_t take = avail < (size_t)cap ? avail : (size_t)cap;
+            memcpy(out, cc->dec_buf + cc->dec_pos, take);
+            cc->dec_pos += take;
+            if (cc->dec_pos == cc->dec_len) { cc->dec_pos = 0; cc->dec_len = 0; }
+            return (int)take;
+        }
+
+        if (cc->enc_len > 0) {
+            SecBuffer bufs[4];
+            bufs[0].BufferType = SECBUFFER_DATA;
+            bufs[0].cbBuffer = (unsigned long)cc->enc_len;
+            bufs[0].pvBuffer = cc->enc_buf;
+            for (int i = 1; i < 4; ++i) {
+                bufs[i].BufferType = SECBUFFER_EMPTY;
+                bufs[i].cbBuffer = 0;
+                bufs[i].pvBuffer = NULL;
+            }
+            SecBufferDesc desc = { SECBUFFER_VERSION, 4, bufs };
+            SECURITY_STATUS st = DecryptMessage(&cc->ctxt, &desc, 0, NULL);
+            if (st == SEC_E_OK || st == SEC_I_RENEGOTIATE) {
+                for (int i = 0; i < 4; ++i) {
+                    if (bufs[i].BufferType == SECBUFFER_DATA && bufs[i].cbBuffer > 0) {
+                        size_t dlen = bufs[i].cbBuffer;
+                        if (dlen > sizeof(cc->dec_buf)) dlen = sizeof(cc->dec_buf);
+                        memcpy(cc->dec_buf, bufs[i].pvBuffer, dlen);
+                        cc->dec_pos = 0;
+                        cc->dec_len = dlen;
+                    }
+                }
+                int has_extra = 0;
+                for (int i = 0; i < 4; ++i) {
+                    if (bufs[i].BufferType == SECBUFFER_EXTRA && bufs[i].cbBuffer > 0) {
+                        size_t ex = bufs[i].cbBuffer;
+                        memmove(cc->enc_buf, cc->enc_buf + (cc->enc_len - ex), ex);
+                        cc->enc_len = ex;
+                        has_extra = 1;
+                        break;
+                    }
+                }
+                if (!has_extra) cc->enc_len = 0;
+                if (cc->dec_len > 0) continue;
+            } else if (st == SEC_I_CONTEXT_EXPIRED) {
+                return 0;
+            } else if (st != SEC_E_INCOMPLETE_MESSAGE) {
+                return -1;
+            }
+        }
+
+        if (cc->enc_len >= sizeof(cc->enc_buf)) return -1;
+        int n = recv(cc->s, (char *)cc->enc_buf + cc->enc_len,
+                     (int)(sizeof(cc->enc_buf) - cc->enc_len), 0);
+        if (n <= 0) return n;
+        cc->enc_len += (size_t)n;
+    }
+}
+
+static int comp_send_all(CompConn *cc, const char *data, size_t len) {
+    if (!data || len == 0) return 0;
+    if (!cc->is_tls) return raw_send_all(cc->s, data, len);
+
+    size_t max_msg = cc->sizes.cbMaximumMessage ? cc->sizes.cbMaximumMessage : 16384;
+    size_t pkt_cap = cc->sizes.cbHeader + max_msg + cc->sizes.cbTrailer;
+    uint8_t *pkt = (uint8_t *)malloc(pkt_cap);
+    if (!pkt) return -1;
+
+    size_t off = 0;
+    int rc = 0;
+    while (off < len) {
+        size_t chunk = len - off;
+        if (chunk > max_msg) chunk = max_msg;
+        memcpy(pkt + cc->sizes.cbHeader, data + off, chunk);
+
+        SecBuffer bufs[4];
+        bufs[0].BufferType = SECBUFFER_STREAM_HEADER;
+        bufs[0].cbBuffer = cc->sizes.cbHeader;
+        bufs[0].pvBuffer = pkt;
+        bufs[1].BufferType = SECBUFFER_DATA;
+        bufs[1].cbBuffer = (unsigned long)chunk;
+        bufs[1].pvBuffer = pkt + cc->sizes.cbHeader;
+        bufs[2].BufferType = SECBUFFER_STREAM_TRAILER;
+        bufs[2].cbBuffer = cc->sizes.cbTrailer;
+        bufs[2].pvBuffer = pkt + cc->sizes.cbHeader + chunk;
+        bufs[3].BufferType = SECBUFFER_EMPTY;
+        bufs[3].cbBuffer = 0;
+        bufs[3].pvBuffer = NULL;
+        SecBufferDesc desc = { SECBUFFER_VERSION, 4, bufs };
+
+        if (EncryptMessage(&cc->ctxt, 0, &desc, 0) != SEC_E_OK) { rc = -1; break; }
+        size_t out_len = bufs[0].cbBuffer + bufs[1].cbBuffer + bufs[2].cbBuffer;
+        if (raw_send_all(cc->s, (const char *)pkt, out_len) != 0) { rc = -1; break; }
+        off += chunk;
+    }
+    free(pkt);
+    return rc;
+}
+
+static void send_http_ex(CompConn *cc, int code, const char *status,
                          const char *ctype, const char *extra_hdr,
                          const char *body, size_t body_len) {
     char hdr[768];
@@ -182,20 +471,13 @@ static void send_http_ex(SOCKET c, int code, const char *status,
         "Connection: close\r\n\r\n",
         code, status, ctype, body_len, extra_hdr ? extra_hdr : ""
     );
-    if (hlen > 0) send(c, hdr, hlen, 0);
-    if (body && body_len > 0) {
-        size_t sent = 0;
-        while (sent < body_len) {
-            int n = send(c, body + sent, (int)(body_len - sent), 0);
-            if (n <= 0) break;
-            sent += (size_t)n;
-        }
-    }
+    if (hlen > 0) (void)comp_send_all(cc, hdr, (size_t)hlen);
+    if (body && body_len > 0) (void)comp_send_all(cc, body, body_len);
 }
 
-static void send_http(SOCKET c, int code, const char *status,
+static void send_http(CompConn *cc, int code, const char *status,
                       const char *ctype, const char *body, size_t body_len) {
-    send_http_ex(c, code, status, ctype, NULL, body, body_len);
+    send_http_ex(cc, code, status, ctype, NULL, body, body_len);
 }
 
 static int ci_header_value(const char *req, const char *name, char *out, size_t cap) {
@@ -250,14 +532,36 @@ static void handle_client(SOCKET c, const char *peer_ip) {
     DWORD tv = 5000;
     setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv, sizeof(tv));
 
+    CompConn *cc = (CompConn *)calloc(1, sizeof(CompConn));
+    if (!cc) { closesocket(c); return; }
+    cc->s = c;
+
+    if (g_srv.tls_ready) {
+        char peek_b = 0;
+        int pn = recv(c, &peek_b, 1, MSG_PEEK);
+        if (pn == 1 && (unsigned char)peek_b == 0x16) {
+            if (comp_tls_accept(cc) != 0) {
+                if (cc->has_ctxt) DeleteSecurityContext(&cc->ctxt);
+                free(cc);
+                closesocket(c);
+                return;
+            }
+        }
+    }
+
     char *buf = (char *)malloc(327680);
-    if (!buf) { closesocket(c); return; }
+    if (!buf) {
+        if (cc->has_ctxt) DeleteSecurityContext(&cc->ctxt);
+        free(cc);
+        closesocket(c);
+        return;
+    }
 
     int total = 0;
     int hdr_end = -1;
     int content_len = 0;
     while (total < 327679) {
-        int n = recv(c, buf + total, 327679 - total, 0);
+        int n = comp_recv(cc, buf + total, 327679 - total);
         if (n <= 0) break;
         total += n;
         buf[total] = '\0';
@@ -278,6 +582,8 @@ static void handle_client(SOCKET c, const char *peer_ip) {
 
     if (total <= 0 || hdr_end < 0) {
         free(buf);
+        if (cc->has_ctxt) DeleteSecurityContext(&cc->ctxt);
+        free(cc);
         closesocket(c);
         return;
     }
@@ -285,6 +591,23 @@ static void handle_client(SOCKET c, const char *peer_ip) {
     char method[16] = {0}, target[256] = {0};
     if (sscanf(buf, "%15s %255s", method, target) != 2) {
         free(buf);
+        if (cc->has_ctxt) DeleteSecurityContext(&cc->ctxt);
+        free(cc);
+        closesocket(c);
+        return;
+    }
+
+    if (!cc->is_tls && g_srv.tls_ready && strcmp(peer_ip, "127.0.0.1") != 0 && strcmp(method, "GET") == 0) {
+        char host_hdr[128] = {0};
+        if (!ci_header_value(buf, "Host", host_hdr, sizeof(host_hdr)) || !host_hdr[0]) {
+            snprintf(host_hdr, sizeof(host_hdr), "%s:%u", g_srv.lan_ip, (unsigned)g_srv.port);
+        }
+        char redir[512];
+        snprintf(redir, sizeof(redir), "Location: https://%s%s\r\n", host_hdr, target);
+        send_http_ex(cc, 302, "Found", "text/plain", redir, "Upgrade to HTTPS", 16);
+        free(buf);
+        if (cc->has_ctxt) DeleteSecurityContext(&cc->ctxt);
+        free(cc);
         closesocket(c);
         return;
     }
@@ -338,11 +661,11 @@ static void handle_client(SOCKET c, const char *peer_ip) {
                  (strcmp(cookie_tok, cur_tok) == 0);
 
     if (strcmp(method, "GET") == 0 && strcmp(path, "/manifest.json") == 0) {
-        send_http(c, 200, "OK", "application/manifest+json; charset=utf-8",
+        send_http(cc, 200, "OK", "application/manifest+json; charset=utf-8",
                   LILA_COMPANION_MANIFEST_JSON, sizeof(LILA_COMPANION_MANIFEST_JSON) - 1);
     } else if (strcmp(method, "GET") == 0 && strcmp(path, "/") == 0) {
         if (!authed) {
-            send_http(c, 401, "Unauthorized", "text/html; charset=utf-8",
+            send_http(cc, 401, "Unauthorized", "text/html; charset=utf-8",
                       LILA_COMPANION_UNAUTHORIZED_HTML, sizeof(LILA_COMPANION_UNAUTHORIZED_HTML) - 1);
         } else {
             char set_ck[160] = {0};
@@ -351,20 +674,20 @@ static void handle_client(SOCKET c, const char *peer_ip) {
                          "Set-Cookie: lila_pair=%s; Path=/; Max-Age=2592000; SameSite=Lax\r\n",
                          cur_tok);
             }
-            send_http_ex(c, 200, "OK", "text/html; charset=utf-8",
+            send_http_ex(cc, 200, "OK", "text/html; charset=utf-8",
                          set_ck[0] ? set_ck : NULL,
                          LILA_COMPANION_HTML, sizeof(LILA_COMPANION_HTML) - 1);
         }
     } else if (strncmp(path, "/api/", 5) == 0) {
         if (!authed) {
             const char *err = "{\"error\":\"unauthorized_pair_token\"}";
-            send_http(c, 401, "Unauthorized", "application/json", err, strlen(err));
+            send_http(cc, 401, "Unauthorized", "application/json", err, strlen(err));
         } else if (strcmp(method, "POST") == 0 && strcmp(path, "/api/heartbeat") == 0) {
             const char *ok = "{\"ok\":true}";
-            send_http(c, 200, "OK", "application/json", ok, strlen(ok));
+            send_http(cc, 200, "OK", "application/json", ok, strlen(ok));
         } else if (strcmp(method, "GET") == 0 && strcmp(path, "/api/poll") == 0) {
             const char *ok = "{\"cmd\":\"none\"}";
-            send_http(c, 200, "OK", "application/json", ok, strlen(ok));
+            send_http(cc, 200, "OK", "application/json", ok, strlen(ok));
         } else if (strcmp(method, "POST") == 0 && strcmp(path, "/api/register") == 0) {
             char node_id[64], dtype[32], caps[128];
             extract_json_str(body, "node_id", node_id, sizeof(node_id), "phone-web");
@@ -379,10 +702,10 @@ static void handle_client(SOCKET c, const char *peer_ip) {
             char *resp = (char *)calloc(1, 8192);
             if (resp && g_srv.daemon_fn &&
                 g_srv.daemon_fn("POST", "/hub/devices/register", reg_body, resp, 8192) == 0) {
-                send_http(c, 200, "OK", "application/json", resp, strlen(resp));
+                send_http(cc, 200, "OK", "application/json", resp, strlen(resp));
             } else {
                 const char *ok = "{\"registered\":true}";
-                send_http(c, 200, "OK", "application/json", ok, strlen(ok));
+                send_http(cc, 200, "OK", "application/json", ok, strlen(ok));
             }
             free(resp);
         } else if (strcmp(method, "POST") == 0 && strcmp(path, "/api/cancel") == 0) {
@@ -392,39 +715,41 @@ static void handle_client(SOCKET c, const char *peer_ip) {
             }
             free(resp);
             const char *ok = "{\"ok\":true,\"cancelled\":true}";
-            send_http(c, 200, "OK", "application/json", ok, strlen(ok));
+            send_http(cc, 200, "OK", "application/json", ok, strlen(ok));
         } else if (strcmp(method, "POST") == 0 && strcmp(path, "/api/eye_frame") == 0) {
             char *resp = (char *)calloc(1, 2048);
             if (resp && g_srv.daemon_fn &&
                 g_srv.daemon_fn("POST", "/screen/frame", body, resp, 2048) == 0 && resp[0]) {
-                send_http(c, 200, "OK", "application/json", resp, strlen(resp));
+                send_http(cc, 200, "OK", "application/json", resp, strlen(resp));
             } else {
                 const char *err = "{\"error\":\"daemon_unavailable\"}";
-                send_http(c, 502, "Bad Gateway", "application/json", err, strlen(err));
+                send_http(cc, 502, "Bad Gateway", "application/json", err, strlen(err));
             }
             free(resp);
         } else if (strcmp(method, "POST") == 0 && strcmp(path, "/api/chat") == 0) {
             char *resp = (char *)calloc(1, 32768);
             if (resp && g_srv.daemon_fn &&
                 g_srv.daemon_fn("POST", "/chat", body, resp, 32768) == 0 && resp[0]) {
-                send_http(c, 200, "OK", "application/json", resp, strlen(resp));
+                send_http(cc, 200, "OK", "application/json", resp, strlen(resp));
             } else {
                 const char *err = "{\"error\":\"daemon_unavailable\"}";
-                send_http(c, 502, "Bad Gateway", "application/json", err, strlen(err));
+                send_http(cc, 502, "Bad Gateway", "application/json", err, strlen(err));
             }
             free(resp);
         } else {
             const char *nf = "{\"error\":\"not_found\"}";
-            send_http(c, 404, "Not Found", "application/json", nf, strlen(nf));
+            send_http(cc, 404, "Not Found", "application/json", nf, strlen(nf));
         }
     } else if (strcmp(method, "GET") == 0 && strcmp(path, "/favicon.ico") == 0) {
-        send_http(c, 204, "No Content", "image/x-icon", "", 0);
+        send_http(cc, 204, "No Content", "image/x-icon", "", 0);
     } else {
         const char *nf = "{\"error\":\"not_found\"}";
-        send_http(c, 404, "Not Found", "application/json", nf, strlen(nf));
+        send_http(cc, 404, "Not Found", "application/json", nf, strlen(nf));
     }
 
     free(buf);
+    if (cc->has_ctxt) DeleteSecurityContext(&cc->ctxt);
+    free(cc);
     closesocket(c);
 }
 
@@ -486,6 +811,7 @@ int lila_companion_srv_start(LilaCompanionDaemonFn daemon_fn) {
 
     g_srv.daemon_fn = daemon_fn;
     EnterCriticalSection(&g_srv.lock);
+    init_tls_server_cred();
     detect_lan_ips();
     if (!g_srv.token[0] && load_pair_token(g_srv.token) != 0) {
         gen_pair_token(g_srv.token);
@@ -537,12 +863,19 @@ void lila_companion_srv_stop(void) {
         CloseHandle(g_srv.thread);
         g_srv.thread = NULL;
     }
+    if (g_srv.tls_ready) {
+        FreeCredentialsHandle(&g_srv.tls_cred);
+        g_srv.tls_ready = 0;
+    }
+    if (g_srv.cert_ctx) { CertFreeCertificateContext(g_srv.cert_ctx); g_srv.cert_ctx = NULL; }
+    if (g_srv.cert_store) { CertCloseStore(g_srv.cert_store, 0); g_srv.cert_store = NULL; }
 }
 
 void lila_companion_get_url(char *out, size_t cap) {
     if (!out || cap == 0) return;
     EnterCriticalSection(&g_srv.lock);
-    snprintf(out, cap, "http://%s:%u/?pair=%s",
+    snprintf(out, cap, "%s://%s:%u/?pair=%s",
+             g_srv.tls_ready ? "https" : "http",
              g_srv.lan_ip[0] ? g_srv.lan_ip : "127.0.0.1",
              (unsigned)(g_srv.port ? g_srv.port : 8768),
              g_srv.token);
@@ -555,7 +888,8 @@ void lila_companion_get_masked_url(char *out, size_t cap) {
     char tail[8] = {0};
     size_t tlen = strlen(g_srv.token);
     snprintf(tail, sizeof(tail), "%s", tlen >= 4 ? g_srv.token + tlen - 4 : g_srv.token);
-    snprintf(out, cap, "http://%s:%u/?pair=****%s",
+    snprintf(out, cap, "%s://%s:%u/?pair=****%s",
+             g_srv.tls_ready ? "https" : "http",
              g_srv.lan_ip[0] ? g_srv.lan_ip : "127.0.0.1",
              (unsigned)(g_srv.port ? g_srv.port : 8768),
              tail);

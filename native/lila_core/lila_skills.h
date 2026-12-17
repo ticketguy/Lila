@@ -15,8 +15,6 @@
 extern "C" {
 #endif
 
-#define LILA_MAX_SKILLS 128
-
 typedef struct {
     int  active;
     char name[48];
@@ -29,13 +27,15 @@ typedef struct {
 } LilaSkill;
 
 typedef struct {
-    LilaSkill skills[LILA_MAX_SKILLS];
-    int       count;
-    char      skills_dir[512];
-    char      tsv_path[512];
+    LilaSkill *skills;
+    int        count;
+    int        cap;
+    char       skills_dir[512];
+    char       tsv_path[512];
 } LilaSkillBook;
 
 void lila_skills_init(LilaSkillBook *sb, const char *home_dir);
+void lila_skills_free(LilaSkillBook *sb);
 
 int lila_skills_author(
     LilaSkillBook *sb,

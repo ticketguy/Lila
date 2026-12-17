@@ -535,6 +535,7 @@ void lila_daemon_destroy(LilaDaemon *d) {
     if (d->tls) { lila_tls_destroy(d->tls);      d->tls = NULL; }
     lila_sensa_shutdown(&d->sensa);
     lila_hub_shutdown(&d->hub);
+    lila_skills_free(&d->skills);
     free(d->latest_screen_b64);
 #ifndef _WIN32
     pthread_mutex_destroy(&d->state_mu);

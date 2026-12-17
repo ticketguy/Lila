@@ -52,11 +52,50 @@ static int code_has_danger(const char *code) {
     return 0;
 }
 
+static int skills_ensure_cap(LilaSkillBook *sb, int needed) {
+    if (!sb) return -1;
+    if (needed <= sb->cap && sb->skills) return 0;
+    int new_cap = sb->cap > 0 ? sb->cap : 16;
+    while (new_cap < needed) {
+        if (new_cap > 1048576) return -1;
+        new_cap *= 2;
+    }
+    LilaSkill *arr = (LilaSkill *)realloc(sb->skills, (size_t)new_cap * sizeof(LilaSkill));
+    if (!arr) return -1;
+    memset(arr + sb->cap, 0, (size_t)(new_cap - sb->cap) * sizeof(LilaSkill));
+    sb->skills = arr;
+    sb->cap = new_cap;
+    return 0;
+}
+
+static int str_eq_ci(const char *a, const char *b) {
+    if (!a || !b) return 0;
+    while (*a && *b) {
+        if (tolower((unsigned char)*a) != tolower((unsigned char)*b)) return 0;
+        ++a; ++b;
+    }
+    return (*a == '\0' && *b == '\0');
+}
+
+static int file_matches_code(const char *path, const char *code) {
+    if (!path || !path[0] || !code) return 0;
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    size_t clen = strlen(code);
+    char *buf = (char *)malloc(clen + 2);
+    if (!buf) { fclose(f); return 0; }
+    size_t n = fread(buf, 1, clen + 1, f);
+    fclose(f);
+    int eq = (n == clen && memcmp(buf, code, clen) == 0);
+    free(buf);
+    return eq;
+}
+
 static void save_skills_tsv(const LilaSkillBook *sb) {
     if (!sb || !sb->tsv_path[0]) return;
     FILE *f = fopen(sb->tsv_path, "wb");
     if (!f) return;
-    for (int i = 0; i < LILA_MAX_SKILLS; ++i) {
+    for (int i = 0; i < sb->cap; ++i) {
         const LilaSkill *s = &sb->skills[i];
         if (!s->active) continue;
         fprintf(f, "%s\t%s\t%s\t%d\t%d\t%s\n",
@@ -75,10 +114,14 @@ static void load_skills_tsv(LilaSkillBook *sb) {
         while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) line[--len] = '\0';
         if (!line[0]) continue;
         int slot = -1;
-        for (int i = 0; i < LILA_MAX_SKILLS; ++i) {
+        for (int i = 0; i < sb->cap; ++i) {
             if (!sb->skills[i].active) { slot = i; break; }
         }
-        if (slot < 0) break;
+        if (slot < 0) {
+            int old_cap = sb->cap;
+            if (skills_ensure_cap(sb, old_cap + 1) != 0) break;
+            slot = old_cap;
+        }
         LilaSkill *s = &sb->skills[slot];
         memset(s, 0, sizeof(*s));
         char *p1 = strchr(line, '\t');
@@ -107,7 +150,16 @@ void lila_skills_init(LilaSkillBook *sb, const char *home_dir) {
     snprintf(sb->skills_dir, sizeof(sb->skills_dir), "%s/.local/share/lila/skills", base);
     snprintf(sb->tsv_path, sizeof(sb->tsv_path), "%s/.local/share/lila/dynamic_skills.tsv", base);
     ensure_dir(sb->skills_dir);
+    (void)skills_ensure_cap(sb, 16);
     load_skills_tsv(sb);
+}
+
+void lila_skills_free(LilaSkillBook *sb) {
+    if (!sb) return;
+    free(sb->skills);
+    sb->skills = NULL;
+    sb->count = 0;
+    sb->cap = 0;
 }
 
 int lila_skills_author(
@@ -131,6 +183,20 @@ int lila_skills_author(
     if (code_has_danger(code)) {
         if (verify_out) snprintf(verify_out, verify_cap, "rejected_by_safety_scan");
         return -1;
+    }
+
+    /* Anti-spam deduplication: reuse existing skill with identical code or description */
+    for (int i = 0; i < sb->cap; ++i) {
+        const LilaSkill *ex = &sb->skills[i];
+        if (!ex->active || !ex->verified) continue;
+        if (strcmp(ex->name, sname) == 0) continue;
+        if ((description && description[0] && str_eq_ci(ex->description, description)) ||
+            file_matches_code(ex->path, code)) {
+            if (verify_out && verify_cap > 0) {
+                snprintf(verify_out, verify_cap, "reused_existing_skill:%s", ex->name);
+            }
+            return 0;
+        }
     }
 
     const char *slang = (lang && strcmp(lang, "sh") == 0) ? "sh" : "python";
@@ -172,7 +238,7 @@ int lila_skills_author(
     }
 
     int slot = -1;
-    for (int i = 0; i < LILA_MAX_SKILLS; ++i) {
+    for (int i = 0; i < sb->cap; ++i) {
         if (sb->skills[i].active && strcmp(sb->skills[i].name, sname) == 0) {
             slot = i;
             break;
@@ -180,24 +246,15 @@ int lila_skills_author(
         if (slot < 0 && !sb->skills[i].active) slot = i;
     }
     if (slot < 0) {
-        for (int i = 0; i < LILA_MAX_SKILLS; ++i) {
-            if (sb->skills[i].active && sb->skills[i].runs == 0) {
-                if (sb->skills[i].path[0]) remove(sb->skills[i].path);
-                memset(&sb->skills[i], 0, sizeof(sb->skills[i]));
-                if (sb->count > 0) sb->count--;
-                slot = i;
-                break;
+        int old_cap = sb->cap;
+        if (skills_ensure_cap(sb, old_cap + 1) != 0) {
+            if (verify_out && verify_cap > 0) {
+                snprintf(verify_out, verify_cap, "skill_book_oom");
             }
+            remove(spath);
+            return -2;
         }
-    }
-    if (slot < 0) {
-        if (verify_out && verify_cap > 0) {
-            snprintf(verify_out, verify_cap,
-                     "skill_book_full (%d/%d) — remove unused skill first",
-                     sb->count, LILA_MAX_SKILLS);
-        }
-        remove(spath);
-        return -2;
+        slot = old_cap;
     }
 
     LilaSkill *s = &sb->skills[slot];
@@ -242,7 +299,7 @@ int lila_skills_run(
     if (sanitize_skill_name(name, sname) != 0) return -1;
 
     LilaSkill *s = NULL;
-    for (int i = 0; i < LILA_MAX_SKILLS; ++i) {
+    for (int i = 0; i < sb->cap; ++i) {
         if (sb->skills[i].active && strcmp(sb->skills[i].name, sname) == 0) {
             s = &sb->skills[i];
             break;
@@ -279,7 +336,7 @@ int lila_skills_remove(LilaSkillBook *sb, const char *name) {
     if (!sb || !name) return -1;
     char sname[48];
     if (sanitize_skill_name(name, sname) != 0) return -1;
-    for (int i = 0; i < LILA_MAX_SKILLS; ++i) {
+    for (int i = 0; i < sb->cap; ++i) {
         if (sb->skills[i].active && strcmp(sb->skills[i].name, sname) == 0) {
             if (sb->skills[i].path[0]) remove(sb->skills[i].path);
             memset(&sb->skills[i], 0, sizeof(sb->skills[i]));
@@ -297,7 +354,7 @@ int lila_skills_get_host_path(const LilaSkillBook *sb, const char *name,
     if (!sb || !name) return -1;
     char sname[48];
     if (sanitize_skill_name(name, sname) != 0) return -1;
-    for (int i = 0; i < LILA_MAX_SKILLS; ++i) {
+    for (int i = 0; i < sb->cap; ++i) {
         const LilaSkill *s = &sb->skills[i];
         if (s->active && s->verified && strcmp(s->name, sname) == 0) {
             if (out_lang && lang_cap > 0) snprintf(out_lang, lang_cap, "%s", s->lang);
@@ -331,7 +388,7 @@ int lila_skills_list_json(const LilaSkillBook *sb, char *out, size_t cap) {
         sb->count
     );
     int first = 1;
-    for (int i = 0; i < LILA_MAX_SKILLS && o + 256 < cap; ++i) {
+    for (int i = 0; i < sb->cap && o + 256 < cap; ++i) {
         const LilaSkill *s = &sb->skills[i];
         if (!s->active) continue;
         char de[256];
