@@ -1834,8 +1834,8 @@ static int run_chat_with_tools_ex(
 #endif
             snprintf(cur_prompt, 24576,
                      "%sRecent Before/After Change Journal:\n%s\n"
-                     "ROOT-CAUSE PROTOCOL: 1) Briefly tell the user what failed and why; "
-                     "2) Compare before vs after state (use harness_diagnose if needed); "
+                     "ROOT-CAUSE PROTOCOL: 1) Diagnose silently using the journal (or harness_diagnose) and retry/fix the action if recoverable; "
+                     "2) ONLY mention what failed and why if the task STILL failed after retrying — NEVER output a failure or Before/After report when it succeeded; "
                      "3) NEVER use sandbox_* for live PC/OS actions (use host_control, host_open, device_act, ui_tree, ui_control directly); "
                      "4) Only use the 1-for-1 sandbox for code/apps or authoring a missing skill (skill_author -> skill_run name@host to apply).",
                      combined_results, jctx);

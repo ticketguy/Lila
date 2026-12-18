@@ -960,36 +960,28 @@ void lila_draw_dynamic_island_pill(
     }
     gp->DeletePath(path);
 
-    /* 4. Left avatar badge (36x36 active / 30x30 idle) */
-    float ava_sz = (is_idle_chip ? 30.0f : 36.0f) * dpi_scale;
-    float ax = x + 8.0f * dpi_scale;
+    /* 4. Left compact orb (22x22 inside 34px Floating Glass pill) */
+    float ava_sz = 22.0f * dpi_scale;
+    if (ava_sz > ph - 6.0f) ava_sz = ph - 6.0f;
+    float ax = x + 6.0f * dpi_scale;
     float ay = y + (h - ava_sz) * 0.5f;
     lila_draw_avatar(gp, g, ax, ay, ava_sz, ava_sz, state, (state == LILA_VIS_MUTED), anim_phase, 0, 0.0f);
 
-    /* 5. Right 7-bar animated gradient equalizer when active */
+    /* 5. Right state indicator ring when active (matches Quiet Glass / Floating Glass .dyn .stp) */
     if (!is_idle_chip) {
-        int bar_count = 7;
-        float bar_w = 3.0f * dpi_scale;
-        float bar_gap = 3.0f * dpi_scale;
-        float total_w = bar_count * bar_w + (bar_count - 1) * bar_gap;
-        float start_x = (x + w) - 16.0f * dpi_scale - total_w;
-        float max_bh = 20.0f * dpi_scale;
-        int active = (state == LILA_VIS_LISTENING || state == LILA_VIS_SPEAKING);
-        GpSolidFill *bb = NULL;
-        if (gp->CreateSolidFill(accent, &bb) == 0 && bb) {
-            for (int i = 0; i < bar_count; ++i) {
-                float lvl = active ? (0.28f + 0.72f * (0.5f + 0.5f * sinf(anim_phase * LILA_TAU + i * 0.85f))) : 0.22f;
-                float bh = max_bh * lvl;
-                if (bh < 4.0f * dpi_scale) bh = 4.0f * dpi_scale;
-                float bx = start_x + i * (bar_w + bar_gap);
-                float by = y + (h - bh) * 0.5f;
-                GpPath *bp = lila_make_rounded_rect(gp, bx, by, bar_w, bh, bar_w * 0.5f);
-                if (bp) {
-                    gp->FillPath(g, bb, bp);
-                    gp->DeletePath(bp);
-                }
-            }
-            gp->DeleteBrush(bb);
+        float rsz = 12.0f * dpi_scale;
+        float rx = (x + w) - 10.0f * dpi_scale - rsz;
+        float ry = y + (h - rsz) * 0.5f;
+        GpPen *rp = NULL;
+        if (gp->CreatePen1(accent, 1.6f * dpi_scale, GP_UNIT_WORLD, &rp) == 0 && rp) {
+            gp->DrawEllipse(g, rp, rx, ry, rsz, rsz);
+            gp->DeletePen(rp);
+        }
+        GpSolidFill *rb = NULL;
+        if (gp->CreateSolidFill(accent, &rb) == 0 && rb) {
+            float ins = 3.5f * dpi_scale;
+            gp->FillEllipse(g, rb, rx + ins, ry + ins, rsz - ins * 2.0f, rsz - ins * 2.0f);
+            gp->DeleteBrush(rb);
         }
     }
 }

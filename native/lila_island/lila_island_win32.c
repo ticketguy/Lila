@@ -3734,11 +3734,11 @@ static void update_dynamic_island(int show_now) {
     GetWindowRect(g.hwnd_main, &anchor);
     get_work_area_for_rect(&anchor, &wa);
 
-    int pill_w = active_voice ? S(340) : S(270);
-    int pill_h = active_voice ? S(56)  : S(46);
-    int cap_h  = has_cap ? S(36) : 0;
+    int pill_w = active_voice ? S(236) : S(168);
+    int pill_h = S(34);
+    int cap_h  = has_cap ? S(34) : 0;
     int gap    = has_cap ? S(8)  : 0;
-    int w      = has_cap ? S(500) : pill_w;
+    int w      = has_cap ? S(420) : pill_w;
     if (w < pill_w) w = pill_w;
     if (w > (wa.right - wa.left) - S(32)) w = (wa.right - wa.left) - S(32);
     int h      = cap_h + gap + pill_h;
@@ -3786,8 +3786,8 @@ static LRESULT CALLBACK caption_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                 g.visual_state == LILA_VIS_LISTENING || g.visual_state == LILA_VIS_THINKING ||
                 g.visual_state == LILA_VIS_SPEAKING  || g.visual_state == LILA_VIS_ATTENTION;
             int has_cap = (g.captions_enabled && g.caption_text[0] != '\0');
-            int pill_w = active_voice ? S(340) : S(270);
-            int pill_h = active_voice ? S(56)  : S(46);
+            int pill_w = active_voice ? S(236) : S(168);
+            int pill_h = S(34);
             if (pill_w > w) pill_w = w;
             int px = (w - pill_w) / 2;
             int py = h - pill_h;
@@ -3797,8 +3797,8 @@ static LRESULT CALLBACK caption_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                 /* Clear with exact LWA_COLORKEY transparent pixel RGB(1,2,3) -> ZERO outer rectangle! */
                 g.gp.GraphicsClear(gr, GP_ARGB(255, 1, 2, 3));
                 if (has_cap) {
-                    lila_fill_rounded_box(&g.gp, gr, 1.0f, 1.0f, (float)(w - 2), (float)(S(34)),
-                                          17.0f * g.dpi_scale, GP_ARGB(255, 22, 27, 38), GP_ARGB(55, 255, 255, 255), 1.0f);
+                    lila_fill_rounded_box(&g.gp, gr, 1.0f, 1.0f, (float)(w - 2), (float)(S(32)),
+                                          16.0f * g.dpi_scale, GP_ARGB(255, 14, 16, 24), GP_ARGB(45, 255, 255, 255), 1.0f);
                 }
                 lila_draw_dynamic_island_pill(&g.gp, gr, (float)px, (float)py, (float)pill_w, (float)pill_h,
                                               g.dpi_scale, g.visual_state, !active_voice, g.orb_phase);
@@ -3808,29 +3808,27 @@ static LRESULT CALLBACK caption_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             SetBkMode(mdc, TRANSPARENT);
             if (has_cap) {
                 SelectObject(mdc, g.f_bubble);
-                SetTextColor(mdc, RGB(245, 247, 250));
+                SetTextColor(mdc, RGB(240, 242, 248));
                 wchar_t cline[600];
                 _snwprintf(cline, 600, L"%hs: %hs", g.caption_speaker, g.caption_text);
-                RECT cr = { S(14), 1, w - S(14), S(35) };
+                RECT cr = { S(14), 1, w - S(14), S(33) };
                 DrawTextW(mdc, cline, -1, &cr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
             }
 
-            /* Pill title + subtitle */
-            int text_l = px + S(active_voice ? 52 : 46);
-            int text_r = px + pill_w - S(active_voice ? 62 : 14);
+            /* Compact Floating Glass single-line status */
+            int text_l = px + S(34);
+            int text_r = px + pill_w - S(12);
             SelectObject(mdc, g.f_bold_sm);
-            SetTextColor(mdc, RGB(245, 247, 250));
-            wchar_t wt[128], ws[128];
-            const char *t_str = g.dyn_title[0] ? g.dyn_title : (g.voice_active ? "Listening..." : (g.chat_busy ? "Thinking..." : "Lila"));
-            const char *s_str = g.dyn_sub[0]   ? g.dyn_sub   : (g.voice_active ? "Release Right Ctrl to send" : "Click to open Island");
+            SetTextColor(mdc, RGB(236, 237, 243));
+            wchar_t wt[128];
+            const char *t_str = g.dyn_title[0] ? g.dyn_title
+                              : (g.visual_state == LILA_VIS_LISTENING) ? "Listening..."
+                              : (g.visual_state == LILA_VIS_THINKING)  ? "Thinking..."
+                              : (g.visual_state == LILA_VIS_SPEAKING)  ? "Speaking..."
+                              : (g.voice_active ? "Listening..." : (g.chat_busy ? "Thinking..." : "Floating Glass"));
             MultiByteToWideChar(CP_UTF8, 0, t_str, -1, wt, 128);
-            MultiByteToWideChar(CP_UTF8, 0, s_str, -1, ws, 128);
-            RECT tr1 = { text_l, py + S(7),  text_r, py + S(27) };
-            RECT tr2 = { text_l, py + S(26), text_r, py + pill_h - S(5) };
+            RECT tr1 = { text_l, py + S(2), text_r, py + pill_h - S(2) };
             DrawTextW(mdc, wt, -1, &tr1, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-            SelectObject(mdc, g.f_footer);
-            SetTextColor(mdc, RGB(167, 176, 192));
-            DrawTextW(mdc, ws, -1, &tr2, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
             BitBlt(hdc, 0, 0, w, h, mdc, 0, 0, SRCCOPY);
             SelectObject(mdc, ob);
@@ -4561,12 +4559,14 @@ static void paint_conversation_bubbles(HDC hdc, GpGraphics *gr) {
         int bx = is_user ? (rc.right - padOuter - bw) : (rc.left + padOuter);
         if (y + bh >= rc.top && y <= rc.bottom) {
             int is_warn = (g.msgs[i].kind == 2);
-            GpARGB col = is_warn ? GP_ARGB(255, 97, 49, 53)
-                       : is_user ? GP_ARGB(255, 132, 126, 245)
-                                 : (g.msgs[i].highlighted ? GP_ARGB(255, 52, 46, 30) : GP_ARGB(255, 30, 35, 46));
-            GpARGB brd = g.msgs[i].highlighted ? GP_ARGB(190, 255, 198, 92) : 0;
-            lila_fill_rounded_box(&g.gp, gr, (float)bx, (float)y, (float)bw, (float)bh,
-                                  14.0f * g.dpi_scale, col, brd, g.msgs[i].highlighted ? 1.4f : 0.0f);
+            if (is_user || is_warn || g.msgs[i].highlighted) {
+                GpARGB col = is_warn ? GP_ARGB(255, 97, 49, 53)
+                           : is_user ? GP_ARGB(255, 132, 126, 245)
+                                     : GP_ARGB(255, 52, 46, 30);
+                GpARGB brd = g.msgs[i].highlighted ? GP_ARGB(190, 255, 198, 92) : 0;
+                lila_fill_rounded_box(&g.gp, gr, (float)bx, (float)y, (float)bw, (float)bh,
+                                      16.0f * g.dpi_scale, col, brd, g.msgs[i].highlighted ? 1.4f : 0.0f);
+            }
             g.msgs[i].bubble_rect = (RECT){ bx, y, bx + bw, y + bh };
             MultiByteToWideChar(CP_UTF8, 0, g.msgs[i].text, -1, wbuf, CHAT_TEXT_CAP);
             int th_h = 0;
@@ -4728,12 +4728,19 @@ static void paint_main_window(HWND hwnd, HDC target_dc) {
                 RECT tr_title = { left, S(12), g.rc_mute.left - S(10), S(34) };
                 DrawTextW(mem_dc, L"Lila", -1, &tr_title, DT_LEFT | DT_SINGLELINE);
 
-                /* 7x7 status dot */
+                /* 7x7 state color dot: Green=Listening/Ready, Amber=Thinking, Violet=Speaking, Red=Muted */
                 int dsz = S(7); if (dsz < 6) dsz = 6;
-                GpARGB dot_col = g.is_muted         ? GP_ARGB(255, 255, 100, 100)
-                               : g.chat_busy        ? GP_ARGB(255, 176, 108, 255)
-                               : g.is_ready         ? GP_ARGB(255,  94, 224, 160)
-                                                    : GP_ARGB(255, 125, 132, 145);
+                GpARGB dot_col = g.is_muted                              ? GP_ARGB(255, 255, 100, 100)
+                               : (g.visual_state == LILA_VIS_LISTENING)  ? GP_ARGB(255,  95, 224, 168)
+                               : (g.visual_state == LILA_VIS_THINKING || g.chat_busy) ? GP_ARGB(255, 255, 184, 107)
+                               : (g.visual_state == LILA_VIS_SPEAKING)   ? GP_ARGB(255, 181, 140, 255)
+                               : g.is_ready                              ? GP_ARGB(255,  95, 224, 168)
+                                                                         : GP_ARGB(255, 125, 132, 145);
+                const char *vis_lbl = g.is_muted                              ? "Muted"
+                                    : (g.visual_state == LILA_VIS_LISTENING)  ? "Listening"
+                                    : (g.visual_state == LILA_VIS_THINKING || g.chat_busy) ? "Thinking"
+                                    : (g.visual_state == LILA_VIS_SPEAKING)   ? "Speaking"
+                                                                              : g.status_text;
                 GpSolidFill *db = NULL;
                 if (g.gp.CreateSolidFill(dot_col, &db) == 0 && db) {
                     g.gp.FillEllipse(gr, db, (float)(left + S(1)), (float)S(38), (float)(dsz - 1), (float)(dsz - 1));
@@ -4742,7 +4749,7 @@ static void paint_main_window(HWND hwnd, HDC target_dc) {
                 SelectObject(mem_dc, g.f_status);
                 SetTextColor(mem_dc, RGB(167, 176, 192));
                 wchar_t wstat[128];
-                MultiByteToWideChar(CP_UTF8, 0, g.status_text, -1, wstat, 128);
+                MultiByteToWideChar(CP_UTF8, 0, vis_lbl, -1, wstat, 128);
                 RECT tr_st = { left + dsz + S(6), S(34), g.rc_mute.left - S(10), S(54) };
                 DrawTextW(mem_dc, wstat, -1, &tr_st, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
 
