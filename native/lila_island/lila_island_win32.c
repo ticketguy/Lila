@@ -3045,7 +3045,7 @@ static LRESULT CALLBACK low_level_kbd_proc(int code, WPARAM wp, LPARAM lp) {
 
 static void sync_backdrop(int show_backdrop) {
     if (!g.hwnd_backdrop || !g.hwnd_main) return;
-    if (!show_backdrop || g.dragging || g.animating_bounds) {
+    if (!show_backdrop || g.dragging || g.animating_bounds || g.tucked) {
         ShowWindow(g.hwnd_backdrop, SW_HIDE);
         return;
     }
@@ -4584,14 +4584,65 @@ static void append_chat_msg(int kind, const char *text) {
     g.scroll_y = 999999; /* snap to bottom on next layout */
 }
 
+static void update_tucked_layered(HWND hwnd) {
+    if (!hwnd || !g.gp.ready) return;
+    RECT wr;
+    GetWindowRect(hwnd, &wr);
+    int w = wr.right - wr.left;
+    int h = wr.bottom - wr.top;
+    if (w <= 0 || h <= 0) return;
+
+    BITMAPINFO bmi;
+    memset(&bmi, 0, sizeof(bmi));
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = w;
+    bmi.bmiHeader.biHeight = -h;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    HDC screen_dc = GetDC(NULL);
+    HDC mem_dc = CreateCompatibleDC(screen_dc);
+    void *bits = NULL;
+    HBITMAP bmp = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &bits, NULL, 0);
+    if (bmp && bits) {
+        memset(bits, 0, (size_t)w * (size_t)h * 4);
+        HGDIOBJ old_bmp = SelectObject(mem_dc, bmp);
+        GpGraphics *gr = NULL;
+        if (g.gp.CreateFromHDC(mem_dc, &gr) == 0 && gr) {
+            lila_draw_tucked_peeker(&g.gp, gr, (float)w, (float)h, g.dpi_scale,
+                                    g.docked_right, (g.hover_hit == HIT_EDGE_TAB),
+                                    g.is_muted, g.visual_state);
+            g.gp.DeleteGraphics(gr);
+        }
+        POINT pt_dst = { wr.left, wr.top };
+        SIZE  sz     = { w, h };
+        POINT pt_src = { 0, 0 };
+        BLENDFUNCTION bf = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+        UpdateLayeredWindow(hwnd, screen_dc, &pt_dst, &sz, mem_dc, &pt_src, 0, &bf, ULW_ALPHA);
+        SelectObject(mem_dc, old_bmp);
+    }
+    if (bmp) DeleteObject(bmp);
+    DeleteDC(mem_dc);
+    ReleaseDC(NULL, screen_dc);
+}
+
 static void update_main_region_and_controls(void) {
     RECT rc;
     GetClientRect(g.hwnd_main, &rc);
     int w = rc.right - rc.left, h = rc.bottom - rc.top;
     if (w <= 0 || h <= 0) return;
 
+    if (g.tucked) {
+        SetWindowRgn(g.hwnd_main, NULL, FALSE);
+        g.rc_avatar = (RECT){ 0, 0, w, h };
+        ShowWindow(g.hwnd_edit, SW_HIDE);
+        update_tucked_layered(g.hwnd_main);
+        return;
+    }
+
     HDC hdc = GetDC(g.hwnd_main);
-    float rad = g.tucked ? ((float)h * 0.45f) : (g.expanded ? (float)S(22) : ((float)S(64) * (112.0f / 512.0f)));
+    float rad = g.expanded ? (float)S(22) : ((float)S(64) * (112.0f / 512.0f));
     HRGN rgn = lila_make_rounded_hrgn(&g.gp, hdc, w, h, rad);
     ReleaseDC(g.hwnd_main, hdc);
     SetWindowRgn(g.hwnd_main, rgn, TRUE);
@@ -4704,16 +4755,26 @@ static void set_tucked(int tucked) {
         int d_left  = abs(cur.left - wa.left);
         int d_right = abs(wa.right - cur.right);
         g.docked_right = (d_right <= d_left) ? 1 : 0;
-        int tw = S(46), th = S(58);
+        int th = S(80);
+        int tw = (int)((float)th * (164.0f / 300.0f) + 0.5f);
         int tx = g.docked_right ? (wa.right - tw) : wa.left;
         int ty = cur.top + ((cur.bottom - cur.top) - th) / 2;
         g.tucked = 1;
         g.expanded = 0;
         ShowWindow(g.hwnd_edit, SW_HIDE);
+        if (g.hwnd_backdrop) ShowWindow(g.hwnd_backdrop, SW_HIDE);
+        LONG_PTR ex = GetWindowLongPtrW(g.hwnd_main, GWL_EXSTYLE);
+        SetWindowLongPtrW(g.hwnd_main, GWL_EXSTYLE, ex & ~WS_EX_LAYERED);
+        SetWindowLongPtrW(g.hwnd_main, GWL_EXSTYLE, ex | WS_EX_LAYERED);
+        SetWindowRgn(g.hwnd_main, NULL, TRUE);
         RECT tab = clamp_to_work_area((RECT){ tx, ty, tx + tw, ty + th }, &wa);
         start_bounds_animation(tab, 1);
     } else {
         g.tucked = 0;
+        LONG_PTR ex = GetWindowLongPtrW(g.hwnd_main, GWL_EXSTYLE);
+        SetWindowLongPtrW(g.hwnd_main, GWL_EXSTYLE, ex & ~WS_EX_LAYERED);
+        SetWindowLongPtrW(g.hwnd_main, GWL_EXSTYLE, ex | WS_EX_LAYERED);
+        SetLayeredWindowAttributes(g.hwnd_main, 0, (BYTE)(g.glass_active ? 222 : 240), LWA_ALPHA);
         if ((g.restore_bounds.right - g.restore_bounds.left) > S(120)) {
             g.expanded = 1;
         }
@@ -7108,6 +7169,11 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         case WM_PAINT: {
             PAINTSTRUCT ps;
             HDC hdc = BeginPaint(hwnd, &ps);
+            if (g.tucked) {
+                EndPaint(hwnd, &ps);
+                update_tucked_layered(hwnd);
+                return 0;
+            }
             paint_main_window(hwnd, hdc);
             EndPaint(hwnd, &ps);
             return 0;

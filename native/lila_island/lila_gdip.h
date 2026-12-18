@@ -106,6 +106,9 @@ typedef GpStatus (WINAPI *pfn_GdipCreateRegionPath)(GpPath *, GpRegion **);
 typedef GpStatus (WINAPI *pfn_GdipGetRegionHRgn)(GpRegion *, GpGraphics *, HRGN *);
 typedef GpStatus (WINAPI *pfn_GdipDeleteRegion)(GpRegion *);
 typedef GpStatus (WINAPI *pfn_GdipCreateBitmapFromHBITMAP)(HBITMAP, HPALETTE, GpImage **);
+typedef GpStatus (WINAPI *pfn_GdipLoadImageFromStream)(void *, GpImage **);
+typedef GpStatus (WINAPI *pfn_GdipDrawImageRect)(GpGraphics *, GpImage *, float, float, float, float);
+typedef GpStatus (WINAPI *pfn_GdipSetInterpolationMode)(GpGraphics *, int);
 typedef GpStatus (WINAPI *pfn_GdipSaveImageToFile)(GpImage *, const WCHAR *, const GUID *, const void *);
 typedef GpStatus (WINAPI *pfn_GdipDisposeImage)(GpImage *);
 
@@ -165,6 +168,9 @@ typedef struct LilaGdipApi {
     pfn_GdipGetRegionHRgn                          GetRegionHRgn;
     pfn_GdipDeleteRegion                           DeleteRegion;
     pfn_GdipCreateBitmapFromHBITMAP                CreateBitmapFromHBITMAP;
+    pfn_GdipLoadImageFromStream                    LoadImageFromStream;
+    pfn_GdipDrawImageRect                          DrawImageRect;
+    pfn_GdipSetInterpolationMode                   SetInterpolationMode;
     pfn_GdipSaveImageToFile                        SaveImageToFile;
     pfn_GdipDisposeImage                           DisposeImage;
 } LilaGdipApi;
