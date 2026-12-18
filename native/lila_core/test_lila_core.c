@@ -13,6 +13,7 @@
 #include <netinet/in.h>
 #include <pthread.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 #endif
@@ -705,6 +706,10 @@ static void test_duplex_and_live_status(void) {
 #endif
 
 int main(void) {
+#ifndef _WIN32
+    mkdir("/tmp/lila_test_home", 0700);
+    setenv("HOME", "/tmp/lila_test_home", 1);
+#endif
     test_sha256_rfc6234_vector();
     test_harness_policy_and_redaction();
     test_oia_enroll_verify_and_lockout();

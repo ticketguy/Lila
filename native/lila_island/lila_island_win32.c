@@ -2343,6 +2343,25 @@ static void win32_norm_virtual_xy(int x, int y, int vx, int vy, int vw, int vh, 
     *out_dy = (LONG)dy;
 }
 
+static void glide_cursor_to(int tx, int ty, int duration_ms) {
+    POINT cur = { tx, ty };
+    if (!GetCursorPos(&cur)) { SetCursorPos(tx, ty); return; }
+    int dx = tx - cur.x, dy = ty - cur.y;
+    if (abs(dx) < 4 && abs(dy) < 4) { SetCursorPos(tx, ty); return; }
+    int steps = 12;
+    int step_ms = (duration_ms > steps) ? (duration_ms / steps) : 10;
+    for (int i = 1; i <= steps; ++i) {
+        if (InterlockedCompareExchange(&g.act_killed, 1, 1) == 1) break;
+        float t = (float)i / (float)steps;
+        float ease = (t < 0.5f) ? (4.0f * t * t * t) : (1.0f - powf(-2.0f * t + 2.0f, 3.0f) * 0.5f);
+        int cx = cur.x + (int)lroundf((float)dx * ease);
+        int cy = cur.y + (int)lroundf((float)dy * ease);
+        SetCursorPos(cx, cy);
+        if ((i % 4) == 0 || i == steps) show_cursor_fx(cx, cy, 0, 0, "", 0);
+        Sleep((DWORD)step_ms);
+    }
+}
+
 static int win32_exec_os_act(const char *action, const char *detail, char *out_ev, size_t ev_cap) {
     int ax = 0, ay = 0;
     char txt[512] = {0};
@@ -2378,6 +2397,7 @@ static int win32_exec_os_act(const char *action, const char *detail, char *out_e
                 return -1;
             }
         }
+        glide_cursor_to(ax, ay, 180);
         INPUT in[5];
         memset(in, 0, sizeof(in));
         in[0].type = INPUT_MOUSE;
@@ -2418,6 +2438,7 @@ static int win32_exec_os_act(const char *action, const char *detail, char *out_e
             snprintf(out_ev, ev_cap, "drag_requires_x1_y1_x2_y2");
             return -1;
         }
+        glide_cursor_to(ax, ay, 150);
         INPUT in[2];
         memset(in, 0, sizeof(in));
         in[0].type = INPUT_MOUSE;
@@ -2426,7 +2447,7 @@ static int win32_exec_os_act(const char *action, const char *detail, char *out_e
         in[1].type = INPUT_MOUSE;
         in[1].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
         SendInput(2, in, sizeof(INPUT));
-        Sleep(35);
+        glide_cursor_to(x2, y2, 220);
         memset(in, 0, sizeof(in));
         in[0].type = INPUT_MOUSE;
         win32_norm_virtual_xy(x2, y2, vx, vy, vw, vh, &in[0].mi.dx, &in[0].mi.dy);
@@ -2493,6 +2514,8 @@ static int win32_exec_os_act(const char *action, const char *detail, char *out_e
                 in[1].type = INPUT_KEYBOARD; in[1].ki.wScan = (WORD)wtxt[i]; in[1].ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
             }
             SendInput(2, in, sizeof(INPUT));
+            if (InterlockedCompareExchange(&g.act_killed, 1, 1) == 1) break;
+            Sleep(10);
         }
         g.last_action_ms = lila_hal_now_ms();
         snprintf(out_ev, ev_cap, "Typed %d chars", wlen > 0 ? wlen - 1 : 0);

@@ -1529,7 +1529,7 @@ static int run_chat_with_tools_ex(
                     "import os,sys,glob,json\n"
                     "q=(sys.argv[1] if len(sys.argv)>1 else '').strip()\n"
                     "ql=q.lower()\n"
-                    "skip={'windows','program files','program files (x86)','appdata','node_modules','.git','system volume information','$recycle.bin'}\n"
+                    "skip={'windows','program files','program files (x86)','programdata','recovery','perflogs','msocache','appdata','node_modules','.git','.venv','__pycache__','build','dist','target','system volume information','$recycle.bin'}\n"
                     "roots=[]\n"
                     "if len(q)>=2 and q[1]==':':\n"
                     "  p='/mnt/'+q[0].lower()+'/'+q[2:].replace('\\\\','/').lstrip('/')\n"
@@ -1545,17 +1545,23 @@ static int run_chat_with_tools_ex(
                     "  for d in ('~/Downloads','~/Desktop','~/Documents','~/Pictures','~/Videos','~/Music'):\n"
                     "    dp=os.path.expanduser(d)\n"
                     "    if os.path.isdir(dp) and dp not in roots: roots.append(dp)\n"
+                    "  if ql not in ('downloads','desktop','documents','pictures','videos','music'):\n"
+                    "    for drv in sorted(glob.glob('/mnt/?')):\n"
+                    "      for ent in sorted(glob.glob(os.path.join(drv,'*'))):\n"
+                    "        bn=os.path.basename(ent).lower()\n"
+                    "        if bn in skip or bn=='users' or bn.startswith('$') or bn.startswith('.'): continue\n"
+                    "        if os.path.isdir(ent) and ent not in roots: roots.append(ent)\n"
                     "res=[]\n"
                     "for r in roots:\n"
                     "  if ql in ('downloads','desktop','documents','pictures','videos','music') and not r.lower().endswith(ql): continue\n"
                     "  rdepth=r.rstrip('/').count('/')\n"
                     "  for cur,dirs,files in os.walk(r):\n"
                     "    dirs[:]=[d for d in dirs if d.lower() not in skip]\n"
-                    "    if cur.rstrip('/').count('/')-rdepth>=3: dirs[:]=[]\n"
+                    "    if cur.rstrip('/').count('/')-rdepth>=5: dirs[:]=[]\n"
                     "    for fn in sorted(files, reverse=True):\n"
                     "      if ql and ql not in ('downloads','desktop','documents','pictures','videos','music') and ql not in fn.lower(): continue\n"
                     "      fp=os.path.join(cur,fn)\n"
-                    "      wp=fp.replace('/mnt/c/','C:\\\\').replace('/','\\\\') if fp.startswith('/mnt/c/') else fp\n"
+                    "      wp=(fp[5].upper()+':\\\\'+fp[7:].replace('/','\\\\')) if (len(fp)>7 and fp.startswith('/mnt/') and fp[6]=='/') else fp\n"
                     "      try: res.append({'name':fn,'path':wp,'size':os.path.getsize(fp)})\n"
                     "      except Exception: pass\n"
                     "      if len(res)>=20: break\n"
@@ -1592,17 +1598,9 @@ static int run_chat_with_tools_ex(
                 snprintf(exec_out, 16384, "{\"target\":\"%s\",\"sensa\":%s}", et, sensa_j[0] ? sensa_j : "{}");
                 hrc = 0;
             } else if (strcmp(tc->tool, "host_open") == 0) {
-                uint64_t seq = 0;
-#ifndef _WIN32
-                pthread_mutex_lock(&d->state_mu);
-#endif
-                seq = emit_event_and_wake(d, "host_open", "open", tc->target);
-#ifndef _WIN32
-                pthread_mutex_unlock(&d->state_mu);
-#endif
                 int ack_ok = 0;
                 char ev[512] = {0}, eev[768] = {0}, et[512] = {0};
-                wait_for_host_ack(d, seq, 4000, &ack_ok, ev, sizeof(ev));
+                (void)daemon_host_rpc(d, "host_open", "open", tc->target, 6000, &ack_ok, ev, sizeof(ev));
                 json_escape(ev, eev, sizeof(eev));
                 json_escape(tc->target, et, sizeof(et));
                 snprintf(exec_out, 16384, "{\"ok\":%s,\"target\":\"%s\",\"evidence\":\"%s\"}",
