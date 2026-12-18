@@ -80,6 +80,8 @@
 #define WM_LILA_BG_EVENT       (WM_APP + 21)
 #define WM_LILA_THOUGHT        (WM_APP + 22)
 #define WM_LILA_COMPANION_SYNC (WM_APP + 23)
+#define WM_LILA_CURSOR_FX      (WM_APP + 24)
+#define WM_LILA_DUPLEX_UI      (WM_APP + 25)
 
 #define ID_INPUT_EDIT        101
 #define ID_ENROLL_P1         201
@@ -135,6 +137,7 @@
 #define TIMER_RETUCK         8  /* 100 ms auto-retuck poll when edge-hovered */
 #define TIMER_SYSINFO_POLL   9  /* 4000 ms live telemetry refresh while System Info drawer is open */
 #define TIMER_BOOT_RETRY    10  /* 1500 ms fast initial health retry during WSL wake */
+#define TIMER_CURSOR_FX     11  /* 1200 ms / 3500 ms visible cursor & annotation auto-hide */
 
 /* HAL hooks for lila_oia.c (SHA-256 + constant-time compare) */
 uint64_t lila_hal_now_ms(void) { return (uint64_t)GetTickCount64(); }
@@ -330,6 +333,7 @@ typedef struct {
     HWND            hwnd_drawer;
     HWND            hwnd_caption;
     HWND            hwnd_highlight;
+    HWND            hwnd_cursor_fx;
     HWND            hwnd_enroll;
     HWND            hwnd_plus_menu;
     int             plus_hover;
@@ -491,9 +495,15 @@ typedef struct {
     uint64_t        last_executed_seq;
     HANDLE          ev_poll_thread;
     HANDLE          dhash_thread;
+    HANDLE          duplex_thread;
+    SOCKET          duplex_sock;
+    CRITICAL_SECTION duplex_lock;
+    volatile LONG   duplex_connected;
     volatile LONG   ev_poll_stop;
     uint64_t        last_esc_ms;
     uint64_t        last_human_input_ms;
+    uint64_t        last_frame_push_ms;
+    uint64_t        last_action_ms;
     volatile LONG   act_killed;
     uint64_t        last_frame_hash;
     HWND            hwnd_approve;
@@ -518,6 +528,16 @@ typedef struct {
 } LilaApp;
 
 static LilaApp g;
+
+static void show_cursor_fx(int x, int y, int w, int h, const char *label, int is_annotate);
+static void show_peek_popup(const char *text);
+static int  win32_exec_host_control(const char *action, const char *val, char *out_ev, size_t ev_cap);
+static int  win32_exec_os_act(const char *action, const char *detail, char *out_ev, size_t ev_cap);
+static int  capture_screen_jpeg_b64(char *out, size_t cap);
+static void push_screen_frame_now(const char *reason);
+static void push_screen_frame_async(const char *reason);
+static size_t json_escape_str(const char *src, char *dst, size_t cap);
+static void get_win_title_u8(HWND h, char *out, size_t cap);
 
 static int S(int logical_px) {
     return (int)lroundf((float)logical_px * g.dpi_scale);
@@ -814,9 +834,118 @@ static char *capture_scaled_screen_b64(int x1, int y1, int rw, int rh, int max_w
             }
         }
         g.gp.DisposeImage(gimg);
+        DeleteFileW(tpath);
     }
     DeleteObject(hbm);
     return enc;
+}
+
+static int capture_screen_jpeg_b64(char *out, size_t cap) {
+    if (!out || cap < 64) return -1;
+    out[0] = '\0';
+    int sw = GetSystemMetrics(SM_CXSCREEN);
+    int sh = GetSystemMetrics(SM_CYSCREEN);
+    if (sw <= 8 || sh <= 8) return -1;
+    int dw = sw, dh = sh;
+    if (dw > 960) {
+        dh = (dh * 960) / dw;
+        dw = 960;
+    }
+    if (dw < 16) dw = 16;
+    if (dh < 16) dh = 16;
+
+    HDC scr = GetDC(NULL);
+    if (!scr) return -1;
+    HDC mem = CreateCompatibleDC(scr);
+    HBITMAP hbm = CreateCompatibleBitmap(scr, dw, dh);
+    if (!mem || !hbm) {
+        if (hbm) DeleteObject(hbm);
+        if (mem) DeleteDC(mem);
+        ReleaseDC(NULL, scr);
+        return -1;
+    }
+    HGDIOBJ ob = SelectObject(mem, hbm);
+    SetStretchBltMode(mem, HALFTONE);
+    StretchBlt(mem, 0, 0, dw, dh, scr, 0, 0, sw, sh, SRCCOPY | CAPTUREBLT);
+    SelectObject(mem, ob);
+    DeleteDC(mem);
+    ReleaseDC(NULL, scr);
+
+    int rc = -1;
+    GpImage *gimg = NULL;
+    if (g.gp.CreateBitmapFromHBITMAP && g.gp.CreateBitmapFromHBITMAP(hbm, NULL, &gimg) == 0 && gimg) {
+        static const GUID jpg_clsid = { 0x557cf401, 0x1a04, 0x11d3, { 0x9a, 0x73, 0x00, 0x00, 0xf8, 0x1e, 0xf3, 0x2e } };
+        wchar_t tdir[MAX_PATH], tpath[MAX_PATH];
+        GetTempPathW(MAX_PATH, tdir);
+        _snwprintf(tpath, MAX_PATH, L"%slila_obs.jpg", tdir);
+        if (g.gp.SaveImageToFile(gimg, tpath, &jpg_clsid, NULL) == 0) {
+            FILE *pf = _wfopen(tpath, L"rb");
+            if (pf) {
+                fseek(pf, 0, SEEK_END);
+                long sz = ftell(pf);
+                fseek(pf, 0, SEEK_SET);
+                if (sz > 0 && sz < 190000) {
+                    size_t out_len = ((size_t)sz + 2) / 3 * 4;
+                    if (out_len + 1 <= cap) {
+                        uint8_t *raw = (uint8_t *)malloc((size_t)sz);
+                        if (raw && fread(raw, 1, (size_t)sz, pf) == (size_t)sz) {
+                            static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+                            size_t j = 0;
+                            for (long k = 0; k < sz; k += 3) {
+                                uint32_t v = ((uint32_t)raw[k] << 16) |
+                                             ((k + 1 < sz) ? ((uint32_t)raw[k + 1] << 8) : 0u) |
+                                             ((k + 2 < sz) ? (uint32_t)raw[k + 2] : 0u);
+                                out[j++] = b64[(v >> 18) & 63];
+                                out[j++] = b64[(v >> 12) & 63];
+                                out[j++] = (k + 1 < sz) ? b64[(v >> 6) & 63] : '=';
+                                out[j++] = (k + 2 < sz) ? b64[v & 63] : '=';
+                            }
+                            out[j] = '\0';
+                            rc = 0;
+                        }
+                        free(raw);
+                    }
+                }
+                fclose(pf);
+            }
+            DeleteFileW(tpath);
+        }
+        g.gp.DisposeImage(gimg);
+    }
+    DeleteObject(hbm);
+    return rc;
+}
+
+static int duplex_send_raw(const char *buf, size_t len) {
+    if (!buf || len == 0) return -1;
+    int rc = -1;
+    EnterCriticalSection(&g.duplex_lock);
+    if (g.duplex_sock != INVALID_SOCKET && InterlockedCompareExchange(&g.duplex_connected, 1, 1) == 1) {
+        size_t off = 0;
+        rc = 0;
+        while (off < len) {
+            int n = send(g.duplex_sock, buf + off, (int)(len - off), 0);
+            if (n <= 0) {
+                rc = -1;
+                break;
+            }
+            off += (size_t)n;
+        }
+    }
+    LeaveCriticalSection(&g.duplex_lock);
+    return rc;
+}
+
+static int duplex_send_frame(const char *b64) {
+    if (!b64 || !b64[0]) return -1;
+    if (InterlockedCompareExchange(&g.duplex_connected, 1, 1) != 1) return -1;
+    size_t blen = strlen(b64);
+    char *line = (char *)malloc(blen + 16);
+    if (!line) return -1;
+    int n = snprintf(line, blen + 16, "FRAME %s\n", b64);
+    int rc = (n > 0) ? duplex_send_raw(line, (size_t)n) : -1;
+    free(line);
+    return rc;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -880,6 +1009,46 @@ static void post_event_ack(uint64_t seq, int ok, const char *evidence) {
     HANDLE th = CreateThread(NULL, 0, ack_worker_fn, a, 0, NULL);
     if (th) CloseHandle(th);
     else free(a);
+}
+
+static void push_screen_frame_now(const char *reason) {
+    char *b64 = (char *)malloc(262144);
+    if (!b64) return;
+    if (capture_screen_jpeg_b64(b64, 262144) == 0) {
+        g.last_frame_push_ms = lila_hal_now_ms();
+        if (duplex_send_frame(b64) != 0) {
+            char fg_title[128] = {0}, raw_ev[256] = {0}, esc_ev[512] = {0};
+            HWND fg = GetForegroundWindow();
+            if (fg) get_win_title_u8(fg, fg_title, sizeof(fg_title));
+            snprintf(raw_ev, sizeof(raw_ev), "%s:%s", reason ? reason : "frame_push", fg_title);
+            json_escape_str(raw_ev, esc_ev, sizeof(esc_ev));
+            size_t blen = strlen(b64);
+            char *body = (char *)calloc(1, blen + 1024);
+            if (body) {
+                snprintf(body, blen + 1024,
+                         "{\"seq\":0,\"image_base64\":\"%s\",\"evidence\":\"%s\"}",
+                         b64, esc_ev);
+                char resp[256];
+                (void)lila_http_json("POST", "/screen/frame", body, resp, sizeof(resp));
+                free(body);
+            }
+        }
+    }
+    free(b64);
+}
+
+static DWORD WINAPI push_screen_frame_worker(LPVOID arg) {
+    char *reason = (char *)arg;
+    push_screen_frame_now(reason ? reason : "post_act");
+    free(reason);
+    return 0;
+}
+
+static void push_screen_frame_async(const char *reason) {
+    char *arg = _strdup(reason ? reason : "post_act");
+    HANDLE th = CreateThread(NULL, 0, push_screen_frame_worker, arg, 0, NULL);
+    if (th) CloseHandle(th);
+    else free(arg);
 }
 
 typedef struct {
@@ -1805,6 +1974,12 @@ static DWORD WINAPI dhash_watcher_thread_fn(LPVOID arg) {
         if (InterlockedCompareExchange(&g.ev_poll_stop, 1, 1) != 0) break;
         if (!g.is_ready || !g.hwnd_main) continue;
 
+        uint64_t now_ms = lila_hal_now_ms();
+        int active_win = (g.chat_busy || (g.last_action_ms > 0 && (now_ms - g.last_action_ms) < 5000u));
+        if (active_win && g.last_frame_push_ms > 0 && (now_ms - g.last_frame_push_ms) < 1500u) {
+            continue;
+        }
+
         HWND fg = GetForegroundWindow();
         char fg_title[128] = {0};
         if (fg) get_win_title_u8(fg, fg_title, sizeof(fg_title));
@@ -1819,24 +1994,234 @@ static DWORD WINAPI dhash_watcher_thread_fn(LPVOID arg) {
         if (hamming_dist64(hash, g.last_frame_hash) < 6) continue;
         g.last_frame_hash = hash;
 
-        int dw = 0, dh = 0;
-        char *b64 = capture_scaled_screen_b64(0, 0, sw, sh, 960, 540, &dw, &dh);
-        if (b64) {
-            char raw_ev[256], esc_ev[512];
-            snprintf(raw_ev, sizeof(raw_ev), "auto_dhash_stream:%s", fg_title);
-            json_escape_str(raw_ev, esc_ev, sizeof(esc_ev));
-            size_t blen = strlen(b64);
-            char *body = (char *)calloc(1, blen + 1024);
-            if (body) {
-                snprintf(body, blen + 1024,
-                         "{\"seq\":0,\"image_base64\":\"%s\",\"evidence\":\"%s\"}",
-                         b64, esc_ev);
-                char resp[256];
-                (void)lila_http_json("POST", "/screen/frame", body, resp, sizeof(resp));
-                free(body);
-            }
-            free(b64);
+        push_screen_frame_now("auto_dhash_stream");
+    }
+    return 0;
+}
+
+typedef struct {
+    const char *title;
+    const char *detail;
+    int         ok;
+    char        ev[256];
+} DuplexUiArg;
+
+static void duplex_send_ack(uint64_t seq, int ok, const char *evidence) {
+    char clean[512] = {0};
+    size_t o = 0;
+    if (evidence) {
+        for (size_t i = 0; evidence[i] && o + 1 < sizeof(clean); ++i) {
+            char c = evidence[i];
+            if (c == '\r' || c == '\n' || c == '\t') c = ' ';
+            clean[o++] = c;
         }
+    }
+    clean[o] = '\0';
+    char line[600];
+    int n = snprintf(line, sizeof(line), "ACK %llu\t%d\t%s\n",
+                     (unsigned long long)seq, ok ? 1 : 0, clean);
+    if (n > 0) (void)duplex_send_raw(line, (size_t)n);
+}
+
+static void duplex_dispatch_cmd(uint64_t seq, const char *kind, const char *tool, const char *payload) {
+    if (seq > 0 && seq <= g.last_executed_seq) {
+        duplex_send_ack(seq, 1, "already_executed");
+        return;
+    }
+    if (seq > g.last_executed_seq) g.last_executed_seq = seq;
+
+    if (strcmp(kind, "os_act") == 0 || strcmp(kind, "device_act") == 0) {
+        uint64_t now_act = lila_hal_now_ms();
+        if (InterlockedCompareExchange(&g.act_killed, 1, 1) == 1 ||
+            (g.last_human_input_ms > 0 && (now_act - g.last_human_input_ms) < LILA_ACT_HUMAN_YIELD_MS)) {
+            show_peek_popup("Paused: human input priority");
+            duplex_send_ack(seq, 0, "blocked_human_or_kill_switch");
+            return;
+        }
+        char evm[320] = {0};
+        int arc = win32_exec_os_act(tool, payload, evm, sizeof(evm));
+        push_screen_frame_now("post_act");
+        duplex_send_ack(seq, (arc == 0) ? 1 : 0, evm);
+    } else if (strcmp(kind, "host_control") == 0) {
+        char evm[512] = {0};
+        int hrc = win32_exec_host_control(tool, payload, evm, sizeof(evm));
+        duplex_send_ack(seq, (hrc == 0) ? 1 : 0, evm);
+    } else if (strcmp(kind, "host_open") == 0 && payload[0]) {
+        wchar_t wtarget[512] = {0};
+        MultiByteToWideChar(CP_UTF8, 0, payload, -1, wtarget, 512);
+        HINSTANCE hres = ShellExecuteW(NULL, L"open", wtarget, NULL, NULL, SW_SHOWNORMAL);
+        int hok = ((INT_PTR)hres > 32) ? 1 : 0;
+        char evm[320];
+        snprintf(evm, sizeof(evm), hok ? "Opened: %.250s" : "ShellExecuteW_failed: %.250s", payload);
+        duplex_send_ack(seq, hok, evm);
+    } else if (strcmp(kind, "screen_observe") == 0) {
+        char *b64 = (char *)malloc(262144);
+        if (b64 && capture_screen_jpeg_b64(b64, 262144) == 0) {
+            g.last_frame_push_ms = lila_hal_now_ms();
+            (void)duplex_send_frame(b64);
+            char fg_t[128] = {0}, evm[256] = {0};
+            get_win_title_u8(GetForegroundWindow(), fg_t, sizeof(fg_t));
+            snprintf(evm, sizeof(evm), "Captured JPEG screen; foreground=%s", fg_t);
+            duplex_send_ack(seq, 1, evm);
+        } else {
+            duplex_send_ack(seq, 0, "screen_capture_failed");
+        }
+        free(b64);
+    } else if (strcmp(kind, "ui_tree") == 0) {
+        UiTreeArg *ut = (UiTreeArg *)calloc(1, sizeof(UiTreeArg));
+        if (ut) {
+            ut->seq = seq;
+            snprintf(ut->target, sizeof(ut->target), "%s", tool);
+            HANDLE th = CreateThread(NULL, 0, ui_tree_worker_fn, ut, 0, NULL);
+            if (th) {
+                CloseHandle(th);
+                duplex_send_ack(seq, 1, "ui_tree_dispatched");
+            } else {
+                free(ut);
+                duplex_send_ack(seq, 0, "ui_tree_thread_failed");
+            }
+        } else {
+            duplex_send_ack(seq, 0, "ui_tree_oom");
+        }
+    } else if (strcmp(kind, "ui_control") == 0) {
+        if (strcmp(tool, "annotate") == 0) {
+            int ax = 0, ay = 0, aw = 80, ah = 36;
+            char lbl[160] = {0};
+            const char *bar = strchr(payload, '|');
+            (void)sscanf(payload, "%d,%d,%d,%d", &ax, &ay, &aw, &ah);
+            if (bar && bar[1]) snprintf(lbl, sizeof(lbl), "%s", bar + 1);
+            show_cursor_fx(ax, ay, aw, ah, lbl, 1);
+            char evm[192];
+            snprintf(evm, sizeof(evm), "Annotated (%d,%d %dx%d)", ax, ay, aw, ah);
+            duplex_send_ack(seq, 1, evm);
+        } else if (g.hwnd_main) {
+            DuplexUiArg du;
+            memset(&du, 0, sizeof(du));
+            du.title = tool;
+            du.detail = payload;
+            SendMessageW(g.hwnd_main, WM_LILA_DUPLEX_UI, 0, (LPARAM)&du);
+            duplex_send_ack(seq, du.ok, du.ev);
+        } else {
+            duplex_send_ack(seq, 0, "hwnd_main_unavailable");
+        }
+    } else {
+        char evm[128];
+        snprintf(evm, sizeof(evm), "unsupported_duplex_kind: %.64s", kind);
+        duplex_send_ack(seq, 0, evm);
+    }
+}
+
+static DWORD WINAPI duplex_client_thread_fn(LPVOID arg) {
+    (void)arg;
+    WSADATA wd;
+    (void)WSAStartup(MAKEWORD(2, 2), &wd);
+
+    while (InterlockedCompareExchange(&g.ev_poll_stop, 1, 1) == 0) {
+        SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        if (s == INVALID_SOCKET) {
+            for (int i = 0; i < 10 && InterlockedCompareExchange(&g.ev_poll_stop, 1, 1) == 0; ++i) Sleep(200);
+            continue;
+        }
+        DWORD rcv_to = 1000, snd_to = 3000;
+        BOOL nodelay = TRUE;
+        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&rcv_to, sizeof(rcv_to));
+        setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char *)&snd_to, sizeof(snd_to));
+        setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char *)&nodelay, sizeof(nodelay));
+
+        struct sockaddr_in addr;
+        memset(&addr, 0, sizeof(addr));
+        addr.sin_family      = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        addr.sin_port        = htons(8766);
+
+        if (connect(s, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+            closesocket(s);
+            for (int i = 0; i < 10 && InterlockedCompareExchange(&g.ev_poll_stop, 1, 1) == 0; ++i) Sleep(200);
+            continue;
+        }
+
+        char auth_line[320];
+        int alen = snprintf(auth_line, sizeof(auth_line), "AUTH %s\n", g.auth.token);
+        if (alen <= 0 || send(s, auth_line, alen, 0) != alen) {
+            closesocket(s);
+            for (int i = 0; i < 10 && InterlockedCompareExchange(&g.ev_poll_stop, 1, 1) == 0; ++i) Sleep(200);
+            continue;
+        }
+
+        char line[4096];
+        size_t lpos = 0;
+        int authed = 0;
+        for (int tries = 0; tries < 3 && !authed && InterlockedCompareExchange(&g.ev_poll_stop, 1, 1) == 0; ++tries) {
+            int n = recv(s, line + lpos, (int)(sizeof(line) - 1 - lpos), 0);
+            if (n <= 0) break;
+            lpos += (size_t)n;
+            line[lpos] = '\0';
+            char *nl = strchr(line, '\n');
+            if (nl) {
+                *nl = '\0';
+                if (strncmp(line, "OK", 2) == 0) authed = 1;
+                size_t rem = lpos - (size_t)((nl + 1) - line);
+                if (rem > 0) memmove(line, nl + 1, rem);
+                lpos = rem;
+                line[lpos] = '\0';
+                break;
+            }
+        }
+        if (!authed) {
+            closesocket(s);
+            for (int i = 0; i < 10 && InterlockedCompareExchange(&g.ev_poll_stop, 1, 1) == 0; ++i) Sleep(200);
+            continue;
+        }
+
+        EnterCriticalSection(&g.duplex_lock);
+        g.duplex_sock = s;
+        LeaveCriticalSection(&g.duplex_lock);
+        InterlockedExchange(&g.duplex_connected, 1);
+
+        while (InterlockedCompareExchange(&g.ev_poll_stop, 1, 1) == 0) {
+            char *nl = strchr(line, '\n');
+            while (nl) {
+                *nl = '\0';
+                size_t cmd_len = (size_t)(nl - line);
+                if (cmd_len > 0 && line[cmd_len - 1] == '\r') line[--cmd_len] = '\0';
+                if (strncmp(line, "CMD ", 4) == 0) {
+                    char *p = line + 4;
+                    char *t1 = strchr(p, '\t');
+                    char *t2 = t1 ? strchr(t1 + 1, '\t') : NULL;
+                    char *t3 = t2 ? strchr(t2 + 1, '\t') : NULL;
+                    if (t1 && t2 && t3) {
+                        *t1 = '\0'; *t2 = '\0'; *t3 = '\0';
+                        uint64_t seq = (uint64_t)strtoull(p, NULL, 10);
+                        duplex_dispatch_cmd(seq, t1 + 1, t2 + 1, t3 + 1);
+                    }
+                }
+                size_t rem = lpos - (size_t)((nl + 1) - line);
+                if (rem > 0) memmove(line, nl + 1, rem);
+                lpos = rem;
+                line[lpos] = '\0';
+                nl = strchr(line, '\n');
+            }
+
+            if (lpos >= sizeof(line) - 1) { lpos = 0; line[0] = '\0'; }
+            int n = recv(s, line + lpos, (int)(sizeof(line) - 1 - lpos), 0);
+            if (n > 0) {
+                lpos += (size_t)n;
+                line[lpos] = '\0';
+            } else if (n == 0) {
+                break;
+            } else {
+                int err = WSAGetLastError();
+                if (err != WSAETIMEDOUT) break;
+            }
+        }
+
+        InterlockedExchange(&g.duplex_connected, 0);
+        EnterCriticalSection(&g.duplex_lock);
+        if (g.duplex_sock == s) g.duplex_sock = INVALID_SOCKET;
+        LeaveCriticalSection(&g.duplex_lock);
+        closesocket(s);
+
+        for (int i = 0; i < 10 && InterlockedCompareExchange(&g.ev_poll_stop, 1, 1) == 0; ++i) Sleep(200);
     }
     return 0;
 }
@@ -2002,6 +2387,7 @@ static int win32_exec_os_act(const char *action, const char *detail, char *out_e
             in[1].type = INPUT_MOUSE; in[1].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
             in[2].type = INPUT_MOUSE; in[2].mi.dwFlags = MOUSEEVENTF_LEFTUP;
             SendInput(3, in, sizeof(INPUT));
+            show_cursor_fx(ax, ay, 0, 0, el_ref[0] ? el_ref : "Click", 0);
             if (el_ref[0]) snprintf(out_ev, ev_cap, "Clicked %s (%d,%d)", el_ref, ax, ay);
             else snprintf(out_ev, ev_cap, "Clicked (%d,%d)", ax, ay);
         } else if (strcmp(action, "double_click") == 0) {
@@ -2010,18 +2396,21 @@ static int win32_exec_os_act(const char *action, const char *detail, char *out_e
             in[3].type = INPUT_MOUSE; in[3].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
             in[4].type = INPUT_MOUSE; in[4].mi.dwFlags = MOUSEEVENTF_LEFTUP;
             SendInput(5, in, sizeof(INPUT));
+            show_cursor_fx(ax, ay, 0, 0, el_ref[0] ? el_ref : "Double-click", 0);
             if (el_ref[0]) snprintf(out_ev, ev_cap, "Double-clicked %s (%d,%d)", el_ref, ax, ay);
             else snprintf(out_ev, ev_cap, "Double-clicked (%d,%d)", ax, ay);
         } else if (strcmp(action, "right_click") == 0) {
             in[1].type = INPUT_MOUSE; in[1].mi.dwFlags = MOUSEEVENTF_RIGHTDOWN;
             in[2].type = INPUT_MOUSE; in[2].mi.dwFlags = MOUSEEVENTF_RIGHTUP;
             SendInput(3, in, sizeof(INPUT));
+            show_cursor_fx(ax, ay, 0, 0, el_ref[0] ? el_ref : "Right-click", 0);
             if (el_ref[0]) snprintf(out_ev, ev_cap, "Right-clicked %s (%d,%d)", el_ref, ax, ay);
             else snprintf(out_ev, ev_cap, "Right-clicked (%d,%d)", ax, ay);
         } else {
             SendInput(1, in, sizeof(INPUT));
             snprintf(out_ev, ev_cap, "Moved cursor to (%d,%d)", ax, ay);
         }
+        g.last_action_ms = lila_hal_now_ms();
         return 0;
     } else if (strcmp(action, "drag") == 0) {
         int x2 = ax, y2 = ay;
@@ -2045,25 +2434,47 @@ static int win32_exec_os_act(const char *action, const char *detail, char *out_e
         in[1].type = INPUT_MOUSE;
         in[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
         SendInput(2, in, sizeof(INPUT));
+        show_cursor_fx(x2, y2, 0, 0, "Drag", 0);
+        g.last_action_ms = lila_hal_now_ms();
         snprintf(out_ev, ev_cap, "Dragged (%d,%d)->(%d,%d)", ax, ay, x2, y2);
         return 0;
     } else if (strcmp(action, "scroll") == 0) {
+        int delta = ay;
+        if (delta == 0 && detail && detail[0] && strchr(detail, ',') == NULL) {
+            delta = atoi(detail);
+        }
         INPUT in;
         memset(&in, 0, sizeof(in));
         in.type = INPUT_MOUSE;
         in.mi.dwFlags = MOUSEEVENTF_WHEEL;
-        in.mi.mouseData = (DWORD)(ay != 0 ? ay : -120);
+        in.mi.mouseData = (DWORD)(delta != 0 ? delta : -120);
         SendInput(1, &in, sizeof(INPUT));
+        g.last_action_ms = lila_hal_now_ms();
         snprintf(out_ev, ev_cap, "Scrolled (%d)", (int)in.mi.mouseData);
         return 0;
     } else if (strcmp(action, "key") == 0) {
         if (win32_send_key_combo(txt) == 0) {
+            g.last_action_ms = lila_hal_now_ms();
             snprintf(out_ev, ev_cap, "Sent key: %s", txt);
             return 0;
         }
         snprintf(out_ev, ev_cap, "unknown_key: %s", txt);
         return -1;
     } else if (strcmp(action, "type") == 0 && txt[0]) {
+        POINT pt = { 0, 0 };
+        HWND fg = GetForegroundWindow();
+        GUITHREADINFO gti;
+        memset(&gti, 0, sizeof(gti));
+        gti.cbSize = sizeof(gti);
+        if (fg && GetGUIThreadInfo(GetWindowThreadProcessId(fg, NULL), &gti) &&
+            gti.hwndCaret && (gti.rcCaret.right > gti.rcCaret.left || gti.rcCaret.bottom > gti.rcCaret.top)) {
+            pt.x = gti.rcCaret.left;
+            pt.y = gti.rcCaret.top;
+            ClientToScreen(gti.hwndCaret, &pt);
+        } else {
+            GetCursorPos(&pt);
+        }
+        show_cursor_fx(pt.x, pt.y, 0, 0, "Type", 0);
         wchar_t wtxt[512] = {0};
         int wlen = MultiByteToWideChar(CP_UTF8, 0, txt, -1, wtxt, 512);
         for (int i = 0; i < wlen - 1; ++i) {
@@ -2083,7 +2494,108 @@ static int win32_exec_os_act(const char *action, const char *detail, char *out_e
             }
             SendInput(2, in, sizeof(INPUT));
         }
+        g.last_action_ms = lila_hal_now_ms();
         snprintf(out_ev, ev_cap, "Typed %d chars", wlen > 0 ? wlen - 1 : 0);
+        return 0;
+    } else if (strcmp(action, "batch") == 0) {
+        if (!detail || !detail[0]) {
+            snprintf(out_ev, ev_cap, "batch_empty");
+            return -1;
+        }
+        char buf[2048];
+        snprintf(buf, sizeof(buf), "%s", detail);
+        int total = 0;
+        for (const char *q = buf; *q; ) {
+            while (*q == ' ' || *q == '\t' || *q == '|') ++q;
+            if (!*q) break;
+            ++total;
+            while (*q && *q != '|') ++q;
+        }
+        if (total == 0) {
+            snprintf(out_ev, ev_cap, "batch_empty");
+            return -1;
+        }
+        int done = 0;
+        char *p = buf;
+        while (*p) {
+            while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n' || *p == '|') ++p;
+            if (!*p) break;
+            char *step = p;
+            while (*p && *p != '|') ++p;
+            if (*p) *p++ = '\0';
+            size_t sl = strlen(step);
+            while (sl > 0 && (step[sl - 1] == ' ' || step[sl - 1] == '\t' || step[sl - 1] == '\r' || step[sl - 1] == '\n')) {
+                step[--sl] = '\0';
+            }
+            if (!step[0]) continue;
+
+            uint64_t now_act = lila_hal_now_ms();
+            if (InterlockedCompareExchange(&g.act_killed, 1, 1) == 1 ||
+                (g.last_human_input_ms > 0 && (now_act - g.last_human_input_ms) < LILA_ACT_HUMAN_YIELD_MS)) {
+                snprintf(out_ev, ev_cap, "batch_aborted: %d/%d steps (human_or_kill)", done, total);
+                return -1;
+            }
+
+            char *colon = strchr(step, ':');
+            char cmd[32] = {0};
+            const char *arg = "";
+            if (colon) {
+                size_t cl = (size_t)(colon - step);
+                if (cl >= sizeof(cmd)) cl = sizeof(cmd) - 1;
+                memcpy(cmd, step, cl);
+                cmd[cl] = '\0';
+                while (cl > 0 && (cmd[cl - 1] == ' ' || cmd[cl - 1] == '\t')) cmd[--cl] = '\0';
+                arg = colon + 1;
+                while (*arg == ' ' || *arg == '\t') ++arg;
+            } else {
+                snprintf(cmd, sizeof(cmd), "%s", step);
+            }
+
+            char step_ev[192] = {0};
+            int src = 0;
+            if (strcmp(cmd, "focus") == 0) {
+                src = win32_exec_host_control("focus_window", arg, step_ev, sizeof(step_ev));
+            } else if (strcmp(cmd, "open") == 0) {
+                wchar_t wtarget[512] = {0};
+                MultiByteToWideChar(CP_UTF8, 0, arg, -1, wtarget, 512);
+                HINSTANCE hres = ShellExecuteW(NULL, L"open", wtarget, NULL, NULL, SW_SHOWNORMAL);
+                src = ((INT_PTR)hres > 32) ? 0 : -1;
+                if (src != 0) snprintf(step_ev, sizeof(step_ev), "open_failed: %.80s", arg);
+            } else if (strcmp(cmd, "wait") == 0) {
+                int ms = atoi(arg);
+                if (ms < 0) ms = 0;
+                if (ms > 10000) ms = 10000;
+                int elapsed = 0;
+                while (elapsed < ms) {
+                    int chunk = (ms - elapsed > 50) ? 50 : (ms - elapsed);
+                    Sleep((DWORD)chunk);
+                    elapsed += chunk;
+                    uint64_t nw = lila_hal_now_ms();
+                    if (InterlockedCompareExchange(&g.act_killed, 1, 1) == 1 ||
+                        (g.last_human_input_ms > 0 && (nw - g.last_human_input_ms) < LILA_ACT_HUMAN_YIELD_MS)) {
+                        snprintf(out_ev, ev_cap, "batch_aborted: %d/%d steps (human_or_kill)", done, total);
+                        return -1;
+                    }
+                }
+            } else if (strcmp(cmd, "click") == 0 || strcmp(cmd, "double_click") == 0 ||
+                       strcmp(cmd, "right_click") == 0 || strcmp(cmd, "type") == 0 ||
+                       strcmp(cmd, "key") == 0 || strcmp(cmd, "scroll") == 0 ||
+                       strcmp(cmd, "drag") == 0) {
+                src = win32_exec_os_act(cmd, arg, step_ev, sizeof(step_ev));
+            } else {
+                src = -1;
+                snprintf(step_ev, sizeof(step_ev), "unknown_batch_step: %s", cmd);
+            }
+
+            if (src != 0) {
+                snprintf(out_ev, ev_cap, "batch_partial: %d/%d steps (%.120s)", done, total, step_ev);
+                return -1;
+            }
+            ++done;
+            if (done < total) Sleep(30);
+        }
+        g.last_action_ms = lila_hal_now_ms();
+        snprintf(out_ev, ev_cap, "batch_ok: %d/%d steps", done, total);
         return 0;
     } else if (strcmp(action, "clipboard_set") == 0) {
         int wlen = MultiByteToWideChar(CP_UTF8, 0, txt, -1, NULL, 0);
@@ -4328,6 +4840,239 @@ static void start_screen_highlight(void) {
     int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN);
     SetWindowPos(g.hwnd_highlight, HWND_TOPMOST, 0, 0, sw, sh, SWP_SHOWWINDOW);
     SetForegroundWindow(g.hwnd_highlight);
+}
+
+typedef struct {
+    int  x, y, w, h;
+    int  is_annotate;
+    char label[160];
+} CursorFxMsg;
+
+static void cursor_fx_add_round_rect(GpPath *p, float x, float y, float w, float h, float r) {
+    if (!p || w <= 0.0f || h <= 0.0f) return;
+    if (r * 2.0f > w) r = w * 0.5f;
+    if (r * 2.0f > h) r = h * 0.5f;
+    float d = r * 2.0f;
+    g.gp.AddPathArc(p, x, y, d, d, 180.0f, 90.0f);
+    g.gp.AddPathArc(p, x + w - d, y, d, d, 270.0f, 90.0f);
+    g.gp.AddPathArc(p, x + w - d, y + h - d, d, d, 0.0f, 90.0f);
+    g.gp.AddPathArc(p, x, y + h - d, d, d, 90.0f, 90.0f);
+    g.gp.ClosePathFigure(p);
+}
+
+static void show_cursor_fx_ui(int x, int y, int w, int h, const char *label, int is_annotate) {
+    HWND hwnd = g.hwnd_cursor_fx;
+    if (!hwnd || !g.gp.ready) return;
+
+    wchar_t wlbl[160] = {0};
+    int has_lbl = (label && label[0]) ? 1 : 0;
+    if (has_lbl) MultiByteToWideChar(CP_UTF8, 0, label, -1, wlbl, 160);
+
+    HDC screen_dc = GetDC(NULL);
+    if (!screen_dc) return;
+    HDC mem_dc = CreateCompatibleDC(screen_dc);
+    if (!mem_dc) { ReleaseDC(NULL, screen_dc); return; }
+
+    int pill_w = 0, pill_h = 26;
+    if (has_lbl) {
+        HFONT hf = g.f_bold_sm ? g.f_bold_sm : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+        HGDIOBJ of = SelectObject(mem_dc, hf);
+        RECT mr = { 0, 0, 320, 40 };
+        DrawTextW(mem_dc, wlbl, -1, &mr, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+        SelectObject(mem_dc, of);
+        pill_w = (mr.right - mr.left) + 22;
+        if (pill_w < 54) pill_w = 54;
+        if (pill_w > 340) pill_w = 340;
+    }
+
+    int wx = 0, wy = 0, cw = 64, ch = 64;
+    int box_x = 0, box_y = 0, box_w = w, box_h = h;
+    int pill_x = 0, pill_y = 0;
+
+    if (is_annotate) {
+        if (box_w <= 8) box_w = 80;
+        if (box_h <= 8) box_h = 36;
+        int pad = 16;
+        int lbl_gap = has_lbl ? (pill_h + 10) : 0;
+        int lbl_above = (y - pad - lbl_gap >= 0) ? 1 : 0;
+        cw = box_w + pad * 2;
+        if (has_lbl && pill_w + pad * 2 > cw) cw = pill_w + pad * 2;
+        ch = box_h + pad * 2 + lbl_gap;
+        wx = x - pad;
+        wy = y - pad - (lbl_above ? lbl_gap : 0);
+        box_x = pad;
+        box_y = pad + (lbl_above ? lbl_gap : 0);
+        pill_x = pad;
+        pill_y = lbl_above ? (pad - 4) : (box_y + box_h + 8);
+    } else {
+        int pad = 28;
+        wx = x - pad;
+        wy = y - pad;
+        cw = pad * 2 + (has_lbl ? (pill_w + 18) : 20);
+        ch = pad * 2 + (has_lbl ? 46 : 20);
+        if (cw < 64) cw = 64;
+        if (ch < 64) ch = 64;
+        pill_x = pad + 18;
+        pill_y = pad + 16;
+    }
+
+    BITMAPINFO bmi;
+    memset(&bmi, 0, sizeof(bmi));
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = cw;
+    bmi.bmiHeader.biHeight = -ch;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    void *bits = NULL;
+    HBITMAP bmp = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &bits, NULL, 0);
+    if (bmp && bits) {
+        memset(bits, 0, (size_t)cw * (size_t)ch * 4);
+        HGDIOBJ old_bmp = SelectObject(mem_dc, bmp);
+        GpGraphics *gr = NULL;
+        if (g.gp.CreateFromHDC(mem_dc, &gr) == 0 && gr) {
+            g.gp.SetSmoothingMode(gr, GP_SMOOTHING_ANTIALIAS);
+            g.gp.SetPixelOffsetMode(gr, GP_PIXEL_OFFSET_HIGHQUAL);
+
+            if (is_annotate) {
+                GpPath *p_box = NULL;
+                GpBrush *br_tint = NULL;
+                GpPen *pen_glow = NULL, *pen_core = NULL;
+                g.gp.CreatePath(GP_FILL_ALTERNATE, &p_box);
+                if (p_box) {
+                    cursor_fx_add_round_rect(p_box, (float)box_x, (float)box_y, (float)box_w, (float)box_h, 10.0f);
+                    g.gp.CreateSolidFill(GP_ARGB(28, 139, 92, 246), &br_tint);
+                    g.gp.CreatePen1(GP_ARGB(72, 167, 139, 250), 6.0f, GP_UNIT_WORLD, &pen_glow);
+                    g.gp.CreatePen1(GP_ARGB(245, 167, 139, 250), 2.5f, GP_UNIT_WORLD, &pen_core);
+                    if (br_tint) g.gp.FillPath(gr, br_tint, p_box);
+                    if (pen_glow) g.gp.DrawPath(gr, pen_glow, p_box);
+                    if (pen_core) g.gp.DrawPath(gr, pen_core, p_box);
+                    if (pen_core) g.gp.DeletePen(pen_core);
+                    if (pen_glow) g.gp.DeletePen(pen_glow);
+                    if (br_tint) g.gp.DeleteBrush(br_tint);
+                    g.gp.DeletePath(p_box);
+                }
+            } else {
+                float cx = 28.0f, cy = 28.0f;
+                GpPen *pen_halo = NULL, *pen_ring = NULL, *pen_ptr = NULL;
+                GpBrush *br_dot = NULL, *br_ptr = NULL;
+                g.gp.CreatePen1(GP_ARGB(75, 167, 139, 250), 4.5f, GP_UNIT_WORLD, &pen_halo);
+                g.gp.CreatePen1(GP_ARGB(225, 139, 92, 246), 2.2f, GP_UNIT_WORLD, &pen_ring);
+                g.gp.CreateSolidFill(GP_ARGB(210, 196, 181, 253), &br_dot);
+                if (pen_halo) { g.gp.DrawEllipse(gr, pen_halo, cx - 20.0f, cy - 20.0f, 40.0f, 40.0f); g.gp.DeletePen(pen_halo); }
+                if (pen_ring) { g.gp.DrawEllipse(gr, pen_ring, cx - 12.0f, cy - 12.0f, 24.0f, 24.0f); g.gp.DeletePen(pen_ring); }
+                if (br_dot) { g.gp.FillEllipse(gr, br_dot, cx - 3.0f, cy - 3.0f, 6.0f, 6.0f); g.gp.DeleteBrush(br_dot); }
+
+                GpPath *p_ptr = NULL;
+                g.gp.CreatePath(GP_FILL_ALTERNATE, &p_ptr);
+                if (p_ptr) {
+                    const float pts[7][2] = {
+                        {0.0f, 0.0f}, {0.0f, 18.0f}, {4.5f, 14.0f}, {8.0f, 21.0f},
+                        {10.5f, 20.0f}, {7.0f, 13.0f}, {13.0f, 13.0f}
+                    };
+                    for (int i = 0; i < 6; ++i) {
+                        g.gp.AddPathLine(p_ptr, cx + pts[i][0], cy + pts[i][1], cx + pts[i + 1][0], cy + pts[i + 1][1]);
+                    }
+                    g.gp.ClosePathFigure(p_ptr);
+                    g.gp.CreateSolidFill(GP_ARGB(245, 167, 139, 250), &br_ptr);
+                    g.gp.CreatePen1(GP_ARGB(255, 245, 243, 255), 1.5f, GP_UNIT_WORLD, &pen_ptr);
+                    if (br_ptr) { g.gp.FillPath(gr, br_ptr, p_ptr); g.gp.DeleteBrush(br_ptr); }
+                    if (pen_ptr) { g.gp.DrawPath(gr, pen_ptr, p_ptr); g.gp.DeletePen(pen_ptr); }
+                    g.gp.DeletePath(p_ptr);
+                }
+            }
+
+            if (has_lbl) {
+                GpPath *p_pill = NULL;
+                GpBrush *br_pill = NULL;
+                GpPen *pen_pill = NULL;
+                g.gp.CreatePath(GP_FILL_ALTERNATE, &p_pill);
+                if (p_pill) {
+                    cursor_fx_add_round_rect(p_pill, (float)pill_x, (float)pill_y, (float)pill_w, (float)pill_h, 13.0f);
+                    g.gp.CreateSolidFill(GP_ARGB(240, 22, 26, 36), &br_pill);
+                    g.gp.CreatePen1(GP_ARGB(225, 167, 139, 250), 1.4f, GP_UNIT_WORLD, &pen_pill);
+                    if (br_pill) { g.gp.FillPath(gr, br_pill, p_pill); g.gp.DeleteBrush(br_pill); }
+                    if (pen_pill) { g.gp.DrawPath(gr, pen_pill, p_pill); g.gp.DeletePen(pen_pill); }
+                    g.gp.DeletePath(p_pill);
+                }
+            }
+            g.gp.DeleteGraphics(gr);
+        }
+
+        if (has_lbl) {
+            RECT tr = { pill_x + 6, pill_y + 2, pill_x + pill_w - 6, pill_y + pill_h - 2 };
+            HFONT hf = g.f_bold_sm ? g.f_bold_sm : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+            HGDIOBJ of = SelectObject(mem_dc, hf);
+            SetBkMode(mem_dc, TRANSPARENT);
+            SetTextColor(mem_dc, RGB(248, 250, 252));
+            DrawTextW(mem_dc, wlbl, -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            SelectObject(mem_dc, of);
+            uint32_t *px = (uint32_t *)bits;
+            int ty0 = (tr.top < 0) ? 0 : tr.top;
+            int ty1 = (tr.bottom > ch) ? ch : tr.bottom;
+            int tx0 = (tr.left < 0) ? 0 : tr.left;
+            int tx1 = (tr.right > cw) ? cw : tr.right;
+            for (int py = ty0; py < ty1; ++py) {
+                for (int pxx = tx0; pxx < tx1; ++pxx) {
+                    if ((px[py * cw + pxx] & 0xFF000000u) == 0) {
+                        px[py * cw + pxx] |= 0xFF000000u;
+                    }
+                }
+            }
+        }
+
+        POINT pt_dst = { wx, wy };
+        SIZE  sz     = { cw, ch };
+        POINT pt_src = { 0, 0 };
+        BLENDFUNCTION bf = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+        UpdateLayeredWindow(hwnd, screen_dc, &pt_dst, &sz, mem_dc, &pt_src, 0, &bf, ULW_ALPHA);
+        SelectObject(mem_dc, old_bmp);
+        DeleteObject(bmp);
+    }
+    DeleteDC(mem_dc);
+    ReleaseDC(NULL, screen_dc);
+
+    SetWindowPos(hwnd, HWND_TOPMOST, wx, wy, cw, ch, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    KillTimer(hwnd, TIMER_CURSOR_FX);
+    SetTimer(hwnd, TIMER_CURSOR_FX, is_annotate ? 3500u : 1200u, NULL);
+}
+
+static void show_cursor_fx(int x, int y, int w, int h, const char *label, int is_annotate) {
+    if (!g.hwnd_cursor_fx) return;
+    DWORD ui_tid = GetWindowThreadProcessId(g.hwnd_cursor_fx, NULL);
+    if (GetCurrentThreadId() == ui_tid) {
+        show_cursor_fx_ui(x, y, w, h, label, is_annotate);
+        return;
+    }
+    CursorFxMsg *m = (CursorFxMsg *)calloc(1, sizeof(CursorFxMsg));
+    if (!m) return;
+    m->x = x; m->y = y; m->w = w; m->h = h;
+    m->is_annotate = is_annotate;
+    if (label && label[0]) snprintf(m->label, sizeof(m->label), "%s", label);
+    if (!PostMessageW(g.hwnd_cursor_fx, WM_LILA_CURSOR_FX, 0, (LPARAM)m)) {
+        free(m);
+    }
+}
+
+static LRESULT CALLBACK cursor_fx_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+        case WM_LILA_CURSOR_FX: {
+            CursorFxMsg *m = (CursorFxMsg *)lp;
+            if (m) {
+                show_cursor_fx_ui(m->x, m->y, m->w, m->h, m->label, m->is_annotate);
+                free(m);
+            }
+            return 0;
+        }
+        case WM_TIMER:
+            if (wp == TIMER_CURSOR_FX) {
+                KillTimer(hwnd, TIMER_CURSOR_FX);
+                ShowWindow(hwnd, SW_HIDE);
+            }
+            return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
 /* Dark-Themed Centered Ownership Enrollment Modal */
@@ -6828,12 +7573,12 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                             }
                         }
                         size_t olen = (size_t)(ep - obj_start);
-                        if (olen >= 512) olen = 511;
-                        char ev_obj[512];
+                        if (olen >= 2048) olen = 2047;
+                        char ev_obj[2048];
                         memcpy(ev_obj, obj_start, olen);
                         ev_obj[olen] = '\0';
 
-                        char kind[32] = {0}, title[64] = {0}, detail[256] = {0};
+                        char kind[32] = {0}, title[64] = {0}, detail[1024] = {0};
                         const char *sp = strstr(ev_obj, "\"seq\":");
                         uint64_t ev_seq = sp ? (uint64_t)strtoull(sp + 6, NULL, 10) : 0;
                         if (ev_seq > 0 && ev_seq <= g.last_executed_seq) continue;
@@ -7094,6 +7839,14 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                                     InvalidateRect(g.hwnd_drawer, NULL, FALSE);
                                 }
                                 snprintf(ui_ev, sizeof(ui_ev), "Focused drawer tab=%d", tab);
+                            } else if (strcmp(title, "annotate") == 0) {
+                                int ax = 0, ay = 0, aw = 80, ah = 36;
+                                char lbl[160] = {0};
+                                const char *bar = strchr(detail, '|');
+                                (void)sscanf(detail, "%d,%d,%d,%d", &ax, &ay, &aw, &ah);
+                                if (bar && bar[1]) snprintf(lbl, sizeof(lbl), "%s", bar + 1);
+                                show_cursor_fx(ax, ay, aw, ah, lbl, 1);
+                                snprintf(ui_ev, sizeof(ui_ev), "Annotated (%d,%d %dx%d)", ax, ay, aw, ah);
                             } else {
                                 ui_ok = 0;
                                 snprintf(ui_ev, sizeof(ui_ev), "unknown_ui_action:%s", title);
@@ -7162,6 +7915,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                             } else {
                                 char evm[256] = {0};
                                 int arc = win32_exec_os_act(title, detail, evm, sizeof(evm));
+                                push_screen_frame_async("post_act");
                                 post_event_ack(ev_seq, (arc == 0) ? 1 : 0, evm);
                             }
                         } else if (title[0] && detail[0]) {
@@ -7174,6 +7928,58 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 }
             }
             free(ev_resp);
+            return 0;
+        }
+
+        case WM_LILA_DUPLEX_UI: {
+            DuplexUiArg *du = (DuplexUiArg *)lp;
+            if (du && du->title) {
+                du->ok = 1;
+                const char *title = du->title;
+                const char *detail = du->detail ? du->detail : "";
+                if (strcmp(title, "summon") == 0) {
+                    set_tucked(0);
+                    set_expanded(1, 0);
+                    SetForegroundWindow(g.hwnd_main);
+                    if (detail[0]) show_peek_popup(detail);
+                    snprintf(du->ev, sizeof(du->ev), "Island summoned");
+                } else if (strcmp(title, "tuck") == 0) {
+                    set_tucked(1);
+                    if (g.hwnd_drawer) ShowWindow(g.hwnd_drawer, SW_HIDE);
+                    snprintf(du->ev, sizeof(du->ev), "Island tucked");
+                } else if (strcmp(title, "untuck") == 0) {
+                    set_tucked(0);
+                    snprintf(du->ev, sizeof(du->ev), "Island untucked");
+                } else if (strcmp(title, "dismiss") == 0) {
+                    set_expanded(0, 1);
+                    if (g.hwnd_drawer) ShowWindow(g.hwnd_drawer, SW_HIDE);
+                    snprintf(du->ev, sizeof(du->ev), "Island collapsed");
+                } else if (strcmp(title, "close_drawer") == 0) {
+                    if (g.hwnd_drawer) ShowWindow(g.hwnd_drawer, SW_HIDE);
+                    snprintf(du->ev, sizeof(du->ev), "Drawer hidden");
+                } else if (strcmp(title, "mute") == 0) {
+                    g.is_muted = 1; g.tts_replies_enabled = 0;
+                    InvalidateRect(g.hwnd_main, NULL, FALSE);
+                    show_peek_popup("Muted");
+                    snprintf(du->ev, sizeof(du->ev), "Voice muted");
+                } else if (strcmp(title, "unmute") == 0) {
+                    g.is_muted = 0; g.tts_replies_enabled = 1;
+                    InvalidateRect(g.hwnd_main, NULL, FALSE);
+                    show_peek_popup("Unmuted");
+                    snprintf(du->ev, sizeof(du->ev), "Voice unmuted");
+                } else if (strcmp(title, "toast") == 0) {
+                    if (detail[0]) {
+                        snprintf(g.dyn_title, sizeof(g.dyn_title), "Lila");
+                        snprintf(g.dyn_sub, sizeof(g.dyn_sub), "%.120s", detail);
+                        update_dynamic_island(1);
+                        show_peek_popup(detail);
+                    }
+                    snprintf(du->ev, sizeof(du->ev), "Toast displayed");
+                } else {
+                    du->ok = 0;
+                    snprintf(du->ev, sizeof(du->ev), "unknown_ui_action:%s", title);
+                }
+            }
             return 0;
         }
 
@@ -7472,6 +8278,8 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow) {
     g.tts_replies_enabled = 1;
     g.streaming_idx = -1;
     g.visual_state = LILA_VIS_DISCONNECTED;
+    g.duplex_sock = INVALID_SOCKET;
+    InitializeCriticalSection(&g.duplex_lock);
     snprintf(g.status_text, sizeof(g.status_text), "Checking Lila...");
 
     if (lila_gdip_init(&g.gp) != 0) return 1;
@@ -7501,6 +8309,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow) {
     wc.lpfnWndProc = approve_modal_proc; wc.lpszClassName = L"LilaApproveModalC11"; RegisterClassW(&wc);
     wc.lpfnWndProc = plus_menu_proc;     wc.lpszClassName = L"LilaPlusMenuC11";     RegisterClassW(&wc);
     wc.lpfnWndProc = ovf_menu_proc;      wc.lpszClassName = L"LilaOverflowMenuC11"; RegisterClassW(&wc);
+    wc.lpfnWndProc = cursor_fx_proc;     wc.lpszClassName = L"LilaCursorFxC11";     RegisterClassW(&wc);
 
     /* Paired frosted-glass DWM backdrop window */
     g.hwnd_backdrop = CreateWindowExW(
@@ -7556,6 +8365,11 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow) {
     );
     apply_clean_rounded_dwm(g.hwnd_ovf_menu);
 
+    g.hwnd_cursor_fx = CreateWindowExW(
+        WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE,
+        L"LilaCursorFxC11", L"", WS_POPUP, 0, 0, 1, 1, NULL, NULL, hInst, NULL
+    );
+
     /* Optional CLI flag `--expanded` so user or test can open expanded directly */
     if (lpCmd && strstr(lpCmd, "--expanded")) {
         set_expanded(1, 0);
@@ -7564,6 +8378,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow) {
     g.ev_poll_stop = 0;
     g.ev_poll_thread = CreateThread(NULL, 0, event_poll_thread_fn, NULL, 0, NULL);
     g.dhash_thread   = CreateThread(NULL, 0, dhash_watcher_thread_fn, NULL, 0, NULL);
+    g.duplex_thread  = CreateThread(NULL, 0, duplex_client_thread_fn, NULL, 0, NULL);
 
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {
@@ -7582,6 +8397,12 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow) {
         CloseHandle(g.dhash_thread);
         g.dhash_thread = NULL;
     }
+    if (g.duplex_thread) {
+        WaitForSingleObject(g.duplex_thread, 1200);
+        CloseHandle(g.duplex_thread);
+        g.duplex_thread = NULL;
+    }
+    DeleteCriticalSection(&g.duplex_lock);
 
     if (g.kbd_hook) { UnhookWindowsHookEx(g.kbd_hook); g.kbd_hook = NULL; }
     lila_companion_srv_stop();

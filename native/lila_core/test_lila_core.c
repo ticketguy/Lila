@@ -13,10 +13,12 @@
 #include <netinet/in.h>
 #include <pthread.h>
 #include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 #endif
 
 #include "lila_daemon.h"
+#include "lila_duplex.h"
 #include "lila_act.h"
 #include "lila_inference.h"
 #include "lila_oia.h"
@@ -586,6 +588,122 @@ static void test_blue_knight_ui_tree_and_act(void) {
     printf("[PASS] test_blue_knight_ui_tree_and_act (policy + ui_tree + /subagents + /harness/clocks + /mcp + v2.10.0)\n");
 }
 
+#ifndef _WIN32
+typedef struct {
+    int  called;
+    char b64[256];
+} DuplexTestFrameCtx;
+
+static void on_test_duplex_frame(const char *b64_jpeg, const char *evidence, void *ctx) {
+    DuplexTestFrameCtx *fc = (DuplexTestFrameCtx *)ctx;
+    (void)evidence;
+    if (!fc || !b64_jpeg) return;
+    fc->called = 1;
+    snprintf(fc->b64, sizeof(fc->b64), "%s", b64_jpeg);
+}
+
+typedef struct {
+    uint16_t port;
+    const char *token;
+} DuplexClientArg;
+
+static void *duplex_client_thread(void *arg) {
+    DuplexClientArg *ca = (DuplexClientArg *)arg;
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return NULL;
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = htons(ca->port);
+    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+        close(fd);
+        return NULL;
+    }
+    char auth[256];
+    int al = snprintf(auth, sizeof(auth), "AUTH %s\n", ca->token);
+    (void)send(fd, auth, (size_t)al, 0);
+
+    const char *frame = "FRAME /9j/TESTFRAME\n";
+    (void)send(fd, frame, strlen(frame), 0);
+
+    char buf[1024];
+    size_t tot = 0;
+    for (int r = 0; r < 10 && tot + 1 < sizeof(buf); ++r) {
+        ssize_t n = recv(fd, buf + tot, sizeof(buf) - 1 - tot, 0);
+        if (n <= 0) break;
+        tot += (size_t)n;
+        buf[tot] = '\0';
+        const char *cp = strstr(buf, "CMD ");
+        if (cp && strchr(cp, '\n')) {
+            unsigned long long seq = 0;
+            if (sscanf(cp, "CMD %llu", &seq) == 1) {
+                char ack[256];
+                int kl = snprintf(ack, sizeof(ack), "ACK %llu\t1\tduplex_ok\n", seq);
+                (void)send(fd, ack, (size_t)kl, 0);
+            }
+            break;
+        }
+    }
+    struct timespec ts_end = { 0, 50000000L };
+    nanosleep(&ts_end, NULL);
+    close(fd);
+    return NULL;
+}
+
+static void test_duplex_and_live_status(void) {
+    const char *tok = "unit_test_bearer_token_0123456789abcdef";
+    DuplexTestFrameCtx fctx;
+    memset(&fctx, 0, sizeof(fctx));
+
+    LilaDuplexServer *srv = lila_duplex_start(18769, tok, on_test_duplex_frame, &fctx);
+    assert(srv != NULL);
+
+    DuplexClientArg ca = { 18769, tok };
+    pthread_t th;
+    assert(pthread_create(&th, NULL, duplex_client_thread, &ca) == 0);
+
+    struct timespec ts_poll = { 0, 10000000L };
+    for (int i = 0; i < 100 && !lila_duplex_is_connected(srv); ++i) {
+        nanosleep(&ts_poll, NULL);
+    }
+    assert(lila_duplex_is_connected(srv) == 1);
+
+    int ok = 0;
+    char ev[256] = {0};
+    int rc = lila_duplex_rpc(srv, 42, "os_act", "batch", "focus:Brave", 2000, &ok, ev, sizeof(ev));
+    assert(rc == 0);
+    assert(ok == 1);
+    assert(strcmp(ev, "duplex_ok") == 0);
+
+    for (int i = 0; i < 50 && !fctx.called; ++i) {
+        nanosleep(&ts_poll, NULL);
+    }
+    assert(fctx.called == 1);
+    assert(strcmp(fctx.b64, "/9j/TESTFRAME") == 0);
+
+    pthread_join(th, NULL);
+    lila_duplex_stop(srv);
+
+    /* Also verify GET /live/status HTTP route */
+    LilaDaemonConfig cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.port = 18770;
+    cfg.api_token = tok;
+    LilaDaemon *d = lila_daemon_create(&cfg);
+    assert(d != NULL);
+
+    char req[512], resp[4096];
+    snprintf(req, sizeof(req), "GET /live/status HTTP/1.1\r\nAuthorization: Bearer %s\r\n\r\n", tok);
+    assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
+    assert(strstr(resp, "200 OK") != NULL);
+    assert(strstr(resp, "\"connected\":false") != NULL);
+
+    lila_daemon_destroy(d);
+    printf("[PASS] test_duplex_and_live_status (AUTH + CMD/ACK RPC + FRAME + /live/status)\n");
+}
+#endif
+
 int main(void) {
     test_sha256_rfc6234_vector();
     test_harness_policy_and_redaction();
@@ -598,6 +716,7 @@ int main(void) {
     test_background_tasks_and_events();
     test_safe_action_and_perception();
     test_skill_book_and_dynamic_capabilities();
+    test_duplex_and_live_status();
 #endif
     printf("ALL PURE C11 LILA_CORE TESTS PASSED!\n");
     return 0;

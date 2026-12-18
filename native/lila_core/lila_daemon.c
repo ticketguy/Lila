@@ -12,6 +12,8 @@
 #include "lila_skills.h"
 #include "lila_tls.h"
 #include "lila_mcp.h"
+#include "lila_duplex.h"
+#include "lila_live.h"
 #include "../lila_hub/lila_hub.h"
 #include "../lila_sandbox/lila_sandbox.h"
 #include "../lila_system/lila_system.h"
@@ -129,8 +131,13 @@ struct LilaDaemon {
     uint64_t            next_change_seq;
     char               *latest_screen_b64;
     uint64_t            latest_screen_seq;
+    uint64_t            latest_screen_ms;
     char               *latest_ui_tree_json;
     uint64_t            latest_ui_tree_seq;
+    LilaDuplexServer   *duplex;
+    LilaLiveSession    *live;
+    char                live_last_text[4096];
+    uint64_t            next_duplex_seq;
     LilaSubagentSlot   *subagents;
     int                 subagents_cap;
     uint32_t            next_subagent_num;
@@ -401,6 +408,8 @@ static int parse_content_length(const char *headers, size_t header_len) {
     return 0;
 }
 
+static void on_duplex_frame(const char *b64_jpeg, const char *evidence, void *ctx);
+
 LilaDaemon *lila_daemon_create(const LilaDaemonConfig *cfg) {
     if (!cfg || !cfg->api_token || strlen(cfg->api_token) < 32) return NULL;
     LilaDaemon *d = (LilaDaemon *)calloc(1, sizeof(LilaDaemon));
@@ -431,6 +440,7 @@ LilaDaemon *lila_daemon_create(const LilaDaemonConfig *cfg) {
     lila_tasks_init(&d->tasks);
     lila_act_init(&d->act);
     lila_context_init(&d->chat_ctx);
+    d->latest_screen_b64 = (char *)calloc(1, 262144);
 
     const char *home_dir = getenv("HOME");
     lila_skills_init(&d->skills, home_dir);
@@ -529,6 +539,8 @@ LilaDaemon *lila_daemon_create(const LilaDaemonConfig *cfg) {
         }
     }
 
+    d->duplex = lila_duplex_start(8766, d->token, on_duplex_frame, d);
+
     return d;
 }
 
@@ -567,6 +579,8 @@ void lila_daemon_destroy(LilaDaemon *d) {
     }
     pthread_mutex_destroy(&d->tts_mu);
 #endif
+    if (d->duplex) { lila_duplex_stop(d->duplex); d->duplex = NULL; }
+    if (d->live) { lila_live_close(d->live); d->live = NULL; }
     if (d->infer) { lila_infer_close(d->infer); d->infer = NULL; }
     if (d->tls) { lila_tls_destroy(d->tls);      d->tls = NULL; }
     lila_sensa_shutdown(&d->sensa);
@@ -976,6 +990,75 @@ static void wait_for_host_ack(LilaDaemon *d, uint64_t seq, int timeout_ms,
     }
 }
 
+static void on_duplex_frame(const char *b64_jpeg, const char *evidence, void *ctx) {
+    LilaDaemon *d = (LilaDaemon *)ctx;
+    (void)evidence;
+    if (!d || !b64_jpeg || !b64_jpeg[0]) return;
+    LilaLiveSession *live = NULL;
+#ifndef _WIN32
+    pthread_mutex_lock(&d->state_mu);
+#endif
+    if (d->latest_screen_b64) {
+        snprintf(d->latest_screen_b64, 262144, "%s", b64_jpeg);
+    }
+    d->latest_screen_ms = lila_hal_now_ms();
+    live = d->live;
+#ifndef _WIN32
+    pthread_mutex_unlock(&d->state_mu);
+#endif
+    if (live && lila_live_is_connected(live)) {
+        (void)lila_live_send_frame(live, b64_jpeg);
+    }
+}
+
+static void on_live_text(const char *text, int is_thought, void *ctx) {
+    LilaDaemon *d = (LilaDaemon *)ctx;
+    if (!d || !text || !text[0]) return;
+    if (is_thought) return;
+#ifndef _WIN32
+    pthread_mutex_lock(&d->state_mu);
+#endif
+    snprintf(d->live_last_text, sizeof(d->live_last_text), "%s", text);
+    (void)emit_event_and_wake(d, "live_text", "gemini_live", text);
+#ifndef _WIN32
+    pthread_mutex_unlock(&d->state_mu);
+#endif
+}
+
+static uint64_t daemon_host_rpc(LilaDaemon *d, const char *kind, const char *tool,
+                                const char *payload, int timeout_ms,
+                                int *out_ok, char *out_ev, size_t ev_cap) {
+    if (out_ok) *out_ok = 0;
+    if (out_ev && ev_cap > 0) out_ev[0] = '\0';
+    if (!d) return 0;
+    if (d->duplex && lila_duplex_is_connected(d->duplex)) {
+        uint64_t seq = 0;
+#ifndef _WIN32
+        pthread_mutex_lock(&d->state_mu);
+#endif
+        seq = ++d->next_duplex_seq;
+        if (seq == 0) seq = ++d->next_duplex_seq;
+#ifndef _WIN32
+        pthread_mutex_unlock(&d->state_mu);
+#endif
+        if (lila_duplex_rpc(d->duplex, seq, kind, tool,
+                            payload ? payload : "", timeout_ms,
+                            out_ok, out_ev, ev_cap) == 0) {
+            return seq;
+        }
+    }
+    uint64_t seq = 0;
+#ifndef _WIN32
+    pthread_mutex_lock(&d->state_mu);
+#endif
+    seq = emit_event_and_wake(d, kind, tool, payload ? payload : "");
+#ifndef _WIN32
+    pthread_mutex_unlock(&d->state_mu);
+#endif
+    wait_for_host_ack(d, seq, timeout_ms, out_ok, out_ev, ev_cap);
+    return seq;
+}
+
 typedef struct ConnIo ConnIo;
 
 typedef struct {
@@ -1102,6 +1185,7 @@ static int run_chat_with_tools_ex(
 
     int final_rc = 0;
     char *dyn_img = NULL;
+    int prev_used_vision_act = 0;
     struct {
         char tool[32];
         char target[128];
@@ -1130,6 +1214,17 @@ static int run_chat_with_tools_ex(
         ip.stream_action_ctx = &sact;
         ip.on_thought = parallel_worker ? NULL : on_thought_stream_cb;
         ip.thought_ctx = &tctx;
+        if (round > 0 && !dyn_img && prev_used_vision_act) {
+#ifndef _WIN32
+            pthread_mutex_lock(&d->state_mu);
+#endif
+            if (d->latest_screen_b64 && d->latest_screen_b64[0]) {
+                dyn_img = strdup(d->latest_screen_b64);
+            }
+#ifndef _WIN32
+            pthread_mutex_unlock(&d->state_mu);
+#endif
+        }
         ip.image_base64 = dyn_img ? dyn_img : ((round == 0 && image_b64 && image_b64[0]) ? image_b64 : NULL);
 
         uint64_t t_inf0 = lila_hal_now_ms();
@@ -1198,10 +1293,17 @@ static int run_chat_with_tools_ex(
         size_t cr_len = 0;
         combined_results[0] = '\0';
         int had_error = 0;
+        int used_vision_act = 0;
 
         for (int ti = 0; ti < res->tool_call_count; ++ti) {
             const LilaInferToolCall *tc = &res->tool_calls[ti];
             if (!tc->tool[0]) continue;
+            if (strcmp(tc->tool, "screen_observe") == 0 ||
+                strcmp(tc->tool, "device_act") == 0 ||
+                strcmp(tc->tool, "host_control") == 0 ||
+                strcmp(tc->tool, "ui_tree") == 0) {
+                used_vision_act = 1;
+            }
 
             exec_out[0] = '\0';
             char inv_id[40] = {0};
@@ -1508,39 +1610,24 @@ static int run_chat_with_tools_ex(
                 hrc = 0;
             } else if (strcmp(tc->tool, "host_control") == 0) {
                 const char *act = tc->target[0] ? tc->target : "focus_window";
-                uint64_t seq = 0;
-#ifndef _WIN32
-                pthread_mutex_lock(&d->state_mu);
-#endif
-                seq = emit_event_and_wake(d, "host_control", act, tc->content);
-#ifndef _WIN32
-                pthread_mutex_unlock(&d->state_mu);
-#endif
                 int ack_ok = 0;
                 char ev[512] = {0}, eev[768] = {0};
-                wait_for_host_ack(d, seq, 4000, &ack_ok, ev, sizeof(ev));
+                (void)daemon_host_rpc(d, "host_control", act, tc->content, 4000, &ack_ok, ev, sizeof(ev));
                 json_escape(ev, eev, sizeof(eev));
                 snprintf(exec_out, 16384, "{\"ok\":%s,\"action\":\"%s\",\"evidence\":\"%s\"}",
                          ack_ok ? "true" : "false", act, eev);
                 hrc = 0;
             } else if (strcmp(tc->tool, "screen_observe") == 0) {
                 const char *tgt = tc->target[0] ? tc->target : "full";
-                uint64_t seq = 0;
-#ifndef _WIN32
-                pthread_mutex_lock(&d->state_mu);
-#endif
-                seq = emit_event_and_wake(d, "screen_observe", tgt, tc->content);
-#ifndef _WIN32
-                pthread_mutex_unlock(&d->state_mu);
-#endif
                 int ack_ok = 0;
                 char ev[512] = {0}, eev[768] = {0};
-                wait_for_host_ack(d, seq, 4000, &ack_ok, ev, sizeof(ev));
+                uint64_t seq = daemon_host_rpc(d, "screen_observe", tgt, tc->content, 4000, &ack_ok, ev, sizeof(ev));
                 if (ack_ok) {
 #ifndef _WIN32
                     pthread_mutex_lock(&d->state_mu);
 #endif
-                    if (d->latest_screen_b64 && d->latest_screen_b64[0] && d->latest_screen_seq == seq) {
+                    if (d->latest_screen_b64 && d->latest_screen_b64[0] &&
+                        (d->latest_screen_seq == seq || (d->duplex && lila_duplex_is_connected(d->duplex)))) {
                         free(dyn_img);
                         dyn_img = strdup(d->latest_screen_b64);
                     }
@@ -1598,18 +1685,10 @@ static int run_chat_with_tools_ex(
                 hrc = 0;
             } else if (strcmp(tc->tool, "ui_tree") == 0) {
                 const char *tgt = tc->target[0] ? tc->target : "foreground";
-                uint64_t seq = 0;
                 uint64_t t_d0 = lila_hal_now_ms();
-#ifndef _WIN32
-                pthread_mutex_lock(&d->state_mu);
-#endif
-                seq = emit_event_and_wake(d, "ui_tree", tgt, tc->content);
-#ifndef _WIN32
-                pthread_mutex_unlock(&d->state_mu);
-#endif
                 int ack_ok = 0;
-                char ev[512] = {0}, eev[768] = {0};
-                wait_for_host_ack(d, seq, 4000, &ack_ok, ev, sizeof(ev));
+                char ev[4096] = {0}, eev[4608] = {0};
+                uint64_t seq = daemon_host_rpc(d, "ui_tree", tgt, tc->content, 4000, &ack_ok, ev, sizeof(ev));
                 uint64_t t_d1 = lila_hal_now_ms();
                 {
                     LilaActionClock6 c6;
@@ -1637,6 +1716,9 @@ static int run_chat_with_tools_ex(
 #ifndef _WIN32
                     pthread_mutex_unlock(&d->state_mu);
 #endif
+                    if (!tree_json && ev[0] == '{') {
+                        tree_json = strdup(ev);
+                    }
                 }
                 json_escape(ev, eev, sizeof(eev));
                 if (tree_json) {
@@ -1663,23 +1745,15 @@ static int run_chat_with_tools_ex(
                 hrc = 0;
             } else if (strcmp(tc->tool, "ui_control") == 0) {
                 const char *act = tc->target[0] ? tc->target : "toast";
-                uint64_t seq = 0;
-#ifndef _WIN32
-                pthread_mutex_lock(&d->state_mu);
-#endif
-                seq = emit_event_and_wake(d, "ui_control", act, tc->content);
-#ifndef _WIN32
-                pthread_mutex_unlock(&d->state_mu);
-#endif
                 int ack_ok = 0;
                 char ev[512] = {0}, eev[768] = {0};
-                wait_for_host_ack(d, seq, 2500, &ack_ok, ev, sizeof(ev));
+                (void)daemon_host_rpc(d, "ui_control", act, tc->content, 2500, &ack_ok, ev, sizeof(ev));
                 json_escape(ev, eev, sizeof(eev));
                 snprintf(exec_out, 16384, "{\"ok\":%s,\"action\":\"%s\",\"evidence\":\"%s\"}",
                          ack_ok ? "true" : "false", act, eev);
                 hrc = 0;
             } else if (strcmp(tc->tool, "device_act") == 0) {
-                char dev[48] = "local", act[24] = "noop", txt[128] = {0};
+                char dev[48] = "local", act[24] = "noop", txt[1024] = {0};
                 int ax = 0, ay = 0;
                 const char *colon = strchr(tc->target, ':');
                 if (colon) {
@@ -1695,7 +1769,7 @@ static int run_chat_with_tools_ex(
                     int is_coord = (strcmp(act, "click") == 0 || strcmp(act, "double_click") == 0 ||
                                     strcmp(act, "right_click") == 0 || strcmp(act, "move") == 0 ||
                                     strcmp(act, "drag") == 0 || strcmp(act, "scroll") == 0);
-                    int n = is_coord ? sscanf(tc->content, "%d,%d,%127[^\n]", &ax, &ay, txt) : 0;
+                    int n = is_coord ? sscanf(tc->content, "%d,%d,%1023[^\n]", &ax, &ay, txt) : 0;
                     if (n < 2) {
                         ax = 0; ay = 0;
                         snprintf(txt, sizeof(txt), "%s", tc->content);
@@ -1707,29 +1781,26 @@ static int run_chat_with_tools_ex(
                 pthread_mutex_lock(&d->state_mu);
 #endif
                 int arc = lila_act_record(&d->act, lila_hal_now_ms(), dev, act, ax, ay, txt, &st);
-                uint64_t act_seq = 0;
                 if (arc == 1) {
                     char msg[192];
                     snprintf(msg, sizeof(msg), "Dry-run preview: %s on %s", act, dev);
                     (void)emit_event_and_wake(d, "ui_control", "toast", msg);
-                } else if (arc == 0 && strcmp(dev, "local") == 0) {
-                    char det[192];
-                    snprintf(det, sizeof(det), "%d,%d,%s", ax, ay, txt);
-                    act_seq = emit_event_and_wake(d, "os_act", act, det);
                 }
 #ifndef _WIN32
                 pthread_mutex_unlock(&d->state_mu);
 #endif
-                if (arc == 0 && strcmp(dev, "local") == 0 && act_seq > 0) {
+                if (arc == 0 && strcmp(dev, "local") == 0) {
+                    char det[1152];
+                    snprintf(det, sizeof(det), "%d,%d,%s", ax, ay, txt);
                     int ack_ok = 0;
                     char ev[512] = {0}, eev[768] = {0};
-                    wait_for_host_ack(d, act_seq, 2500, &ack_ok, ev, sizeof(ev));
+                    uint64_t act_seq = daemon_host_rpc(d, "os_act", act, det, 2500, &ack_ok, ev, sizeof(ev));
                     uint64_t t_a1 = lila_hal_now_ms();
                     LilaActionClock6 c6;
                     memset(&c6, 0, sizeof(c6));
                     c6.seq = act_seq;
                     snprintf(c6.action, sizeof(c6.action), "device_act:%s", act);
-                    c6.dispatch_ms = 0.5;
+                    c6.dispatch_ms = (d->duplex && lila_duplex_is_connected(d->duplex)) ? 0.1 : 0.5;
                     c6.app_resp_ms = (double)(t_a1 - t_a0);
                     c6.ok = ack_ok ? 1 : 0;
 #ifndef _WIN32
@@ -1901,6 +1972,7 @@ static int run_chat_with_tools_ex(
                      "Do NOT call the same tool again; reply concisely to the user now (or only call a different remaining tool if still required).",
                      combined_results);
         }
+        prev_used_vision_act = used_vision_act;
     }
 
     if (out_tools_json && out_tools_cap > tj_len + 2) {
@@ -2353,22 +2425,126 @@ int lila_daemon_handle_http(
         (void)json_get_string(body, "evidence", ev, sizeof(ev));
         char *img = (char *)calloc(1, 262144);
         int has_img = (img && json_get_string(body, "image_base64", img, 262144) && img[0]);
+        LilaLiveSession *live = NULL;
 #ifndef _WIN32
         pthread_mutex_lock(&d->state_mu);
 #endif
         if (has_img) {
-            free(d->latest_screen_b64);
-            d->latest_screen_b64 = strdup(img);
+            if (d->latest_screen_b64) {
+                snprintf(d->latest_screen_b64, 262144, "%s", img);
+            }
             d->latest_screen_seq = (uint64_t)(seq_i > 0 ? seq_i : 0);
+            d->latest_screen_ms = lila_hal_now_ms();
         }
+        live = d->live;
         if (seq_i > 0) {
             lila_tasks_ack_event(&d->tasks, (uint64_t)seq_i, has_img ? 1 : 0, ev[0] ? ev : "screen_captured");
         }
 #ifndef _WIN32
         pthread_mutex_unlock(&d->state_mu);
 #endif
+        if (has_img && live && lila_live_is_connected(live)) {
+            (void)lila_live_send_frame(live, img);
+        }
         free(img);
         return write_http_json(resp_buf, resp_cap, 200, "OK", "{\"ok\":true}");
+    }
+    if (strcmp(method, "POST") == 0 && strcmp(path, "/live/start") == 0) {
+        char key[256] = {0}, mdl[128] = {0}, sys_p[1024] = {0};
+        (void)json_get_string(body, "api_key", key, sizeof(key));
+        (void)json_get_string(body, "model", mdl, sizeof(mdl));
+        (void)json_get_string(body, "system_prompt", sys_p, sizeof(sys_p));
+        if (!key[0] && d->cfg.llm_api_key && d->cfg.llm_api_key[0]) {
+            snprintf(key, sizeof(key), "%s", d->cfg.llm_api_key);
+        }
+        if (!key[0]) {
+            const char *ek = getenv("GEMINI_API_KEY");
+            if (!ek || !ek[0]) ek = getenv("LILA_LLM_API_KEY");
+            if (ek && ek[0]) snprintf(key, sizeof(key), "%s", ek);
+        }
+        if (!mdl[0] && d->cfg.llm_model && d->cfg.llm_model[0]) {
+            snprintf(mdl, sizeof(mdl), "%s", d->cfg.llm_model);
+        }
+        if (!key[0]) {
+            return write_http_json(resp_buf, resp_cap, 400, "Bad Request",
+                                   "{\"ok\":false,\"error\":\"missing_api_key\"}");
+        }
+#ifndef _WIN32
+        pthread_mutex_lock(&d->state_mu);
+#endif
+        LilaLiveSession *old = d->live;
+        d->live = NULL;
+        d->live_last_text[0] = '\0';
+#ifndef _WIN32
+        pthread_mutex_unlock(&d->state_mu);
+#endif
+        if (old) lila_live_close(old);
+
+        char err[256] = {0};
+        const char *sp = sys_p[0] ? sys_p : lila_personality_system_prompt();
+        LilaLiveSession *s = lila_live_connect(key, mdl[0] ? mdl : NULL, sp,
+                                               on_live_text, d, err, sizeof(err));
+        if (!s) {
+            char eerr[320];
+            json_escape(err[0] ? err : "live_connect_failed", eerr, sizeof(eerr));
+            snprintf(json, sizeof(json), "{\"ok\":false,\"error\":\"%s\"}", eerr);
+            return write_http_json(resp_buf, resp_cap, 502, "Bad Gateway", json);
+        }
+#ifndef _WIN32
+        pthread_mutex_lock(&d->state_mu);
+#endif
+        d->live = s;
+#ifndef _WIN32
+        pthread_mutex_unlock(&d->state_mu);
+#endif
+        char st_json[1024] = {0};
+        if (lila_live_status_json(s, st_json, sizeof(st_json)) > 0 && st_json[0]) {
+            snprintf(json, sizeof(json), "{\"ok\":true,\"status\":%s}", st_json);
+        } else {
+            snprintf(json, sizeof(json), "{\"ok\":true,\"connected\":true}");
+        }
+        return write_http_json(resp_buf, resp_cap, 200, "OK", json);
+    }
+    if (strcmp(method, "POST") == 0 && strcmp(path, "/live/send") == 0) {
+        char txt[2048] = {0};
+        if (!json_get_string(body, "text", txt, sizeof(txt)) || !txt[0]) {
+            return write_http_json(resp_buf, resp_cap, 400, "Bad Request",
+                                   "{\"ok\":false,\"error\":\"missing_text\"}");
+        }
+        LilaLiveSession *s = d->live;
+        if (!s || !lila_live_is_connected(s)) {
+            return write_http_json(resp_buf, resp_cap, 409, "Conflict",
+                                   "{\"ok\":false,\"error\":\"live_not_connected\"}");
+        }
+        int rc = lila_live_send_text(s, txt);
+        return write_http_json(resp_buf, resp_cap, (rc == 0) ? 200 : 502,
+                               (rc == 0) ? "OK" : "Bad Gateway",
+                               (rc == 0) ? "{\"ok\":true}" : "{\"ok\":false,\"error\":\"send_failed\"}");
+    }
+    if (strcmp(method, "POST") == 0 && strcmp(path, "/live/stop") == 0) {
+#ifndef _WIN32
+        pthread_mutex_lock(&d->state_mu);
+#endif
+        LilaLiveSession *old = d->live;
+        d->live = NULL;
+#ifndef _WIN32
+        pthread_mutex_unlock(&d->state_mu);
+#endif
+        if (old) lila_live_close(old);
+        return write_http_json(resp_buf, resp_cap, 200, "OK", "{\"ok\":true,\"connected\":false}");
+    }
+    if (strcmp(method, "GET") == 0 && strcmp(path, "/live/status") == 0) {
+        LilaLiveSession *s = d->live;
+        if (s) {
+            char st_json[1024] = {0};
+            if (lila_live_status_json(s, st_json, sizeof(st_json)) > 0 && st_json[0]) {
+                return write_http_json(resp_buf, resp_cap, 200, "OK", st_json);
+            }
+        }
+        snprintf(json, sizeof(json),
+                 "{\"connected\":false,\"duplex_connected\":%s}",
+                 (d->duplex && lila_duplex_is_connected(d->duplex)) ? "true" : "false");
+        return write_http_json(resp_buf, resp_cap, 200, "OK", json);
     }
     if (strcmp(method, "POST") == 0 && strcmp(path, "/ui/tree") == 0) {
         int seq_i = json_get_int(body, "seq", 0);
