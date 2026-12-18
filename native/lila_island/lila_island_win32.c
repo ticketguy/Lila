@@ -4591,7 +4591,7 @@ static void update_main_region_and_controls(void) {
     if (w <= 0 || h <= 0) return;
 
     HDC hdc = GetDC(g.hwnd_main);
-    float rad = g.tucked ? (float)S(14) : (g.expanded ? (float)S(22) : ((float)w * (112.0f / 512.0f)));
+    float rad = g.tucked ? (float)S(14) : (g.expanded ? (float)S(22) : ((float)S(64) * (112.0f / 512.0f)));
     HRGN rgn = lila_make_rounded_hrgn(&g.gp, hdc, w, h, rad);
     ReleaseDC(g.hwnd_main, hdc);
     SetWindowRgn(g.hwnd_main, rgn, TRUE);
@@ -4714,6 +4714,9 @@ static void set_tucked(int tucked) {
         start_bounds_animation(tab, 1);
     } else {
         g.tucked = 0;
+        if ((g.restore_bounds.right - g.restore_bounds.left) > S(120)) {
+            g.expanded = 1;
+        }
         start_bounds_animation(g.restore_bounds, 1);
     }
 }
@@ -5040,8 +5043,10 @@ static void paint_main_window(HWND hwnd, HDC target_dc) {
             };
             lila_draw_icon_button(&g.gp, gr, 0.0f, 0.0f, (float)w, (float)h, &tab);
         } else if (!g.expanded) {
-            /* Untucked 64x64 collapsed widget: ONLY the clean full-size Lila App Icon */
-            lila_draw_app_icon(&g.gp, gr, 0.0f, 0.0f, (float)w, (float)h);
+            /* Untucked 64x64 collapsed widget: ONLY the clean 64x64 Lila App Icon (never stretched) */
+            int isz = (w < h) ? w : h;
+            if (isz > S(64)) isz = S(64);
+            lila_draw_app_icon(&g.gp, gr, (float)((w - isz) / 2), (float)((h - isz) / 2), (float)isz, (float)isz);
             if (g.visual_state == LILA_VIS_LISTENING || g.visual_state == LILA_VIS_SPEAKING) {
                 int eqW = S(22), eqH = S(12);
                 lila_draw_equalizer(&g.gp, gr, (float)((w - eqW) / 2), (float)(h - eqH - S(4)),
