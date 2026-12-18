@@ -50,6 +50,7 @@ static const PolicyEntry k_policies[] = {
     {"subagent_status",              LILA_RISK_LOW,      LILA_POLICY_AUTO},
     {"subagent_list",                LILA_RISK_LOW,      LILA_POLICY_AUTO},
     {"sensa_media",                  LILA_RISK_LOW,      LILA_POLICY_AUTO},
+    {"device_sense",                 LILA_RISK_LOW,      LILA_POLICY_AUTO},
     {"file_edit",                    LILA_RISK_HIGH,     LILA_POLICY_APPROVAL},
     {"current_time",                 LILA_RISK_LOW,      LILA_POLICY_AUTO},
     {"self_log",                     LILA_RISK_LOW,      LILA_POLICY_AUTO},

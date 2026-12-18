@@ -798,7 +798,8 @@ static int build_oai_request_body(
             "device_act (LIVE OS & paired-device input: local:click with 'el_N' element ID or 'x,y', local:double_click, local:right_click, local:move, local:drag x1,y1,x2,y2, local:type Unicode, local:key combos, local:scroll, local:clipboard_set, local:clipboard_get), "
             "host_files (search/attach files or images across user folders or any custom path), host_control (LIVE hardware/window control: minimize_window, maximize_window, close_window, swap_window, list_windows, focus_window, volume, media, brightness), "
             "subagent_spawn / subagent_status / subagent_list (spawn parallel background C11 subagents for multi-step research, coding, or verification), "
-            "sensa_media (inspect audio/video/image media via Sensa). "
+            "sensa_media (inspect audio/video/image media via Sensa), "
+            "device_sense (use local PC or paired device camera as external eyes [eyes:local, eyes:phone, eyes:phone_live, eyes:phone_stop], speakers as mouth [mouth:local, mouth:phone with text], mic as ears [ears:local, ears:phone], or list sensory devices). "
             "Blue Knight Closed-Loop Rule: ALWAYS execute user actions directly using your tools (NEVER tell the user to press keys, click buttons, or do steps manually). "
             "NEVER guess with host_open when asked to interact with an open app or unfamiliar OS/device — Observe first (ui_tree + screen_observe), then Act (device_act by 'el_N' element ID or keys / host_control), then Verify before reporting completion. "
             "For music/media playback, prefer host_control(media_play_pause) or host_open(\\\"spotify\\\") / spotify: URI rather than opening open.spotify.com in a browser. Never repeat an action that already returned ok:true. "
@@ -862,7 +863,8 @@ static int build_oai_request_body(
             "{\"type\":\"function\",\"function\":{\"name\":\"subagent_spawn\",\"description\":\"Spawn a background C11 harness subagent (target=role name, content=task prompt). Returns subagent id immediately.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}}},"
             "{\"type\":\"function\",\"function\":{\"name\":\"subagent_status\",\"description\":\"Check status and result of a spawned subagent (target=subagent id like sa_1).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
             "{\"type\":\"function\",\"function\":{\"name\":\"subagent_list\",\"description\":\"List all spawned C11 harness subagents and their statuses.\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"sensa_media\",\"description\":\"Inspect audio/video/image media file or URL using Sensa media kernels.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}}}"
+            "{\"type\":\"function\",\"function\":{\"name\":\"sensa_media\",\"description\":\"Inspect audio/video/image media file or URL using Sensa media kernels.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
+            "{\"type\":\"function\",\"function\":{\"name\":\"device_sense\",\"description\":\"Use local PC or connected device camera as external eyes, speakers as mouth, or mic as ears (target=eyes:local|eyes:phone|eyes:phone_live|eyes:phone_stop|mouth:local|mouth:phone|ears:local|ears:phone|list, content=text to speak for mouth:*).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}}"
             "]");
     }
 
@@ -1271,7 +1273,8 @@ static int build_ant_request_body(
             "{\"name\":\"subagent_spawn\",\"description\":\"Spawn a background C11 harness subagent (target=role name, content=task prompt). Returns subagent id immediately.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}},"
             "{\"name\":\"subagent_status\",\"description\":\"Check status and result of a spawned subagent (target=subagent id like sa_1).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
             "{\"name\":\"subagent_list\",\"description\":\"List all spawned C11 harness subagents and their statuses.\",\"input_schema\":{\"type\":\"object\",\"properties\":{}}},"
-            "{\"name\":\"sensa_media\",\"description\":\"Inspect audio/video/image media file or URL using Sensa media kernels.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}}"
+            "{\"name\":\"sensa_media\",\"description\":\"Inspect audio/video/image media file or URL using Sensa media kernels.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
+            "{\"name\":\"device_sense\",\"description\":\"Use local PC or connected device camera as external eyes, speakers as mouth, or mic as ears (target=eyes:local|eyes:phone|eyes:phone_live|eyes:phone_stop|mouth:local|mouth:phone|ears:local|ears:phone|list, content=text to speak for mouth:*).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}"
             "]");
     }
 

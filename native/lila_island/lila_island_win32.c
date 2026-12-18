@@ -856,6 +856,108 @@ typedef struct {
     char     evidence[512];
 } ScreenFrameArg;
 
+typedef struct {
+    uint64_t seq;
+} WebcamArg;
+
+static DWORD WINAPI webcam_capture_worker_fn(LPVOID arg) {
+    WebcamArg *wa = (WebcamArg *)arg;
+    uint64_t seq = wa ? wa->seq : 0;
+    free(wa);
+
+    HMODULE hAvi = LoadLibraryW(L"avicap32.dll");
+    if (!hAvi) {
+        post_event_ack(seq, 0, "avicap32_unavailable");
+        return 0;
+    }
+    typedef HWND (WINAPI *CapCreateFn)(LPCWSTR, DWORD, int, int, int, int, HWND, int);
+    CapCreateFn pCapCreate = (CapCreateFn)(void *)GetProcAddress(hAvi, "capCreateCaptureWindowW");
+    if (!pCapCreate) {
+        FreeLibrary(hAvi);
+        post_event_ack(seq, 0, "capCreateCaptureWindowW_missing");
+        return 0;
+    }
+
+    HWND hCap = pCapCreate(L"LilaCam", WS_POPUP, 0, 0, 640, 480, NULL, 0);
+    if (!hCap) {
+        FreeLibrary(hAvi);
+        post_event_ack(seq, 0, "webcam_window_failed");
+        return 0;
+    }
+
+    int captured = 0;
+    if (SendMessageW(hCap, WM_USER + 10 /* WM_CAP_DRIVER_CONNECT */, 0, 0)) {
+        wchar_t tdir[MAX_PATH], bmp_path[MAX_PATH], jpg_path[MAX_PATH];
+        GetTempPathW(MAX_PATH, tdir);
+        _snwprintf(bmp_path, MAX_PATH, L"%slila_cam.bmp", tdir);
+        _snwprintf(jpg_path, MAX_PATH, L"%slila_cam.jpg", tdir);
+        DeleteFileW(bmp_path);
+        DeleteFileW(jpg_path);
+        (void)SendMessageW(hCap, WM_USER + 60 /* WM_CAP_GRAB_FRAME */, 0, 0);
+        if (SendMessageW(hCap, WM_USER + 25 /* WM_CAP_SAVEDIB */, 0, (LPARAM)bmp_path)) {
+            HBITMAP hbm = (HBITMAP)LoadImageW(NULL, bmp_path, IMAGE_BITMAP, 640, 480, LR_LOADFROMFILE);
+            if (hbm) {
+                GpImage *gimg = NULL;
+                if (g.gp.CreateBitmapFromHBITMAP && g.gp.CreateBitmapFromHBITMAP(hbm, NULL, &gimg) == 0 && gimg) {
+                    static const GUID jpg_clsid = { 0x557cf401, 0x1a04, 0x11d3, { 0x9a, 0x73, 0x00, 0x00, 0xf8, 0x1e, 0xf3, 0x2e } };
+                    if (g.gp.SaveImageToFile(gimg, jpg_path, &jpg_clsid, NULL) == 0) {
+                        FILE *jf = _wfopen(jpg_path, L"rb");
+                        if (jf) {
+                            fseek(jf, 0, SEEK_END);
+                            long sz = ftell(jf);
+                            fseek(jf, 0, SEEK_SET);
+                            if (sz > 0 && sz < 220000) {
+                                uint8_t *raw = (uint8_t *)malloc((size_t)sz);
+                                if (raw && fread(raw, 1, (size_t)sz, jf) == (size_t)sz) {
+                                    static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+                                    size_t out_len = ((size_t)sz + 2) / 3 * 4;
+                                    char *enc = (char *)malloc(out_len + 1);
+                                    if (enc) {
+                                        size_t j = 0;
+                                        for (long k = 0; k < sz; k += 3) {
+                                            uint32_t v = ((uint32_t)raw[k] << 16) |
+                                                         ((k + 1 < sz) ? ((uint32_t)raw[k + 1] << 8) : 0u) |
+                                                         ((k + 2 < sz) ? (uint32_t)raw[k + 2] : 0u);
+                                            enc[j++] = b64[(v >> 18) & 63];
+                                            enc[j++] = b64[(v >> 12) & 63];
+                                            enc[j++] = (k + 1 < sz) ? b64[(v >> 6) & 63] : '=';
+                                            enc[j++] = (k + 2 < sz) ? b64[v & 63] : '=';
+                                        }
+                                        enc[j] = '\0';
+                                        char *body = (char *)calloc(1, j + 512);
+                                        if (body) {
+                                            snprintf(body, j + 512,
+                                                     "{\"seq\":%llu,\"image_base64\":\"%s\",\"evidence\":\"local_webcam_external_eye\"}",
+                                                     (unsigned long long)seq, enc);
+                                            char resp[256] = {0};
+                                            if (lila_http_json("POST", "/screen/frame", body, resp, sizeof(resp)) == 0) {
+                                                captured = 1;
+                                            }
+                                            free(body);
+                                        }
+                                        free(enc);
+                                    }
+                                }
+                                free(raw);
+                            }
+                            fclose(jf);
+                        }
+                        DeleteFileW(jpg_path);
+                    }
+                    g.gp.DisposeImage(gimg);
+                }
+                DeleteObject(hbm);
+            }
+            DeleteFileW(bmp_path);
+        }
+        (void)SendMessageW(hCap, WM_USER + 11 /* WM_CAP_DRIVER_DISCONNECT */, 0, 0);
+    }
+    DestroyWindow(hCap);
+    FreeLibrary(hAvi);
+    post_event_ack(seq, captured, captured ? "local_webcam_captured" : "no_local_webcam_detected");
+    return 0;
+}
+
 static DWORD WINAPI screen_frame_worker_fn(LPVOID arg) {
     ScreenFrameArg *a = (ScreenFrameArg *)arg;
     if (a) {
@@ -6372,6 +6474,60 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                                 snprintf(ui_ev, sizeof(ui_ev), "unknown_ui_action:%s", title);
                             }
                             post_event_ack(ev_seq, ui_ok, ui_ev);
+                        } else if (strcmp(kind, "device_sense") == 0) {
+                            if (strcmp(title, "eyes:local") == 0) {
+                                WebcamArg *wa = (WebcamArg *)calloc(1, sizeof(WebcamArg));
+                                if (wa) {
+                                    wa->seq = ev_seq;
+                                    HANDLE th = CreateThread(NULL, 0, webcam_capture_worker_fn, wa, 0, NULL);
+                                    if (th) CloseHandle(th);
+                                    else { free(wa); post_event_ack(ev_seq, 0, "webcam_thread_failed"); }
+                                } else {
+                                    post_event_ack(ev_seq, 0, "webcam_oom");
+                                }
+                            } else if (strcmp(title, "eyes:phone") == 0) {
+                                lila_companion_push_cmd("eye_snap", "");
+                                post_event_ack(ev_seq, 1, "Requested camera frame from Phone Companion");
+                            } else if (strcmp(title, "eyes:phone_live") == 0) {
+                                lila_companion_push_cmd("eye_start", "");
+                                post_event_ack(ev_seq, 1, "Started continuous Live Eye on Phone Companion");
+                            } else if (strcmp(title, "eyes:phone_stop") == 0) {
+                                lila_companion_push_cmd("eye_stop", "");
+                                post_event_ack(ev_seq, 1, "Stopped Live Eye on Phone Companion");
+                            } else if (strcmp(title, "mouth:local") == 0) {
+                                if (detail[0]) speak_reply_async(detail);
+                                post_event_ack(ev_seq, detail[0] ? 1 : 0, detail[0] ? "Spoke on local PC speakers" : "missing_speech_text");
+                            } else if (strcmp(title, "mouth:phone") == 0) {
+                                if (detail[0]) lila_companion_push_cmd("speak", detail);
+                                post_event_ack(ev_seq, detail[0] ? 1 : 0, detail[0] ? "Sent speech to Phone Companion speaker" : "missing_speech_text");
+                            } else if (strcmp(title, "ears:local") == 0) {
+                                begin_voice_capture("Listening...");
+                                post_event_ack(ev_seq, 1, "Local PC microphone listening");
+                            } else if (strcmp(title, "ears:phone") == 0) {
+                                lila_companion_push_cmd("listen", detail);
+                                post_event_ack(ev_seq, 1, "Activated Phone Companion microphone");
+                            } else if (strcmp(title, "list") == 0) {
+                                UINT nin = waveInGetNumDevs();
+                                UINT nout = waveOutGetNumDevs();
+                                int ncam = 0;
+                                HMODULE hAvi = LoadLibraryW(L"avicap32.dll");
+                                if (hAvi) {
+                                    typedef BOOL (WINAPI *CapDescFn)(UINT, LPWSTR, int, LPWSTR, int);
+                                    CapDescFn pDesc = (CapDescFn)(void *)GetProcAddress(hAvi, "capGetDriverDescriptionW");
+                                    if (pDesc) {
+                                        wchar_t nm[80], vr[80];
+                                        for (UINT ci = 0; ci < 5; ++ci) {
+                                            if (pDesc(ci, nm, 80, vr, 80)) ncam++;
+                                        }
+                                    }
+                                    FreeLibrary(hAvi);
+                                }
+                                char lbuf[192];
+                                snprintf(lbuf, sizeof(lbuf), "cameras=%d mics=%u speakers=%u", ncam, (unsigned)nin, (unsigned)nout);
+                                post_event_ack(ev_seq, 1, lbuf);
+                            } else {
+                                post_event_ack(ev_seq, 0, "unknown_device_sense");
+                            }
                         } else if (strcmp(kind, "os_act") == 0) {
                             uint64_t now_act = lila_hal_now_ms();
                             if (InterlockedCompareExchange(&g.act_killed, 1, 1) == 1 ||

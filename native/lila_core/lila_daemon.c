@@ -1550,6 +1550,50 @@ static int run_chat_with_tools_ex(
                 snprintf(exec_out, 16384, "{\"ok\":%s,\"vision_attached\":%s,\"evidence\":\"%s\"}",
                          ack_ok ? "true" : "false", dyn_img ? "true" : "false", eev);
                 hrc = 0;
+            } else if (strcmp(tc->tool, "device_sense") == 0) {
+                const char *tgt = tc->target[0] ? tc->target : "list";
+                uint64_t seq = 0;
+#ifndef _WIN32
+                pthread_mutex_lock(&d->state_mu);
+#endif
+                seq = emit_event_and_wake(d, "device_sense", tgt, tc->content);
+#ifndef _WIN32
+                pthread_mutex_unlock(&d->state_mu);
+#endif
+                int ack_ok = 0;
+                char ev[512] = {0}, eev[768] = {0};
+                wait_for_host_ack(d, seq, 5000, &ack_ok, ev, sizeof(ev));
+                if (strncmp(tgt, "eyes:", 5) == 0 && ack_ok) {
+#ifndef _WIN32
+                    pthread_mutex_lock(&d->state_mu);
+#endif
+                    if (d->latest_screen_b64 && d->latest_screen_b64[0]) {
+                        free(dyn_img);
+                        dyn_img = strdup(d->latest_screen_b64);
+                    }
+#ifndef _WIN32
+                    pthread_mutex_unlock(&d->state_mu);
+#endif
+                }
+                json_escape(ev, eev, sizeof(eev));
+                if (strcmp(tgt, "list") == 0) {
+                    char hubs[4096] = {0};
+#ifndef _WIN32
+                    pthread_mutex_lock(&d->state_mu);
+#endif
+                    lila_hub_devices_json(&d->hub, hubs, sizeof(hubs));
+#ifndef _WIN32
+                    pthread_mutex_unlock(&d->state_mu);
+#endif
+                    snprintf(exec_out, 16384,
+                             "{\"ok\":%s,\"sense\":\"list\",\"local_senses\":\"%s\",\"paired_devices\":%s}",
+                             ack_ok ? "true" : "false", eev, hubs[0] ? hubs : "[]");
+                } else {
+                    snprintf(exec_out, 16384,
+                             "{\"ok\":%s,\"sense\":\"%s\",\"vision_attached\":%s,\"evidence\":\"%s\"}",
+                             ack_ok ? "true" : "false", tgt, dyn_img ? "true" : "false", eev);
+                }
+                hrc = 0;
             } else if (strcmp(tc->tool, "ui_tree") == 0) {
                 const char *tgt = tc->target[0] ? tc->target : "foreground";
                 uint64_t seq = 0;
