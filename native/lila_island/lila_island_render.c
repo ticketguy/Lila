@@ -653,13 +653,9 @@ void lila_draw_avatar(
     float oy = y + (h - sz) * 0.5f;
     (void)phase;
 
-    /* Clean full-size Lila icon (zero surrounding circles) */
-    if (sz >= 56.0f) {
-        lila_draw_app_icon(gp, g, ox, oy, sz, sz);
-    } else {
-        GpARGB rim = (state != LILA_VIS_IDLE) ? with_alpha(210, avatar_accent(state)) : 0;
-        draw_lila_creature_mark(gp, g, ox, oy, sz, rim, 0);
-    }
+    /* Clean full-size Lila creature (zero surrounding square or circle containers) */
+    GpARGB rim = (state != LILA_VIS_IDLE) ? with_alpha(210, avatar_accent(state)) : 0;
+    draw_lila_creature_mark(gp, g, ox, oy, sz, rim, (sz >= 48.0f) ? 1 : 0);
 
     /* 3. Mute badge (#FF5D5D bottom-right circle + white minus bar) */
     if (is_muted || state == LILA_VIS_MUTED) {
@@ -904,7 +900,7 @@ void lila_draw_icon_button(
         } else if (st->hovered) {
             bg = g_rt.ready ? with_alpha(190, g_rt.surface) : GP_ARGB(40, 255, 255, 255);
         } else {
-            bg = g_rt.ready ? (g_rt.is_light ? with_alpha(210, g_rt.surface) : with_alpha(75, g_rt.accent1)) : GP_ARGB(20, 255, 255, 255);
+            bg = 0;
         }
         GpSolidFill *sb = NULL;
         if (gp->CreateSolidFill(bg, &sb) == 0 && sb) {
@@ -925,7 +921,6 @@ void lila_draw_icon_button(
         if (st->activity_state == LILA_VIS_ATTENTION) bcol = GP_ARGB(180, 255, 184, 107);
         else if (st->is_muted || st->activity_state == LILA_VIS_MUTED || st->activity_state == LILA_VIS_ERROR)
             bcol = GP_ARGB(170, 255, 93, 93);
-        else if (!st->is_primary) bcol = g_rt.ready ? with_alpha(95, g_rt.accent3) : GP_ARGB(38, 255, 255, 255);
     }
     if (bcol != 0) {
         float penw = scale * 0.7f;
