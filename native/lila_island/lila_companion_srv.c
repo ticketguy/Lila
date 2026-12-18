@@ -37,7 +37,27 @@ static struct {
     PCCERT_CONTEXT        cert_ctx;
     CredHandle            tls_cred;
     int                   tls_ready;
+    struct { char cmd[32]; char text[2048]; } cmd_q[16];
+    int                   cmd_head;
+    int                   cmd_count;
+    char                  theme_mode[16];
+    char                  palette_name[24];
+    void                (*chat_sync_cb)(const char *user_msg, const char *ai_reply);
 } g_srv;
+
+static void json_esc_str(const char *s, char *out, size_t cap) {
+    if (!out || cap == 0) return;
+    size_t j = 0;
+    for (size_t i = 0; s && s[i] && j + 7 < cap; ++i) {
+        unsigned char c = (unsigned char)s[i];
+        if (c == '"' || c == '\\') { out[j++] = '\\'; out[j++] = (char)c; }
+        else if (c == '\n') { out[j++] = '\\'; out[j++] = 'n'; }
+        else if (c == '\r') { out[j++] = '\\'; out[j++] = 'r'; }
+        else if (c == '\t') { out[j++] = '\\'; out[j++] = 't'; }
+        else if (c >= 0x20) { out[j++] = (char)c; }
+    }
+    out[j] = '\0';
+}
 
 static void init_tls_server_cred(void) {
     if (g_srv.tls_ready) return;
@@ -686,8 +706,28 @@ static void handle_client(SOCKET c, const char *peer_ip) {
             const char *ok = "{\"ok\":true}";
             send_http(cc, 200, "OK", "application/json", ok, strlen(ok));
         } else if (strcmp(method, "GET") == 0 && strcmp(path, "/api/poll") == 0) {
-            const char *ok = "{\"cmd\":\"none\"}";
-            send_http(cc, 200, "OK", "application/json", ok, strlen(ok));
+            char cmd[32] = "none", txt[2048] = {0}, etxt[4096] = {0};
+            EnterCriticalSection(&g_srv.lock);
+            if (g_srv.cmd_count > 0) {
+                snprintf(cmd, sizeof(cmd), "%s", g_srv.cmd_q[g_srv.cmd_head].cmd);
+                snprintf(txt, sizeof(txt), "%s", g_srv.cmd_q[g_srv.cmd_head].text);
+                g_srv.cmd_head = (g_srv.cmd_head + 1) % 16;
+                g_srv.cmd_count--;
+            }
+            LeaveCriticalSection(&g_srv.lock);
+            json_esc_str(txt, etxt, sizeof(etxt));
+            char out[4300];
+            snprintf(out, sizeof(out), "{\"cmd\":\"%s\",\"text\":\"%s\"}", cmd, etxt);
+            send_http(cc, 200, "OK", "application/json", out, strlen(out));
+        } else if (strcmp(method, "GET") == 0 && strcmp(path, "/api/theme") == 0) {
+            char tm[16] = "auto", pn[24] = "sandstone";
+            EnterCriticalSection(&g_srv.lock);
+            if (g_srv.theme_mode[0]) snprintf(tm, sizeof(tm), "%s", g_srv.theme_mode);
+            if (g_srv.palette_name[0]) snprintf(pn, sizeof(pn), "%s", g_srv.palette_name);
+            LeaveCriticalSection(&g_srv.lock);
+            char out[128];
+            snprintf(out, sizeof(out), "{\"mode\":\"%s\",\"palette\":\"%s\"}", tm, pn);
+            send_http(cc, 200, "OK", "application/json", out, strlen(out));
         } else if (strcmp(method, "POST") == 0 && strcmp(path, "/api/register") == 0) {
             char node_id[64], dtype[32], caps[128];
             extract_json_str(body, "node_id", node_id, sizeof(node_id), "phone-web");
@@ -731,6 +771,17 @@ static void handle_client(SOCKET c, const char *peer_ip) {
             if (resp && g_srv.daemon_fn &&
                 g_srv.daemon_fn("POST", "/chat", body, resp, 32768) == 0 && resp[0]) {
                 send_http(cc, 200, "OK", "application/json", resp, strlen(resp));
+                if (g_srv.chat_sync_cb) {
+                    char *um = (char *)calloc(1, 4096);
+                    char *ar = (char *)calloc(1, 16384);
+                    if (um && ar) {
+                        extract_json_str(body, "text", um, 4096, "");
+                        extract_json_str(resp, "response", ar, 16384, "");
+                        if (um[0] || ar[0]) g_srv.chat_sync_cb(um, ar);
+                    }
+                    free(um);
+                    free(ar);
+                }
             } else {
                 const char *err = "{\"error\":\"daemon_unavailable\"}";
                 send_http(cc, 502, "Bad Gateway", "application/json", err, strlen(err));
@@ -929,4 +980,36 @@ int lila_companion_ip_count(void) {
     int c = g_srv.ip_count;
     LeaveCriticalSection(&g_srv.lock);
     return c;
+}
+
+void lila_companion_push_cmd(const char *cmd, const char *text) {
+    if (!g_srv.lock_init || !cmd || !cmd[0]) return;
+    EnterCriticalSection(&g_srv.lock);
+    int tail = (g_srv.cmd_head + g_srv.cmd_count) % 16;
+    if (g_srv.cmd_count == 16) {
+        g_srv.cmd_head = (g_srv.cmd_head + 1) % 16;
+        g_srv.cmd_count = 15;
+        tail = (g_srv.cmd_head + g_srv.cmd_count) % 16;
+    }
+    snprintf(g_srv.cmd_q[tail].cmd, sizeof(g_srv.cmd_q[tail].cmd), "%s", cmd);
+    snprintf(g_srv.cmd_q[tail].text, sizeof(g_srv.cmd_q[tail].text), "%s", text ? text : "");
+    g_srv.cmd_count++;
+    LeaveCriticalSection(&g_srv.lock);
+}
+
+void lila_companion_set_theme(const char *mode, const char *palette) {
+    if (!g_srv.lock_init) return;
+    char json[128];
+    EnterCriticalSection(&g_srv.lock);
+    if (mode && mode[0]) snprintf(g_srv.theme_mode, sizeof(g_srv.theme_mode), "%s", mode);
+    if (palette && palette[0]) snprintf(g_srv.palette_name, sizeof(g_srv.palette_name), "%s", palette);
+    snprintf(json, sizeof(json), "{\"mode\":\"%s\",\"palette\":\"%s\"}",
+             g_srv.theme_mode[0] ? g_srv.theme_mode : "auto",
+             g_srv.palette_name[0] ? g_srv.palette_name : "sandstone");
+    LeaveCriticalSection(&g_srv.lock);
+    lila_companion_push_cmd("theme", json);
+}
+
+void lila_companion_set_chat_sync_cb(void (*cb)(const char *user_msg, const char *ai_reply)) {
+    g_srv.chat_sync_cb = cb;
 }
