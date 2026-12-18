@@ -775,6 +775,9 @@ static int build_oai_request_body(
     o += (size_t)snprintf(out_buf + o, out_cap - o,
         "{\"model\":\"%s\",\"stream\":true,\"temperature\":%.2f",
         im->model, params ? params->temperature : 0.55f);
+    if (strstr(im->host, "googleapis.com") || strstr(im->model, "gemini")) {
+        o += (size_t)snprintf(out_buf + o, out_cap - o, ",\"reasoning_effort\":\"low\"");
+    }
     if (params && params->max_new_tokens > 0) {
         o += (size_t)snprintf(out_buf + o, out_cap - o, ",\"max_tokens\":%u", params->max_new_tokens);
     }

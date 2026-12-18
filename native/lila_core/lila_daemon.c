@@ -1227,10 +1227,12 @@ static int run_chat_with_tools_ex(
                 snprintf(exec_out, 16384, "{\"ok\":true,\"already_executed\":true,\"note\":\"Already succeeded — do not repeat.\"}");
                 hrc = 0;
             } else {
-                char tstep[160];
-                snprintf(tstep, sizeof(tstep), "%s%s(%s)... ",
-                         thought_buf[0] ? "\n" : "", tc->tool, tc->target[0] ? tc->target : "-");
-                append_and_emit_thought(&tctx, tstep, strlen(tstep));
+                if (!thought_buf[0]) {
+                    char tstep[160];
+                    snprintf(tstep, sizeof(tstep), "Running %s(%s)...",
+                             tc->tool, tc->target[0] ? tc->target : "-");
+                    append_and_emit_thought(&tctx, tstep, strlen(tstep));
+                }
                 int is_sb_tool = (strcmp(tc->tool, "sandbox_write") == 0 ||
                                   strcmp(tc->tool, "sandbox_run") == 0 ||
                                   strcmp(tc->tool, "skill_author") == 0);
