@@ -4591,7 +4591,7 @@ static void update_main_region_and_controls(void) {
     if (w <= 0 || h <= 0) return;
 
     HDC hdc = GetDC(g.hwnd_main);
-    float rad = (float)S(g.tucked ? 14 : (g.expanded ? 16 : 18));
+    float rad = g.tucked ? (float)S(14) : (g.expanded ? (float)S(22) : ((float)w * (112.0f / 512.0f)));
     HRGN rgn = lila_make_rounded_hrgn(&g.gp, hdc, w, h, rad);
     ReleaseDC(g.hwnd_main, hdc);
     SetWindowRgn(g.hwnd_main, rgn, TRUE);
@@ -4599,11 +4599,7 @@ static void update_main_region_and_controls(void) {
     /* Compute exact hit rectangles matching MainForm.cs */
     int hdr_h = S(64);
     if (!g.expanded || g.tucked) {
-        int asz = S(36);
-        int ax = (w - asz) / 2;
-        int ay = (h - asz) / 2 - S(2);
-        if (ay < S(6)) ay = S(6);
-        g.rc_avatar = (RECT){ ax, ay, ax + asz, ay + asz };
+        g.rc_avatar = (RECT){ 0, 0, w, h };
         ShowWindow(g.hwnd_edit, SW_HIDE);
         return;
     }
@@ -5043,12 +5039,20 @@ static void paint_main_window(HWND hwnd, HDC target_dc) {
                 g.eq_phase, g.visual_state
             };
             lila_draw_icon_button(&g.gp, gr, 0.0f, 0.0f, (float)w, (float)h, &tab);
+        } else if (!g.expanded) {
+            /* Untucked 64x64 collapsed widget: ONLY the clean full-size Lila App Icon */
+            lila_draw_app_icon(&g.gp, gr, 0.0f, 0.0f, (float)w, (float)h);
+            if (g.visual_state == LILA_VIS_LISTENING || g.visual_state == LILA_VIS_SPEAKING) {
+                int eqW = S(22), eqH = S(12);
+                lila_draw_equalizer(&g.gp, gr, (float)((w - eqW) / 2), (float)(h - eqH - S(4)),
+                                    (float)eqW, (float)eqH, g.visual_state, g.eq_phase);
+            }
         } else {
             lila_fill_rounded_box(&g.gp, gr, 0.5f, 0.5f, (float)(w - 1), (float)(h - 1),
-                                  (g.expanded ? 22.0f : 32.0f) * g.dpi_scale, g.gp_bg, g.gp_pal_border, 1.2f);
+                                  22.0f * g.dpi_scale, g.gp_bg, g.gp_pal_border, 1.2f);
             /* Ambient room-palette top wash so the selected palette is visible even on super-black */
             GpPath *tp = lila_make_rounded_rect(&g.gp, 1.0f, 1.0f, (float)(w - 2), (float)(h - 2),
-                                                (g.expanded ? 22.0f : 32.0f) * g.dpi_scale);
+                                                22.0f * g.dpi_scale);
             if (tp) {
                 GpRectF wrf = { 0.0f, 0.0f, (float)w, (float)S(110) };
                 GpLineGradient *wg = NULL;
@@ -5069,19 +5073,14 @@ static void paint_main_window(HWND hwnd, HDC target_dc) {
                 if (flash_t >= 1.0f) { g.flashing_mute = 0; flash_t = 0.0f; }
             }
 
-            /* Plasma Orb Avatar */
+            /* Header Lila Icon */
             lila_draw_avatar(&g.gp, gr,
                              (float)g.rc_avatar.left, (float)g.rc_avatar.top,
                              (float)(g.rc_avatar.right - g.rc_avatar.left),
                              (float)(g.rc_avatar.bottom - g.rc_avatar.top),
                              g.visual_state, g.is_muted, g.orb_phase, g.flashing_mute, flash_t);
 
-            if (!g.expanded) {
-                /* Collapsed equalizer below avatar when Listening/Speaking */
-                int eqW = S(22), eqH = S(14);
-                lila_draw_equalizer(&g.gp, gr, (float)((w - eqW) / 2), (float)(h - eqH - S(4)),
-                                    (float)eqW, (float)eqH, g.visual_state, g.eq_phase);
-            } else {
+            {
                 /* Expanded Header: "Lila", 7x7 dot, status text, EQ, Mute / More / Tuck */
                 SetBkMode(mem_dc, TRANSPARENT);
                 int left = S(62);
