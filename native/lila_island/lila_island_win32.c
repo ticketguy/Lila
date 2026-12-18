@@ -155,8 +155,18 @@ int lila_hal_random_bytes(uint8_t *out, size_t len) {
 #define CHAT_TEXT_CAP  16384
 
 typedef struct {
+    char tool[40];
+    char target[80];
+    char status[16];
+    char result[512];
+    int  result_open;
+    RECT row_rect;
+} ChatActionItem;
+
+typedef struct {
     int  kind; /* 0=Lila, 1=User, 2=Warning */
     int  highlighted;
+    int  is_thinking;
     RECT bubble_rect;
     RECT artifact_rect;
     RECT thought_rect;
@@ -164,8 +174,10 @@ typedef struct {
     RECT deny_rect;
     char artifact_name[128];
     char artifact_winpath[512];
-    char thought[512];
+    char thought[2048];
     int  thought_open;
+    ChatActionItem actions[8];
+    int  action_count;
     char tool_steps[256];
     char approval_id[48];
     char approval_tool[64];
@@ -2292,7 +2304,9 @@ typedef struct {
 
 typedef struct {
     char tool[64];
+    char target[80];
     char status[24];
+    char output[512];
 } ToolEventPost;
 
 typedef struct {
@@ -2323,7 +2337,9 @@ static void on_chat_sse_line(const char *line, void *user_ctx) {
         ToolEventPost *tp = (ToolEventPost *)calloc(1, sizeof(ToolEventPost));
         if (tp) {
             json_extract_str(p, "tool", tp->tool, sizeof(tp->tool));
+            json_extract_str(p, "target", tp->target, sizeof(tp->target));
             json_extract_str(p, "status", tp->status, sizeof(tp->status));
+            json_extract_str(p, "output", tp->output, sizeof(tp->output));
             if (tp->tool[0]) PostMessageW(g.hwnd_main, WM_LILA_TOOL_EVENT, 0, (LPARAM)tp);
             else free(tp);
         }
@@ -4063,10 +4079,6 @@ static LRESULT CALLBACK caption_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             if (g.gp.CreateFromHDC(mdc, &gr) == 0 && gr) {
                 /* Clear with exact LWA_COLORKEY transparent pixel RGB(1,2,3) -> ZERO outer rectangle! */
                 g.gp.GraphicsClear(gr, GP_ARGB(255, 1, 2, 3));
-                if (has_cap) {
-                    lila_fill_rounded_box(&g.gp, gr, 1.0f, 1.0f, (float)(w - 2), (float)(S(32)),
-                                          16.0f * g.dpi_scale, g.gp_pill, g.gp_pal_border, 1.0f);
-                }
                 lila_draw_dynamic_island_pill(&g.gp, gr, (float)px, (float)py, (float)pill_w, (float)pill_h,
                                               g.dpi_scale, g.visual_state, !active_voice, g.orb_phase);
                 g.gp.DeleteGraphics(gr);
@@ -4075,10 +4087,13 @@ static LRESULT CALLBACK caption_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             SetBkMode(mdc, TRANSPARENT);
             if (has_cap) {
                 SelectObject(mdc, g.f_bubble);
-                SetTextColor(mdc, g.col_text);
                 wchar_t cline[600];
                 _snwprintf(cline, 600, L"%hs: %hs", g.caption_speaker, g.caption_text);
+                RECT cr_sh = { S(15), 2, w - S(13), S(34) };
+                SetTextColor(mdc, RGB(0, 0, 0));
+                DrawTextW(mdc, cline, -1, &cr_sh, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
                 RECT cr = { S(14), 1, w - S(14), S(33) };
+                SetTextColor(mdc, g.col_text);
                 DrawTextW(mdc, cline, -1, &cr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
             }
 
@@ -5007,20 +5022,37 @@ static void paint_conversation_bubbles(HDC hdc, GpGraphics *gr) {
         if (tw < S(24)) tw = S(24);
         if (th < S(16)) th = S(16);
         int extra_thought = 0;
-        if (g.msgs[i].thought[0]) {
+        int has_think_panel = (g.msgs[i].is_thinking || g.msgs[i].thought[0] || g.msgs[i].action_count > 0);
+        if (has_think_panel) {
             if (g.msgs[i].thought_open) {
-                wchar_t wt[512];
-                MultiByteToWideChar(CP_UTF8, 0, g.msgs[i].thought, -1, wt, 512);
-                RECT trm = { 0, 0, maxTextW - S(12), 0 };
-                SelectObject(hdc, g.f_footer);
-                DrawTextW(hdc, wt, -1, &trm, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
-                SelectObject(hdc, g.f_bubble);
-                extra_thought = trm.bottom + S(26);
+                extra_thought = S(22);
+                if (g.msgs[i].thought[0]) {
+                    wchar_t wt[1024];
+                    MultiByteToWideChar(CP_UTF8, 0, g.msgs[i].thought, -1, wt, 1024);
+                    RECT trm = { 0, 0, maxTextW - S(12), 0 };
+                    SelectObject(hdc, g.f_footer);
+                    DrawTextW(hdc, wt, -1, &trm, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+                    SelectObject(hdc, g.f_bubble);
+                    extra_thought += trm.bottom + S(6);
+                }
+                for (int k = 0; k < g.msgs[i].action_count; ++k) {
+                    extra_thought += S(20);
+                    if (g.msgs[i].actions[k].result_open && g.msgs[i].actions[k].result[0]) {
+                        wchar_t wr[512];
+                        MultiByteToWideChar(CP_UTF8, 0, g.msgs[i].actions[k].result, -1, wr, 512);
+                        RECT rrm = { 0, 0, maxTextW - S(20), 0 };
+                        SelectObject(hdc, g.f_footer);
+                        DrawTextW(hdc, wr, -1, &rrm, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+                        SelectObject(hdc, g.f_bubble);
+                        extra_thought += rrm.bottom + S(8);
+                    }
+                }
+                extra_thought += S(6);
             } else {
                 extra_thought = S(24);
             }
         }
-        int extra_tools = g.msgs[i].tool_steps[0] ? S(24) : 0;
+        int extra_tools = (!has_think_panel && g.msgs[i].tool_steps[0]) ? S(24) : 0;
         int extra_art   = g.msgs[i].artifact_name[0] ? S(30) : 0;
         int extra_app   = g.msgs[i].approval_id[0] ? S(34) : 0;
         if ((extra_art || extra_app || extra_tools || extra_thought) && tw < S(190)) tw = S(190);
@@ -5066,47 +5098,113 @@ static void paint_conversation_bubbles(HDC hdc, GpGraphics *gr) {
             }
             MultiByteToWideChar(CP_UTF8, 0, disp, -1, wbuf, CHAT_TEXT_CAP);
             int th_h = 0;
-            if (g.msgs[i].thought[0]) {
+            int has_think_panel = (g.msgs[i].is_thinking || g.msgs[i].thought[0] || g.msgs[i].action_count > 0);
+            for (int k = 0; k < 8; ++k) SetRectEmpty(&g.msgs[i].actions[k].row_rect);
+            if (has_think_panel) {
                 if (g.msgs[i].thought_open) {
-                    wchar_t wt[512];
-                    MultiByteToWideChar(CP_UTF8, 0, g.msgs[i].thought, -1, wt, 512);
-                    RECT trm = { 0, 0, bw - padX * 2 - S(12), 0 };
+                    th_h = S(22);
+                    int cot_h = 0;
+                    if (g.msgs[i].thought[0]) {
+                        wchar_t wt[1024];
+                        MultiByteToWideChar(CP_UTF8, 0, g.msgs[i].thought, -1, wt, 1024);
+                        RECT trm = { 0, 0, bw - padX * 2 - S(12), 0 };
+                        SelectObject(hdc, g.f_footer);
+                        DrawTextW(hdc, wt, -1, &trm, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+                        SelectObject(hdc, g.f_bubble);
+                        cot_h = trm.bottom + S(6);
+                        th_h += cot_h;
+                    }
+                    int act_hs[8] = {0}, res_hs[8] = {0};
+                    for (int k = 0; k < g.msgs[i].action_count; ++k) {
+                        act_hs[k] = S(20);
+                        th_h += act_hs[k];
+                        if (g.msgs[i].actions[k].result_open && g.msgs[i].actions[k].result[0]) {
+                            wchar_t wr[512];
+                            MultiByteToWideChar(CP_UTF8, 0, g.msgs[i].actions[k].result, -1, wr, 512);
+                            RECT rrm = { 0, 0, bw - padX * 2 - S(20), 0 };
+                            SelectObject(hdc, g.f_footer);
+                            DrawTextW(hdc, wr, -1, &rrm, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+                            SelectObject(hdc, g.f_bubble);
+                            res_hs[k] = rrm.bottom + S(8);
+                            th_h += res_hs[k];
+                        }
+                    }
+                    th_h += S(6);
+                    RECT rth = { bx + padX, y + padY, bx + bw - padX, y + padY + th_h - S(4) };
+                    lila_fill_rounded_box(&g.gp, gr, (float)rth.left, (float)rth.top,
+                                          (float)(rth.right - rth.left), (float)(rth.bottom - rth.top),
+                                          6.0f * g.dpi_scale, g.gp_pal_tint, g.gp_pal_border, 1.0f);
+                    RECT hdr_r = { rth.left + S(6), rth.top + S(2), rth.right - S(6), rth.top + S(20) };
+                    g.msgs[i].thought_rect = hdr_r;
                     SelectObject(hdc, g.f_footer);
-                    DrawTextW(hdc, wt, -1, &trm, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+                    SetTextColor(hdc, g.col_accent2);
+                    wchar_t wh[96];
+                    _snwprintf(wh, 96, L"▾ %ls (%d actions)", g.msgs[i].is_thinking ? L"Thinking..." : L"Thought", g.msgs[i].action_count);
+                    DrawTextW(hdc, wh, -1, &hdr_r, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                    int cy = rth.top + S(22);
+                    if (g.msgs[i].thought[0]) {
+                        RECT body_r = { rth.left + S(6), cy, rth.right - S(6), cy + cot_h };
+                        wchar_t wt[1024];
+                        MultiByteToWideChar(CP_UTF8, 0, g.msgs[i].thought, -1, wt, 1024);
+                        SetTextColor(hdc, g.col_text);
+                        DrawTextW(hdc, wt, -1, &body_r, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
+                        cy += cot_h;
+                    }
+                    for (int k = 0; k < g.msgs[i].action_count; ++k) {
+                        const ChatActionItem *ac = &g.msgs[i].actions[k];
+                        RECT ar = { rth.left + S(6), cy, rth.right - S(6), cy + act_hs[k] - S(2) };
+                        g.msgs[i].actions[k].row_rect = ar;
+                        lila_fill_rounded_box(&g.gp, gr, (float)ar.left, (float)ar.top,
+                                              (float)(ar.right - ar.left), (float)(ar.bottom - ar.top),
+                                              4.0f * g.dpi_scale, g.gp_pill, 0, 0.0f);
+                        const wchar_t *ico = (strcmp(ac->status, "ok") == 0) ? L"✓" : (strcmp(ac->status, "error") == 0 ? L"✕" : L"⏳");
+                        const wchar_t *car = ac->result_open ? L"▾" : L"▸";
+                        wchar_t albl[160];
+                        _snwprintf(albl, 160, L"%ls %ls %hs(%hs)", car, ico, ac->tool, ac->target[0] ? ac->target : "-");
+                        SetTextColor(hdc, (strcmp(ac->status, "error") == 0) ? RGB(255, 145, 145) : g.col_accent);
+                        RECT atl = { ar.left + S(5), ar.top, ar.right - S(5), ar.bottom };
+                        DrawTextW(hdc, albl, -1, &atl, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                        cy += act_hs[k];
+                        if (ac->result_open && ac->result[0]) {
+                            RECT rr = { rth.left + S(12), cy, rth.right - S(8), cy + res_hs[k] - S(2) };
+                            wchar_t wr[512];
+                            MultiByteToWideChar(CP_UTF8, 0, ac->result, -1, wr, 512);
+                            SetTextColor(hdc, g.col_mute);
+                            DrawTextW(hdc, wr, -1, &rr, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
+                            cy += res_hs[k];
+                        }
+                    }
                     SelectObject(hdc, g.f_bubble);
-                    th_h = trm.bottom + S(26);
                 } else {
                     th_h = S(24);
-                }
-                RECT rth = { bx + padX, y + padY, bx + bw - padX, y + padY + th_h - S(4) };
-                g.msgs[i].thought_rect = rth;
-                lila_fill_rounded_box(&g.gp, gr, (float)rth.left, (float)rth.top,
-                                      (float)(rth.right - rth.left), (float)(rth.bottom - rth.top),
-                                      6.0f * g.dpi_scale, g.gp_pal_tint, g.gp_pal_border, 1.0f);
-                SelectObject(hdc, g.f_footer);
-                SetTextColor(hdc, g.col_accent2);
-                if (g.msgs[i].thought_open) {
-                    RECT hdr_r = { rth.left + S(6), rth.top + S(2), rth.right - S(6), rth.top + S(18) };
-                    DrawTextW(hdc, L"▾ Thought", -1, &hdr_r, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-                    RECT body_r = { rth.left + S(6), rth.top + S(18), rth.right - S(6), rth.bottom - S(3) };
-                    wchar_t wt[512];
-                    MultiByteToWideChar(CP_UTF8, 0, g.msgs[i].thought, -1, wt, 512);
-                    SetTextColor(hdc, g.col_text);
-                    DrawTextW(hdc, wt, -1, &body_r, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
-                } else {
-                    char th_hdr[96];
-                    snprintf(th_hdr, sizeof(th_hdr), "▸ Thought: %.64s", g.msgs[i].thought);
-                    for (char *cp = th_hdr; *cp; ++cp) if (*cp == '\n' || *cp == '\r') *cp = ' ';
-                    wchar_t wh[96];
-                    MultiByteToWideChar(CP_UTF8, 0, th_hdr, -1, wh, 96);
+                    RECT rth = { bx + padX, y + padY, bx + bw - padX, y + padY + th_h - S(4) };
+                    g.msgs[i].thought_rect = rth;
+                    lila_fill_rounded_box(&g.gp, gr, (float)rth.left, (float)rth.top,
+                                          (float)(rth.right - rth.left), (float)(rth.bottom - rth.top),
+                                          6.0f * g.dpi_scale, g.gp_pal_tint, g.gp_pal_border, 1.0f);
+                    SelectObject(hdc, g.f_footer);
+                    SetTextColor(hdc, g.col_accent2);
+                    wchar_t wh[128];
+                    if (g.msgs[i].action_count > 0) {
+                        _snwprintf(wh, 128, L"▸ %ls · %d action%s (tap to view)",
+                                   g.msgs[i].is_thinking ? L"Thinking..." : L"Thought",
+                                   g.msgs[i].action_count, g.msgs[i].action_count == 1 ? L"" : L"s");
+                    } else if (g.msgs[i].thought[0]) {
+                        char th_hdr[96];
+                        snprintf(th_hdr, sizeof(th_hdr), "▸ %s: %.56s", g.msgs[i].is_thinking ? "Thinking" : "Thought", g.msgs[i].thought);
+                        for (char *cp = th_hdr; *cp; ++cp) if (*cp == '\n' || *cp == '\r') *cp = ' ';
+                        MultiByteToWideChar(CP_UTF8, 0, th_hdr, -1, wh, 128);
+                    } else {
+                        _snwprintf(wh, 128, L"▸ Thinking... (tap to view CoT & actions)");
+                    }
                     RECT hdr_r = { rth.left + S(6), rth.top, rth.right - S(6), rth.bottom };
                     DrawTextW(hdc, wh, -1, &hdr_r, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                    SelectObject(hdc, g.f_bubble);
                 }
-                SelectObject(hdc, g.f_bubble);
             } else {
                 SetRectEmpty(&g.msgs[i].thought_rect);
             }
-            int tool_h = g.msgs[i].tool_steps[0] ? S(24) : 0;
+            int tool_h = (!has_think_panel && g.msgs[i].tool_steps[0]) ? S(24) : 0;
             int art_h  = g.msgs[i].artifact_name[0] ? S(30) : 0;
             int app_h  = g.msgs[i].approval_id[0] ? S(34) : 0;
             if (tool_h) {
@@ -5346,6 +5444,9 @@ static void submit_chat_text(const char *s) {
     append_chat_msg(1, s);
     append_chat_msg(0, "");
     g.streaming_idx = g.msg_count - 1;
+    if (g.streaming_idx >= 0 && g.streaming_idx < g.msg_count) {
+        g.msgs[g.streaming_idx].is_thinking = 1;
+    }
     g.visual_state = LILA_VIS_THINKING;
     snprintf(g.status_text, sizeof(g.status_text), "Thinking...");
     snprintf(g.dyn_title, sizeof(g.dyn_title), "Thinking...");
@@ -6409,10 +6510,20 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             if (g.expanded && !g.tucked) {
                 POINT pt = { x, y };
                 for (int i = 0; i < g.msg_count; ++i) {
-                    if (g.msgs[i].thought[0] && PtInRect(&g.msgs[i].thought_rect, pt)) {
+                    int has_think_panel = (g.msgs[i].is_thinking || g.msgs[i].thought[0] || g.msgs[i].action_count > 0);
+                    if (has_think_panel && PtInRect(&g.msgs[i].thought_rect, pt)) {
                         g.msgs[i].thought_open = !g.msgs[i].thought_open;
                         InvalidateRect(hwnd, NULL, FALSE);
                         return 0;
+                    }
+                    if (g.msgs[i].thought_open) {
+                        for (int k = 0; k < g.msgs[i].action_count; ++k) {
+                            if (PtInRect(&g.msgs[i].actions[k].row_rect, pt)) {
+                                g.msgs[i].actions[k].result_open = !g.msgs[i].actions[k].result_open;
+                                InvalidateRect(hwnd, NULL, FALSE);
+                                return 0;
+                            }
+                        }
                     }
                     if (g.msgs[i].artifact_winpath[0] && PtInRect(&g.msgs[i].artifact_rect, pt)) {
                         wchar_t wp[512];
@@ -6608,6 +6719,25 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     if (cur + strlen(tp->tool) + 8 < sizeof(g.msgs[0].tool_steps)) {
                         snprintf(g.msgs[idx].tool_steps + cur, sizeof(g.msgs[0].tool_steps) - cur,
                                  "%s%s%s", cur > 0 ? " → " : "", ico, tp->tool);
+                    }
+                    int slot = -1;
+                    for (int k = g.msgs[idx].action_count - 1; k >= 0; --k) {
+                        if (strcmp(g.msgs[idx].actions[k].tool, tp->tool) == 0 &&
+                            strcmp(g.msgs[idx].actions[k].target, tp->target) == 0) {
+                            slot = k;
+                            break;
+                        }
+                    }
+                    if (slot < 0 && g.msgs[idx].action_count < 8) {
+                        slot = g.msgs[idx].action_count++;
+                        snprintf(g.msgs[idx].actions[slot].tool, sizeof(g.msgs[0].actions[0].tool), "%s", tp->tool);
+                        snprintf(g.msgs[idx].actions[slot].target, sizeof(g.msgs[0].actions[0].target), "%s", tp->target);
+                    }
+                    if (slot >= 0) {
+                        snprintf(g.msgs[idx].actions[slot].status, sizeof(g.msgs[0].actions[0].status), "%s", tp->status);
+                        if (tp->output[0]) {
+                            snprintf(g.msgs[idx].actions[slot].result, sizeof(g.msgs[0].actions[0].result), "%s", tp->output);
+                        }
                     }
                 }
                 InvalidateRect(hwnd, NULL, FALSE);
@@ -7030,6 +7160,9 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         case WM_LILA_CHAT_DONE: {
             char *reply = (char *)lp;
             int spoken = 0;
+            if (g.streaming_idx >= 0 && g.streaming_idx < g.msg_count) {
+                g.msgs[g.streaming_idx].is_thinking = 0;
+            }
             if (wp == 1 && reply && reply[0]) {
                 if (g.streaming_idx >= 0 && g.streaming_idx < g.msg_count) {
                     snprintf(g.msgs[g.streaming_idx].text, CHAT_TEXT_CAP, "%s", reply);

@@ -1757,6 +1757,16 @@ static int run_chat_with_tools_ex(
                              (arc >= 0) ? "true" : "false", dev, act, st);
                     hrc = 0;
                 }
+            } else if (strcmp(tc->tool, "sandbox_run") == 0 &&
+                       (strncmp(tc->target, "open ", 5) == 0 ||
+                        strncmp(tc->target, "start ", 6) == 0 ||
+                        strncmp(tc->target, "explorer ", 9) == 0 ||
+                        strncmp(tc->content, "open ", 5) == 0 ||
+                        strncmp(tc->content, "start ", 6) == 0)) {
+                snprintf(exec_out, 16384,
+                         "{\"error\":\"use_host_open_for_os_apps\","
+                         "\"hint\":\"Do not use sandbox_run to open PC apps or files; call host_open instead.\"}");
+                hrc = -1;
             } else {
 #ifndef _WIN32
                 pthread_mutex_lock(&d->state_mu);

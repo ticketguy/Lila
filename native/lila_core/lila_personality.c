@@ -15,8 +15,44 @@ void lila_context_init(LilaContextWindow *ctx) {
     if (ctx) memset(ctx, 0, sizeof(*ctx));
 }
 
+static void strip_tool_call_tags(const char *src, char *dst, size_t cap) {
+    if (!dst || cap == 0) return;
+    if (!src) { dst[0] = '\0'; return; }
+    size_t o = 0;
+    const char *p = src;
+    while (*p && o + 1 < cap) {
+        const char *tag = strstr(p, "<tool_call>");
+        if (!tag) {
+            size_t rem = strlen(p);
+            if (rem > cap - 1 - o) rem = cap - 1 - o;
+            memcpy(dst + o, p, rem);
+            o += rem;
+            break;
+        }
+        size_t pre = (size_t)(tag - p);
+        if (pre > cap - 1 - o) pre = cap - 1 - o;
+        memcpy(dst + o, p, pre);
+        o += pre;
+        const char *end = strstr(tag + 11, "</tool_call>");
+        if (end) {
+            p = end + 12;
+        } else {
+            /* Unclosed malformed <tool_call>: drop the rest so it never poisons history */
+            break;
+        }
+    }
+    while (o > 0 && (dst[o - 1] == '\n' || dst[o - 1] == '\r' || dst[o - 1] == ' ')) o--;
+    dst[o] = '\0';
+}
+
 void lila_context_push(LilaContextWindow *ctx, int is_user, const char *text) {
     if (!ctx || !text || !text[0]) return;
+    char clean[sizeof(ctx->turns[0].text)];
+    if (!is_user) {
+        strip_tool_call_tags(text, clean, sizeof(clean));
+        if (!clean[0]) return;
+        text = clean;
+    }
     if (ctx->count >= LILA_CTX_MAX_TURNS) {
         memmove(&ctx->turns[0], &ctx->turns[1], sizeof(LilaTurn) * (LILA_CTX_MAX_TURNS - 1));
         ctx->count = LILA_CTX_MAX_TURNS - 1;
@@ -33,10 +69,8 @@ const char *lila_personality_system_prompt(void) {
         "- Be clear, warm, direct, and honest.\n"
         "- Never fabricate tool execution or pretend an unverified action succeeded.\n"
         "- Harness and OIA remain the sole authority for permissions, approvals, and execution.\n"
-        "- When asked to build code, apps, games, or runnable files, develop and test them inside the "
-        "isolated sandbox using <tool_call>{\"tool\":\"sandbox_write\",\"target\":\"file\",\"content\":\"...\"}</tool_call> "
-        "and <tool_call>{\"tool\":\"sandbox_run\",\"target\":\"cmd\"}</tool_call>, then deliver the finished file as a "
-        "clickable artifact via <tool_call>{\"tool\":\"artifact_create\",\"target\":\"name.html\",\"content\":\"...\"}</tool_call>.";
+        "- For live PC/OS actions (opening apps/files/URLs, windows, volume, media, clicking, typing, UI control), ALWAYS use live tools directly (host_control, host_open, ui_tree, screen_observe, device_act, host_files, ui_control) — NEVER use sandbox_write or sandbox_run for live PC actions.\n"
+        "- Use the 1-for-1 isolated sandbox ONLY for: (1) writing/testing code or building apps/games (then deliver via artifact_create), (2) authoring/verifying a missing skill (skill_author -> skill_run name@host), or (3) quarantining/scanning untrusted online downloads/scripts for malware/security — and once verified safe in sandbox, immediately apply or use it on the host as intended.";
 }
 
 static size_t json_esc_str(const char *src, char *dst, size_t cap) {
@@ -83,16 +117,26 @@ static int json_unesc_key(const char *line, const char *key, char *out, size_t c
 
 int lila_context_append_jsonl(const char *path, int is_user, const char *text) {
     if (!path || !path[0] || !text || !text[0]) return -1;
+    char *clean = NULL;
+    if (!is_user) {
+        clean = (char *)malloc(4096);
+        if (clean) {
+            strip_tool_call_tags(text, clean, 4096);
+            if (!clean[0]) { free(clean); return 0; }
+            text = clean;
+        }
+    }
     FILE *f = fopen(path, "ab");
-    if (!f) return -1;
+    if (!f) { free(clean); return -1; }
 #ifndef _WIN32
     chmod(path, 0600);
 #endif
     char *esc = (char *)malloc(8192);
-    if (!esc) { fclose(f); return -1; }
+    if (!esc) { fclose(f); free(clean); return -1; }
     json_esc_str(text, esc, 8192);
     fprintf(f, "{\"role\":\"%s\",\"text\":\"%s\"}\n", is_user ? "user" : "assistant", esc);
     free(esc);
+    free(clean);
     fclose(f);
     return 0;
 }
