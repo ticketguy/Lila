@@ -75,6 +75,7 @@
 #define WM_LILA_TOOL_EVENT   (WM_APP + 19)
 #define WM_LILA_APPROVAL     (WM_APP + 20)
 #define WM_LILA_BG_EVENT     (WM_APP + 21)
+#define WM_LILA_THOUGHT      (WM_APP + 22)
 
 #define ID_INPUT_EDIT        101
 #define ID_ENROLL_P1         201
@@ -143,10 +144,13 @@ typedef struct {
     int  highlighted;
     RECT bubble_rect;
     RECT artifact_rect;
+    RECT thought_rect;
     RECT approve_rect;
     RECT deny_rect;
     char artifact_name[128];
     char artifact_winpath[512];
+    char thought[512];
+    int  thought_open;
     char tool_steps[256];
     char approval_id[48];
     char approval_tool[64];
@@ -2057,7 +2061,12 @@ static void on_chat_sse_line(const char *line, void *user_ctx) {
     if (strncmp(p, "data:", 5) != 0) return;
     p += 5;
     while (*p == ' ') p++;
-    if (strstr(p, "\"answer_delta\"")) {
+    if (strstr(p, "\"thought\"")) {
+        char delta[512] = {0};
+        if (json_extract_str(p, "delta", delta, sizeof(delta)) && delta[0]) {
+            PostMessageW(g.hwnd_main, WM_LILA_THOUGHT, 0, (LPARAM)_strdup(delta));
+        }
+    } else if (strstr(p, "\"answer_delta\"")) {
         char delta[512] = {0};
         if (json_extract_str(p, "delta", delta, sizeof(delta)) && delta[0]) {
             size_t cur = strlen(acc->final_reply);
@@ -2090,6 +2099,14 @@ static void on_chat_sse_line(const char *line, void *user_ctx) {
             PostMessageW(g.hwnd_main, WM_LILA_ARTIFACT, 0, (LPARAM)ap);
         }
     } else if (strstr(p, "\"answer_done\"")) {
+        char *th = (char *)calloc(1, 512);
+        if (th) {
+            if (json_extract_str(p, "thought_summary", th, 512) && th[0]) {
+                PostMessageW(g.hwnd_main, WM_LILA_THOUGHT, 1, (LPARAM)th);
+            } else {
+                free(th);
+            }
+        }
         char *full = (char *)calloc(1, CHAT_TEXT_CAP);
         if (full) {
             if (json_extract_str(p, "response", full, CHAT_TEXT_CAP) && full[0]) {
@@ -4500,12 +4517,26 @@ static void paint_conversation_bubbles(HDC hdc, GpGraphics *gr) {
         if (tw > maxTextW) tw = maxTextW;
         if (tw < S(24)) tw = S(24);
         if (th < S(16)) th = S(16);
+        int extra_thought = 0;
+        if (g.msgs[i].thought[0]) {
+            if (g.msgs[i].thought_open) {
+                wchar_t wt[512];
+                MultiByteToWideChar(CP_UTF8, 0, g.msgs[i].thought, -1, wt, 512);
+                RECT trm = { 0, 0, maxTextW - S(12), 0 };
+                SelectObject(hdc, g.f_footer);
+                DrawTextW(hdc, wt, -1, &trm, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+                SelectObject(hdc, g.f_bubble);
+                extra_thought = trm.bottom + S(26);
+            } else {
+                extra_thought = S(24);
+            }
+        }
         int extra_tools = g.msgs[i].tool_steps[0] ? S(24) : 0;
         int extra_art   = g.msgs[i].artifact_name[0] ? S(30) : 0;
         int extra_app   = g.msgs[i].approval_id[0] ? S(34) : 0;
-        if ((extra_art || extra_app || extra_tools) && tw < S(190)) tw = S(190);
+        if ((extra_art || extra_app || extra_tools || extra_thought) && tw < S(190)) tw = S(190);
         b_widths[i]  = tw + padX * 2;
-        b_heights[i] = th + padY * 2 + extra_tools + extra_art + extra_app;
+        b_heights[i] = th + padY * 2 + extra_thought + extra_tools + extra_art + extra_app;
         total_h += b_heights[i] + S(10);
     }
     total_h += padOuter + S(14);
@@ -4538,11 +4569,52 @@ static void paint_conversation_bubbles(HDC hdc, GpGraphics *gr) {
                                   14.0f * g.dpi_scale, col, brd, g.msgs[i].highlighted ? 1.4f : 0.0f);
             g.msgs[i].bubble_rect = (RECT){ bx, y, bx + bw, y + bh };
             MultiByteToWideChar(CP_UTF8, 0, g.msgs[i].text, -1, wbuf, CHAT_TEXT_CAP);
+            int th_h = 0;
+            if (g.msgs[i].thought[0]) {
+                if (g.msgs[i].thought_open) {
+                    wchar_t wt[512];
+                    MultiByteToWideChar(CP_UTF8, 0, g.msgs[i].thought, -1, wt, 512);
+                    RECT trm = { 0, 0, bw - padX * 2 - S(12), 0 };
+                    SelectObject(hdc, g.f_footer);
+                    DrawTextW(hdc, wt, -1, &trm, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+                    SelectObject(hdc, g.f_bubble);
+                    th_h = trm.bottom + S(26);
+                } else {
+                    th_h = S(24);
+                }
+                RECT rth = { bx + padX, y + padY, bx + bw - padX, y + padY + th_h - S(4) };
+                g.msgs[i].thought_rect = rth;
+                lila_fill_rounded_box(&g.gp, gr, (float)rth.left, (float)rth.top,
+                                      (float)(rth.right - rth.left), (float)(rth.bottom - rth.top),
+                                      6.0f * g.dpi_scale, GP_ARGB(255, 20, 26, 40), GP_ARGB(70, 124, 200, 255), 1.0f);
+                SelectObject(hdc, g.f_footer);
+                SetTextColor(hdc, RGB(140, 205, 255));
+                if (g.msgs[i].thought_open) {
+                    RECT hdr_r = { rth.left + S(6), rth.top + S(2), rth.right - S(6), rth.top + S(18) };
+                    DrawTextW(hdc, L"▾ Thought", -1, &hdr_r, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                    RECT body_r = { rth.left + S(6), rth.top + S(18), rth.right - S(6), rth.bottom - S(3) };
+                    wchar_t wt[512];
+                    MultiByteToWideChar(CP_UTF8, 0, g.msgs[i].thought, -1, wt, 512);
+                    SetTextColor(hdc, RGB(175, 188, 214));
+                    DrawTextW(hdc, wt, -1, &body_r, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
+                } else {
+                    char th_hdr[96];
+                    snprintf(th_hdr, sizeof(th_hdr), "▸ Thought: %.64s", g.msgs[i].thought);
+                    for (char *cp = th_hdr; *cp; ++cp) if (*cp == '\n' || *cp == '\r') *cp = ' ';
+                    wchar_t wh[96];
+                    MultiByteToWideChar(CP_UTF8, 0, th_hdr, -1, wh, 96);
+                    RECT hdr_r = { rth.left + S(6), rth.top, rth.right - S(6), rth.bottom };
+                    DrawTextW(hdc, wh, -1, &hdr_r, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                }
+                SelectObject(hdc, g.f_bubble);
+            } else {
+                SetRectEmpty(&g.msgs[i].thought_rect);
+            }
             int tool_h = g.msgs[i].tool_steps[0] ? S(24) : 0;
             int art_h  = g.msgs[i].artifact_name[0] ? S(30) : 0;
             int app_h  = g.msgs[i].approval_id[0] ? S(34) : 0;
             if (tool_h) {
-                RECT tr_step = { bx + padX, y + padY, bx + bw - padX, y + padY + S(20) };
+                RECT tr_step = { bx + padX, y + padY + th_h, bx + bw - padX, y + padY + th_h + S(20) };
                 lila_fill_rounded_box(&g.gp, gr, (float)tr_step.left, (float)tr_step.top,
                                       (float)(tr_step.right - tr_step.left), (float)S(20),
                                       6.0f * g.dpi_scale, GP_ARGB(255, 22, 28, 42), GP_ARGB(60, 94, 224, 160), 1.0f);
@@ -4553,7 +4625,7 @@ static void paint_conversation_bubbles(HDC hdc, GpGraphics *gr) {
                 DrawTextW(hdc, ws, -1, &tr_step, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
                 SelectObject(hdc, g.f_bubble);
             }
-            RECT tr = { bx + padX, y + padY + tool_h, bx + bw - padX, y + bh - padY - art_h - app_h };
+            RECT tr = { bx + padX, y + padY + th_h + tool_h, bx + bw - padX, y + bh - padY - art_h - app_h };
             SetTextColor(hdc, RGB(245, 247, 250));
             DrawTextW(hdc, wbuf, -1, &tr, DT_LEFT | DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX);
             if (art_h) {
@@ -5269,6 +5341,11 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             if (g.expanded && !g.tucked) {
                 POINT pt = { x, y };
                 for (int i = 0; i < g.msg_count; ++i) {
+                    if (g.msgs[i].thought[0] && PtInRect(&g.msgs[i].thought_rect, pt)) {
+                        g.msgs[i].thought_open = !g.msgs[i].thought_open;
+                        InvalidateRect(hwnd, NULL, FALSE);
+                        return 0;
+                    }
                     if (g.msgs[i].artifact_winpath[0] && PtInRect(&g.msgs[i].artifact_rect, pt)) {
                         wchar_t wp[512];
                         MultiByteToWideChar(CP_UTF8, 0, g.msgs[i].artifact_winpath, -1, wp, 512);
@@ -5417,6 +5494,30 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 free(ap);
                 InvalidateRect(hwnd, NULL, FALSE);
             }
+            return 0;
+        }
+
+        case WM_LILA_THOUGHT: {
+            char *th = (char *)lp;
+            if (th && th[0]) {
+                int idx = (g.streaming_idx >= 0 && g.streaming_idx < g.msg_count) ? g.streaming_idx : (g.msg_count - 1);
+                if (idx >= 0) {
+                    if (wp == 1) {
+                        snprintf(g.msgs[idx].thought, sizeof(g.msgs[0].thought), "%s", th);
+                    } else {
+                        size_t cur = strlen(g.msgs[idx].thought);
+                        size_t add = strlen(th);
+                        if (cur + 1 < sizeof(g.msgs[0].thought)) {
+                            size_t avail = sizeof(g.msgs[0].thought) - 1 - cur;
+                            size_t cp = add < avail ? add : avail;
+                            memcpy(g.msgs[idx].thought + cur, th, cp);
+                            g.msgs[idx].thought[cur + cp] = '\0';
+                        }
+                    }
+                    InvalidateRect(hwnd, NULL, FALSE);
+                }
+            }
+            free(th);
             return 0;
         }
 

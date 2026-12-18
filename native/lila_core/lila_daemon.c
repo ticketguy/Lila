@@ -140,6 +140,7 @@ struct LilaDaemon {
     LilaTlsContext     *tls;
     double              last_tok_per_sec;
     double              last_prefill_ms;
+    char                last_thought_summary[1024];
     uint64_t            started_ms;
     /* Voice session state + warm persistent Kokoro TTS server */
     int                 voice_recording;
@@ -606,6 +607,7 @@ void lila_daemon_request_stop(LilaDaemon *d) {
 /* ------------------------------------------------------------------------- */
 
 typedef struct ConnIo ConnIo;
+static int conn_write(ConnIo *io, const void *buf, int len);
 
 static uint64_t emit_event_and_wake(LilaDaemon *d, const char *kind, const char *title, const char *detail) {
     uint64_t seq = lila_tasks_emit_event(&d->tasks, kind, title, detail);
@@ -1022,6 +1024,36 @@ static void on_stream_action_dispatch(const char *tool, const char *target, cons
 #endif
 }
 
+typedef struct {
+    ConnIo *sse_io;
+    char   *buf;
+    size_t  cap;
+} ThoughtAccCtx;
+
+static void append_and_emit_thought(ThoughtAccCtx *tc, const char *piece, size_t len) {
+    if (!tc || !piece || !piece[0]) return;
+    if (len == 0) len = strlen(piece);
+    if (tc->buf && tc->cap > 1) {
+        size_t cur = strlen(tc->buf);
+        if (cur + 1 < tc->cap) {
+            size_t avail = tc->cap - 1 - cur;
+            size_t cp = len < avail ? len : avail;
+            memcpy(tc->buf + cur, piece, cp);
+            tc->buf[cur + cp] = '\0';
+        }
+    }
+    if (tc->sse_io) {
+        char esc[1024], frame[1280];
+        json_escape(piece, esc, sizeof(esc));
+        int flen = snprintf(frame, sizeof(frame), "data: {\"type\":\"thought\",\"delta\":\"%s\"}\n\n", esc);
+        if (flen > 0) (void)conn_write(tc->sse_io, frame, flen);
+    }
+}
+
+static void on_thought_stream_cb(const char *piece, size_t len, void *ctx) {
+    append_and_emit_thought((ThoughtAccCtx *)ctx, piece, len);
+}
+
 static int run_chat_with_tools_ex(
     LilaDaemon *d,
     const char *user_text,
@@ -1078,6 +1110,9 @@ static int run_chat_with_tools_ex(
     int done_act_cnt = 0;
     int sb_started = 0;
     char sb_id[32] = {0};
+    char thought_buf[1024] = {0};
+    ThoughtAccCtx tctx = { sse_io, thought_buf, sizeof(thought_buf) };
+    if (!parallel_worker) d->last_thought_summary[0] = '\0';
     for (int round = 0; round < 12; ++round) {
         round_reply[0] = '\0';
         memset(res, 0, sizeof(*res));
@@ -1093,6 +1128,8 @@ static int run_chat_with_tools_ex(
         ip.parallel_worker = parallel_worker;
         ip.on_stream_action = parallel_worker ? NULL : on_stream_action_dispatch;
         ip.stream_action_ctx = &sact;
+        ip.on_thought = parallel_worker ? NULL : on_thought_stream_cb;
+        ip.thought_ctx = &tctx;
         ip.image_base64 = dyn_img ? dyn_img : ((round == 0 && image_b64 && image_b64[0]) ? image_b64 : NULL);
 
         uint64_t t_inf0 = lila_hal_now_ms();
@@ -1190,6 +1227,10 @@ static int run_chat_with_tools_ex(
                 snprintf(exec_out, 16384, "{\"ok\":true,\"already_executed\":true,\"note\":\"Already succeeded — do not repeat.\"}");
                 hrc = 0;
             } else {
+                char tstep[160];
+                snprintf(tstep, sizeof(tstep), "%s%s(%s)... ",
+                         thought_buf[0] ? "\n" : "", tc->tool, tc->target[0] ? tc->target : "-");
+                append_and_emit_thought(&tctx, tstep, strlen(tstep));
                 int is_sb_tool = (strcmp(tc->tool, "sandbox_write") == 0 ||
                                   strcmp(tc->tool, "sandbox_run") == 0 ||
                                   strcmp(tc->tool, "skill_author") == 0);
@@ -1810,6 +1851,9 @@ static int run_chat_with_tools_ex(
         out_tools_json[tj_len++] = ']';
         out_tools_json[tj_len] = '\0';
     }
+    if (!parallel_worker) {
+        snprintf(d->last_thought_summary, sizeof(d->last_thought_summary), "%s", thought_buf);
+    }
     if (sb_started) {
 #ifndef _WIN32
         pthread_mutex_lock(&d->state_mu);
@@ -2192,13 +2236,15 @@ int lila_daemon_handle_http(
             free(reply); free(tools_json); free(esc); free(resp_json);
             return write_http_json(resp_buf, resp_cap, 500, "Internal Server Error", "{\"error\":\"asi_generation_failed\"}");
         }
+        char ethought[1536] = {0};
+        json_escape(d->last_thought_summary, ethought, sizeof(ethought));
         json_escape(reply, esc, 49152);
         snprintf(
             resp_json, 61440,
-            "{\"response\":\"%s\",\"tool_results\":%s,\"tool_results_omitted\":0,"
+            "{\"response\":\"%s\",\"thought_summary\":\"%s\",\"tool_results\":%s,\"tool_results_omitted\":0,"
             "\"tokens\":%u,\"tok_per_sec\":%.2f,\"prefill_ms\":%.1f,\"decode_ms\":%.1f,"
             "\"prefix_reused\":%s}",
-            esc, tools_json[0] ? tools_json : "[]",
+            esc, ethought, tools_json[0] ? tools_json : "[]",
             st.gen_tokens, st.tok_per_sec, st.prefill_ms, st.decode_ms,
             st.prefix_reused ? "true" : "false"
         );
@@ -3225,13 +3271,15 @@ static void handle_client_connection(LilaDaemon *d, lila_sock_t cli) {
                     if (rc != 0 && !reply[0]) {
                         snprintf(reply, 32768, "(generation error)");
                     }
+                    char ethought[1536] = {0};
+                    json_escape(d->last_thought_summary, ethought, sizeof(ethought));
                     json_escape(reply, esc, 49152);
                     int dlen = snprintf(
                         done_frame, 61440,
-                        "data: {\"type\":\"answer_done\",\"response\":\"%s\","
+                        "data: {\"type\":\"answer_done\",\"response\":\"%s\",\"thought_summary\":\"%s\","
                         "\"tool_results\":%s,\"tool_results_omitted\":0,"
                         "\"tokens\":%u,\"tok_per_sec\":%.2f,\"prefix_reused\":%s}\n\n",
-                        esc, tools_json[0] ? tools_json : "[]",
+                        esc, ethought, tools_json[0] ? tools_json : "[]",
                         st.gen_tokens, st.tok_per_sec,
                         st.prefix_reused ? "true" : "false"
                     );

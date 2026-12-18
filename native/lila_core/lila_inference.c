@@ -666,6 +666,8 @@ typedef struct {
     LilaInferResult      *res;
     LilaAsiTokenCallback  on_token;
     void                 *user_ctx;
+    LilaAsiTokenCallback  on_thought;
+    void                 *thought_ctx;
     StreamActionAcc       action_acc;
     RawToolAcc            tacc[LILA_INFER_MAX_TOOL_CALLS];
     size_t                text_len;
@@ -681,6 +683,19 @@ static void parse_oai_sse_data(SseParseState *st, const char *data) {
     if (dp) {
         char *piece = (char *)malloc(24576);
         if (piece) {
+            if ((inf_json_get_string(dp, "reasoning_content", piece, 24576) ||
+                 inf_json_get_string(dp, "reasoning", piece, 24576)) && piece[0]) {
+                size_t plen = strlen(piece);
+                size_t cur = strlen(st->res->thought_summary);
+                if (cur + 1 < sizeof(st->res->thought_summary)) {
+                    size_t avail = sizeof(st->res->thought_summary) - 1 - cur;
+                    size_t cp = plen < avail ? plen : avail;
+                    memcpy(st->res->thought_summary + cur, piece, cp);
+                    st->res->thought_summary[cur + cp] = '\0';
+                }
+                if (st->on_thought) st->on_thought(piece, plen, st->thought_ctx);
+            }
+            piece[0] = '\0';
             if (inf_json_get_string(dp, "content", piece, 24576) && piece[0]) {
                 size_t plen = strlen(piece);
                 if (st->text_len + plen + 1 < st->res->text_cap) {
@@ -924,6 +939,8 @@ static int oai_vt_chat(
     st->res = out_res;
     st->on_token = on_token;
     st->user_ctx = user_ctx;
+    st->on_thought = params ? params->on_thought : NULL;
+    st->thought_ctx = params ? params->thought_ctx : NULL;
     if (params && params->on_stream_action) {
         st->action_acc.cb = params->on_stream_action;
         st->action_acc.ctx = params->stream_action_ctx;
@@ -1077,6 +1094,8 @@ typedef struct {
     LilaInferResult      *res;
     LilaAsiTokenCallback  on_token;
     void                 *user_ctx;
+    LilaAsiTokenCallback  on_thought;
+    void                 *thought_ctx;
     StreamActionAcc       action_acc;
     RawToolAcc            tacc[LILA_INFER_MAX_TOOL_CALLS];
     int                   cur_tool_idx;
@@ -1106,7 +1125,23 @@ static void parse_ant_sse_data(AntSseState *st, const char *data) {
         if (dp) {
             char dtype[32] = {0};
             (void)inf_json_get_string(dp, "type", dtype, sizeof(dtype));
-            if (strcmp(dtype, "text_delta") == 0) {
+            if (strcmp(dtype, "thinking_delta") == 0) {
+                char *piece = (char *)malloc(24576);
+                if (piece) {
+                    if (inf_json_get_string(dp, "thinking", piece, 24576) && piece[0]) {
+                        size_t plen = strlen(piece);
+                        size_t cur = strlen(st->res->thought_summary);
+                        if (cur + 1 < sizeof(st->res->thought_summary)) {
+                            size_t avail = sizeof(st->res->thought_summary) - 1 - cur;
+                            size_t cp = plen < avail ? plen : avail;
+                            memcpy(st->res->thought_summary + cur, piece, cp);
+                            st->res->thought_summary[cur + cp] = '\0';
+                        }
+                        if (st->on_thought) st->on_thought(piece, plen, st->thought_ctx);
+                    }
+                    free(piece);
+                }
+            } else if (strcmp(dtype, "text_delta") == 0) {
                 char *piece = (char *)malloc(24576);
                 if (piece) {
                     if (inf_json_get_string(dp, "text", piece, 24576) && piece[0]) {
@@ -1314,6 +1349,8 @@ static int ant_vt_chat(
     st->res = out_res;
     st->on_token = on_token;
     st->user_ctx = user_ctx;
+    st->on_thought = params ? params->on_thought : NULL;
+    st->thought_ctx = params ? params->thought_ctx : NULL;
     if (params && params->on_stream_action) {
         st->action_acc.cb = params->on_stream_action;
         st->action_acc.ctx = params->stream_action_ctx;

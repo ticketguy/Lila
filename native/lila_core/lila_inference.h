@@ -47,6 +47,7 @@ typedef struct {
     int                cancelled;
     char               finish_reason[24];
     char               error[128];
+    char               thought_summary[1024];
 } LilaInferResult;
 
 typedef struct {
@@ -72,6 +73,8 @@ typedef struct {
     int         parallel_worker;     /* 1 = use lock-free parallel ASI session */
     void      (*on_stream_action)(const char *tool, const char *target, const char *content, void *ctx);
     void       *stream_action_ctx;
+    void      (*on_thought)(const char *utf8_piece, size_t len, void *ctx);
+    void       *thought_ctx;
 } LilaInferParams;
 
 typedef struct LilaInference LilaInference;
