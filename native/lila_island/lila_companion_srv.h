@@ -23,5 +23,6 @@ int  lila_companion_ip_count(void);
 void lila_companion_push_cmd(const char *cmd, const char *text);
 void lila_companion_set_theme(const char *mode, const char *palette);
 void lila_companion_set_chat_sync_cb(void (*cb)(const char *user_msg, const char *ai_reply));
+int  lila_companion_share_file(const char *full_path, char *out_name, size_t name_cap);
 
 #endif /* LILA_COMPANION_SRV_H */

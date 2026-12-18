@@ -43,6 +43,13 @@ static struct {
     char                  theme_mode[16];
     char                  palette_name[24];
     void                (*chat_sync_cb)(const char *user_msg, const char *ai_reply);
+    struct {
+        char     id[16];
+        char     name[128];
+        char     path[MAX_PATH];
+        uint64_t size;
+    } shared_files[16];
+    int                   shared_next;
 } g_srv;
 
 static void json_esc_str(const char *s, char *out, size_t cap) {
@@ -728,6 +735,73 @@ static void handle_client(SOCKET c, const char *peer_ip) {
             char out[128];
             snprintf(out, sizeof(out), "{\"mode\":\"%s\",\"palette\":\"%s\"}", tm, pn);
             send_http(cc, 200, "OK", "application/json", out, strlen(out));
+        } else if (strcmp(method, "GET") == 0 && strcmp(path, "/api/file") == 0) {
+            char fid[32] = {0};
+            const char *idp = strstr(query, "id=");
+            if (idp) {
+                idp += 3;
+                size_t i = 0;
+                while (*idp && *idp != '&' && i + 1 < sizeof(fid)) fid[i++] = *idp++;
+                fid[i] = '\0';
+            }
+            char fpath[MAX_PATH] = {0}, fname[128] = {0};
+            EnterCriticalSection(&g_srv.lock);
+            for (int i = 0; i < 16; ++i) {
+                if (g_srv.shared_files[i].id[0] && strcmp(g_srv.shared_files[i].id, fid) == 0) {
+                    snprintf(fpath, sizeof(fpath), "%s", g_srv.shared_files[i].path);
+                    snprintf(fname, sizeof(fname), "%s", g_srv.shared_files[i].name);
+                    break;
+                }
+            }
+            LeaveCriticalSection(&g_srv.lock);
+            if (!fpath[0]) {
+                const char *nf = "{\"error\":\"file_not_found\"}";
+                send_http(cc, 404, "Not Found", "application/json", nf, strlen(nf));
+            } else {
+                FILE *fp = fopen(fpath, "rb");
+                if (!fp) {
+                    const char *nf = "{\"error\":\"file_unreadable\"}";
+                    send_http(cc, 404, "Not Found", "application/json", nf, strlen(nf));
+                } else {
+                    fseek(fp, 0, SEEK_END);
+                    long fsz = ftell(fp);
+                    fseek(fp, 0, SEEK_SET);
+                    if (fsz <= 0 || fsz > 16 * 1024 * 1024) {
+                        fclose(fp);
+                        const char *err = "{\"error\":\"file_too_large_or_empty\"}";
+                        send_http(cc, 413, "Payload Too Large", "application/json", err, strlen(err));
+                    } else {
+                        char *fbuf = (char *)malloc((size_t)fsz);
+                        if (!fbuf || fread(fbuf, 1, (size_t)fsz, fp) != (size_t)fsz) {
+                            free(fbuf);
+                            fclose(fp);
+                            const char *err = "{\"error\":\"read_failed\"}";
+                            send_http(cc, 500, "Internal Server Error", "application/json", err, strlen(err));
+                        } else {
+                            fclose(fp);
+                            const char *ext = strrchr(fname, '.');
+                            const char *mime = "application/octet-stream";
+                            int is_img = 0;
+                            if (ext) {
+                                if (_stricmp(ext, ".png") == 0) { mime = "image/png"; is_img = 1; }
+                                else if (_stricmp(ext, ".jpg") == 0 || _stricmp(ext, ".jpeg") == 0) { mime = "image/jpeg"; is_img = 1; }
+                                else if (_stricmp(ext, ".gif") == 0) { mime = "image/gif"; is_img = 1; }
+                                else if (_stricmp(ext, ".webp") == 0) { mime = "image/webp"; is_img = 1; }
+                                else if (_stricmp(ext, ".pdf") == 0) mime = "application/pdf";
+                                else if (_stricmp(ext, ".html") == 0 || _stricmp(ext, ".htm") == 0) mime = "text/html; charset=utf-8";
+                                else if (_stricmp(ext, ".txt") == 0 || _stricmp(ext, ".md") == 0 || _stricmp(ext, ".log") == 0) mime = "text/plain; charset=utf-8";
+                                else if (_stricmp(ext, ".mp3") == 0) mime = "audio/mpeg";
+                                else if (_stricmp(ext, ".mp4") == 0) mime = "video/mp4";
+                            }
+                            char disp[256];
+                            snprintf(disp, sizeof(disp), "Content-Disposition: %s; filename=\"%s\"\r\n",
+                                     is_img ? "inline" : "attachment", fname);
+                            send_http_ex(cc, 200, "OK", mime, disp, fbuf, (size_t)fsz);
+                            free(fbuf);
+                        }
+                    }
+                }
+            }
         } else if (strcmp(method, "POST") == 0 && strcmp(path, "/api/register") == 0) {
             char node_id[64], dtype[32], caps[128];
             extract_json_str(body, "node_id", node_id, sizeof(node_id), "phone-web");
@@ -1012,4 +1086,49 @@ void lila_companion_set_theme(const char *mode, const char *palette) {
 
 void lila_companion_set_chat_sync_cb(void (*cb)(const char *user_msg, const char *ai_reply)) {
     g_srv.chat_sync_cb = cb;
+}
+
+int lila_companion_share_file(const char *full_path, char *out_name, size_t name_cap) {
+    if (!g_srv.lock_init || !full_path || !full_path[0]) return -1;
+    char wpath[MAX_PATH] = {0};
+    if (strncmp(full_path, "/mnt/", 5) == 0 && full_path[5] && full_path[6] == '/') {
+        char drv = (char)((full_path[5] >= 'a' && full_path[5] <= 'z') ? (full_path[5] - 32) : full_path[5]);
+        snprintf(wpath, sizeof(wpath), "%c:\\%s", drv, full_path + 7);
+        for (char *p = wpath; *p; ++p) if (*p == '/') *p = '\\';
+    } else {
+        snprintf(wpath, sizeof(wpath), "%s", full_path);
+    }
+    FILE *fp = fopen(wpath, "rb");
+    if (!fp) return -1;
+    fseek(fp, 0, SEEK_END);
+    long sz = ftell(fp);
+    fclose(fp);
+    if (sz <= 0 || sz > 16 * 1024 * 1024) return -1;
+
+    const char *bn = strrchr(wpath, '\\');
+    if (!bn) bn = strrchr(wpath, '/');
+    bn = bn ? bn + 1 : wpath;
+    if (out_name && name_cap > 0) snprintf(out_name, name_cap, "%s", bn);
+
+    const char *ext = strrchr(bn, '.');
+    int is_img = ext && (_stricmp(ext, ".png") == 0 || _stricmp(ext, ".jpg") == 0 ||
+                         _stricmp(ext, ".jpeg") == 0 || _stricmp(ext, ".gif") == 0 ||
+                         _stricmp(ext, ".webp") == 0);
+
+    char fid[16], ename[256], json[512];
+    EnterCriticalSection(&g_srv.lock);
+    int idx = g_srv.shared_next % 16;
+    g_srv.shared_next++;
+    snprintf(fid, sizeof(fid), "f_%d", g_srv.shared_next);
+    snprintf(g_srv.shared_files[idx].id, sizeof(g_srv.shared_files[idx].id), "%s", fid);
+    snprintf(g_srv.shared_files[idx].name, sizeof(g_srv.shared_files[idx].name), "%s", bn);
+    snprintf(g_srv.shared_files[idx].path, sizeof(g_srv.shared_files[idx].path), "%s", wpath);
+    g_srv.shared_files[idx].size = (uint64_t)sz;
+    LeaveCriticalSection(&g_srv.lock);
+
+    json_esc_str(bn, ename, sizeof(ename));
+    snprintf(json, sizeof(json), "{\"id\":\"%s\",\"name\":\"%s\",\"size\":%ld,\"is_image\":%s}",
+             fid, ename, sz, is_img ? "true" : "false");
+    lila_companion_push_cmd("file", json);
+    return 0;
 }

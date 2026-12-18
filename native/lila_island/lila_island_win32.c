@@ -119,6 +119,7 @@
 #define IDM_THEME_DARK       331
 #define IDM_THEME_LIGHT      332
 #define IDM_PAL_BASE         340 /* 340..345 */
+#define IDM_SEND_FILE_PHONE  350
 
 #define TIMER_ANIM_PULSE     1  /* 32 ms plasma orb + equalizer */
 #define TIMER_TRANSITION     2  /* 15 ms 160ms cubic ease-out bounds */
@@ -310,6 +311,8 @@ typedef struct {
     HWND            hwnd_enroll;
     HWND            hwnd_plus_menu;
     int             plus_hover;
+    HWND            hwnd_ovf_menu;
+    int             ovf_hover;
 
     /* Theme & 6 Room Palettes */
     int             theme_mode;   /* 0=auto, 1=dark (super black), 2=light */
@@ -330,6 +333,9 @@ typedef struct {
     GpARGB          gp_accent;
     GpARGB          gp_border;
     GpARGB          gp_chip_bg;
+    GpARGB          gp_pal_glow;
+    GpARGB          gp_pal_border;
+    GpARGB          gp_pal_tint;
     WNDPROC         orig_edit_proc;
     NOTIFYICONDATAW tray;
 
@@ -4715,6 +4721,7 @@ static void set_tucked(int tucked) {
 
 static GpARGB rgb_to_gp(COLORREF c, BYTE a);
 static void pick_attachment_file(HWND hwnd);
+static void handle_menu_cmd(int id);
 
 static void format_lila_display_text(const char *src, char *dst, size_t cap) {
     if (!dst || cap == 0) return;
@@ -4764,7 +4771,7 @@ static void paint_conversation_bubbles(HDC hdc, GpGraphics *gr) {
 
     /* Quiet Glass conversation well (Super-black in dark mode, pure warm card in light mode) */
     lila_fill_rounded_box(&g.gp, gr, (float)rc.left, (float)rc.top, (float)cw, (float)ch,
-                          12.0f * g.dpi_scale, g.gp_well, g.is_light_eff ? g.gp_border : 0, g.is_light_eff ? 1.0f : 0.0f);
+                          12.0f * g.dpi_scale, g.gp_well, g.gp_pal_border, 0.8f);
 
     if (g.msg_count == 0) {
         g.max_scroll_y = 0;
@@ -4802,7 +4809,7 @@ static void paint_conversation_bubbles(HDC hdc, GpGraphics *gr) {
             RECT sr = g.rc_sugg[k];
             lila_fill_rounded_box(&g.gp, gr, (float)sr.left, (float)sr.top,
                                   (float)(sr.right - sr.left), (float)(sr.bottom - sr.top),
-                                  14.0f * g.dpi_scale, g.gp_chip_bg, g.gp_border, 1.0f);
+                                  14.0f * g.dpi_scale, g.gp_pal_tint, g.gp_pal_border, 1.0f);
             SetTextColor(hdc, g.col_text);
             DrawTextW(hdc, kChips[k], -1, &sr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
@@ -5031,7 +5038,22 @@ static void paint_main_window(HWND hwnd, HDC target_dc) {
             lila_draw_icon_button(&g.gp, gr, 0.0f, 0.0f, (float)w, (float)h, &tab);
         } else {
             lila_fill_rounded_box(&g.gp, gr, 0.5f, 0.5f, (float)(w - 1), (float)(h - 1),
-                                  (g.expanded ? 22.0f : 32.0f) * g.dpi_scale, g.gp_bg, g.gp_border, 1.0f);
+                                  (g.expanded ? 22.0f : 32.0f) * g.dpi_scale, g.gp_bg, g.gp_pal_border, 1.2f);
+            /* Ambient room-palette top wash so the selected palette is visible even on super-black */
+            GpPath *tp = lila_make_rounded_rect(&g.gp, 1.0f, 1.0f, (float)(w - 2), (float)(h - 2),
+                                                (g.expanded ? 22.0f : 32.0f) * g.dpi_scale);
+            if (tp) {
+                GpRectF wrf = { 0.0f, 0.0f, (float)w, (float)S(110) };
+                GpLineGradient *wg = NULL;
+                if (g.gp.CreateLineBrush(&wrf, g.gp_pal_glow, GP_ARGB(0, 0, 0, 0),
+                                         90.0f, FALSE, GP_WRAP_TILE_FLIP_XY, &wg) == 0 && wg) {
+                    g.gp.SetClipPath(gr, tp, GP_COMBINE_REPLACE);
+                    g.gp.FillRectangle(gr, wg, 0.0f, 0.0f, (float)w, (float)S(110));
+                    g.gp.ResetClip(gr);
+                    g.gp.DeleteBrush(wg);
+                }
+                g.gp.DeletePath(tp);
+            }
 
             float flash_t = 0.0f;
             if (g.flashing_mute) {
@@ -5114,7 +5136,7 @@ static void paint_main_window(HWND hwnd, HDC target_dc) {
                 lila_fill_rounded_box(&g.gp, gr, (float)g.rc_pill.left, (float)g.rc_pill.top,
                                       (float)(g.rc_pill.right - g.rc_pill.left), (float)(g.rc_pill.bottom - g.rc_pill.top),
                                       21.0f * g.dpi_scale, g.gp_pill,
-                                      g.input_focused ? g.gp_accent : g.gp_border, g.input_focused ? 1.4f : 1.0f);
+                                      g.input_focused ? g.gp_accent : g.gp_pal_border, g.input_focused ? 1.5f : 1.0f);
 
                 /* '+' menu button inside left of composer pill */
                 {
@@ -5336,9 +5358,12 @@ static void apply_theme_and_sync(void) {
         g.col_accent2 = p->c2;
         g.col_me_text = RGB(255, 255, 255);
         g.col_chip_bg = p->c4;
-        g.gp_border   = GP_ARGB(45, 0, 0, 0);
+        g.gp_border     = GP_ARGB(45, 0, 0, 0);
+        g.gp_pal_glow   = rgb_to_gp(p->c3, 60);
+        g.gp_pal_border = rgb_to_gp(p->c2, 95);
+        g.gp_pal_tint   = rgb_to_gp(p->c4, 180);
     } else {
-        /* Super-black dark mode */
+        /* Super-black dark mode with visible palette glow & accents */
         g.col_bg      = RGB(0, 0, 0);
         g.col_well    = RGB(5, 5, 7);
         g.col_pill    = RGB(13, 14, 18);
@@ -5348,7 +5373,10 @@ static void apply_theme_and_sync(void) {
         g.col_accent2 = p->c1;
         g.col_me_text = RGB(255, 255, 255);
         g.col_chip_bg = RGB(18, 19, 24);
-        g.gp_border   = GP_ARGB(42, 255, 255, 255);
+        g.gp_border     = GP_ARGB(42, 255, 255, 255);
+        g.gp_pal_glow   = rgb_to_gp(p->c2, 72);
+        g.gp_pal_border = rgb_to_gp(p->c3, 115);
+        g.gp_pal_tint   = rgb_to_gp(p->c1, 46);
     }
     g.gp_bg      = rgb_to_gp(g.col_bg, 255);
     g.gp_well    = rgb_to_gp(g.col_well, 255);
@@ -5367,6 +5395,7 @@ static void apply_theme_and_sync(void) {
     if (g.hwnd_main) InvalidateRect(g.hwnd_main, NULL, TRUE);
     if (g.hwnd_caption && IsWindowVisible(g.hwnd_caption)) InvalidateRect(g.hwnd_caption, NULL, TRUE);
     if (g.hwnd_drawer && IsWindowVisible(g.hwnd_drawer)) InvalidateRect(g.hwnd_drawer, NULL, TRUE);
+    if (g.hwnd_ovf_menu && IsWindowVisible(g.hwnd_ovf_menu)) InvalidateRect(g.hwnd_ovf_menu, NULL, TRUE);
 }
 
 typedef struct {
@@ -5474,40 +5503,220 @@ static LRESULT CALLBACK plus_menu_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
-static void show_overflow_menu(HWND hwnd, int screen_x, int screen_y) {
-    HMENU m = CreatePopupMenu();
-    AppendMenuW(m, MF_STRING, IDM_NEW_CHAT, L"New chat");
-    AppendMenuW(m, MF_STRING, IDM_WORK_DRAWER, L"System Info & Harness Hub");
-    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
-
-    HMENU tm = CreatePopupMenu();
-    AppendMenuW(tm, MF_STRING | (g.theme_mode == 0 ? MF_CHECKED : 0), IDM_THEME_AUTO, L"Auto (Device)");
-    AppendMenuW(tm, MF_STRING | (g.theme_mode == 1 ? MF_CHECKED : 0), IDM_THEME_DARK, L"Dark (Super Black)");
-    AppendMenuW(tm, MF_STRING | (g.theme_mode == 2 ? MF_CHECKED : 0), IDM_THEME_LIGHT, L"Light");
-    AppendMenuW(m, MF_POPUP, (UINT_PTR)tm, L"Theme");
-
-    HMENU pm = CreatePopupMenu();
-    for (int i = 0; i < 6; ++i) {
-        AppendMenuW(pm, MF_STRING | (g.palette_idx == i ? MF_CHECKED : 0),
-                    (UINT_PTR)(IDM_PAL_BASE + i), kRoomPalettes[i].label);
+static void pick_and_send_file_to_companion(HWND hwnd) {
+    wchar_t pathW[MAX_PATH] = {0};
+    OPENFILENAMEW ofn;
+    memset(&ofn, 0, sizeof(ofn));
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = hwnd;
+    ofn.lpstrFilter = L"All Files (*.*)\0*.*\0";
+    ofn.lpstrFile = pathW;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+    ofn.lpstrTitle = L"Send file from PC to Phone Companion";
+    if (!GetOpenFileNameW(&ofn)) return;
+    char u8[MAX_PATH * 3] = {0}, name[128] = {0};
+    WideCharToMultiByte(CP_UTF8, 0, pathW, -1, u8, sizeof(u8), NULL, NULL);
+    if (lila_companion_share_file(u8, name, sizeof(name)) == 0) {
+        char msg[192];
+        snprintf(msg, sizeof(msg), "Sent %.120s to Phone Companion", name);
+        show_peek_popup(msg);
+    } else {
+        show_peek_popup("Could not send file (empty or >16 MB)");
     }
-    AppendMenuW(m, MF_POPUP, (UINT_PTR)pm, L"Palette");
+}
 
-    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(m, MF_STRING | (g.always_active_voice ? MF_CHECKED : 0), IDM_ALWAYS_VOICE, L"Always-active voice (Fn+P / Pause)");
-    AppendMenuW(m, MF_STRING | (g.tts_replies_enabled ? MF_CHECKED : 0), IDM_VOICE_REPLIES, L"Speak replies (Lila Voice)");
-    AppendMenuW(m, MF_STRING | (g.captions_enabled ? MF_CHECKED : 0), IDM_CAPTIONS, L"Live captions");
-    AppendMenuW(m, MF_STRING, IDM_HIGHLIGHT, L"Highlight screen");
-    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(m, MF_STRING, IDM_ENROLL, L"Ownership enrollment");
-    AppendMenuW(m, MF_STRING, IDM_RETRY, L"Reconnect daemon (mTLS)");
-    AppendMenuW(m, MF_STRING, IDM_TUCK, L"Tuck Island");
-    AppendMenuW(m, MF_STRING, IDM_MUTE, g.is_muted ? L"Unmute microphone" : L"Mute microphone");
-    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(m, MF_STRING, IDM_EXIT, L"Exit Lila");
-    SetForegroundWindow(hwnd);
-    TrackPopupMenu(m, TPM_RIGHTBUTTON | TPM_LEFTALIGN, screen_x, screen_y, 0, hwnd, NULL);
-    DestroyMenu(m);
+static LRESULT CALLBACK ovf_menu_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    static const int kOvfRows = 12;
+    switch (msg) {
+        case WM_ACTIVATE:
+            if (LOWORD(wp) == WA_INACTIVE) ShowWindow(hwnd, SW_HIDE);
+            return 0;
+        case WM_KEYDOWN:
+            if (wp == VK_ESCAPE) ShowWindow(hwnd, SW_HIDE);
+            return 0;
+        case WM_MOUSEMOVE: {
+            int y = GET_Y_LPARAM(lp);
+            int list_top = S(92), row_h = S(27);
+            int nh = (y >= list_top) ? (y - list_top) / row_h : -1;
+            if (nh >= kOvfRows) nh = -1;
+            if (nh != g.ovf_hover) { g.ovf_hover = nh; InvalidateRect(hwnd, NULL, FALSE); }
+            TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE, hwnd, 0 };
+            TrackMouseEvent(&tme);
+            return 0;
+        }
+        case WM_MOUSELEAVE:
+            g.ovf_hover = -1;
+            InvalidateRect(hwnd, NULL, FALSE);
+            return 0;
+        case WM_LBUTTONUP: {
+            int x = GET_X_LPARAM(lp), y = GET_Y_LPARAM(lp);
+            RECT rc; GetClientRect(hwnd, &rc);
+            int w = rc.right - rc.left;
+            if (y >= S(10) && y <= S(38)) {
+                int bw = (w - S(28)) / 3;
+                int tm = (x - S(10)) / (bw + S(4));
+                if (tm >= 0 && tm <= 2) {
+                    g.theme_mode = tm;
+                    save_theme_prefs();
+                    apply_theme_and_sync();
+                }
+                return 0;
+            }
+            if (y >= S(46) && y <= S(82)) {
+                int sw_step = S(26), x0 = S(14);
+                int pi = (x - x0) / sw_step;
+                if (pi >= 0 && pi < 6) {
+                    g.palette_idx = pi;
+                    save_theme_prefs();
+                    apply_theme_and_sync();
+                }
+                return 0;
+            }
+            int list_top = S(92), row_h = S(27);
+            int row = (y >= list_top) ? (y - list_top) / row_h : -1;
+            if (row < 0 || row >= kOvfRows) return 0;
+            ShowWindow(hwnd, SW_HIDE);
+            static const int kCmds[12] = {
+                IDM_NEW_CHAT, IDM_WORK_DRAWER, IDM_SEND_FILE_PHONE,
+                IDM_ALWAYS_VOICE, IDM_VOICE_REPLIES, IDM_CAPTIONS, IDM_HIGHLIGHT,
+                IDM_ENROLL, IDM_RETRY, IDM_TUCK, IDM_MUTE, IDM_EXIT
+            };
+            handle_menu_cmd(kCmds[row]);
+            return 0;
+        }
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_PAINT: {
+            PAINTSTRUCT ps;
+            HDC hdc = BeginPaint(hwnd, &ps);
+            RECT rc; GetClientRect(hwnd, &rc);
+            int w = rc.right - rc.left, h = rc.bottom - rc.top;
+            HDC mdc = CreateCompatibleDC(hdc);
+            HBITMAP bmp = CreateCompatibleBitmap(hdc, w, h);
+            HGDIOBJ ob = SelectObject(mdc, bmp);
+            GpGraphics *gr = NULL;
+            if (g.gp.CreateFromHDC(mdc, &gr) == 0 && gr) {
+                g.gp.GraphicsClear(gr, g.gp_pill);
+                lila_fill_rounded_box(&g.gp, gr, 0.5f, 0.5f, (float)(w - 1), (float)(h - 1),
+                                      16.0f * g.dpi_scale, g.gp_pill, g.gp_pal_border, 1.2f);
+                /* Row 1: Theme pills (Auto | Dark | Light) */
+                int bw = (w - S(28)) / 3;
+                for (int t = 0; t < 3; ++t) {
+                    int bx = S(10) + t * (bw + S(4));
+                    int act = (g.theme_mode == t);
+                    GpARGB bg = act ? g.gp_accent : (g.is_light_eff ? GP_ARGB(14, 0, 0, 0) : GP_ARGB(16, 255, 255, 255));
+                    lila_fill_rounded_box(&g.gp, gr, (float)bx, (float)S(10), (float)bw, (float)S(26),
+                                          10.0f * g.dpi_scale, bg, act ? 0 : g.gp_border, act ? 0.0f : 1.0f);
+                }
+                /* Row 2: 6 Room Palette Swatches */
+                for (int i = 0; i < 6; ++i) {
+                    float sx = (float)(S(14) + i * S(26));
+                    float sy = (float)S(48);
+                    float sd = (float)S(18);
+                    GpSolidFill *sb = NULL;
+                    if (g.gp.CreateSolidFill(rgb_to_gp(kRoomPalettes[i].c2, 255), &sb) == 0 && sb) {
+                        g.gp.FillEllipse(gr, sb, sx, sy, sd, sd);
+                        g.gp.DeleteBrush(sb);
+                    }
+                    if (g.palette_idx == i) {
+                        GpPen *rp = NULL;
+                        if (g.gp.CreatePen1(rgb_to_gp(g.col_text, 240), 2.0f * g.dpi_scale, GP_UNIT_WORLD, &rp) == 0 && rp) {
+                            g.gp.DrawEllipse(gr, rp, sx - 2.0f, sy - 2.0f, sd + 4.0f, sd + 4.0f);
+                            g.gp.DeletePen(rp);
+                        }
+                    }
+                }
+                /* Divider */
+                GpPen *dp = NULL;
+                if (g.gp.CreatePen1(g.gp_border, 1.0f, GP_UNIT_WORLD, &dp) == 0 && dp) {
+                    g.gp.DrawLine(gr, dp, (float)S(10), (float)S(85), (float)(w - S(10)), (float)S(85));
+                    g.gp.DeletePen(dp);
+                }
+                /* Hover & toggle dots for 12 action rows */
+                int list_top = S(92), row_h = S(27);
+                int toggles[12] = { -1,-1,-1, g.always_active_voice, g.tts_replies_enabled, g.captions_enabled, -1,-1,-1,-1,-1,-1 };
+                for (int r = 0; r < kOvfRows; ++r) {
+                    int ry = list_top + r * row_h;
+                    if (g.ovf_hover == r) {
+                        GpARGB hv = g.is_light_eff ? GP_ARGB(18, 0, 0, 0) : GP_ARGB(22, 255, 255, 255);
+                        lila_fill_rounded_box(&g.gp, gr, (float)S(6), (float)ry, (float)(w - S(12)), (float)(row_h - S(1)),
+                                              9.0f * g.dpi_scale, hv, 0, 0.0f);
+                    }
+                    if (toggles[r] >= 0) {
+                        GpARGB dc = toggles[r] ? GP_ARGB(255, 95, 224, 168) : GP_ARGB(90, 140, 145, 160);
+                        GpSolidFill *db = NULL;
+                        if (g.gp.CreateSolidFill(dc, &db) == 0 && db) {
+                            g.gp.FillEllipse(gr, db, (float)(w - S(22)), (float)(ry + (row_h - S(8)) / 2), (float)S(7), (float)S(7));
+                            g.gp.DeleteBrush(db);
+                        }
+                    }
+                }
+                g.gp.DeleteGraphics(gr);
+            }
+            SetBkMode(mdc, TRANSPARENT);
+            SelectObject(mdc, g.f_footer);
+            static const wchar_t *kTm[3] = { L"Auto", L"Dark", L"Light" };
+            int bw = (w - S(28)) / 3;
+            for (int t = 0; t < 3; ++t) {
+                RECT tr = { S(10) + t * (bw + S(4)), S(10), S(10) + t * (bw + S(4)) + bw, S(36) };
+                SetTextColor(mdc, (g.theme_mode == t) ? RGB(255, 255, 255) : g.col_text);
+                DrawTextW(mdc, kTm[t], -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            }
+            SetTextColor(mdc, g.col_mute);
+            RECT pr = { S(14), S(68), w - S(12), S(83) };
+            DrawTextW(mdc, kRoomPalettes[g.palette_idx].label, -1, &pr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+
+            SelectObject(mdc, g.f_bubble);
+            const wchar_t *kLabels[12] = {
+                L"New chat", L"System Info & Harness Hub", L"Send file to Phone Companion",
+                L"Always-active voice (Fn+P)", L"Speak replies (Lila Voice)", L"Live captions",
+                L"Highlight screen", L"Ownership enrollment", L"Reconnect daemon (mTLS)",
+                L"Tuck Island", g.is_muted ? L"Unmute microphone" : L"Mute microphone", L"Exit Lila"
+            };
+            int list_top = S(92), row_h = S(27);
+            for (int r = 0; r < kOvfRows; ++r) {
+                RECT rr = { S(14), list_top + r * row_h, w - S(28), list_top + (r + 1) * row_h };
+                SetTextColor(mdc, (r == 11) ? RGB(255, 130, 130) : g.col_text);
+                DrawTextW(mdc, kLabels[r], -1, &rr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            }
+            BitBlt(hdc, 0, 0, w, h, mdc, 0, 0, SRCCOPY);
+            SelectObject(mdc, ob);
+            DeleteObject(bmp);
+            DeleteDC(mdc);
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+static void show_overflow_menu(HWND hwnd, int screen_x, int screen_y) {
+    if (!g.hwnd_ovf_menu) return;
+    int mw = S(248), mh = S(424);
+    RECT wa;
+    POINT pt = { screen_x, screen_y };
+    HMONITOR hm = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi;
+    memset(&mi, 0, sizeof(mi));
+    mi.cbSize = sizeof(mi);
+    if (GetMonitorInfoW(hm, &mi)) wa = mi.rcWork;
+    else SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
+    int x = screen_x - mw + S(24);
+    int y = screen_y;
+    if (x + mw > wa.right - S(8)) x = wa.right - mw - S(8);
+    if (x < wa.left + S(8)) x = wa.left + S(8);
+    if (y + mh > wa.bottom - S(8)) y = wa.bottom - mh - S(8);
+    if (y < wa.top + S(8)) y = wa.top + S(8);
+    g.ovf_hover = -1;
+    HDC hdc = GetDC(g.hwnd_ovf_menu);
+    HRGN rgn = lila_make_rounded_hrgn(&g.gp, hdc, mw, mh, 16.0f * g.dpi_scale);
+    ReleaseDC(g.hwnd_ovf_menu, hdc);
+    SetWindowRgn(g.hwnd_ovf_menu, rgn, TRUE);
+    SetWindowPos(g.hwnd_ovf_menu, HWND_TOPMOST, x, y, mw, mh, SWP_SHOWWINDOW);
+    SetForegroundWindow(g.hwnd_ovf_menu);
+    InvalidateRect(g.hwnd_ovf_menu, NULL, TRUE);
+    (void)hwnd;
 }
 
 static void handle_menu_cmd(int id) {
@@ -5525,6 +5734,9 @@ static void handle_menu_cmd(int id) {
         case IDM_THEME_AUTO:  g.theme_mode = 0; save_theme_prefs(); apply_theme_and_sync(); break;
         case IDM_THEME_DARK:  g.theme_mode = 1; save_theme_prefs(); apply_theme_and_sync(); break;
         case IDM_THEME_LIGHT: g.theme_mode = 2; save_theme_prefs(); apply_theme_and_sync(); break;
+        case IDM_SEND_FILE_PHONE:
+            pick_and_send_file_to_companion(g.hwnd_main);
+            break;
         case IDM_BUBBLE_SEND_PHONE:
             if (g.ctx_msg_idx >= 0 && g.ctx_msg_idx < g.msg_count) {
                 lila_companion_push_cmd("message", g.msgs[g.ctx_msg_idx].text);
@@ -6408,6 +6620,17 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                                     ui_ok = 0;
                                     snprintf(ui_ev, sizeof(ui_ev), "missing_companion_message");
                                 }
+                            } else if (strcmp(title, "send_file_to_companion") == 0) {
+                                char fname[128] = {0};
+                                if (detail[0] && lila_companion_share_file(detail, fname, sizeof(fname)) == 0) {
+                                    char pk[192];
+                                    snprintf(pk, sizeof(pk), "Sent %.120s to Phone Companion", fname);
+                                    show_peek_popup(pk);
+                                    snprintf(ui_ev, sizeof(ui_ev), "Sent file %s to Phone Companion", fname);
+                                } else {
+                                    ui_ok = 0;
+                                    snprintf(ui_ev, sizeof(ui_ev), "file_not_found_or_too_large: %.120s", detail);
+                                }
                             } else if (strcmp(title, "unmute") == 0) {
                                 g.is_muted = 0;
                                 g.tts_replies_enabled = 1;
@@ -6855,6 +7078,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow) {
     wc.lpfnWndProc = pair_device_proc; wc.lpszClassName = L"LilaPairModalC11";     RegisterClassW(&wc);
     wc.lpfnWndProc = approve_modal_proc; wc.lpszClassName = L"LilaApproveModalC11"; RegisterClassW(&wc);
     wc.lpfnWndProc = plus_menu_proc;     wc.lpszClassName = L"LilaPlusMenuC11";     RegisterClassW(&wc);
+    wc.lpfnWndProc = ovf_menu_proc;      wc.lpszClassName = L"LilaOverflowMenuC11"; RegisterClassW(&wc);
 
     /* Paired frosted-glass DWM backdrop window */
     g.hwnd_backdrop = CreateWindowExW(
@@ -6897,6 +7121,10 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow) {
     g.hwnd_plus_menu = CreateWindowExW(
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
         L"LilaPlusMenuC11", L"", WS_POPUP, 0, 0, 176, 78, g.hwnd_main, NULL, hInst, NULL
+    );
+    g.hwnd_ovf_menu = CreateWindowExW(
+        WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+        L"LilaOverflowMenuC11", L"", WS_POPUP, 0, 0, 248, 424, g.hwnd_main, NULL, hInst, NULL
     );
 
     /* Optional CLI flag `--expanded` so user or test can open expanded directly */
