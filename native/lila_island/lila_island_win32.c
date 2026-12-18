@@ -19,10 +19,13 @@
 
 #define SECURITY_WIN32
 #define WIN32_LEAN_AND_MEAN
+#define COBJMACROS
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <windowsx.h>
+#include <objbase.h>
+#include <uiautomation.h>
 #undef DeleteBrush
 #undef DeletePen
 #include <security.h>
@@ -360,6 +363,7 @@ typedef struct {
     RECT            rc_highlight;
     RECT            rc_mic;
     RECT            rc_send;
+    RECT            rc_sugg[3];
 
     /* Conversation Bubbles */
     ChatItem        msgs[MAX_CHAT_ITEMS];
@@ -907,73 +911,155 @@ static BOOL CALLBACK find_tree_win_cb(HWND hwnd, LPARAM lp) {
     return TRUE;
 }
 
-static int win32_ui_tree_uia_ps(HWND target_hwnd, char *out_elems, size_t out_cap) {
-    if (!out_elems || out_cap < 32) return 0;
+typedef struct UiElemCacheEntry {
+    char id[16];
+    int  cx, cy;
+} UiElemCacheEntry;
+
+static UiElemCacheEntry g_ui_cache[128];
+static int              g_ui_cache_count = 0;
+static CRITICAL_SECTION g_ui_cache_cs;
+static volatile LONG    g_ui_cache_cs_init = 0;
+
+static void ui_cache_init_once(void) {
+    if (InterlockedCompareExchange(&g_ui_cache_cs_init, 1, 0) == 0) {
+        InitializeCriticalSection(&g_ui_cache_cs);
+    }
+}
+
+static void ui_cache_reset(void) {
+    ui_cache_init_once();
+    EnterCriticalSection(&g_ui_cache_cs);
+    g_ui_cache_count = 0;
+    LeaveCriticalSection(&g_ui_cache_cs);
+}
+
+static void ui_cache_add(const char *id, int cx, int cy) {
+    ui_cache_init_once();
+    EnterCriticalSection(&g_ui_cache_cs);
+    if (g_ui_cache_count < 128) {
+        snprintf(g_ui_cache[g_ui_cache_count].id, 16, "%s", id);
+        g_ui_cache[g_ui_cache_count].cx = cx;
+        g_ui_cache[g_ui_cache_count].cy = cy;
+        g_ui_cache_count++;
+    }
+    LeaveCriticalSection(&g_ui_cache_cs);
+}
+
+static int ui_cache_lookup(const char *id, int *out_cx, int *out_cy) {
+    ui_cache_init_once();
+    EnterCriticalSection(&g_ui_cache_cs);
+    int found = 0;
+    for (int i = 0; i < g_ui_cache_count; ++i) {
+        if (strcmp(g_ui_cache[i].id, id) == 0) {
+            if (out_cx) *out_cx = g_ui_cache[i].cx;
+            if (out_cy) *out_cy = g_ui_cache[i].cy;
+            found = 1;
+            break;
+        }
+    }
+    LeaveCriticalSection(&g_ui_cache_cs);
+    return found;
+}
+
+static const char *uia_role_name(CONTROLTYPEID ct) {
+    switch (ct) {
+        case UIA_ButtonControlTypeId:    return "Button";
+        case UIA_EditControlTypeId:      return "Edit";
+        case UIA_TabItemControlTypeId:   return "TabItem";
+        case UIA_MenuItemControlTypeId:  return "MenuItem";
+        case UIA_HyperlinkControlTypeId: return "Hyperlink";
+        case UIA_ListItemControlTypeId:  return "ListItem";
+        case UIA_TreeItemControlTypeId:  return "TreeItem";
+        case UIA_CheckBoxControlTypeId:  return "CheckBox";
+        case UIA_ComboBoxControlTypeId:  return "ComboBox";
+        case UIA_TextControlTypeId:      return "Text";
+        case UIA_WindowControlTypeId:    return "Window";
+        case UIA_DocumentControlTypeId:  return "Document";
+        case UIA_PaneControlTypeId:      return "Pane";
+        default:                         return "Control";
+    }
+}
+
+static int win32_ui_tree_uia_inproc(HWND target_hwnd, char *out_elems, size_t out_cap) {
+    if (!target_hwnd || !out_elems || out_cap < 32) return 0;
     out_elems[0] = '\0';
+    ui_cache_reset();
 
-    SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, TRUE };
-    HANDLE hRead = NULL, hWrite = NULL;
-    if (!CreatePipe(&hRead, &hWrite, &sa, 0)) return 0;
-    SetHandleInformation(hRead, HANDLE_FLAG_INHERIT, 0);
+    HRESULT hr_co = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    IUIAutomation *uia = NULL;
+    IUIAutomationElement *root = NULL;
+    IUIAutomationCondition *cond = NULL;
+    IUIAutomationElementArray *arr = NULL;
+    int added = 0;
 
-    wchar_t cmd[2048];
-    _snwprintf(cmd, 2048,
-        L"powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command \""
-        L"Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes; "
-        L"$el = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]%llu); "
-        L"if ($el) { "
-        L"$cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::IsOffscreenProperty, $false); "
-        L"$all = $el.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond); "
-        L"$arr = New-Object System.Collections.ArrayList; "
-        L"foreach ($c in $all) { "
-        L"  if ($arr.Count -ge 45) { break } "
-        L"  $nm = $c.Current.Name; $rc = $c.Current.BoundingRectangle; "
-        L"  if ($nm -and $nm.Length -gt 0 -and $rc.Width -gt 0 -and $rc.Height -gt 0 -and -not [double]::IsInfinity($rc.X)) { "
-        L"    if ($nm.Length -gt 80) { $nm = $nm.Substring(0,80) } "
-        L"    $rl = $c.Current.ControlType.ProgrammaticName -replace '^ControlType\\.',''; "
-        L"    [void]$arr.Add(@{role=$rl;name=$nm;x=[int]$rc.X;y=[int]$rc.Y;w=[int]$rc.Width;h=[int]$rc.Height}); "
-        L"  } "
-        L"} "
-        L"ConvertTo-Json -InputObject @($arr) -Compress "
-        L"}\"",
-        (unsigned long long)(uintptr_t)target_hwnd);
-
-    STARTUPINFOW si;
-    PROCESS_INFORMATION pi;
-    memset(&si, 0, sizeof(si));
-    memset(&pi, 0, sizeof(pi));
-    si.cb = sizeof(si);
-    si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
-    si.hStdOutput = hWrite;
-    si.hStdError  = hWrite;
-    si.wShowWindow = SW_HIDE;
-
-    if (!CreateProcessW(NULL, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
-        CloseHandle(hRead);
-        CloseHandle(hWrite);
+    if (FAILED(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER,
+                                &IID_IUIAutomation, (void **)&uia)) || !uia) {
+        if (SUCCEEDED(hr_co)) CoUninitialize();
         return 0;
     }
-    CloseHandle(hWrite);
-
-    WaitForSingleObject(pi.hProcess, 2600);
-    CloseHandle(pi.hProcess);
-    CloseHandle(pi.hThread);
-
-    size_t tot = 0;
-    DWORD got = 0;
-    while (tot + 1 < out_cap && ReadFile(hRead, out_elems + tot, (DWORD)(out_cap - 1 - tot), &got, NULL) && got > 0) {
-        tot += got;
+    if (FAILED(IUIAutomation_ElementFromHandle(uia, (UIA_HWND)target_hwnd, &root)) || !root) {
+        IUIAutomation_Release(uia);
+        if (SUCCEEDED(hr_co)) CoUninitialize();
+        return 0;
     }
-    out_elems[tot] = '\0';
-    CloseHandle(hRead);
 
-    while (tot > 0 && (out_elems[tot - 1] == '\r' || out_elems[tot - 1] == '\n' || out_elems[tot - 1] == ' ')) {
-        out_elems[--tot] = '\0';
+    VARIANT v;
+    VariantInit(&v);
+    v.vt = VT_BOOL;
+    v.boolVal = VARIANT_FALSE;
+    if (FAILED(IUIAutomation_CreatePropertyCondition(uia, UIA_IsOffscreenPropertyId, v, &cond)) || !cond) {
+        (void)IUIAutomation_CreateTrueCondition(uia, &cond);
     }
-    char *start = out_elems;
-    while (*start == ' ' || *start == '\r' || *start == '\n') start++;
-    if (start != out_elems) memmove(out_elems, start, strlen(start) + 1);
-    if (out_elems[0] != '[' && out_elems[0] != '{') {
+
+    if (cond && SUCCEEDED(IUIAutomationElement_FindAll(root, TreeScope_Descendants, cond, &arr)) && arr) {
+        int len = 0;
+        if (SUCCEEDED(IUIAutomationElementArray_get_Length(arr, &len))) {
+            size_t pos = 0;
+            out_elems[pos++] = '[';
+            for (int i = 0; i < len && added < 120 && pos + 220 < out_cap; ++i) {
+                IUIAutomationElement *el = NULL;
+                if (FAILED(IUIAutomationElementArray_GetElement(arr, i, &el)) || !el) continue;
+
+                BSTR bname = NULL;
+                RECT rc = {0};
+                CONTROLTYPEID ct = 0;
+                HRESULT hn = IUIAutomationElement_get_CurrentName(el, &bname);
+                HRESULT hr = IUIAutomationElement_get_CurrentBoundingRectangle(el, &rc);
+                (void)IUIAutomationElement_get_CurrentControlType(el, &ct);
+
+                int rw = rc.right - rc.left;
+                int rh = rc.bottom - rc.top;
+                if (SUCCEEDED(hn) && bname && bname[0] && SUCCEEDED(hr) && rw > 0 && rh > 0) {
+                    char nm[160] = {0}, enm[260] = {0}, eid[16];
+                    WideCharToMultiByte(CP_UTF8, 0, bname, -1, nm, sizeof(nm), NULL, NULL);
+                    json_escape_str(nm, enm, sizeof(enm));
+                    if (enm[0]) {
+                        added++;
+                        snprintf(eid, sizeof(eid), "el_%d", added);
+                        ui_cache_add(eid, rc.left + rw / 2, rc.top + rh / 2);
+                        int n = snprintf(out_elems + pos, out_cap - pos - 2,
+                                         "%s{\"id\":\"%s\",\"role\":\"%s\",\"name\":\"%.80s\",\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d}",
+                                         (added > 1) ? "," : "", eid, uia_role_name(ct), enm,
+                                         (int)rc.left, (int)rc.top, rw, rh);
+                        if (n > 0) pos += (size_t)n;
+                    }
+                }
+                if (bname) SysFreeString(bname);
+                IUIAutomationElement_Release(el);
+            }
+            out_elems[pos++] = ']';
+            out_elems[pos] = '\0';
+        }
+        IUIAutomationElementArray_Release(arr);
+    }
+
+    if (cond) IUIAutomationCondition_Release(cond);
+    IUIAutomationElement_Release(root);
+    IUIAutomation_Release(uia);
+    if (SUCCEEDED(hr_co)) CoUninitialize();
+
+    if (added == 0) {
         out_elems[0] = '\0';
         return 0;
     }
@@ -1011,16 +1097,14 @@ static DWORD WINAPI ui_tree_worker_fn(LPVOID arg) {
     }
 
     Win32TreeCtx ctx = { elems, 6600, 0, 0 };
-    if (target && strcmp(a->target, "uia") != 0) {
-        EnumChildWindows(target, win32_ui_tree_enum_cb, (LPARAM)&ctx);
-    }
-
     int used_uia = 0;
     char *uia_buf = NULL;
-    if (target && (ctx.count < 3 || strcmp(a->target, "uia") == 0)) {
+    if (target) {
         uia_buf = (char *)calloc(1, 6656);
-        if (uia_buf && win32_ui_tree_uia_ps(target, uia_buf, 6600)) {
+        if (uia_buf && win32_ui_tree_uia_inproc(target, uia_buf, 6600)) {
             used_uia = 1;
+        } else {
+            EnumChildWindows(target, win32_ui_tree_enum_cb, (LPARAM)&ctx);
         }
     }
 
@@ -1735,6 +1819,17 @@ static int win32_exec_os_act(const char *action, const char *detail, char *out_e
 
     if (strcmp(action, "click") == 0 || strcmp(action, "double_click") == 0 ||
         strcmp(action, "right_click") == 0 || strcmp(action, "move") == 0) {
+        char el_ref[16] = {0};
+        if (strncmp(txt, "el_", 3) == 0) {
+            snprintf(el_ref, sizeof(el_ref), "%.15s", txt);
+            for (char *p = el_ref; *p; ++p) {
+                if (*p == ',' || *p == ' ' || *p == '\r' || *p == '\n') { *p = '\0'; break; }
+            }
+            if (!ui_cache_lookup(el_ref, &ax, &ay)) {
+                snprintf(out_ev, ev_cap, "element_id_not_found: %s", el_ref);
+                return -1;
+            }
+        }
         INPUT in[5];
         memset(in, 0, sizeof(in));
         in[0].type = INPUT_MOUSE;
@@ -1744,19 +1839,22 @@ static int win32_exec_os_act(const char *action, const char *detail, char *out_e
             in[1].type = INPUT_MOUSE; in[1].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
             in[2].type = INPUT_MOUSE; in[2].mi.dwFlags = MOUSEEVENTF_LEFTUP;
             SendInput(3, in, sizeof(INPUT));
-            snprintf(out_ev, ev_cap, "Clicked (%d,%d)", ax, ay);
+            if (el_ref[0]) snprintf(out_ev, ev_cap, "Clicked %s (%d,%d)", el_ref, ax, ay);
+            else snprintf(out_ev, ev_cap, "Clicked (%d,%d)", ax, ay);
         } else if (strcmp(action, "double_click") == 0) {
             in[1].type = INPUT_MOUSE; in[1].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
             in[2].type = INPUT_MOUSE; in[2].mi.dwFlags = MOUSEEVENTF_LEFTUP;
             in[3].type = INPUT_MOUSE; in[3].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
             in[4].type = INPUT_MOUSE; in[4].mi.dwFlags = MOUSEEVENTF_LEFTUP;
             SendInput(5, in, sizeof(INPUT));
-            snprintf(out_ev, ev_cap, "Double-clicked (%d,%d)", ax, ay);
+            if (el_ref[0]) snprintf(out_ev, ev_cap, "Double-clicked %s (%d,%d)", el_ref, ax, ay);
+            else snprintf(out_ev, ev_cap, "Double-clicked (%d,%d)", ax, ay);
         } else if (strcmp(action, "right_click") == 0) {
             in[1].type = INPUT_MOUSE; in[1].mi.dwFlags = MOUSEEVENTF_RIGHTDOWN;
             in[2].type = INPUT_MOUSE; in[2].mi.dwFlags = MOUSEEVENTF_RIGHTUP;
             SendInput(3, in, sizeof(INPUT));
-            snprintf(out_ev, ev_cap, "Right-clicked (%d,%d)", ax, ay);
+            if (el_ref[0]) snprintf(out_ev, ev_cap, "Right-clicked %s (%d,%d)", el_ref, ax, ay);
+            else snprintf(out_ev, ev_cap, "Right-clicked (%d,%d)", ax, ay);
         } else {
             SendInput(1, in, sizeof(INPUT));
             snprintf(out_ev, ev_cap, "Moved cursor to (%d,%d)", ax, ay);
@@ -4375,25 +4473,28 @@ static void update_main_region_and_controls(void) {
     g.rc_mute = (RECT){ right - bsz, by, right, by + bsz };
     g.rc_status_info = (RECT){ S(60), S(32), g.rc_mute.left - S(32), S(56) };
 
-    int padX = S(12), footer_h = S(36), comp_h = S(42);
-    int comp_top = h - S(8) - footer_h - comp_h;
-    int cbtn = S(34), cgap = S(6), ctop = comp_top + (comp_h - cbtn) / 2;
-    int cr = w - padX;
-    g.rc_send      = (RECT){ cr - cbtn, ctop, cr, ctop + cbtn }; cr = g.rc_send.left - cgap;
-    g.rc_mic       = (RECT){ cr - cbtn, ctop, cr, ctop + cbtn }; cr = g.rc_mic.left - cgap;
-    g.rc_highlight = (RECT){ cr - cbtn, ctop, cr, ctop + cbtn }; cr = g.rc_highlight.left - cgap;
-    g.rc_attach    = (RECT){ cr - cbtn, ctop, cr, ctop + cbtn }; cr = g.rc_attach.left - cgap;
-    g.rc_pill      = (RECT){ padX, ctop, cr, ctop + cbtn };
+    int padX = S(14), footer_h = S(30), comp_h = S(46);
+    int comp_top = h - S(6) - footer_h - comp_h;
+    int pill_h = S(42);
+    int ctop = comp_top + (comp_h - pill_h) / 2;
+    g.rc_pill      = (RECT){ padX, ctop, w - padX, ctop + pill_h };
+    int plus_sz = S(32), send_sz = S(34);
+    int plus_y = ctop + (pill_h - plus_sz) / 2;
+    int send_y = ctop + (pill_h - send_sz) / 2;
+    g.rc_attach    = (RECT){ g.rc_pill.left + S(6), plus_y, g.rc_pill.left + S(6) + plus_sz, plus_y + plus_sz };
+    g.rc_send      = (RECT){ g.rc_pill.right - S(5) - send_sz, send_y, g.rc_pill.right - S(5), send_y + send_sz };
+    SetRectEmpty(&g.rc_highlight);
+    SetRectEmpty(&g.rc_mic);
 
     g.rc_conv = (RECT){ padX, hdr_h, w - padX, comp_top - S(4) };
 
-    /* Place borderless input EDIT inside exact #141822 input pill */
+    /* Place borderless input EDIT inside Quiet Glass composer pill */
     int edit_h = S(18);
-    int epad = S(13);
-    int ey = g.rc_pill.top + ((g.rc_pill.bottom - g.rc_pill.top) - edit_h) / 2;
-    int ew = (g.rc_pill.right - g.rc_pill.left) - epad * 2;
+    int ey = g.rc_pill.top + (pill_h - edit_h) / 2;
+    int ex = g.rc_attach.right + S(6);
+    int ew = (g.rc_send.left - S(6)) - ex;
     if (ew < S(40)) ew = S(40);
-    MoveWindow(g.hwnd_edit, g.rc_pill.left + epad, ey, ew, edit_h, TRUE);
+    MoveWindow(g.hwnd_edit, ex, ey, ew, edit_h, TRUE);
     ShowWindow(g.hwnd_edit, SW_SHOW);
 }
 
@@ -4481,14 +4582,99 @@ static void set_tucked(int tucked) {
 /* 6. Exact Double-Buffered Paint (Zero Flicker, 1:1 Lila.Desktop Look)      */
 /* ------------------------------------------------------------------------- */
 
+static void format_lila_display_text(const char *src, char *dst, size_t cap) {
+    if (!dst || cap == 0) return;
+    if (!src) { dst[0] = '\0'; return; }
+    size_t j = 0;
+    int at_line_start = 1;
+    for (size_t i = 0; src[i] && j + 4 < cap; ) {
+        if (at_line_start) {
+            if (src[i] == '#') {
+                size_t k = i;
+                while (src[k] == '#') k++;
+                if (src[k] == ' ') {
+                    i = k + 1;
+                    at_line_start = 0;
+                    continue;
+                }
+            }
+            if ((src[i] == '-' || src[i] == '*') && src[i + 1] == ' ') {
+                dst[j++] = (char)0xE2; dst[j++] = (char)0x80; dst[j++] = (char)0xA2;
+                dst[j++] = ' ';
+                i += 2;
+                at_line_start = 0;
+                continue;
+            }
+        }
+        if (src[i] == '*' && src[i + 1] == '*') {
+            i += 2;
+            at_line_start = 0;
+            continue;
+        }
+        if (src[i] == '`') {
+            i++;
+            at_line_start = 0;
+            continue;
+        }
+        char c = src[i++];
+        dst[j++] = c;
+        at_line_start = (c == '\n');
+    }
+    dst[j] = '\0';
+}
+
 static void paint_conversation_bubbles(HDC hdc, GpGraphics *gr) {
     RECT rc = g.rc_conv;
     int cw = rc.right - rc.left, ch = rc.bottom - rc.top;
     if (cw < 20 || ch < 20) return;
 
-    /* #0E1117 rounded 12px conversation well */
+    /* #0E1117 rounded 12px Quiet Glass conversation well */
     lila_fill_rounded_box(&g.gp, gr, (float)rc.left, (float)rc.top, (float)cw, (float)ch,
                           12.0f * g.dpi_scale, GP_ARGB(255, 14, 17, 23), 0, 0.0f);
+
+    if (g.msg_count == 0) {
+        g.max_scroll_y = 0;
+        g.scroll_y = 0;
+        int orb_sz = S(64);
+        int cy_mid = rc.top + ch / 2 - S(42);
+        if (cy_mid < rc.top + S(16)) cy_mid = rc.top + S(16);
+        int ox = rc.left + (cw - orb_sz) / 2;
+        lila_draw_avatar(&g.gp, gr, (float)ox, (float)cy_mid, (float)orb_sz, (float)orb_sz,
+                         g.visual_state, g.is_muted, g.orb_phase, 0, 0.0f);
+        SetBkMode(hdc, TRANSPARENT);
+        SelectObject(hdc, g.f_title);
+        SetTextColor(hdc, RGB(236, 237, 243));
+        RECT hr = { rc.left + S(12), cy_mid + orb_sz + S(12), rc.right - S(12), cy_mid + orb_sz + S(38) };
+        DrawTextW(hdc, L"What are we doing?", -1, &hr, DT_CENTER | DT_SINGLELINE);
+
+        static const wchar_t *kChips[3] = { L"Summarize my screen", L"Plan my day", L"Fix this error" };
+        SelectObject(hdc, g.f_footer);
+        int chip_h = S(28), chip_gap = S(8);
+        int chip_y = hr.bottom + S(14);
+        int row_w = 0, widths[3] = {0};
+        for (int k = 0; k < 3; ++k) {
+            RECT mr = { 0, 0, cw, 0 };
+            DrawTextW(hdc, kChips[k], -1, &mr, DT_CALCRECT | DT_SINGLELINE);
+            widths[k] = mr.right + S(24);
+        }
+        int r1_w = widths[0] + chip_gap + widths[1];
+        int x0 = rc.left + (cw - r1_w) / 2;
+        g.rc_sugg[0] = (RECT){ x0, chip_y, x0 + widths[0], chip_y + chip_h };
+        g.rc_sugg[1] = (RECT){ x0 + widths[0] + chip_gap, chip_y, x0 + r1_w, chip_y + chip_h };
+        row_w = widths[2];
+        int x2 = rc.left + (cw - row_w) / 2;
+        g.rc_sugg[2] = (RECT){ x2, chip_y + chip_h + chip_gap, x2 + row_w, chip_y + chip_h * 2 + chip_gap };
+        for (int k = 0; k < 3; ++k) {
+            RECT sr = g.rc_sugg[k];
+            lila_fill_rounded_box(&g.gp, gr, (float)sr.left, (float)sr.top,
+                                  (float)(sr.right - sr.left), (float)(sr.bottom - sr.top),
+                                  14.0f * g.dpi_scale, GP_ARGB(255, 23, 26, 35), GP_ARGB(40, 255, 255, 255), 1.0f);
+            SetTextColor(hdc, RGB(207, 210, 226));
+            DrawTextW(hdc, kChips[k], -1, &sr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        }
+        return;
+    }
+    for (int k = 0; k < 3; ++k) SetRectEmpty(&g.rc_sugg[k]);
 
     int padOuter = S(10), padX = S(11), padY = S(8), maxBubbleW = S(296);
     if (maxBubbleW > cw - padOuter * 2) maxBubbleW = cw - padOuter * 2;
@@ -4499,15 +4685,21 @@ static void paint_conversation_bubbles(HDC hdc, GpGraphics *gr) {
     int b_heights[MAX_CHAT_ITEMS];
     int b_widths[MAX_CHAT_ITEMS];
     int total_h = padOuter;
+    char *fbuf = (char *)calloc(CHAT_TEXT_CAP, 1);
     wchar_t *wbuf = (wchar_t *)calloc(CHAT_TEXT_CAP, sizeof(wchar_t));
-    if (!wbuf) return;
+    if (!fbuf || !wbuf) { free(fbuf); free(wbuf); return; }
 
     for (int i = 0; i < g.msg_count; ++i) {
         g.msgs[i].bubble_rect = (RECT){ 0, 0, 0, 0 };
         g.msgs[i].artifact_rect = (RECT){ 0, 0, 0, 0 };
         g.msgs[i].approve_rect = (RECT){ 0, 0, 0, 0 };
         g.msgs[i].deny_rect = (RECT){ 0, 0, 0, 0 };
-        MultiByteToWideChar(CP_UTF8, 0, g.msgs[i].text, -1, wbuf, CHAT_TEXT_CAP);
+        const char *disp = g.msgs[i].text;
+        if (g.msgs[i].kind == 0) {
+            format_lila_display_text(g.msgs[i].text, fbuf, CHAT_TEXT_CAP);
+            disp = fbuf;
+        }
+        MultiByteToWideChar(CP_UTF8, 0, disp, -1, wbuf, CHAT_TEXT_CAP);
         RECT mr = { 0, 0, maxTextW, 0 };
         DrawTextW(hdc, wbuf, -1, &mr, DT_CALCRECT | DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX);
         int tw = mr.right + S(8);
@@ -4568,7 +4760,12 @@ static void paint_conversation_bubbles(HDC hdc, GpGraphics *gr) {
                                       16.0f * g.dpi_scale, col, brd, g.msgs[i].highlighted ? 1.4f : 0.0f);
             }
             g.msgs[i].bubble_rect = (RECT){ bx, y, bx + bw, y + bh };
-            MultiByteToWideChar(CP_UTF8, 0, g.msgs[i].text, -1, wbuf, CHAT_TEXT_CAP);
+            const char *disp = g.msgs[i].text;
+            if (g.msgs[i].kind == 0) {
+                format_lila_display_text(g.msgs[i].text, fbuf, CHAT_TEXT_CAP);
+                disp = fbuf;
+            }
+            MultiByteToWideChar(CP_UTF8, 0, disp, -1, wbuf, CHAT_TEXT_CAP);
             int th_h = 0;
             if (g.msgs[i].thought[0]) {
                 if (g.msgs[i].thought_open) {
@@ -4670,6 +4867,7 @@ static void paint_conversation_bubbles(HDC hdc, GpGraphics *gr) {
         }
         y += bh + S(10);
     }
+    free(fbuf);
     free(wbuf);
 
     RestoreDC(hdc, saved_dc);
@@ -4777,40 +4975,50 @@ static void paint_main_window(HWND hwnd, HDC target_dc) {
                 /* Conversation Panel + Bubbles */
                 paint_conversation_bubbles(mem_dc, gr);
 
-                /* Composer Input Pill + 4 Circular Icon Buttons */
+                /* Quiet Glass Composer Pill: [+] [input...] [Mic / Send / Stop] */
                 lila_draw_input_pill(&g.gp, gr, (float)g.rc_pill.left, (float)g.rc_pill.top,
                                      (float)(g.rc_pill.right - g.rc_pill.left), (float)(g.rc_pill.bottom - g.rc_pill.top),
                                      g.dpi_scale, g.input_focused);
 
-                LilaIconBtnStyle sa = { LILA_ICON_ATTACH, 0, 0, 0, 0, 0, 1,
-                                        g.hover_hit == HIT_ATTACH, g.press_hit == HIT_ATTACH, 0, LILA_VIS_IDLE };
-                LilaIconBtnStyle sh = { LILA_ICON_SCREEN_HIGHLIGHT, 0, 0, 0, 0, 0, 1,
-                                        g.hover_hit == HIT_HIGHLIGHT, g.press_hit == HIT_HIGHLIGHT, 0, LILA_VIS_IDLE };
-                LilaIconBtnStyle sv = { LILA_ICON_MICROPHONE, g.is_muted, 0, 0, 0, 0, g.is_ready,
-                                        g.hover_hit == HIT_MIC, g.press_hit == HIT_MIC, 0,
-                                        g.is_muted ? LILA_VIS_MUTED : LILA_VIS_IDLE };
-                LilaIconBtnStyle ss = { g.chat_busy ? LILA_ICON_STOP : LILA_ICON_SEND, 0, 1, 0, 0, 0, 1,
-                                        g.hover_hit == HIT_SEND, g.press_hit == HIT_SEND, 0, LILA_VIS_IDLE };
-                lila_draw_icon_button(&g.gp, gr, (float)g.rc_attach.left, (float)g.rc_attach.top,
-                                      (float)(g.rc_attach.right - g.rc_attach.left), (float)(g.rc_attach.bottom - g.rc_attach.top), &sa);
-                lila_draw_icon_button(&g.gp, gr, (float)g.rc_highlight.left, (float)g.rc_highlight.top,
-                                      (float)(g.rc_highlight.right - g.rc_highlight.left), (float)(g.rc_highlight.bottom - g.rc_highlight.top), &sh);
-                lila_draw_icon_button(&g.gp, gr, (float)g.rc_mic.left, (float)g.rc_mic.top,
-                                      (float)(g.rc_mic.right - g.rc_mic.left), (float)(g.rc_mic.bottom - g.rc_mic.top), &sv);
+                /* '+' menu button inside left of composer pill */
+                {
+                    float ax = (float)g.rc_attach.left, ay = (float)g.rc_attach.top;
+                    float aw = (float)(g.rc_attach.right - g.rc_attach.left);
+                    float ah = (float)(g.rc_attach.bottom - g.rc_attach.top);
+                    if (g.hover_hit == HIT_ATTACH || g.press_hit == HIT_ATTACH) {
+                        lila_fill_rounded_box(&g.gp, gr, ax, ay, aw, ah, aw * 0.5f,
+                                              GP_ARGB(40, 255, 255, 255), 0, 0.0f);
+                    }
+                    float cx = ax + aw * 0.5f, cy = ay + ah * 0.5f, arm = 5.5f * g.dpi_scale;
+                    GpPen *pp = NULL;
+                    if (g.gp.CreatePen1(GP_ARGB(220, 200, 206, 224), 1.8f * g.dpi_scale, GP_UNIT_WORLD, &pp) == 0 && pp) {
+                        g.gp.DrawLine(gr, pp, cx - arm, cy, cx + arm, cy);
+                        g.gp.DrawLine(gr, pp, cx, cy - arm, cx, cy + arm);
+                        g.gp.DeletePen(pp);
+                    }
+                }
+
+                /* Single morphing Mic / Send / Stop button inside right of composer pill */
+                int has_input = (GetWindowTextLengthW(g.hwnd_edit) > 0) || (g.attached_label[0] != '\0');
+                LilaIconBtnStyle ss = {
+                    g.chat_busy ? LILA_ICON_STOP : (has_input ? LILA_ICON_SEND : LILA_ICON_MICROPHONE),
+                    0, has_input ? 1 : 0, 0, 0, 0, 1,
+                    g.hover_hit == HIT_SEND, g.press_hit == HIT_SEND, 0, LILA_VIS_IDLE
+                };
                 lila_draw_icon_button(&g.gp, gr, (float)g.rc_send.left, (float)g.rc_send.top,
                                       (float)(g.rc_send.right - g.rc_send.left), (float)(g.rc_send.bottom - g.rc_send.top), &ss);
 
-                /* Footer hint (.keys) */
+                /* Quiet footer hint */
                 SelectObject(mem_dc, g.f_footer);
-                SetTextColor(mem_dc, RGB(138, 147, 162));
-                RECT fr = { S(12), h - S(42), w - S(12), h - S(8) };
+                SetTextColor(mem_dc, RGB(115, 122, 140));
+                RECT fr = { S(12), h - S(32), w - S(12), h - S(6) };
                 if (g.attached_label[0]) {
                     wchar_t al[160];
                     _snwprintf(al, 160, L"Attached: %hs   |   Press Enter to send", g.attached_label);
-                    DrawTextW(mem_dc, al, -1, &fr, DT_LEFT | DT_WORDBREAK);
+                    DrawTextW(mem_dc, al, -1, &fr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
                 } else {
-                    DrawTextW(mem_dc, L"Hold Right Ctrl to talk, release to send. Pause keeps voice on. Voice and text may be retained.",
-                              -1, &fr, DT_LEFT | DT_WORDBREAK);
+                    DrawTextW(mem_dc, L"Hold Right Ctrl to talk",
+                              -1, &fr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                 }
             }
         }
@@ -5332,7 +5540,19 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     ClientToScreen(hwnd, &pt);
                     show_overflow_menu(hwnd, pt.x, pt.y);
                 }
-                else if (hit == HIT_ATTACH) pick_attachment_file(hwnd);
+                else if (hit == HIT_ATTACH) {
+                    HMENU pm = CreatePopupMenu();
+                    if (pm) {
+                        AppendMenuW(pm, MF_STRING, 1, L"Attach file");
+                        AppendMenuW(pm, MF_STRING, 2, L"Highlight screen");
+                        POINT pt = { g.rc_attach.left, g.rc_attach.top - S(4) };
+                        ClientToScreen(hwnd, &pt);
+                        int cmd = TrackPopupMenu(pm, TPM_RETURNCMD | TPM_NONOTIFY | TPM_BOTTOMALIGN, pt.x, pt.y, 0, hwnd, NULL);
+                        DestroyMenu(pm);
+                        if (cmd == 1) pick_attachment_file(hwnd);
+                        else if (cmd == 2) start_screen_highlight();
+                    }
+                }
                 else if (hit == HIT_HIGHLIGHT) start_screen_highlight();
                 else if (hit == HIT_MIC) {
                     uint64_t held_ms = lila_hal_now_ms() - g.mic_down_ms;
@@ -5343,7 +5563,25 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                         end_voice_capture(0);
                     }
                 }
-                else if (hit == HIT_SEND) trigger_send_or_stop();
+                else if (hit == HIT_SEND) {
+                    if (g.chat_busy || GetWindowTextLengthW(g.hwnd_edit) > 0 || g.attached_label[0]) {
+                        trigger_send_or_stop();
+                    } else if (g.voice_active) {
+                        end_voice_capture(0);
+                    } else {
+                        begin_voice_capture("Tap again or pause to send");
+                    }
+                }
+            }
+            if (g.expanded && !g.tucked && g.msg_count == 0) {
+                static const char *kPrompts[3] = { "Summarize my screen", "Plan my day", "Fix this error" };
+                POINT pt = { x, y };
+                for (int k = 0; k < 3; ++k) {
+                    if (PtInRect(&g.rc_sugg[k], pt)) {
+                        submit_chat_text(kPrompts[k]);
+                        return 0;
+                    }
+                }
             }
             if (g.expanded && !g.tucked) {
                 POINT pt = { x, y };
@@ -5416,6 +5654,10 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
 
         case WM_COMMAND:
+            if (HIWORD(wp) == EN_CHANGE && (HWND)lp == g.hwnd_edit) {
+                InvalidateRect(hwnd, &g.rc_send, FALSE);
+                return 0;
+            }
             handle_menu_cmd(LOWORD(wp));
             return 0;
 

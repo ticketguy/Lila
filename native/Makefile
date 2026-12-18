@@ -26,7 +26,7 @@ win32: lila_island.exe
 lila_island.exe: lila_island/lila_island_win32.c lila_island/lila_island_render.c lila_island/lila_island_render.h lila_island/lila_gdip.h lila_island/lila_schannel.c lila_island/lila_schannel.h lila_island/lila_ui_state.c lila_island/lila_ui_state.h lila_island/lila_qr.c lila_island/lila_qr.h lila_island/lila_companion_srv.c lila_island/lila_companion_srv.h lila_companion_web.h lila_core/lila_oia.c lila_core/lila_oia.h lila_core/lila_act.h
 	$(ZIG) cc -target x86_64-windows-gnu -O3 -std=c11 -Wall -Wextra -Werror -Wl,--subsystem,windows \
 		lila_island/lila_island_win32.c lila_island/lila_island_render.c lila_island/lila_schannel.c lila_island/lila_ui_state.c lila_island/lila_qr.c lila_island/lila_companion_srv.c lila_core/lila_oia.c \
-		-o lila_island.exe -lgdi32 -luser32 -lshell32 -lcomdlg32 -ladvapi32 -lcrypt32 -lsecur32 -lws2_32 -lwinmm -lm
+		-o lila_island.exe -lgdi32 -luser32 -lshell32 -lcomdlg32 -ladvapi32 -lcrypt32 -lsecur32 -lws2_32 -lwinmm -lole32 -loleaut32 -luuid -lm
 
 test_lila_core: lila_core/test_lila_core.c $(CORE_SRCS)
 	$(CC) $(CFLAGS) lila_core/test_lila_core.c $(CORE_SRCS) -o test_lila_core $(LDFLAGS)

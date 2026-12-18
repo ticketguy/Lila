@@ -793,18 +793,17 @@ static int build_oai_request_body(
             "You have real tools: host_open (open Windows/OS apps like File Explorer, URLs, or files), host_processes (inspect running host processes), "
             "web_search & web_fetch (live web search/fetch), capabilities_list (list all 12 C11 capabilities), devices_inspect (inspect host hardware/sensors AND all connected LilaHub devices), "
             "ui_control (summon/dismiss/tuck/untuck/close_drawer/toast/focus_tab/mute/unmute/start_highlight/highlight_region), "
-            "Blue Knight LIVE OS & hands-free computer-use engine: ui_tree (inspect live foreground/target window UI elements, browser tabs, buttons & bounding boxes {role,name,x,y,w,h}), "
+            "Blue Knight LIVE OS & hands-free computer-use engine: ui_tree (fast in-process UI Automation returning visible elements with stable IDs {id:'el_1',role,name,x,y,w,h}), "
             "screen_observe (capture live screen/window PNG so you can visually see the user's screen), "
-            "device_act (LIVE OS & paired-device input: local:click, local:double_click, local:right_click, local:move, local:drag x1,y1,x2,y2, local:type Unicode, local:key combos like alt+f4, win+d, alt+tab, ctrl+w, f1-f12, local:scroll, local:clipboard_set, local:clipboard_get), "
+            "device_act (LIVE OS & paired-device input: local:click with 'el_N' element ID or 'x,y', local:double_click, local:right_click, local:move, local:drag x1,y1,x2,y2, local:type Unicode, local:key combos, local:scroll, local:clipboard_set, local:clipboard_get), "
             "host_files (search/attach files or images across user folders or any custom path), host_control (LIVE hardware/window control: minimize_window, maximize_window, close_window, swap_window, list_windows, focus_window, volume, media, brightness), "
             "subagent_spawn / subagent_status / subagent_list (spawn parallel background C11 subagents for multi-step research, coding, or verification), "
             "sensa_media (inspect audio/video/image media via Sensa). "
             "Blue Knight Closed-Loop Rule: ALWAYS execute user actions directly using your tools (NEVER tell the user to press keys, click buttons, or do steps manually). "
-            "Follow Observe (ui_tree + screen_observe) -> Act (device_act / host_control) -> Verify (ui_tree / screen_observe / host evidence) before reporting completion. "
+            "NEVER guess with host_open when asked to interact with an open app or unfamiliar OS/device — Observe first (ui_tree + screen_observe), then Act (device_act by 'el_N' element ID or keys / host_control), then Verify before reporting completion. "
             "For music/media playback, prefer host_control(media_play_pause) or host_open(\\\"spotify\\\") / spotify: URI rather than opening open.spotify.com in a browser. Never repeat an action that already returned ok:true. "
-            "Prefer built-in live tools first: use host_control(focus_window) + device_act(local:key, \\\"ctrl+w\\\") for closing a browser tab or ui_tree + local:click/local:type for UI interaction instead of authoring taskkill/powershell skills. "
-            "Do NOT create skills unnecessarily or rush to the sandbox for live PC/OS tasks (apps, volume, media, windows, clicking, typing, Island control — ALWAYS use host_control, host_open, device_act, ui_tree, ui_control directly). "
-            "Each sandbox run spins up an isolated 1-for-1 ephemeral sandbox and cleans up afterward: ONLY use sandbox_write/sandbox_run to test code, build apps/games (deliver via artifact_create), or author a genuinely missing reusable skill (skill_author -> verify --self-test -> apply to host via skill_run name@host). Always tell the user when you ran something in the sandbox and whether it was applied to the host. ");
+            "Do NOT rush to the sandbox for standard live PC/OS actions (apps, volume, media, windows, clicking, typing, Island control — use host_control, host_open, device_act, ui_tree, ui_control directly). "
+            "Each sandbox run spins up an isolated 1-for-1 ephemeral sandbox and cleans up afterward: use sandbox_write/sandbox_run to test code or build apps/games (deliver via artifact_create), or when a capability is genuinely missing for an app/OS/hardware, author & verify a skill via skill_author (--self-test), run it on the host via skill_run name@host once verified, and tell the user what you did. ");
     }
     o += (size_t)snprintf(out_buf + o, out_cap - o, "\"}");
 
