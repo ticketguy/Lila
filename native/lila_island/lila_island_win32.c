@@ -313,6 +313,7 @@ typedef struct {
     int             plus_hover;
     HWND            hwnd_ovf_menu;
     int             ovf_hover;
+    int             ovf_page; /* 0=Main, 1=Appearance */
 
     /* Theme & 6 Room Palettes */
     int             theme_mode;   /* 0=auto, 1=dark (super black), 2=light */
@@ -3185,14 +3186,16 @@ static void draw_progress_bar(GpGraphics *gr, float x, float y, float w, float h
 }
 
 static void draw_elevated_card(GpGraphics *gr, float x, float y, float w, float h, GpARGB border_col) {
+    (void)border_col;
     lila_fill_rounded_box(&g.gp, gr, x, y, w, h, 14.0f * g.dpi_scale,
-                          GP_ARGB(255, 24, 30, 44), border_col, 1.0f);
+                          g.gp_pill, g.gp_pal_border, 1.0f);
     /* Subtle top glass highlight */
     GpPath *p = lila_make_rounded_rect(&g.gp, x + 1.0f, y + 1.0f, w - 2.0f, 18.0f * g.dpi_scale, 13.0f * g.dpi_scale);
     if (p) {
         GpRectF rf = { x, y, w, 18.0f * g.dpi_scale };
         GpLineGradient *lg = NULL;
-        if (g.gp.CreateLineBrush(&rf, GP_ARGB(18, 255, 255, 255), GP_ARGB(0, 255, 255, 255),
+        GpARGB hi = g.is_light_eff ? GP_ARGB(28, 255, 255, 255) : g.gp_pal_glow;
+        if (g.gp.CreateLineBrush(&rf, hi, GP_ARGB(0, 255, 255, 255),
                                  90.0f, FALSE, GP_WRAP_TILE_FLIP_XY, &lg) == 0 && lg) {
             g.gp.FillPath(gr, lg, p);
             g.gp.DeleteBrush(lg);
@@ -3358,15 +3361,28 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
             GpGraphics *gr = NULL;
             if (g.gp.CreateFromHDC(mdc, &gr) == 0 && gr) {
-                g.gp.GraphicsClear(gr, GP_ARGB(255, 17, 21, 32));
-                lila_draw_island_surface(&g.gp, gr, w, h, g.dpi_scale, 1, 0,
-                                         si->daemon_ok ? LILA_VIS_IDLE : LILA_VIS_DISCONNECTED, g.wash_phase);
+                g.gp.GraphicsClear(gr, g.gp_bg);
+                lila_fill_rounded_box(&g.gp, gr, 0.5f, 0.5f, (float)(w - 1), (float)(h - 1),
+                                      18.0f * g.dpi_scale, g.gp_bg, g.gp_pal_border, 1.2f);
+                GpPath *tp = lila_make_rounded_rect(&g.gp, 1.0f, 1.0f, (float)(w - 2), (float)(h - 2), 18.0f * g.dpi_scale);
+                if (tp) {
+                    GpRectF wrf = { 0.0f, 0.0f, (float)w, (float)S(100) };
+                    GpLineGradient *wg = NULL;
+                    if (g.gp.CreateLineBrush(&wrf, g.gp_pal_glow, GP_ARGB(0, 0, 0, 0),
+                                             90.0f, FALSE, GP_WRAP_TILE_FLIP_XY, &wg) == 0 && wg) {
+                        g.gp.SetClipPath(gr, tp, GP_COMBINE_REPLACE);
+                        g.gp.FillRectangle(gr, wg, 0.0f, 0.0f, (float)w, (float)S(100));
+                        g.gp.ResetClip(gr);
+                        g.gp.DeleteBrush(wg);
+                    }
+                    g.gp.DeletePath(tp);
+                }
 
                 /* Header orb + Refresh pill + Close X */
                 lila_draw_avatar(&g.gp, gr, (float)S(14), (float)S(11), (float)S(32), (float)S(32),
                                  si->daemon_ok ? LILA_VIS_IDLE : LILA_VIS_DISCONNECTED, g.is_muted, g.orb_phase, 0, 0.0f);
                 lila_fill_rounded_box(&g.gp, gr, (float)(w - S(110)), (float)S(14), (float)S(62), (float)S(26),
-                                      13.0f * g.dpi_scale, GP_ARGB(255, 30, 38, 56), GP_ARGB(72, 124, 156, 255), 1.0f);
+                                      13.0f * g.dpi_scale, g.gp_pal_tint, g.gp_pal_border, 1.0f);
                 LilaIconBtnStyle cb = { LILA_ICON_CLOSE, 0, 0, 0, 0, 0, 1, 0, 0, 0.0f, LILA_VIS_IDLE };
                 lila_draw_icon_button(&g.gp, gr, (float)(w - S(40)), (float)S(13), (float)S(28), (float)S(28), &cb);
 
@@ -3376,8 +3392,8 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     int sel = (g.drawer_tab == t);
                     lila_fill_rounded_box(&g.gp, gr, (float)tx0, (float)S(58), (float)tabW, (float)S(30),
                                           10.0f * g.dpi_scale,
-                                          sel ? GP_ARGB(255, 38, 48, 74) : GP_ARGB(255, 20, 25, 36),
-                                          sel ? GP_ARGB(170, 124, 156, 255) : GP_ARGB(38, 255, 255, 255),
+                                          sel ? g.gp_accent : g.gp_pill,
+                                          sel ? g.gp_pal_border : g.gp_border,
                                           sel ? 1.3f : 1.0f);
                 }
 
@@ -3543,7 +3559,7 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 ? (si->keep_alive_on ? L"● Connected  •  Persistent mTLS Keep-Alive" : L"● Connected  •  mTLS Active")
                 : L"● Reconnecting to lila-daemon-c11...", -1, &subr, DT_LEFT | DT_SINGLELINE);
 
-            SetTextColor(mdc, RGB(195, 210, 240));
+            SetTextColor(mdc, g.col_text);
             RECT rr = { w - S(110), S(14), w - S(48), S(40) };
             DrawTextW(mdc, L"Refresh", -1, &rr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
@@ -3552,7 +3568,7 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             SelectObject(mdc, g.f_status);
             for (int t = 0; t < 6; ++t) {
                 int tx0 = padX + t * (tabW + S(6));
-                SetTextColor(mdc, (g.drawer_tab == t) ? RGB(245, 248, 255) : RGB(154, 165, 186));
+                SetTextColor(mdc, (g.drawer_tab == t) ? g.col_me_text : g.col_mute);
                 RECT tabr = { tx0, S(58), tx0 + tabW, S(88) };
                 DrawTextW(mdc, k_tabs[t], -1, &tabr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             }
@@ -3568,17 +3584,17 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (g.drawer_tab == 0) {
                 /* Card 1: Hardware & Performance */
                 SelectObject(mdc, g.f_bold_sm);
-                SetTextColor(mdc, RGB(124, 156, 255));
+                SetTextColor(mdc, g.col_accent2);
                 RECT h1 = { tx, y + S(12), tw, y + S(30) };
                 DrawTextW(mdc, L"HARDWARE & LIVE PERFORMANCE", -1, &h1, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
 
                 SelectObject(mdc, g.f_status);
-                SetTextColor(mdc, RGB(230, 236, 248));
+                SetTextColor(mdc, g.col_text);
                 _snwprintf(wbuf, 512, L"%hs", si->cpu_model[0] ? si->cpu_model : "Detecting processor...");
                 RECT rcpu = { tx, y + S(34), tw, y + S(52) };
                 DrawTextW(mdc, wbuf, -1, &rcpu, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
 
-                SetTextColor(mdc, RGB(154, 165, 186));
+                SetTextColor(mdc, g.col_mute);
                 _snwprintf(wbuf, 512, L"%d Cores  •  %d MHz  •  %hs  •  %hs",
                            si->cpu_cores, si->cpu_mhz, si->arch[0] ? si->arch : "x86_64",
                            si->gpu_hint[0] ? si->gpu_hint : "CPU AVX2");
@@ -3591,7 +3607,7 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     cpu_p = (float)(atof(si->load_1m) * 100.0 / (double)si->cpu_cores);
                     if (cpu_p > 100.0f) cpu_p = 100.0f;
                 }
-                SetTextColor(mdc, RGB(215, 224, 240));
+                SetTextColor(mdc, g.col_text);
                 _snwprintf(wbuf, 256, L"CPU Load: %.1f%%   (1m avg: %hs   •   Health: %hs)",
                            cpu_p, si->load_1m[0] ? si->load_1m : "0.00", si->health_tier[0] ? si->health_tier : "normal");
                 RECT lcpu = { tx, y + S(86), tw, y + S(104) };
@@ -3614,7 +3630,7 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 RECT ldsk = { tx, y + S(166), tw, y + S(184) };
                 DrawTextW(mdc, wbuf, -1, &ldsk, DT_LEFT | DT_SINGLELINE);
 
-                SetTextColor(mdc, RGB(138, 149, 170));
+                SetTextColor(mdc, g.col_mute);
                 _snwprintf(wbuf, 256, L"Kernel: %hs", si->kernel[0] ? si->kernel : "Linux");
                 RECT lkrn = { tx, y + S(200), tw, y + S(218) };
                 DrawTextW(mdc, wbuf, -1, &lkrn, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
@@ -3622,12 +3638,12 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
                 /* Card 2: ASI Engine & Runtime Performance */
                 SelectObject(mdc, g.f_bold_sm);
-                SetTextColor(mdc, RGB(176, 138, 255));
+                SetTextColor(mdc, g.col_accent2);
                 RECT h2 = { tx, y + S(12), tw, y + S(30) };
                 DrawTextW(mdc, L"ASI ENGINE & RUNTIME PERFORMANCE", -1, &h2, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
 
                 SelectObject(mdc, g.f_status);
-                SetTextColor(mdc, RGB(215, 224, 240));
+                SetTextColor(mdc, g.col_text);
                 char dup[32]; fmt_uptime_str(si->uptime_ms / 1000, dup, sizeof(dup));
                 const char *mname = si->model[0] ? si->model : (g.model_name[0] ? g.model_name : "lila_qwen35_08b_v26_r4.asi");
                 _snwprintf(wbuf, 1024,
@@ -3653,12 +3669,12 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             } else if (g.drawer_tab == 1) {
                 /* Tab 1: Hub & Auto-Discovered Systems */
                 SelectObject(mdc, g.f_bold_sm);
-                SetTextColor(mdc, RGB(176, 138, 255));
+                SetTextColor(mdc, g.col_accent2);
                 _snwprintf(wbuf, 256, L"LILA HUB CONNECTOR BOARD (ABI v%d)", si->hub_abi ? si->hub_abi : 1);
                 RECT h1 = { tx, y + S(10), tw, y + S(28) };
                 DrawTextW(mdc, wbuf, -1, &h1, DT_LEFT | DT_SINGLELINE);
                 SelectObject(mdc, g.f_status);
-                SetTextColor(mdc, RGB(154, 165, 186));
+                SetTextColor(mdc, g.col_mute);
                 _snwprintf(wbuf, 256, L"%d standalone systems auto-discovered with zero manual config.", si->mod_count);
                 RECT s1 = { tx, y + S(30), tw, y + S(48) };
                 DrawTextW(mdc, wbuf, -1, &s1, DT_LEFT | DT_SINGLELINE);
@@ -3673,12 +3689,12 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     SetTextColor(mdc, RGB(94, 224, 160));
                     RECT dr = { tx0, ty0 + S(10), tx0 + S(14), ty0 + S(28) };
                     DrawTextW(mdc, L"●", -1, &dr, DT_LEFT | DT_SINGLELINE);
-                    SetTextColor(mdc, RGB(238, 242, 252));
+                    SetTextColor(mdc, g.col_text);
                     _snwprintf(wbuf, 128, L"%hs", si->mod_ids[i]);
                     RECT nr = { tx0 + S(15), ty0 + S(9), tx0 + tileW - S(20), ty0 + S(28) };
                     DrawTextW(mdc, wbuf, -1, &nr, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
                     SelectObject(mdc, g.f_footer);
-                    SetTextColor(mdc, RGB(145, 158, 182));
+                    SetTextColor(mdc, g.col_mute);
                     _snwprintf(wbuf, 128, L"v%hs  •  Online", si->mod_vers[i][0] ? si->mod_vers[i] : "1.0.0");
                     RECT vr = { tx0 + S(15), ty0 + S(29), tx0 + tileW - S(20), ty0 + S(46) };
                     DrawTextW(mdc, wbuf, -1, &vr, DT_LEFT | DT_SINGLELINE);
@@ -5518,19 +5534,29 @@ static void pick_and_send_file_to_companion(HWND hwnd) {
 }
 
 static LRESULT CALLBACK ovf_menu_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
-    static const int kOvfRows = 12;
+    static const int kMainRows = 9;
     switch (msg) {
         case WM_ACTIVATE:
             if (LOWORD(wp) == WA_INACTIVE) ShowWindow(hwnd, SW_HIDE);
             return 0;
         case WM_KEYDOWN:
-            if (wp == VK_ESCAPE) ShowWindow(hwnd, SW_HIDE);
+            if (wp == VK_ESCAPE) {
+                if (g.ovf_page == 1) { g.ovf_page = 0; g.ovf_hover = -1; InvalidateRect(hwnd, NULL, TRUE); }
+                else ShowWindow(hwnd, SW_HIDE);
+            }
             return 0;
         case WM_MOUSEMOVE: {
             int y = GET_Y_LPARAM(lp);
-            int list_top = S(92), row_h = S(27);
-            int nh = (y >= list_top) ? (y - list_top) / row_h : -1;
-            if (nh >= kOvfRows) nh = -1;
+            int nh = -1;
+            if (g.ovf_page == 0) {
+                int list_top = S(8), row_h = S(29);
+                if (y >= list_top) nh = (y - list_top) / row_h;
+                if (nh >= kMainRows) nh = -1;
+            } else {
+                if (y >= S(8) && y < S(36)) nh = 100; /* Back */
+                else if (y >= S(84)) nh = (y - S(84)) / S(30);
+                if (nh >= 6 && nh != 100) nh = -1;
+            }
             if (nh != g.ovf_hover) { g.ovf_hover = nh; InvalidateRect(hwnd, NULL, FALSE); }
             TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE, hwnd, 0 };
             TrackMouseEvent(&tme);
@@ -5544,37 +5570,50 @@ static LRESULT CALLBACK ovf_menu_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             int x = GET_X_LPARAM(lp), y = GET_Y_LPARAM(lp);
             RECT rc; GetClientRect(hwnd, &rc);
             int w = rc.right - rc.left;
-            if (y >= S(10) && y <= S(38)) {
-                int bw = (w - S(28)) / 3;
-                int tm = (x - S(10)) / (bw + S(4));
-                if (tm >= 0 && tm <= 2) {
-                    g.theme_mode = tm;
-                    save_theme_prefs();
-                    apply_theme_and_sync();
+            if (g.ovf_page == 0) {
+                int list_top = S(8), row_h = S(29);
+                int row = (y >= list_top) ? (y - list_top) / row_h : -1;
+                if (row < 0 || row >= kMainRows) return 0;
+                if (row == 2) {
+                    g.ovf_page = 1;
+                    g.ovf_hover = -1;
+                    InvalidateRect(hwnd, NULL, TRUE);
+                    return 0;
+                }
+                ShowWindow(hwnd, SW_HIDE);
+                static const int kCmds[9] = {
+                    IDM_NEW_CHAT, IDM_WORK_DRAWER, 0,
+                    IDM_ALWAYS_VOICE, IDM_VOICE_REPLIES, IDM_CAPTIONS,
+                    IDM_ENROLL, IDM_RETRY, IDM_EXIT
+                };
+                handle_menu_cmd(kCmds[row]);
+                return 0;
+            } else {
+                if (y >= S(8) && y < S(36)) {
+                    g.ovf_page = 0; g.ovf_hover = -1;
+                    InvalidateRect(hwnd, NULL, TRUE);
+                    return 0;
+                }
+                if (y >= S(42) && y <= S(72)) {
+                    int bw = (w - S(28)) / 3;
+                    int tm = (x - S(10)) / (bw + S(4));
+                    if (tm >= 0 && tm <= 2) {
+                        g.theme_mode = tm;
+                        save_theme_prefs();
+                        apply_theme_and_sync();
+                    }
+                    return 0;
+                }
+                if (y >= S(84)) {
+                    int pi = (y - S(84)) / S(30);
+                    if (pi >= 0 && pi < 6) {
+                        g.palette_idx = pi;
+                        save_theme_prefs();
+                        apply_theme_and_sync();
+                    }
                 }
                 return 0;
             }
-            if (y >= S(46) && y <= S(82)) {
-                int sw_step = S(26), x0 = S(14);
-                int pi = (x - x0) / sw_step;
-                if (pi >= 0 && pi < 6) {
-                    g.palette_idx = pi;
-                    save_theme_prefs();
-                    apply_theme_and_sync();
-                }
-                return 0;
-            }
-            int list_top = S(92), row_h = S(27);
-            int row = (y >= list_top) ? (y - list_top) / row_h : -1;
-            if (row < 0 || row >= kOvfRows) return 0;
-            ShowWindow(hwnd, SW_HIDE);
-            static const int kCmds[12] = {
-                IDM_NEW_CHAT, IDM_WORK_DRAWER, IDM_SEND_FILE_PHONE,
-                IDM_ALWAYS_VOICE, IDM_VOICE_REPLIES, IDM_CAPTIONS, IDM_HIGHLIGHT,
-                IDM_ENROLL, IDM_RETRY, IDM_TUCK, IDM_MUTE, IDM_EXIT
-            };
-            handle_menu_cmd(kCmds[row]);
-            return 0;
         }
         case WM_ERASEBKGND:
             return 1;
@@ -5591,85 +5630,106 @@ static LRESULT CALLBACK ovf_menu_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 g.gp.GraphicsClear(gr, g.gp_pill);
                 lila_fill_rounded_box(&g.gp, gr, 0.5f, 0.5f, (float)(w - 1), (float)(h - 1),
                                       16.0f * g.dpi_scale, g.gp_pill, g.gp_pal_border, 1.2f);
-                /* Row 1: Theme pills (Auto | Dark | Light) */
-                int bw = (w - S(28)) / 3;
-                for (int t = 0; t < 3; ++t) {
-                    int bx = S(10) + t * (bw + S(4));
-                    int act = (g.theme_mode == t);
-                    GpARGB bg = act ? g.gp_accent : (g.is_light_eff ? GP_ARGB(14, 0, 0, 0) : GP_ARGB(16, 255, 255, 255));
-                    lila_fill_rounded_box(&g.gp, gr, (float)bx, (float)S(10), (float)bw, (float)S(26),
-                                          10.0f * g.dpi_scale, bg, act ? 0 : g.gp_border, act ? 0.0f : 1.0f);
-                }
-                /* Row 2: 6 Room Palette Swatches */
-                for (int i = 0; i < 6; ++i) {
-                    float sx = (float)(S(14) + i * S(26));
-                    float sy = (float)S(48);
-                    float sd = (float)S(18);
-                    GpSolidFill *sb = NULL;
-                    if (g.gp.CreateSolidFill(rgb_to_gp(kRoomPalettes[i].c2, 255), &sb) == 0 && sb) {
-                        g.gp.FillEllipse(gr, sb, sx, sy, sd, sd);
-                        g.gp.DeleteBrush(sb);
-                    }
-                    if (g.palette_idx == i) {
-                        GpPen *rp = NULL;
-                        if (g.gp.CreatePen1(rgb_to_gp(g.col_text, 240), 2.0f * g.dpi_scale, GP_UNIT_WORLD, &rp) == 0 && rp) {
-                            g.gp.DrawEllipse(gr, rp, sx - 2.0f, sy - 2.0f, sd + 4.0f, sd + 4.0f);
-                            g.gp.DeletePen(rp);
+                if (g.ovf_page == 0) {
+                    int list_top = S(8), row_h = S(29);
+                    int toggles[9] = { -1,-1,-1, g.always_active_voice, g.tts_replies_enabled, g.captions_enabled, -1,-1,-1 };
+                    for (int r = 0; r < kMainRows; ++r) {
+                        int ry = list_top + r * row_h;
+                        if (g.ovf_hover == r) {
+                            GpARGB hv = g.is_light_eff ? GP_ARGB(18, 0, 0, 0) : GP_ARGB(22, 255, 255, 255);
+                            lila_fill_rounded_box(&g.gp, gr, (float)S(6), (float)ry, (float)(w - S(12)), (float)(row_h - S(1)),
+                                                  9.0f * g.dpi_scale, hv, 0, 0.0f);
+                        }
+                        if (r == 2) {
+                            GpSolidFill *sb = NULL;
+                            if (g.gp.CreateSolidFill(rgb_to_gp(kRoomPalettes[g.palette_idx].c2, 255), &sb) == 0 && sb) {
+                                g.gp.FillEllipse(gr, sb, (float)(w - S(34)), (float)(ry + (row_h - S(10)) / 2), (float)S(10), (float)S(10));
+                                g.gp.DeleteBrush(sb);
+                            }
+                        } else if (toggles[r] >= 0) {
+                            GpARGB dc = toggles[r] ? GP_ARGB(255, 95, 224, 168) : GP_ARGB(90, 140, 145, 160);
+                            GpSolidFill *db = NULL;
+                            if (g.gp.CreateSolidFill(dc, &db) == 0 && db) {
+                                g.gp.FillEllipse(gr, db, (float)(w - S(22)), (float)(ry + (row_h - S(7)) / 2), (float)S(7), (float)S(7));
+                                g.gp.DeleteBrush(db);
+                            }
                         }
                     }
-                }
-                /* Divider */
-                GpPen *dp = NULL;
-                if (g.gp.CreatePen1(g.gp_border, 1.0f, GP_UNIT_WORLD, &dp) == 0 && dp) {
-                    g.gp.DrawLine(gr, dp, (float)S(10), (float)S(85), (float)(w - S(10)), (float)S(85));
-                    g.gp.DeletePen(dp);
-                }
-                /* Hover & toggle dots for 12 action rows */
-                int list_top = S(92), row_h = S(27);
-                int toggles[12] = { -1,-1,-1, g.always_active_voice, g.tts_replies_enabled, g.captions_enabled, -1,-1,-1,-1,-1,-1 };
-                for (int r = 0; r < kOvfRows; ++r) {
-                    int ry = list_top + r * row_h;
-                    if (g.ovf_hover == r) {
+                } else {
+                    if (g.ovf_hover == 100) {
                         GpARGB hv = g.is_light_eff ? GP_ARGB(18, 0, 0, 0) : GP_ARGB(22, 255, 255, 255);
-                        lila_fill_rounded_box(&g.gp, gr, (float)S(6), (float)ry, (float)(w - S(12)), (float)(row_h - S(1)),
+                        lila_fill_rounded_box(&g.gp, gr, (float)S(6), (float)S(8), (float)(w - S(12)), (float)S(26),
                                               9.0f * g.dpi_scale, hv, 0, 0.0f);
                     }
-                    if (toggles[r] >= 0) {
-                        GpARGB dc = toggles[r] ? GP_ARGB(255, 95, 224, 168) : GP_ARGB(90, 140, 145, 160);
-                        GpSolidFill *db = NULL;
-                        if (g.gp.CreateSolidFill(dc, &db) == 0 && db) {
-                            g.gp.FillEllipse(gr, db, (float)(w - S(22)), (float)(ry + (row_h - S(8)) / 2), (float)S(7), (float)S(7));
-                            g.gp.DeleteBrush(db);
+                    int bw = (w - S(28)) / 3;
+                    for (int t = 0; t < 3; ++t) {
+                        int bx = S(10) + t * (bw + S(4));
+                        int act = (g.theme_mode == t);
+                        GpARGB bg = act ? g.gp_accent : (g.is_light_eff ? GP_ARGB(14, 0, 0, 0) : GP_ARGB(16, 255, 255, 255));
+                        lila_fill_rounded_box(&g.gp, gr, (float)bx, (float)S(42), (float)bw, (float)S(28),
+                                              10.0f * g.dpi_scale, bg, act ? 0 : g.gp_border, act ? 0.0f : 1.0f);
+                    }
+                    for (int i = 0; i < 6; ++i) {
+                        int ry = S(84) + i * S(30);
+                        if (g.ovf_hover == i || g.palette_idx == i) {
+                            GpARGB hv = (g.palette_idx == i) ? g.gp_pal_tint : (g.is_light_eff ? GP_ARGB(14, 0, 0, 0) : GP_ARGB(18, 255, 255, 255));
+                            lila_fill_rounded_box(&g.gp, gr, (float)S(6), (float)ry, (float)(w - S(12)), (float)S(28),
+                                                  10.0f * g.dpi_scale, hv, (g.palette_idx == i) ? g.gp_pal_border : 0, (g.palette_idx == i) ? 1.0f : 0.0f);
+                        }
+                        GpSolidFill *sb = NULL;
+                        if (g.gp.CreateSolidFill(rgb_to_gp(kRoomPalettes[i].c2, 255), &sb) == 0 && sb) {
+                            g.gp.FillEllipse(gr, sb, (float)S(14), (float)(ry + S(7)), (float)S(14), (float)S(14));
+                            g.gp.DeleteBrush(sb);
                         }
                     }
                 }
                 g.gp.DeleteGraphics(gr);
             }
             SetBkMode(mdc, TRANSPARENT);
-            SelectObject(mdc, g.f_footer);
-            static const wchar_t *kTm[3] = { L"Auto", L"Dark", L"Light" };
-            int bw = (w - S(28)) / 3;
-            for (int t = 0; t < 3; ++t) {
-                RECT tr = { S(10) + t * (bw + S(4)), S(10), S(10) + t * (bw + S(4)) + bw, S(36) };
-                SetTextColor(mdc, (g.theme_mode == t) ? RGB(255, 255, 255) : g.col_text);
-                DrawTextW(mdc, kTm[t], -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            }
-            SetTextColor(mdc, g.col_mute);
-            RECT pr = { S(14), S(68), w - S(12), S(83) };
-            DrawTextW(mdc, kRoomPalettes[g.palette_idx].label, -1, &pr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            if (g.ovf_page == 0) {
+                SelectObject(mdc, g.f_bubble);
+                static const wchar_t *kLabels[9] = {
+                    L"New chat", L"System Info & Harness Hub", L"Appearance",
+                    L"Always-active voice (Fn+P)", L"Speak replies (Lila Voice)", L"Live captions",
+                    L"Ownership enrollment", L"Reconnect daemon (mTLS)", L"Exit Lila"
+                };
+                int list_top = S(8), row_h = S(29);
+                for (int r = 0; r < kMainRows; ++r) {
+                    RECT rr = { S(14), list_top + r * row_h, w - S(38), list_top + (r + 1) * row_h };
+                    SetTextColor(mdc, (r == 8) ? RGB(255, 130, 130) : g.col_text);
+                    DrawTextW(mdc, kLabels[r], -1, &rr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                    if (r == 2) {
+                        RECT ar = { w - S(22), list_top + r * row_h, w - S(10), list_top + (r + 1) * row_h };
+                        SetTextColor(mdc, g.col_mute);
+                        DrawTextW(mdc, L"›", -1, &ar, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                    }
+                }
+            } else {
+                SelectObject(mdc, g.f_bold_sm);
+                SetTextColor(mdc, g.col_text);
+                RECT bk = { S(12), S(8), w - S(12), S(34) };
+                DrawTextW(mdc, L"‹  Appearance", -1, &bk, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
-            SelectObject(mdc, g.f_bubble);
-            const wchar_t *kLabels[12] = {
-                L"New chat", L"System Info & Harness Hub", L"Send file to Phone Companion",
-                L"Always-active voice (Fn+P)", L"Speak replies (Lila Voice)", L"Live captions",
-                L"Highlight screen", L"Ownership enrollment", L"Reconnect daemon (mTLS)",
-                L"Tuck Island", g.is_muted ? L"Unmute microphone" : L"Mute microphone", L"Exit Lila"
-            };
-            int list_top = S(92), row_h = S(27);
-            for (int r = 0; r < kOvfRows; ++r) {
-                RECT rr = { S(14), list_top + r * row_h, w - S(28), list_top + (r + 1) * row_h };
-                SetTextColor(mdc, (r == 11) ? RGB(255, 130, 130) : g.col_text);
-                DrawTextW(mdc, kLabels[r], -1, &rr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                SelectObject(mdc, g.f_footer);
+                static const wchar_t *kTm[3] = { L"Auto", L"Dark", L"Light" };
+                int bw = (w - S(28)) / 3;
+                for (int t = 0; t < 3; ++t) {
+                    RECT tr = { S(10) + t * (bw + S(4)), S(42), S(10) + t * (bw + S(4)) + bw, S(70) };
+                    SetTextColor(mdc, (g.theme_mode == t) ? RGB(255, 255, 255) : g.col_text);
+                    DrawTextW(mdc, kTm[t], -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                }
+                SelectObject(mdc, g.f_bubble);
+                for (int i = 0; i < 6; ++i) {
+                    int ry = S(84) + i * S(30);
+                    RECT pr = { S(36), ry, w - S(24), ry + S(28) };
+                    SetTextColor(mdc, g.col_text);
+                    DrawTextW(mdc, kRoomPalettes[i].label, -1, &pr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                    if (g.palette_idx == i) {
+                        RECT ck = { w - S(24), ry, w - S(10), ry + S(28) };
+                        SetTextColor(mdc, g.col_accent2);
+                        DrawTextW(mdc, L"✓", -1, &ck, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                    }
+                }
             }
             BitBlt(hdc, 0, 0, w, h, mdc, 0, 0, SRCCOPY);
             SelectObject(mdc, ob);
@@ -5684,7 +5744,7 @@ static LRESULT CALLBACK ovf_menu_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
 static void show_overflow_menu(HWND hwnd, int screen_x, int screen_y) {
     if (!g.hwnd_ovf_menu) return;
-    int mw = S(248), mh = S(424);
+    int mw = S(236), mh = S(278);
     RECT wa;
     POINT pt = { screen_x, screen_y };
     HMONITOR hm = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
@@ -5699,6 +5759,7 @@ static void show_overflow_menu(HWND hwnd, int screen_x, int screen_y) {
     if (x < wa.left + S(8)) x = wa.left + S(8);
     if (y + mh > wa.bottom - S(8)) y = wa.bottom - mh - S(8);
     if (y < wa.top + S(8)) y = wa.top + S(8);
+    g.ovf_page = 0;
     g.ovf_hover = -1;
     HDC hdc = GetDC(g.hwnd_ovf_menu);
     HRGN rgn = lila_make_rounded_hrgn(&g.gp, hdc, mw, mh, 16.0f * g.dpi_scale);
