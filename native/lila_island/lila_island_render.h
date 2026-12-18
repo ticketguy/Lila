@@ -134,6 +134,12 @@ void lila_draw_dynamic_island_pill(
     float anim_phase
 );
 
+void lila_draw_app_icon(
+    const LilaGdipApi *gp,
+    GpGraphics *g,
+    float x, float y, float w, float h
+);
+
 void lila_render_set_theme(
     int is_light,
     GpARGB bg,

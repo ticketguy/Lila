@@ -339,6 +339,7 @@ typedef struct {
     GpARGB          gp_pal_tint;
     WNDPROC         orig_edit_proc;
     NOTIFYICONDATAW tray;
+    HICON           app_icon;
 
     /* Fonts & Brushes */
     HFONT           f_title;       /* Segoe UI Semibold 11.25pt */
@@ -5999,15 +6000,55 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             update_main_region_and_controls();
             sync_backdrop(1);
 
-            /* System Tray Icon */
+            /* System Tray Icon + Window HICON (Lila App Icon) */
+            {
+                BITMAPV5HEADER bi;
+                memset(&bi, 0, sizeof(bi));
+                bi.bV5Size = sizeof(bi);
+                bi.bV5Width = 48;
+                bi.bV5Height = -48;
+                bi.bV5Planes = 1;
+                bi.bV5BitCount = 32;
+                bi.bV5Compression = BI_BITFIELDS;
+                bi.bV5RedMask   = 0x00FF0000;
+                bi.bV5GreenMask = 0x0000FF00;
+                bi.bV5BlueMask  = 0x000000FF;
+                bi.bV5AlphaMask = 0xFF000000;
+                void *bits = NULL;
+                HDC sdc = GetDC(NULL);
+                HDC mdc = CreateCompatibleDC(sdc);
+                HBITMAP hColor = CreateDIBSection(sdc, (BITMAPINFO *)&bi, DIB_RGB_COLORS, &bits, NULL, 0);
+                HBITMAP hMask = CreateBitmap(48, 48, 1, 1, NULL);
+                if (hColor && bits) {
+                    memset(bits, 0, 48 * 48 * 4);
+                    HGDIOBJ ob = SelectObject(mdc, hColor);
+                    GpGraphics *gr = NULL;
+                    if (g.gp.CreateFromHDC(mdc, &gr) == 0 && gr) {
+                        g.gp.GraphicsClear(gr, 0);
+                        lila_draw_app_icon(&g.gp, gr, 0.0f, 0.0f, 48.0f, 48.0f);
+                        g.gp.DeleteGraphics(gr);
+                    }
+                    SelectObject(mdc, ob);
+                    ICONINFO ii = { TRUE, 0, 0, hMask, hColor };
+                    g.app_icon = CreateIconIndirect(&ii);
+                }
+                if (hMask) DeleteObject(hMask);
+                if (hColor) DeleteObject(hColor);
+                DeleteDC(mdc);
+                ReleaseDC(NULL, sdc);
+            }
+            if (g.app_icon) {
+                SendMessageW(hwnd, WM_SETICON, ICON_BIG, (LPARAM)g.app_icon);
+                SendMessageW(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)g.app_icon);
+            }
             memset(&g.tray, 0, sizeof(g.tray));
             g.tray.cbSize = sizeof(g.tray);
             g.tray.hWnd = hwnd;
             g.tray.uID = 1;
             g.tray.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
             g.tray.uCallbackMessage = WM_LILA_TRAY;
-            g.tray.hIcon = LoadIconA(NULL, IDI_APPLICATION);
-            wcscpy(g.tray.szTip, L"Lila \u2014 Pure C11 Island");
+            g.tray.hIcon = g.app_icon ? g.app_icon : LoadIconA(NULL, IDI_APPLICATION);
+            wcscpy(g.tray.szTip, L"Lila \u2014 Quiet Glass");
             Shell_NotifyIconW(NIM_ADD, &g.tray);
 
             SetTimer(hwnd, TIMER_ANIM_PULSE,  32,   NULL);
@@ -7078,6 +7119,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             lila_schannel_reset_pool();
             stop_wsl_daemon_keepalive();
             Shell_NotifyIconW(NIM_DELETE, &g.tray);
+            if (g.app_icon) { DestroyIcon(g.app_icon); g.app_icon = NULL; }
             if (g.f_title) DeleteObject(g.f_title);
             if (g.f_status) DeleteObject(g.f_status);
             if (g.f_bubble) DeleteObject(g.f_bubble);
