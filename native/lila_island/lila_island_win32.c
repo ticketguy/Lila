@@ -6443,7 +6443,7 @@ static void apply_theme_and_sync(void) {
     lila_render_set_theme(light, g.gp_bg, g.gp_pill, rgb_to_gp(p->c1, 255), rgb_to_gp(p->c2, 255), rgb_to_gp(p->c3, 255), rgb_to_gp(g.col_text, 255));
     lila_companion_set_theme(mstr, p->slug);
 
-    if (g.hwnd_main) InvalidateRect(g.hwnd_main, NULL, TRUE);
+    if (g.hwnd_main) InvalidateRect(g.hwnd_main, NULL, FALSE);
     if (g.hwnd_caption && IsWindowVisible(g.hwnd_caption)) InvalidateRect(g.hwnd_caption, NULL, TRUE);
     if (g.hwnd_drawer && IsWindowVisible(g.hwnd_drawer)) InvalidateRect(g.hwnd_drawer, NULL, TRUE);
     if (g.hwnd_ovf_menu && IsWindowVisible(g.hwnd_ovf_menu)) InvalidateRect(g.hwnd_ovf_menu, NULL, TRUE);
@@ -6825,7 +6825,7 @@ static void handle_menu_cmd(int id) {
     switch (id) {
         case IDM_NEW_CHAT:
             g.msg_count = 0; g.scroll_y = 0; g.max_scroll_y = 0;
-            InvalidateRect(g.hwnd_main, NULL, TRUE);
+            InvalidateRect(g.hwnd_main, NULL, FALSE);
             break;
         case IDM_THEME_AUTO:  g.theme_mode = 0; save_theme_prefs(); apply_theme_and_sync(); break;
         case IDM_THEME_DARK:  g.theme_mode = 1; save_theme_prefs(); apply_theme_and_sync(); break;
@@ -7104,11 +7104,20 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
         case WM_TIMER:
             if (wp == TIMER_ANIM_PULSE) {
+                static unsigned s_anim_tick = 0;
+                s_anim_tick++;
                 g.orb_phase = fmodf(g.orb_phase + 0.028f, 1.0f);
                 g.eq_phase  = fmodf(g.eq_phase  + 0.085f, 1.0f);
-                if (g.flashing_mute || !g.expanded || g.tucked ||
-                    g.visual_state == LILA_VIS_THINKING || g.visual_state == LILA_VIS_LISTENING ||
+                int need_paint = 0;
+                if (g.flashing_mute || g.visual_state == LILA_VIS_LISTENING ||
                     g.visual_state == LILA_VIS_SPEAKING || g.visual_state == LILA_VIS_ATTENTION) {
+                    need_paint = 1;
+                } else if (g.visual_state == LILA_VIS_THINKING) {
+                    need_paint = g.expanded ? ((s_anim_tick % 8u) == 0) : ((s_anim_tick % 3u) == 0);
+                } else if (!g.expanded && !g.tucked) {
+                    need_paint = ((s_anim_tick % 4u) == 0);
+                }
+                if (need_paint) {
                     InvalidateRect(hwnd, NULL, FALSE);
                 }
                 if (g.hwnd_caption && IsWindowVisible(g.hwnd_caption)) {
@@ -7142,7 +7151,9 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 }
             } else if (wp == TIMER_WASH_BREATH) {
                 g.wash_phase = fmodf(g.wash_phase + 0.03f, 1.0f);
-                InvalidateRect(hwnd, NULL, FALSE);
+                if (!g.expanded && !g.tucked) {
+                    InvalidateRect(hwnd, NULL, FALSE);
+                }
             } else if (wp == TIMER_TRANSITION && g.animating_bounds) {
                 double el = (double)(lila_hal_now_ms() - g.anim_start_ms);
                 double p = el / 160.0;
@@ -7779,7 +7790,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                                 }
                             } else if (strcmp(title, "new_chat") == 0 || strcmp(title, "clear_chat") == 0) {
                                 g.msg_count = 0; g.scroll_y = 0; g.max_scroll_y = 0;
-                                InvalidateRect(g.hwnd_main, NULL, TRUE);
+                                InvalidateRect(g.hwnd_main, NULL, FALSE);
                                 snprintf(ui_ev, sizeof(ui_ev), "Started new chat (empty state active)");
                             } else if (strcmp(title, "send_to_companion") == 0) {
                                 if (detail[0]) {

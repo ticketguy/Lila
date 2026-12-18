@@ -692,7 +692,7 @@ static void extract_json_str(const char *json, const char *key, char *out, size_
 }
 
 static void handle_client(SOCKET c, const char *peer_ip) {
-    DWORD tv = 5000;
+    DWORD tv = 15000;
     setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv, sizeof(tv));
 
     CompConn *cc = (CompConn *)calloc(1, sizeof(CompConn));
@@ -712,7 +712,7 @@ static void handle_client(SOCKET c, const char *peer_ip) {
         }
     }
 
-    char *buf = (char *)malloc(327680);
+    char *buf = (char *)malloc(4194304);
     if (!buf) {
         if (cc->has_ctxt) DeleteSecurityContext(&cc->ctxt);
         free(cc);
@@ -723,8 +723,8 @@ static void handle_client(SOCKET c, const char *peer_ip) {
     int total = 0;
     int hdr_end = -1;
     int content_len = 0;
-    while (total < 327679) {
-        int n = comp_recv(cc, buf + total, 327679 - total);
+    while (total < 4194303) {
+        int n = comp_recv(cc, buf + total, 4194303 - total);
         if (n <= 0) break;
         total += n;
         buf[total] = '\0';
@@ -736,7 +736,7 @@ static void handle_client(SOCKET c, const char *peer_ip) {
                 if (ci_header_value(buf, "Content-Length", cl, sizeof(cl))) {
                     content_len = atoi(cl);
                     if (content_len < 0) content_len = 0;
-                    if (content_len > 300000) content_len = 300000;
+                    if (content_len > 4000000) content_len = 4000000;
                 }
             }
         }
@@ -967,6 +967,16 @@ static void handle_client(SOCKET c, const char *peer_ip) {
                      host_l, (unsigned)port, tls_on ? "https" : "http",
                      local_ip[0] ? local_ip : g_srv.lan_ip, med, freq, ips_json);
             send_http(cc, 200, "OK", "application/json", out, strlen(out));
+        } else if (strcmp(method, "GET") == 0 && strcmp(path, "/api/history") == 0) {
+            char *resp = (char *)calloc(1, 65536);
+            if (resp && g_srv.daemon_fn &&
+                g_srv.daemon_fn("GET", "/conversations/history", "", resp, 65536) == 0 && resp[0]) {
+                send_http(cc, 200, "OK", "application/json", resp, strlen(resp));
+            } else {
+                const char *empty_hist = "{\"entries\":[]}";
+                send_http(cc, 200, "OK", "application/json", empty_hist, strlen(empty_hist));
+            }
+            free(resp);
         } else if (strcmp(method, "POST") == 0 && strcmp(path, "/api/register") == 0) {
             char node_id[64], dtype[32], caps[128];
             char dname[64], ddetails[128], cmed[32], cfreq[32];
@@ -1044,9 +1054,9 @@ static void handle_client(SOCKET c, const char *peer_ip) {
             }
             free(resp);
         } else if (strcmp(method, "POST") == 0 && strcmp(path, "/api/chat") == 0) {
-            char *resp = (char *)calloc(1, 32768);
+            char *resp = (char *)calloc(1, 65536);
             if (resp && g_srv.daemon_fn &&
-                g_srv.daemon_fn("POST", "/chat", body, resp, 32768) == 0 && resp[0]) {
+                g_srv.daemon_fn("POST", "/chat", body, resp, 65536) == 0 && resp[0]) {
                 send_http(cc, 200, "OK", "application/json", resp, strlen(resp));
                 if (g_srv.chat_sync_cb) {
                     char *um = (char *)calloc(1, 4096);
