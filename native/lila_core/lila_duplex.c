@@ -25,7 +25,7 @@
 #endif
 
 #define DUPLEX_MAX_SLOTS 16
-#define DUPLEX_LINE_CAP  (512u * 1024u)
+#define DUPLEX_LINE_CAP  (1536u * 1024u)
 #define DUPLEX_EV_CAP    4096u
 
 typedef struct {

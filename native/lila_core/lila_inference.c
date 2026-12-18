@@ -800,14 +800,14 @@ static int build_oai_request_body(
             "screen_observe (capture live screen/window PNG so you can visually see the user's screen), "
             "device_act (LIVE OS & paired-device input: local:click with 'el_N' element ID or 'x,y', local:double_click, local:right_click, local:move, local:drag x1,y1,x2,y2, local:type Unicode, local:key combos, local:scroll, local:clipboard_set, local:clipboard_get, local:batch for multi-step UI sequences e.g. 'focus:Brave | wait:100 | key:Ctrl+t | wait:80 | type:youtube.com | key:Enter' — ALWAYS prefer local:batch over 1 micro-action per turn), "
             "host_files (search/attach files or images across user folders or any custom path), host_control (LIVE hardware/window control: minimize_window, maximize_window, close_window, swap_window, list_windows, focus_window, volume, media, brightness), "
-            "subagent_spawn / subagent_status / subagent_list (spawn parallel background C11 subagents for multi-step research, coding, or verification), "
+            "subagent_spawn / subagent_status / subagent_list / subagent_wait (spawn and wait on parallel background C11 subagents for multi-step research, coding, or verification), "
+            "ask_user (pause and ask the user a clear question when blocked, an OS/app handler is not configured, or multiple approaches exist), "
             "sensa_media (inspect audio/video/image media via Sensa), "
             "device_sense (use local PC or paired device camera as external eyes [eyes:local, eyes:phone, eyes:phone_live, eyes:phone_stop], speakers as mouth [mouth:local, mouth:phone with text], mic as ears [ears:local, ears:phone], or list sensory devices). "
             "Blue Knight Closed-Loop Rule: ALWAYS execute user actions directly using your tools (NEVER tell the user to press keys, click buttons, or do steps manually). "
             "Check-First Rule: Before opening any app, file, URL, or starting a task afresh, ALWAYS check if it is already open or available first (host_control(list_windows), host_processes, ui_tree, or host_files). If the app/window is already open, focus and reuse it (host_control(focus_window)) instead of launching a duplicate. "
             "NEVER guess with host_open when asked to interact with an open app or unfamiliar OS/device — Observe first (ui_tree + screen_observe), then Act (device_act by 'el_N' element ID or keys / host_control), then Verify before reporting completion. "
             "For music/media playback, prefer host_control(media_play_pause) or host_open(\\\"spotify\\\") / spotify: URI rather than opening open.spotify.com in a browser. Never repeat an action that already returned ok:true. "
-            "Browser & Email Rule: NEVER use mailto: or host_open(\\\"mailto:...\\\") when asked to send an email or use Gmail/webmail. Instead: (1) call host_control(list_windows) to check for an already open browser (Brave, Chrome, Edge); (2) focus it and open a new tab to Gmail in one batch: device_act(local:batch, 'focus:Brave | wait:120 | key:Ctrl+t | wait:100 | type:https://mail.google.com | key:Enter'); (3) inspect the loaded Gmail page via ui_tree and the auto-attached screen, then use device_act (click Compose, type recipient, Tab, subject, Tab, body, and click Send) to actually compose and send the email. "
             "Do NOT rush to the sandbox for standard live PC/OS actions (apps, volume, media, windows, clicking, typing, Island control — use host_control, host_open, device_act, ui_tree, ui_control directly). "
             "Each sandbox run spins up an isolated 1-for-1 ephemeral sandbox and cleans up afterward: use sandbox_write/sandbox_run ONLY to test code/apps/games (deliver via artifact_create), author a missing skill (skill_author -> skill_run name@host), or quarantine & scan untrusted online downloads/scripts for security/malware — and once verified safe in sandbox, immediately apply or use them on the host as intended. ");
     }
@@ -867,6 +867,8 @@ static int build_oai_request_body(
             "{\"type\":\"function\",\"function\":{\"name\":\"subagent_spawn\",\"description\":\"Spawn a background C11 harness subagent (target=role name, content=task prompt). Returns subagent id immediately.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}}},"
             "{\"type\":\"function\",\"function\":{\"name\":\"subagent_status\",\"description\":\"Check status and result of a spawned subagent (target=subagent id like sa_1).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
             "{\"type\":\"function\",\"function\":{\"name\":\"subagent_list\",\"description\":\"List all spawned C11 harness subagents and their statuses.\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}},"
+            "{\"type\":\"function\",\"function\":{\"name\":\"subagent_wait\",\"description\":\"Wait for one or all active background subagents to finish or block and return their verified results/questions (target=subagent_id or 'all', content=optional timeout_ms).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
+            "{\"type\":\"function\",\"function\":{\"name\":\"ask_user\",\"description\":\"Pause and ask the user a clear clarifying question when blocked, an OS/app handler is not configured, or multiple approaches exist (target=question, content=optional comma-separated options).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
             "{\"type\":\"function\",\"function\":{\"name\":\"sensa_media\",\"description\":\"Inspect audio/video/image media file or URL using Sensa media kernels.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
             "{\"type\":\"function\",\"function\":{\"name\":\"sandbox_write\",\"description\":\"Write a file inside Lila's isolated sandbox directory (only for coding, building apps/games, skill authoring, or quarantining untrusted downloads).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}}},"
             "{\"type\":\"function\",\"function\":{\"name\":\"sandbox_run\",\"description\":\"Run a command inside Lila's isolated sandbox directory (only for testing code, verifying builds, or security-scanning untrusted downloads — never for opening PC apps/files).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}}"
@@ -899,11 +901,11 @@ static int oai_vt_chat(
     return -1;
 #else
     uint64_t t0 = lila_hal_now_ms();
-    char *body = (char *)malloc(524288);
+    char *body = (char *)malloc(2097152);
     char *hdr  = (char *)malloc(4096);
     if (!body || !hdr) { free(body); free(hdr); return -1; }
 
-    int blen = build_oai_request_body(im, ctx, user_text, params, body, 524288);
+    int blen = build_oai_request_body(im, ctx, user_text, params, body, 2097152);
     if (blen <= 0) { free(body); free(hdr); return -1; }
 
     char auth_hdr[320] = {0};
@@ -1278,6 +1280,8 @@ static int build_ant_request_body(
             "{\"name\":\"subagent_spawn\",\"description\":\"Spawn a background C11 harness subagent (target=role name, content=task prompt). Returns subagent id immediately.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}},"
             "{\"name\":\"subagent_status\",\"description\":\"Check status and result of a spawned subagent (target=subagent id like sa_1).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
             "{\"name\":\"subagent_list\",\"description\":\"List all spawned C11 harness subagents and their statuses.\",\"input_schema\":{\"type\":\"object\",\"properties\":{}}},"
+            "{\"name\":\"subagent_wait\",\"description\":\"Wait for one or all active background subagents to finish or block and return their verified results/questions (target=subagent_id or 'all', content=optional timeout_ms).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
+            "{\"name\":\"ask_user\",\"description\":\"Pause and ask the user a clear clarifying question when blocked, an OS/app handler is not configured, or multiple approaches exist (target=question, content=optional comma-separated options).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
             "{\"name\":\"sensa_media\",\"description\":\"Inspect audio/video/image media file or URL using Sensa media kernels.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
             "{\"name\":\"device_sense\",\"description\":\"Use local PC or connected device camera as external eyes, speakers as mouth, or mic as ears (target=eyes:local|eyes:phone|eyes:phone_live|eyes:phone_stop|mouth:local|mouth:phone|ears:local|ears:phone|list, content=text to speak for mouth:*).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}"
             "]");
@@ -1309,11 +1313,11 @@ static int ant_vt_chat(
     return -1;
 #else
     uint64_t t0 = lila_hal_now_ms();
-    char *body = (char *)malloc(524288);
+    char *body = (char *)malloc(2097152);
     char *hdr  = (char *)malloc(4096);
     if (!body || !hdr) { free(body); free(hdr); return -1; }
 
-    int blen = build_ant_request_body(im, ctx, user_text, params, body, 524288);
+    int blen = build_ant_request_body(im, ctx, user_text, params, body, 2097152);
     if (blen <= 0) { free(body); free(hdr); return -1; }
 
     char key_hdr[320] = {0};

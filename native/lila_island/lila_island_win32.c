@@ -308,6 +308,16 @@ typedef struct {
     /* /tasks */
     int          task_count;
     LilaTaskInfo tasks[SYSINFO_MAX_TASKS];
+    /* /subagents */
+    int          subagent_active;
+    int          subagent_count;
+    struct {
+        char id[24];
+        char role[48];
+        char status[16];
+        char question[160];
+        char preview[160];
+    } subagents[12];
 } LilaSysInfo;
 
 typedef struct {
@@ -738,7 +748,7 @@ static int capture_screen_region_b64(int x1, int y1, int rw, int rh) {
                 fseek(pf, 0, SEEK_END);
                 long sz = ftell(pf);
                 fseek(pf, 0, SEEK_SET);
-                if (sz > 0 && sz < 190000) {
+                if (sz > 0 && sz < 750000) {
                     uint8_t *raw = (uint8_t *)malloc((size_t)sz);
                     if (raw && fread(raw, 1, (size_t)sz, pf) == (size_t)sz) {
                         static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -808,7 +818,7 @@ static char *capture_scaled_screen_b64(int x1, int y1, int rw, int rh, int max_w
                 fseek(pf, 0, SEEK_END);
                 long sz = ftell(pf);
                 fseek(pf, 0, SEEK_SET);
-                if (sz > 0 && sz < 190000) {
+                if (sz > 0 && sz < 750000) {
                     uint8_t *raw = (uint8_t *)malloc((size_t)sz);
                     if (raw && fread(raw, 1, (size_t)sz, pf) == (size_t)sz) {
                         static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -847,12 +857,6 @@ static int capture_screen_jpeg_b64(char *out, size_t cap) {
     int sh = GetSystemMetrics(SM_CYSCREEN);
     if (sw <= 8 || sh <= 8) return -1;
     int dw = sw, dh = sh;
-    if (dw > 960) {
-        dh = (dh * 960) / dw;
-        dw = 960;
-    }
-    if (dw < 16) dw = 16;
-    if (dh < 16) dh = 16;
 
     HDC scr = GetDC(NULL);
     if (!scr) return -1;
@@ -865,8 +869,7 @@ static int capture_screen_jpeg_b64(char *out, size_t cap) {
         return -1;
     }
     HGDIOBJ ob = SelectObject(mem, hbm);
-    SetStretchBltMode(mem, HALFTONE);
-    StretchBlt(mem, 0, 0, dw, dh, scr, 0, 0, sw, sh, SRCCOPY | CAPTUREBLT);
+    BitBlt(mem, 0, 0, dw, dh, scr, 0, 0, SRCCOPY | CAPTUREBLT);
     SelectObject(mem, ob);
     DeleteDC(mem);
     ReleaseDC(NULL, scr);
@@ -884,7 +887,7 @@ static int capture_screen_jpeg_b64(char *out, size_t cap) {
                 fseek(pf, 0, SEEK_END);
                 long sz = ftell(pf);
                 fseek(pf, 0, SEEK_SET);
-                if (sz > 0 && sz < 190000) {
+                if (sz > 0 && sz < 750000) {
                     size_t out_len = ((size_t)sz + 2) / 3 * 4;
                     if (out_len + 1 <= cap) {
                         uint8_t *raw = (uint8_t *)malloc((size_t)sz);
@@ -1012,9 +1015,9 @@ static void post_event_ack(uint64_t seq, int ok, const char *evidence) {
 }
 
 static void push_screen_frame_now(const char *reason) {
-    char *b64 = (char *)malloc(262144);
+    char *b64 = (char *)malloc(1048576);
     if (!b64) return;
-    if (capture_screen_jpeg_b64(b64, 262144) == 0) {
+    if (capture_screen_jpeg_b64(b64, 1048576) == 0) {
         g.last_frame_push_ms = lila_hal_now_ms();
         if (duplex_send_frame(b64) != 0) {
             char fg_title[128] = {0}, raw_ev[256] = {0}, esc_ev[512] = {0};
@@ -1991,7 +1994,7 @@ static DWORD WINAPI dhash_watcher_thread_fn(LPVOID arg) {
 
         uint64_t hash = 0;
         if (compute_screen_dhash64(sw, sh, &hash) != 0) continue;
-        if (hamming_dist64(hash, g.last_frame_hash) < 6) continue;
+        if (g.last_frame_push_ms > 0 && hamming_dist64(hash, g.last_frame_hash) < 6) continue;
         g.last_frame_hash = hash;
 
         push_screen_frame_now("auto_dhash_stream");
@@ -2023,6 +2026,37 @@ static void duplex_send_ack(uint64_t seq, int ok, const char *evidence) {
     if (n > 0) (void)duplex_send_raw(line, (size_t)n);
 }
 
+static int is_lila_window_focused(void) {
+    HWND fg = GetForegroundWindow();
+    if (!fg) return 0;
+    if (g.hwnd_main && (fg == g.hwnd_main || IsChild(g.hwnd_main, fg))) return 1;
+    if (g.hwnd_drawer && (fg == g.hwnd_drawer || IsChild(g.hwnd_drawer, fg))) return 1;
+    return 0;
+}
+
+static int exec_os_act_with_evidence(const char *action, const char *detail, char *out_ev, size_t ev_cap) {
+    int sw = GetSystemMetrics(SM_CXSCREEN);
+    int sh = GetSystemMetrics(SM_CYSCREEN);
+    if (sw <= 1) sw = 1920;
+    if (sh <= 1) sh = 1080;
+    uint64_t h_before = 0, h_after = 0;
+    (void)compute_screen_dhash64(sw, sh, &h_before);
+    char raw_ev[256] = {0};
+    int arc = win32_exec_os_act(action, detail, raw_ev, sizeof(raw_ev));
+    if (arc == 0) {
+        Sleep(120);
+        (void)compute_screen_dhash64(sw, sh, &h_after);
+        int changed = (h_before != h_after) ? 1 : 0;
+        char fg_t[96] = {0};
+        get_win_title_u8(GetForegroundWindow(), fg_t, sizeof(fg_t));
+        snprintf(out_ev, ev_cap, "%.180s | screen_changed=%s | fg=%.80s | screen=%dx%d",
+                 raw_ev, changed ? "true" : "false", fg_t[0] ? fg_t : "unknown", sw, sh);
+    } else {
+        snprintf(out_ev, ev_cap, "%s", raw_ev);
+    }
+    return arc;
+}
+
 static void duplex_dispatch_cmd(uint64_t seq, const char *kind, const char *tool, const char *payload) {
     if (seq > 0 && seq <= g.last_executed_seq) {
         duplex_send_ack(seq, 1, "already_executed");
@@ -2038,8 +2072,8 @@ static void duplex_dispatch_cmd(uint64_t seq, const char *kind, const char *tool
             duplex_send_ack(seq, 0, "blocked_human_or_kill_switch");
             return;
         }
-        char evm[320] = {0};
-        int arc = win32_exec_os_act(tool, payload, evm, sizeof(evm));
+        char evm[512] = {0};
+        int arc = exec_os_act_with_evidence(tool, payload, evm, sizeof(evm));
         push_screen_frame_now("post_act");
         duplex_send_ack(seq, (arc == 0) ? 1 : 0, evm);
     } else if (strcmp(kind, "host_control") == 0) {
@@ -2055,13 +2089,14 @@ static void duplex_dispatch_cmd(uint64_t seq, const char *kind, const char *tool
         snprintf(evm, sizeof(evm), hok ? "Opened: %.250s" : "ShellExecuteW_failed: %.250s", payload);
         duplex_send_ack(seq, hok, evm);
     } else if (strcmp(kind, "screen_observe") == 0) {
-        char *b64 = (char *)malloc(262144);
-        if (b64 && capture_screen_jpeg_b64(b64, 262144) == 0) {
+        char *b64 = (char *)malloc(1048576);
+        if (b64 && capture_screen_jpeg_b64(b64, 1048576) == 0) {
             g.last_frame_push_ms = lila_hal_now_ms();
             (void)duplex_send_frame(b64);
+            int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN);
             char fg_t[128] = {0}, evm[256] = {0};
             get_win_title_u8(GetForegroundWindow(), fg_t, sizeof(fg_t));
-            snprintf(evm, sizeof(evm), "Captured JPEG screen; foreground=%s", fg_t);
+            snprintf(evm, sizeof(evm), "Captured JPEG screen=%dx%d; foreground=%s", sw, sh, fg_t);
             duplex_send_ack(seq, 1, evm);
         } else {
             duplex_send_ack(seq, 0, "screen_capture_failed");
@@ -2474,6 +2509,10 @@ static int win32_exec_os_act(const char *action, const char *detail, char *out_e
         snprintf(out_ev, ev_cap, "Scrolled (%d)", (int)in.mi.mouseData);
         return 0;
     } else if (strcmp(action, "key") == 0) {
+        if (is_lila_window_focused()) {
+            snprintf(out_ev, ev_cap, "focus_is_lila_chat: Lila Quiet Glass currently has focus — focus the target app/input box first");
+            return -1;
+        }
         if (win32_send_key_combo(txt) == 0) {
             g.last_action_ms = lila_hal_now_ms();
             snprintf(out_ev, ev_cap, "Sent key: %s", txt);
@@ -2482,6 +2521,10 @@ static int win32_exec_os_act(const char *action, const char *detail, char *out_e
         snprintf(out_ev, ev_cap, "unknown_key: %s", txt);
         return -1;
     } else if (strcmp(action, "type") == 0 && txt[0]) {
+        if (is_lila_window_focused()) {
+            snprintf(out_ev, ev_cap, "focus_is_lila_chat: Lila Quiet Glass currently has focus — focus the target app/input box first");
+            return -1;
+        }
         POINT pt = { 0, 0 };
         HWND fg = GetForegroundWindow();
         GUITHREADINFO gti;
@@ -3167,6 +3210,24 @@ static DWORD WINAPI sysinfo_worker(LPVOID arg) {
                 }
                 si->pending_approvals++;
                 ap += 17;
+            }
+        }
+
+        memset(buf, 0, 16384);
+        if (lila_http_json("GET", "/subagents", NULL, buf, 16384) == 0) {
+            si->subagent_active = (int)json_get_ll_key(buf, "active", 0);
+            const char *sp = strstr(buf, "\"subagents\"");
+            if (sp) {
+                while ((sp = strstr(sp, "{\"id\":\"")) != NULL && si->subagent_count < 12) {
+                    int idx = si->subagent_count;
+                    json_extract_str(sp, "id", si->subagents[idx].id, sizeof(si->subagents[0].id));
+                    json_extract_str(sp, "role", si->subagents[idx].role, sizeof(si->subagents[0].role));
+                    json_extract_str(sp, "status", si->subagents[idx].status, sizeof(si->subagents[0].status));
+                    json_extract_str(sp, "question", si->subagents[idx].question, sizeof(si->subagents[0].question));
+                    json_extract_str(sp, "result_preview", si->subagents[idx].preview, sizeof(si->subagents[0].preview));
+                    si->subagent_count++;
+                    sp += 7;
+                }
             }
         }
 
@@ -4458,6 +4519,34 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                         MultiByteToWideChar(CP_UTF8, 0, si->trace_lines[i], -1, wbuf, 128);
                         RECT trc = { tx, y + S(34) + i * S(22), tw, y + S(54) + i * S(22) };
                         DrawTextW(mdc, wbuf, -1, &trc, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
+                    }
+                }
+                int tr_h = S(44) + (si->trace_count > 0 ? si->trace_count * S(22) : S(22));
+                y += tr_h + S(12);
+                SelectObject(mdc, g.f_bold_sm);
+                SetTextColor(mdc, RGB(70, 225, 255));
+                _snwprintf(wbuf, 128, L"PARALLEL SUBAGENTS (%d active / %d total)", si->subagent_active, si->subagent_count);
+                RECT h4 = { tx, y + S(10), tw, y + S(28) };
+                DrawTextW(mdc, wbuf, -1, &h4, DT_LEFT | DT_SINGLELINE);
+                SelectObject(mdc, g.f_status);
+                if (si->subagent_count == 0) {
+                    SetTextColor(mdc, RGB(145, 158, 182));
+                    RECT nsa = { tx, y + S(34), tw, y + S(54) };
+                    DrawTextW(mdc, L"No background subagents spawned in this session.", -1, &nsa, DT_LEFT | DT_SINGLELINE);
+                } else {
+                    for (int i = 0; i < si->subagent_count && i < 6; ++i) {
+                        const char *st = si->subagents[i].status;
+                        COLORREF scol = RGB(94, 224, 160);
+                        if (strcmp(st, "running") == 0 || strcmp(st, "verifying") == 0) scol = RGB(70, 225, 255);
+                        else if (strcmp(st, "blocked") == 0) scol = RGB(255, 184, 107);
+                        else if (strcmp(st, "error") == 0) scol = RGB(255, 110, 110);
+                        SetTextColor(mdc, scol);
+                        const char *msg = si->subagents[i].question[0] ? si->subagents[i].question : si->subagents[i].preview;
+                        _snwprintf(wbuf, 256, L"• %hs (%hs) [%hs]%hs%hs",
+                                   si->subagents[i].id, si->subagents[i].role, st,
+                                   msg[0] ? " — " : "", msg[0] ? msg : "");
+                        RECT sar = { tx, y + S(34) + i * S(24), tw, y + S(56) + i * S(24) };
+                        DrawTextW(mdc, wbuf, -1, &sar, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
                     }
                 }
             } else {
@@ -7638,7 +7727,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                             if (sw <= 1) sw = 1920;
                             if (sh <= 1) sh = 1080;
                             int dw = 0, dh = 0;
-                            char *b64 = capture_scaled_screen_b64(0, 0, sw, sh, 960, 540, &dw, &dh);
+                            char *b64 = capture_scaled_screen_b64(0, 0, sw, sh, sw, sh, &dw, &dh);
                             if (b64) {
                                 char fg_t[128];
                                 get_win_title_u8(GetForegroundWindow(), fg_t, sizeof(fg_t));
@@ -7947,8 +8036,8 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                                 show_peek_popup("Paused: human input priority");
                                 post_event_ack(ev_seq, 0, "blocked_human_or_kill_switch");
                             } else {
-                                char evm[256] = {0};
-                                int arc = win32_exec_os_act(title, detail, evm, sizeof(evm));
+                                char evm[512] = {0};
+                                int arc = exec_os_act_with_evidence(title, detail, evm, sizeof(evm));
                                 push_screen_frame_async("post_act");
                                 post_event_ack(ev_seq, (arc == 0) ? 1 : 0, evm);
                             }
