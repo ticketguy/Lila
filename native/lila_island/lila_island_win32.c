@@ -3099,24 +3099,14 @@ static LRESULT CALLBACK peek_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 g.gp.SetSmoothingMode(gr, GP_SMOOTHING_ANTIALIAS);
                 GpPath *p = lila_make_rounded_rect(&g.gp, 1.0f, 1.0f, (float)w - 3.0f, (float)h - 3.0f, 14.0f * g.dpi_scale);
                 if (p) {
-                    GpRectF rf = { 0, 0, (float)w, (float)h };
-                    GpLineGradient *lg = NULL;
-                    if (g.gp.CreateLineBrush(&rf, GP_ARGB(245, 24, 29, 40), GP_ARGB(245, 18, 22, 30),
-                                             35.0f, FALSE, GP_WRAP_TILE_FLIP_XY, &lg) == 0 && lg) {
-                        g.gp.FillPath(gr, lg, p);
-                        g.gp.DeleteBrush(lg);
-                    }
-                    GpPen *pen = NULL;
-                    if (g.gp.CreatePen1(GP_ARGB(65, 255, 255, 255), 1.4f, GP_UNIT_WORLD, &pen) == 0 && pen) {
-                        g.gp.DrawPath(gr, pen, p);
-                        g.gp.DeletePen(pen);
-                    }
+                    lila_fill_rounded_box(&g.gp, gr, 1.0f, 1.0f, (float)w - 3.0f, (float)h - 3.0f,
+                                          14.0f * g.dpi_scale, g.gp_pill, g.gp_pal_border, 1.3f);
                     g.gp.DeletePath(p);
                 }
                 g.gp.DeleteGraphics(gr);
             }
             SetBkMode(hdc, TRANSPARENT);
-            SetTextColor(hdc, RGB(245, 247, 250));
+            SetTextColor(hdc, g.col_text);
             SelectObject(hdc, g.f_bubble);
             RECT tr = { S(13), S(10), w - S(13), h - S(10) };
             wchar_t wtxt[512];
@@ -4033,7 +4023,7 @@ static LRESULT CALLBACK caption_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                 g.gp.GraphicsClear(gr, GP_ARGB(255, 1, 2, 3));
                 if (has_cap) {
                     lila_fill_rounded_box(&g.gp, gr, 1.0f, 1.0f, (float)(w - 2), (float)(S(32)),
-                                          16.0f * g.dpi_scale, GP_ARGB(255, 14, 16, 24), GP_ARGB(45, 255, 255, 255), 1.0f);
+                                          16.0f * g.dpi_scale, g.gp_pill, g.gp_pal_border, 1.0f);
                 }
                 lila_draw_dynamic_island_pill(&g.gp, gr, (float)px, (float)py, (float)pill_w, (float)pill_h,
                                               g.dpi_scale, g.visual_state, !active_voice, g.orb_phase);
@@ -4043,7 +4033,7 @@ static LRESULT CALLBACK caption_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             SetBkMode(mdc, TRANSPARENT);
             if (has_cap) {
                 SelectObject(mdc, g.f_bubble);
-                SetTextColor(mdc, RGB(240, 242, 248));
+                SetTextColor(mdc, g.col_text);
                 wchar_t cline[600];
                 _snwprintf(cline, 600, L"%hs: %hs", g.caption_speaker, g.caption_text);
                 RECT cr = { S(14), 1, w - S(14), S(33) };
@@ -4054,7 +4044,7 @@ static LRESULT CALLBACK caption_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             int text_l = px + S(34);
             int text_r = px + pill_w - S(12);
             SelectObject(mdc, g.f_bold_sm);
-            SetTextColor(mdc, RGB(236, 237, 243));
+            SetTextColor(mdc, g.col_text);
             wchar_t wt[128];
             const char *t_str = g.dyn_title[0] ? g.dyn_title
                               : (g.visual_state == LILA_VIS_LISTENING) ? "Listening..."
@@ -4924,16 +4914,16 @@ static void paint_conversation_bubbles(HDC hdc, GpGraphics *gr) {
                 g.msgs[i].thought_rect = rth;
                 lila_fill_rounded_box(&g.gp, gr, (float)rth.left, (float)rth.top,
                                       (float)(rth.right - rth.left), (float)(rth.bottom - rth.top),
-                                      6.0f * g.dpi_scale, GP_ARGB(255, 20, 26, 40), GP_ARGB(70, 124, 200, 255), 1.0f);
+                                      6.0f * g.dpi_scale, g.gp_pal_tint, g.gp_pal_border, 1.0f);
                 SelectObject(hdc, g.f_footer);
-                SetTextColor(hdc, RGB(140, 205, 255));
+                SetTextColor(hdc, g.col_accent2);
                 if (g.msgs[i].thought_open) {
                     RECT hdr_r = { rth.left + S(6), rth.top + S(2), rth.right - S(6), rth.top + S(18) };
                     DrawTextW(hdc, L"▾ Thought", -1, &hdr_r, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                     RECT body_r = { rth.left + S(6), rth.top + S(18), rth.right - S(6), rth.bottom - S(3) };
                     wchar_t wt[512];
                     MultiByteToWideChar(CP_UTF8, 0, g.msgs[i].thought, -1, wt, 512);
-                    SetTextColor(hdc, RGB(175, 188, 214));
+                    SetTextColor(hdc, g.col_text);
                     DrawTextW(hdc, wt, -1, &body_r, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
                 } else {
                     char th_hdr[96];
@@ -4955,11 +4945,11 @@ static void paint_conversation_bubbles(HDC hdc, GpGraphics *gr) {
                 RECT tr_step = { bx + padX, y + padY + th_h, bx + bw - padX, y + padY + th_h + S(20) };
                 lila_fill_rounded_box(&g.gp, gr, (float)tr_step.left, (float)tr_step.top,
                                       (float)(tr_step.right - tr_step.left), (float)S(20),
-                                      6.0f * g.dpi_scale, GP_ARGB(255, 22, 28, 42), GP_ARGB(60, 94, 224, 160), 1.0f);
+                                      6.0f * g.dpi_scale, g.gp_pal_tint, g.gp_pal_border, 1.0f);
                 wchar_t ws[256];
                 MultiByteToWideChar(CP_UTF8, 0, g.msgs[i].tool_steps, -1, ws, 256);
                 SelectObject(hdc, g.f_footer);
-                SetTextColor(hdc, RGB(94, 224, 160));
+                SetTextColor(hdc, g.col_text);
                 DrawTextW(hdc, ws, -1, &tr_step, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
                 SelectObject(hdc, g.f_bubble);
             }
@@ -4971,11 +4961,11 @@ static void paint_conversation_bubbles(HDC hdc, GpGraphics *gr) {
                 RECT pr = { bx + padX, ay0, bx + bw - padX, ay0 + S(24) };
                 lila_fill_rounded_box(&g.gp, gr, (float)pr.left, (float)pr.top,
                                       (float)(pr.right - pr.left), (float)(pr.bottom - pr.top),
-                                      8.0f * g.dpi_scale, GP_ARGB(255, 36, 48, 72), GP_ARGB(140, 124, 156, 255), 1.0f);
+                                      8.0f * g.dpi_scale, g.gp_accent, g.gp_pal_border, 1.0f);
                 g.msgs[i].artifact_rect = pr;
                 wchar_t apill[160];
                 _snwprintf(apill, 160, L"Open %hs", g.msgs[i].artifact_name);
-                SetTextColor(hdc, RGB(170, 200, 255));
+                SetTextColor(hdc, g.col_me_text);
                 DrawTextW(hdc, apill, -1, &pr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
             }
             if (app_h) {
@@ -5390,6 +5380,7 @@ static void apply_theme_and_sync(void) {
     g.br_input_bg = CreateSolidBrush(g.col_pill);
 
     const char *mstr = (g.theme_mode == 1) ? "dark" : (g.theme_mode == 2) ? "light" : "auto";
+    lila_render_set_theme(light, g.gp_bg, g.gp_pill, rgb_to_gp(p->c1, 255), rgb_to_gp(p->c2, 255), rgb_to_gp(p->c3, 255), rgb_to_gp(g.col_text, 255));
     lila_companion_set_theme(mstr, p->slug);
 
     if (g.hwnd_main) InvalidateRect(g.hwnd_main, NULL, TRUE);

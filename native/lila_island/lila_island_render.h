@@ -134,5 +134,15 @@ void lila_draw_dynamic_island_pill(
     float anim_phase
 );
 
+void lila_render_set_theme(
+    int is_light,
+    GpARGB bg,
+    GpARGB surface,
+    GpARGB accent1,
+    GpARGB accent2,
+    GpARGB accent3,
+    GpARGB text_col
+);
+
 #endif /* _WIN32 */
 #endif /* LILA_ISLAND_RENDER_H */

@@ -359,17 +359,47 @@ void lila_draw_island_surface(
 /* 4. Exact Plasma Orb Avatar (IslandAvatarControl.OnPaint 1:1)              */
 /* ------------------------------------------------------------------------- */
 
+static struct {
+    int    ready;
+    int    is_light;
+    GpARGB bg;
+    GpARGB surface;
+    GpARGB accent1;
+    GpARGB accent2;
+    GpARGB accent3;
+    GpARGB text_col;
+} g_rt;
+
+void lila_render_set_theme(
+    int is_light,
+    GpARGB bg,
+    GpARGB surface,
+    GpARGB accent1,
+    GpARGB accent2,
+    GpARGB accent3,
+    GpARGB text_col
+) {
+    g_rt.ready    = 1;
+    g_rt.is_light = is_light ? 1 : 0;
+    g_rt.bg       = bg;
+    g_rt.surface  = surface;
+    g_rt.accent1  = accent1;
+    g_rt.accent2  = accent2;
+    g_rt.accent3  = accent3;
+    g_rt.text_col = text_col;
+}
+
 static GpARGB avatar_accent(LilaVisualState st) {
     switch (st) {
-        case LILA_VIS_LISTENING:    return GP_ARGB(255,  70, 225, 255);
-        case LILA_VIS_SPEAKING:     return GP_ARGB(255, 255, 105, 200);
+        case LILA_VIS_LISTENING:    return GP_ARGB(255,  95, 224, 168);
+        case LILA_VIS_SPEAKING:     return GP_ARGB(255, 181, 140, 255);
         case LILA_VIS_ATTENTION:
         case LILA_VIS_INTERRUPTED:  return GP_ARGB(255, 255, 184, 107);
-        case LILA_VIS_THINKING:     return GP_ARGB(255, 176, 108, 255);
+        case LILA_VIS_THINKING:     return GP_ARGB(255, 255, 184, 107);
         case LILA_VIS_MUTED:
         case LILA_VIS_ERROR:        return GP_ARGB(255, 255, 100, 100);
         case LILA_VIS_DISCONNECTED: return GP_ARGB(255, 125, 132, 145);
-        default:                    return GP_ARGB(255, 124, 156, 255);
+        default:                    return g_rt.ready ? g_rt.accent2 : GP_ARGB(255, 124, 156, 255);
     }
 }
 
@@ -448,7 +478,8 @@ void lila_draw_avatar(
         }
 
         GpSolidFill *core_fill = NULL;
-        if (gp->CreateSolidFill(GP_ARGB(240, 6, 8, 18), &core_fill) == 0 && core_fill) {
+        GpARGB core_col = (g_rt.ready && state == LILA_VIS_IDLE) ? with_alpha(235, g_rt.accent1) : GP_ARGB(240, 6, 8, 18);
+        if (gp->CreateSolidFill(core_col, &core_fill) == 0 && core_fill) {
             gp->FillEllipse(g, core_fill, cx - core_r, cy - core_r, core_r * 2.0f, core_r * 2.0f);
             gp->DeleteBrush(core_fill);
         }
@@ -459,7 +490,8 @@ void lila_draw_avatar(
             float orbit_k = 0.40f * (1.0f + amp * lvl * 0.55f);
             float bx = cx + cosf(angle) * core_r * orbit_k;
             float by = cy + sinf(angle * 1.2f) * core_r * orbit_k;
-            GpARGB bcol = (i % 2 == 1) ? with_alpha(205, accent) : GP_ARGB(165, 255, 255, 255);
+            GpARGB bcol = (i % 2 == 1) ? with_alpha(210, accent)
+                        : ((g_rt.ready && state == LILA_VIS_IDLE) ? with_alpha(190, g_rt.accent3) : GP_ARGB(165, 255, 255, 255));
 
             GpPath *bp = NULL;
             if (gp->CreatePath(GP_FILL_ALTERNATE, &bp) == 0 && bp) {
@@ -751,7 +783,9 @@ void lila_draw_icon_button(
     if (active_grad) {
         GpRectF rf = { x, y, w, h };
         GpLineGradient *lg = NULL;
-        if (gp->CreateLineBrush(&rf, GP_ARGB(255, 124, 156, 255), GP_ARGB(255, 176, 108, 255),
+        GpARGB g1 = g_rt.ready ? g_rt.accent2 : GP_ARGB(255, 124, 156, 255);
+        GpARGB g2 = g_rt.ready ? g_rt.accent1 : GP_ARGB(255, 176, 108, 255);
+        if (gp->CreateLineBrush(&rf, g1, g2,
                                 35.0f, FALSE, GP_WRAP_TILE_FLIP_XY, &lg) == 0 && lg) {
             gp->FillPath(g, lg, shape);
             gp->DeleteBrush(lg);
@@ -759,19 +793,20 @@ void lila_draw_icon_button(
     } else {
         GpARGB bg;
         if (st->is_edge_tab) {
-            bg = GP_ARGB((st->is_dimmed && !st->hovered) ? 115 : 225, 20, 24, 32);
+            uint8_t ea = (uint8_t)((st->is_dimmed && !st->hovered) ? 140 : 235);
+            bg = g_rt.ready ? with_alpha(ea, g_rt.surface) : GP_ARGB(ea, 20, 24, 32);
         } else if (!st->enabled) {
-            bg = GP_ARGB(18, 255, 255, 255);
+            bg = g_rt.ready ? with_alpha(40, g_rt.surface) : GP_ARGB(18, 255, 255, 255);
         } else if (st->is_muted || st->activity_state == LILA_VIS_MUTED || st->activity_state == LILA_VIS_ERROR) {
             bg = GP_ARGB(46, 255, 93, 93);
         } else if (st->activity_state == LILA_VIS_ATTENTION) {
             bg = GP_ARGB(50, 255, 184, 107);
         } else if (st->pressed) {
-            bg = GP_ARGB(65, 255, 255, 255);
+            bg = g_rt.ready ? with_alpha(230, g_rt.accent1) : GP_ARGB(65, 255, 255, 255);
         } else if (st->hovered) {
-            bg = GP_ARGB(40, 255, 255, 255);
+            bg = g_rt.ready ? with_alpha(190, g_rt.surface) : GP_ARGB(40, 255, 255, 255);
         } else {
-            bg = GP_ARGB(20, 255, 255, 255);
+            bg = g_rt.ready ? (g_rt.is_light ? with_alpha(210, g_rt.surface) : with_alpha(75, g_rt.accent1)) : GP_ARGB(20, 255, 255, 255);
         }
         GpSolidFill *sb = NULL;
         if (gp->CreateSolidFill(bg, &sb) == 0 && sb) {
@@ -787,12 +822,12 @@ void lila_draw_icon_button(
         else if (st->activity_state == LILA_VIS_LISTENING) bcol = GP_ARGB(180, 124, 156, 255);
         else if (st->activity_state == LILA_VIS_SPEAKING || st->activity_state == LILA_VIS_THINKING)
             bcol = GP_ARGB(180, 176, 108, 255);
-        else bcol = GP_ARGB(60, 255, 255, 255);
+        else bcol = g_rt.ready ? with_alpha(120, g_rt.accent3) : GP_ARGB(60, 255, 255, 255);
     } else {
         if (st->activity_state == LILA_VIS_ATTENTION) bcol = GP_ARGB(180, 255, 184, 107);
         else if (st->is_muted || st->activity_state == LILA_VIS_MUTED || st->activity_state == LILA_VIS_ERROR)
             bcol = GP_ARGB(170, 255, 93, 93);
-        else if (!st->is_primary) bcol = GP_ARGB(38, 255, 255, 255);
+        else if (!st->is_primary) bcol = g_rt.ready ? with_alpha(95, g_rt.accent3) : GP_ARGB(38, 255, 255, 255);
     }
     if (bcol != 0) {
         float penw = scale * 0.7f;
@@ -805,9 +840,10 @@ void lila_draw_icon_button(
     }
     gp->DeletePath(shape);
 
-    uint8_t alpha = (uint8_t)((st->is_edge_tab && st->is_dimmed && !st->hovered) ? 115 : (st->enabled ? 245 : 105));
+    uint8_t alpha = (uint8_t)((st->is_edge_tab && st->is_dimmed && !st->hovered) ? 135 : (st->enabled ? 245 : 105));
     GpARGB icon_col = (!st->is_edge_tab && (st->is_muted || st->activity_state == LILA_VIS_MUTED))
-        ? GP_ARGB(alpha, 255, 142, 142) : GP_ARGB(alpha, 255, 255, 255);
+        ? GP_ARGB(alpha, 255, 142, 142)
+        : (active_grad ? GP_ARGB(alpha, 255, 255, 255) : (g_rt.ready ? with_alpha(alpha, g_rt.text_col) : GP_ARGB(alpha, 255, 255, 255)));
 
     if (st->is_edge_tab) {
         float ds = h / 56.0f;
@@ -929,14 +965,16 @@ void lila_draw_dynamic_island_pill(
     GpPath *path = lila_make_rounded_rect(gp, px, py, pw, ph, radius);
     if (!path) return;
     GpSolidFill *fill = NULL;
-    if (gp->CreateSolidFill(GP_ARGB(255, 20, 24, 32), &fill) == 0 && fill) {
+    GpARGB pill_fill = g_rt.ready ? g_rt.bg : GP_ARGB(255, 20, 24, 32);
+    if (gp->CreateSolidFill(pill_fill, &fill) == 0 && fill) {
         gp->FillPath(g, fill, path);
         gp->DeleteBrush(fill);
     }
 
     GpRectF sheen_rf = { px, py, pw, ph * 0.5f };
     GpLineGradient *sheen = NULL;
-    if (gp->CreateLineBrush(&sheen_rf, GP_ARGB(28, 255, 255, 255), GP_ARGB(0, 255, 255, 255),
+    GpARGB sheen_top = g_rt.ready ? with_alpha(38, g_rt.accent2) : GP_ARGB(28, 255, 255, 255);
+    if (gp->CreateLineBrush(&sheen_rf, sheen_top, GP_ARGB(0, 255, 255, 255),
                             90.0f, FALSE, GP_WRAP_TILE_FLIP_XY, &sheen) == 0 && sheen) {
         gp->SetClipPath(g, path, GP_COMBINE_REPLACE);
         gp->FillRectangle(g, sheen, px, py, pw, ph * 0.5f);
@@ -944,10 +982,11 @@ void lila_draw_dynamic_island_pill(
         gp->DeleteBrush(sheen);
     }
 
-    /* 2. 35-deg accent -> white gradient border cleanly hugging the capsule */
+    /* 2. 35-deg accent -> palette border cleanly hugging the capsule */
     GpRectF pill_rf = { px, py, pw, ph };
     GpLineGradient *bord = NULL;
-    if (gp->CreateLineBrush(&pill_rf, accent, GP_ARGB(65, 255, 255, 255),
+    GpARGB b2 = g_rt.ready ? with_alpha(135, g_rt.accent3) : GP_ARGB(65, 255, 255, 255);
+    if (gp->CreateLineBrush(&pill_rf, accent, b2,
                             35.0f, FALSE, GP_WRAP_TILE_FLIP_XY, &bord) == 0 && bord) {
         float bw = 1.4f * dpi_scale;
         if (bw < 1.3f) bw = 1.3f;
