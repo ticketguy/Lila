@@ -403,17 +403,6 @@ static GpARGB avatar_accent(LilaVisualState st) {
     }
 }
 
-static float avatar_amp(LilaVisualState st) {
-    switch (st) {
-        case LILA_VIS_LISTENING:   return 0.60f;
-        case LILA_VIS_THINKING:    return 0.28f;
-        case LILA_VIS_SPEAKING:    return 0.75f;
-        case LILA_VIS_ATTENTION:
-        case LILA_VIS_INTERRUPTED: return 0.55f;
-        default:                   return 0.14f;
-    }
-}
-
 static GpARGB with_alpha(uint8_t a, GpARGB rgb) {
     return (((GpARGB)a) << 24) | (rgb & 0x00FFFFFFu);
 }
@@ -480,16 +469,8 @@ static void draw_lila_creature_mark(
         float x2 = ox + (full_detail ? 340.0f : 362.0f) * sc;
         float y0 = oy + (full_detail ? 292.0f : 306.0f) * sc;
         float y1 = oy + (full_detail ? 270.0f : 272.0f) * sc;
-        GpPointF wpts[3] = { {x0, y0}, {x1, y1}, {x2, y0} };
         float sw = (full_detail ? 11.0f : 18.0f) * sc;
         if (sw < 1.3f) sw = 1.3f;
-        GpPen *wp = NULL;
-        if (gp->CreatePen1(GP_ARGB(255, 242, 234, 255), sw, GP_UNIT_WORLD, &wp) == 0 && wp) {
-            gp->SetPenLineCap(wp, GP_LINECAP_ROUND, GP_LINECAP_ROUND, 0);
-            gp->DrawClosedCurve2(g, wp, wpts, 3, 0.45f);
-            /* Note: DrawClosedCurve2 closes, so draw 2 connected lines for open arc */
-            gp->DeletePen(wp);
-        }
         /* Clean open winking chevron-arc */
         GpPath *arc = NULL;
         if (gp->CreatePath(GP_FILL_ALTERNATE, &arc) == 0 && arc) {
@@ -598,43 +579,16 @@ void lila_draw_avatar(
     gp->SetSmoothingMode(g, GP_SMOOTHING_ANTIALIAS);
     gp->SetPixelOffsetMode(g, GP_PIXEL_OFFSET_HIGHQUAL);
 
-    float ox = x + (w - 48.0f * scale) * 0.5f;
-    float oy = y + (h - 48.0f * scale) * 0.5f;
-    float cx = ox + 24.0f * scale;
-    float cy = oy + 24.0f * scale;
-    GpARGB accent = avatar_accent(state);
-    float t = phase * LILA_TAU;
-    float amp = avatar_amp(state);
-    float breath = 1.0f + 0.04f * amp * sinf(t * 2.0f);
+    float ox = x + (w - sz) * 0.5f;
+    float oy = y + (h - sz) * 0.5f;
+    (void)phase;
 
-    /* 1. Soft state-colored outer ambient halo */
-    {
-        float halo_r = 23.0f * scale;
-        GpPath *hp = NULL;
-        if (gp->CreatePath(GP_FILL_ALTERNATE, &hp) == 0 && hp) {
-            gp->AddPathEllipse(hp, cx - halo_r, cy - halo_r, halo_r * 2.0f, halo_r * 2.0f);
-            GpPathGradient *hb = NULL;
-            if (gp->CreatePathGradient(hp, &hb) == 0 && hb) {
-                GpPointF cp = { cx, cy };
-                GpARGB surr = with_alpha(0, accent);
-                int cnt = 1;
-                gp->SetPathGradCenter(hb, &cp);
-                gp->SetPathGradCenterColor(hb, with_alpha((uint8_t)(85 + (int)(75.0f * amp)), accent));
-                gp->SetPathGradSurround(hb, &surr, &cnt);
-                gp->FillEllipse(g, hb, cx - halo_r, cy - halo_r, halo_r * 2.0f, halo_r * 2.0f);
-                gp->DeleteBrush(hb);
-            }
-            gp->DeletePath(hp);
-        }
-    }
-
-    /* 2. Lila Island Creature Mark with subtle breathing & state-colored rim */
-    {
-        float msz = 44.0f * scale * breath;
-        float mx = cx - msz * 0.5f;
-        float my = cy - msz * 0.5f;
-        GpARGB rim = (state == LILA_VIS_IDLE) ? with_alpha(125, accent) : with_alpha(230, accent);
-        draw_lila_creature_mark(gp, g, mx, my, msz, rim, (sz >= 48.0f) ? 1 : 0);
+    /* Clean full-size Lila icon (zero surrounding circles) */
+    if (sz >= 56.0f) {
+        lila_draw_app_icon(gp, g, ox, oy, sz, sz);
+    } else {
+        GpARGB rim = (state != LILA_VIS_IDLE) ? with_alpha(210, avatar_accent(state)) : 0;
+        draw_lila_creature_mark(gp, g, ox, oy, sz, rim, 0);
     }
 
     /* 3. Mute badge (#FF5D5D bottom-right circle + white minus bar) */
