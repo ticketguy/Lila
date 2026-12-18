@@ -94,6 +94,10 @@
 #define ID_PAIR_RPORT        215
 #define ID_PAIR_OK           216
 #define ID_PAIR_CANCEL       217
+#define ID_PAIR_NAME         218
+#define ID_PAIR_MED          219
+#define ID_PAIR_FREQ         223
+#define ID_PAIR_DET          224
 #define ID_APP_P1            220
 #define ID_APP_OK            221
 #define ID_APP_CANCEL        222
@@ -209,6 +213,10 @@ typedef struct {
     char   transport_mode[24];
     char   active_route[24];
     int    last_rtt_ms;
+    char   device_name[64];
+    char   device_details[128];
+    char   link_medium[32];
+    char   link_freq[32];
 } LilaDeviceInfo;
 
 typedef struct {
@@ -2623,7 +2631,11 @@ static DWORD WINAPI sysinfo_worker(LPVOID arg) {
                     dv->relay_port = (int)json_get_ll_key(dp, "relay_port", 0);
                     json_extract_str(dp, "transport_mode", dv->transport_mode, sizeof(dv->transport_mode));
                     json_extract_str(dp, "active_route", dv->active_route, sizeof(dv->active_route));
-                    dv->last_rtt_ms = (int)json_get_ll_key(dp, "last_rtt_ms", -1);
+                    dv->last_rtt_ms = (int)json_get_ll_key(dp, "rtt_ms", -1);
+                    json_extract_str(dp, "device_name", dv->device_name, sizeof(dv->device_name));
+                    json_extract_str(dp, "device_details", dv->device_details, sizeof(dv->device_details));
+                    json_extract_str(dp, "link_medium", dv->link_medium, sizeof(dv->link_medium));
+                    json_extract_str(dp, "link_freq", dv->link_freq, sizeof(dv->link_freq));
                     si->device_count++;
                     dp += 12;
                 }
@@ -3743,8 +3755,11 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
                     SelectObject(mdc, g.f_status);
                     SetTextColor(mdc, RGB(205, 214, 232));
+                    char act_med[96] = {0};
+                    lila_companion_get_active_medium(act_med, sizeof(act_med));
+                    _snwprintf(wbuf, 256, L"Active Link: %hs\nSame Wi-Fi / Hotspot / Bluetooth · Auto-reconnects", act_med);
                     RECT qi = { qtx, y + S(36), tw, y + S(74) };
-                    DrawTextW(mdc, L"Same Wi-Fi or Hotspot · Offline OK\nTap Add to Home Screen for an app icon.", -1, &qi, DT_LEFT | DT_WORDBREAK);
+                    DrawTextW(mdc, wbuf, -1, &qi, DT_LEFT | DT_WORDBREAK);
 
                     SelectObject(mdc, g.f_footer);
                     SetTextColor(mdc, RGB(145, 165, 198));
@@ -3770,22 +3785,27 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 for (int i = 0; i < si->device_count; ++i) {
                     const LilaDeviceInfo *dv = &si->devices[i];
                     int is_loc = (strcmp(dv->active_route, "local_offline") == 0);
-                    int is_rel = (strcmp(dv->active_route, "relay_online") == 0);
+                    int is_rel = (strcmp(dv->active_route, "relay_online") == 0 || strcmp(dv->active_route, "far_relay") == 0);
                     const wchar_t *badge = is_loc ? L"Close (No Internet)" : (is_rel ? L"Far (Relay)" : L"Offline");
+                    const char *disp_name = dv->device_name[0] ? dv->device_name : dv->node_id;
+                    const char *med_str   = dv->link_medium[0] ? dv->link_medium : "lan";
+                    const char *freq_str  = dv->link_freq[0] ? dv->link_freq : "auto";
                     SelectObject(mdc, g.f_bold_sm);
                     SetTextColor(mdc, RGB(238, 242, 252));
-                    _snwprintf(wbuf, 160, L"%hs  (%hs)", dv->node_id, dv->device_type);
-                    RECT dn = { tx, y + S(10), tw - S(136), y + S(28) };
+                    _snwprintf(wbuf, 256, L"%hs  (%hs • %hs %hs)", disp_name, dv->device_type, med_str, freq_str);
+                    RECT dn = { tx, y + S(8), tw - S(136), y + S(26) };
                     DrawTextW(mdc, wbuf, -1, &dn, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
 
                     SelectObject(mdc, g.f_footer);
                     SetTextColor(mdc, is_loc ? RGB(94, 224, 160) : (is_rel ? RGB(70, 225, 255) : RGB(255, 140, 140)));
-                    _snwprintf(wbuf, 256, L"● %ls  •  LAN %hs:%d  •  Relay %hs:%d  •  RTT %d ms",
+                    _snwprintf(wbuf, 256, L"● %ls  •  %hs:%d  •  RTT %d ms%hs%hs",
                                badge,
-                               dv->local_host[0] ? dv->local_host : "-", dv->local_port,
-                               dv->relay_host[0] ? dv->relay_host : "-", dv->relay_port,
-                               dv->last_rtt_ms);
-                    RECT ds = { tx, y + S(34), tw - S(136), y + S(54) };
+                               dv->local_host[0] ? dv->local_host : (dv->relay_host[0] ? dv->relay_host : "-"),
+                               dv->local_port ? dv->local_port : dv->relay_port,
+                               dv->last_rtt_ms,
+                               dv->device_details[0] ? "  •  " : "",
+                               dv->device_details[0] ? dv->device_details : "");
+                    RECT ds = { tx, y + S(32), tw - S(136), y + S(54) };
                     DrawTextW(mdc, wbuf, -1, &ds, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
 
                     SetTextColor(mdc, RGB(215, 226, 245));
@@ -4375,40 +4395,62 @@ static void open_enroll_modal(void) {
 
 /* Dark-Themed Centered + Pair Device Modal */
 static HWND g_pr_id = NULL, g_pr_type = NULL, g_pr_lhost = NULL, g_pr_lport = NULL, g_pr_rhost = NULL, g_pr_rport = NULL;
+static HWND g_pr_name = NULL, g_pr_med = NULL, g_pr_freq = NULL, g_pr_det = NULL;
 
 static LRESULT CALLBACK pair_device_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case WM_CREATE:
-            CreateWindowExW(0, L"STATIC", L"Pair Device (Close LAN / Far Relay)", WS_CHILD | WS_VISIBLE,
-                            S(18), S(12), S(380), S(22), hwnd, NULL, g.hInst, NULL);
-            CreateWindowExW(0, L"STATIC", L"Node ID (e.g. phone-1, esp32-desk):", WS_CHILD | WS_VISIBLE,
-                            S(18), S(40), S(200), S(18), hwnd, NULL, g.hInst, NULL);
+            CreateWindowExW(0, L"STATIC", L"Pair Device (Wi-Fi / Hotspot / Bluetooth / RF / Relay)", WS_CHILD | WS_VISIBLE,
+                            S(18), S(12), S(386), S(22), hwnd, NULL, g.hInst, NULL);
+            CreateWindowExW(0, L"STATIC", L"Node ID:", WS_CHILD | WS_VISIBLE,
+                            S(18), S(40), S(130), S(18), hwnd, NULL, g.hInst, NULL);
             g_pr_id = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"phone-1", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
-                                      S(18), S(60), S(220), S(26), hwnd, (HMENU)ID_PAIR_ID, g.hInst, NULL);
-            CreateWindowExW(0, L"STATIC", L"Type (phone/mcu):", WS_CHILD | WS_VISIBLE,
-                            S(250), S(40), S(150), S(18), hwnd, NULL, g.hInst, NULL);
+                                      S(18), S(58), S(135), S(24), hwnd, (HMENU)ID_PAIR_ID, g.hInst, NULL);
+            CreateWindowExW(0, L"STATIC", L"Device Name:", WS_CHILD | WS_VISIBLE,
+                            S(163), S(40), S(130), S(18), hwnd, NULL, g.hInst, NULL);
+            g_pr_name = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"My Device", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
+                                        S(163), S(58), S(140), S(24), hwnd, (HMENU)ID_PAIR_NAME, g.hInst, NULL);
+            CreateWindowExW(0, L"STATIC", L"Type:", WS_CHILD | WS_VISIBLE,
+                            S(313), S(40), S(88), S(18), hwnd, NULL, g.hInst, NULL);
             g_pr_type = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"phone", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
-                                        S(250), S(60), S(152), S(26), hwnd, (HMENU)ID_PAIR_TYPE, g.hInst, NULL);
-            CreateWindowExW(0, L"STATIC", L"Local LAN Host (No Internet):", WS_CHILD | WS_VISIBLE,
-                            S(18), S(96), S(220), S(18), hwnd, NULL, g.hInst, NULL);
+                                        S(313), S(58), S(89), S(24), hwnd, (HMENU)ID_PAIR_TYPE, g.hInst, NULL);
+
+            CreateWindowExW(0, L"STATIC", L"Medium (wifi/hotspot/bt/ble/lora/rf):", WS_CHILD | WS_VISIBLE,
+                            S(18), S(90), S(220), S(18), hwnd, NULL, g.hInst, NULL);
+            g_pr_med = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"wifi", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
+                                       S(18), S(108), S(200), S(24), hwnd, (HMENU)ID_PAIR_MED, g.hInst, NULL);
+            CreateWindowExW(0, L"STATIC", L"Wave / Frequency:", WS_CHILD | WS_VISIBLE,
+                            S(228), S(90), S(174), S(18), hwnd, NULL, g.hInst, NULL);
+            g_pr_freq = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"2.4/5 GHz", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
+                                        S(228), S(108), S(174), S(24), hwnd, (HMENU)ID_PAIR_FREQ, g.hInst, NULL);
+
+            CreateWindowExW(0, L"STATIC", L"Device Details (OS / Hardware / Notes):", WS_CHILD | WS_VISIBLE,
+                            S(18), S(140), S(380), S(18), hwnd, NULL, g.hInst, NULL);
+            g_pr_det = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
+                                       S(18), S(158), S(384), S(24), hwnd, (HMENU)ID_PAIR_DET, g.hInst, NULL);
+
+            CreateWindowExW(0, L"STATIC", L"Local Host / BT / Endpoint:", WS_CHILD | WS_VISIBLE,
+                            S(18), S(190), S(250), S(18), hwnd, NULL, g.hInst, NULL);
             g_pr_lhost = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"192.168.1.50", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
-                                         S(18), S(116), S(260), S(26), hwnd, (HMENU)ID_PAIR_LHOST, g.hInst, NULL);
+                                         S(18), S(208), S(260), S(24), hwnd, (HMENU)ID_PAIR_LHOST, g.hInst, NULL);
             CreateWindowExW(0, L"STATIC", L"Port:", WS_CHILD | WS_VISIBLE,
-                            S(290), S(96), S(112), S(18), hwnd, NULL, g.hInst, NULL);
+                            S(290), S(190), S(112), S(18), hwnd, NULL, g.hInst, NULL);
             g_pr_lport = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"8780", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
-                                         S(290), S(116), S(112), S(26), hwnd, (HMENU)ID_PAIR_LPORT, g.hInst, NULL);
+                                         S(290), S(208), S(112), S(24), hwnd, (HMENU)ID_PAIR_LPORT, g.hInst, NULL);
+
             CreateWindowExW(0, L"STATIC", L"Far Relay Host (optional):", WS_CHILD | WS_VISIBLE,
-                            S(18), S(152), S(220), S(18), hwnd, NULL, g.hInst, NULL);
+                            S(18), S(240), S(220), S(18), hwnd, NULL, g.hInst, NULL);
             g_pr_rhost = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"127.0.0.1", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
-                                         S(18), S(172), S(260), S(26), hwnd, (HMENU)ID_PAIR_RHOST, g.hInst, NULL);
+                                         S(18), S(258), S(260), S(24), hwnd, (HMENU)ID_PAIR_RHOST, g.hInst, NULL);
             CreateWindowExW(0, L"STATIC", L"Relay Port:", WS_CHILD | WS_VISIBLE,
-                            S(290), S(152), S(112), S(18), hwnd, NULL, g.hInst, NULL);
+                            S(290), S(240), S(112), S(18), hwnd, NULL, g.hInst, NULL);
             g_pr_rport = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"8790", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
-                                         S(290), S(172), S(112), S(26), hwnd, (HMENU)ID_PAIR_RPORT, g.hInst, NULL);
+                                         S(290), S(258), S(112), S(24), hwnd, (HMENU)ID_PAIR_RPORT, g.hInst, NULL);
+
             CreateWindowExW(0, L"BUTTON", L"Pair Device", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
-                            S(186), S(214), S(108), S(30), hwnd, (HMENU)ID_PAIR_OK, g.hInst, NULL);
+                            S(186), S(298), S(108), S(30), hwnd, (HMENU)ID_PAIR_OK, g.hInst, NULL);
             CreateWindowExW(0, L"BUTTON", L"Cancel", WS_CHILD | WS_VISIBLE,
-                            S(302), S(214), S(100), S(30), hwnd, (HMENU)ID_PAIR_CANCEL, g.hInst, NULL);
+                            S(302), S(298), S(100), S(30), hwnd, (HMENU)ID_PAIR_CANCEL, g.hInst, NULL);
             for (HWND c = GetWindow(hwnd, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT))
                 SendMessageW(c, WM_SETFONT, (WPARAM)g.f_bubble, TRUE);
             SetFocus(g_pr_id);
@@ -4430,18 +4472,26 @@ static LRESULT CALLBACK pair_device_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM 
             if (LOWORD(wp) == ID_PAIR_CANCEL) { DestroyWindow(hwnd); g.hwnd_pair = NULL; return 0; }
             if (LOWORD(wp) == ID_PAIR_OK) {
                 char nid[64] = {0}, dt[32] = {0}, lh[64] = {0}, lp_s[16] = {0}, rh[64] = {0}, rp_s[16] = {0};
+                char dname[64] = {0}, lmed[32] = {0}, lfreq[32] = {0}, ddet[128] = {0};
                 GetWindowTextA(g_pr_id, nid, sizeof(nid));
                 GetWindowTextA(g_pr_type, dt, sizeof(dt));
                 GetWindowTextA(g_pr_lhost, lh, sizeof(lh));
                 GetWindowTextA(g_pr_lport, lp_s, sizeof(lp_s));
                 GetWindowTextA(g_pr_rhost, rh, sizeof(rh));
                 GetWindowTextA(g_pr_rport, rp_s, sizeof(rp_s));
+                GetWindowTextA(g_pr_name, dname, sizeof(dname));
+                GetWindowTextA(g_pr_med, lmed, sizeof(lmed));
+                GetWindowTextA(g_pr_freq, lfreq, sizeof(lfreq));
+                GetWindowTextA(g_pr_det, ddet, sizeof(ddet));
                 if (!nid[0]) return 0;
-                char spec[1024];
+                char spec[1400];
                 snprintf(spec, sizeof(spec),
-                    "A\t{\"node_id\":\"%s\",\"device_type\":\"%s\",\"local_host\":\"%s\",\"local_port\":%d,"
+                    "A\t{\"node_id\":\"%s\",\"device_type\":\"%s\",\"device_name\":\"%s\","
+                    "\"link_medium\":\"%s\",\"link_freq\":\"%s\",\"device_details\":\"%s\","
+                    "\"local_host\":\"%s\",\"local_port\":%d,"
                     "\"relay_host\":\"%s\",\"relay_port\":%d,\"transport_mode\":\"auto\"}",
-                    nid, dt[0] ? dt : "device", lh, atoi(lp_s), rh, atoi(rp_s));
+                    nid, dt[0] ? dt : "device", dname, lmed, lfreq, ddet,
+                    lh, atoi(lp_s), rh, atoi(rp_s));
                 CreateThread(NULL, 0, device_action_worker, _strdup(spec), 0, NULL);
                 DestroyWindow(hwnd);
                 g.hwnd_pair = NULL;
@@ -4462,7 +4512,7 @@ static void open_pair_device_modal(void) {
         return;
     }
     int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN);
-    int w = S(424), h = S(290);
+    int w = S(424), h = S(376);
     int x = (sw - w) / 2, y = (sh - h) / 2;
     g.hwnd_pair = CreateWindowExW(
         WS_EX_TOPMOST, L"LilaPairModalC11", L"Pair Device",

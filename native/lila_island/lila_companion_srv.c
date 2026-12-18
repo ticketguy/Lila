@@ -6,6 +6,7 @@
 #include <wincrypt.h>
 #include <security.h>
 #include <schannel.h>
+#include <iphlpapi.h>
 
 #ifndef SP_PROT_TLS1_2_SERVER
 #define SP_PROT_TLS1_2_SERVER 0x00000400
@@ -29,7 +30,14 @@ static struct {
     volatile LONG         running;
     unsigned short        port;
     char                  lan_ip[64];
+    char                  hostname_local[128];
     char                  ips[8][64];
+    struct {
+        char ip[64];
+        char medium[24];
+        char freq[24];
+        char iface[64];
+    }                     ip_info[8];
     int                   ip_count;
     int                   ip_idx;
     char                  token[24];
@@ -217,19 +225,76 @@ static int is_usable_ipv4(const char *ip) {
     return 1;
 }
 
-static void add_unique_ip(char list[8][64], int *cnt, const char *ip) {
-    if (!is_usable_ipv4(ip) || *cnt >= 8) return;
-    for (int i = 0; i < *cnt; ++i) {
-        if (strcmp(list[i], ip) == 0) return;
+typedef struct {
+    char ip[64];
+    char medium[24];
+    char freq[24];
+    char iface[64];
+} LanIpCandidate;
+
+static void wcs_to_lower_ascii(const wchar_t *ws, char *out, size_t cap) {
+    if (!out || cap == 0) return;
+    size_t j = 0;
+    for (size_t i = 0; ws && ws[i] && j + 1 < cap; ++i) {
+        wchar_t wc = ws[i];
+        char c = (wc >= 32 && wc < 127) ? (char)tolower((int)wc) : ' ';
+        out[j++] = c;
     }
-    snprintf(list[*cnt], 64, "%s", ip);
+    out[j] = '\0';
+}
+
+static int is_virtual_adapter_desc(const char *low_desc) {
+    return strstr(low_desc, "vethernet") != NULL ||
+           strstr(low_desc, "wsl") != NULL ||
+           strstr(low_desc, "hyper-v") != NULL ||
+           strstr(low_desc, "virtualbox") != NULL ||
+           strstr(low_desc, "vmware") != NULL ||
+           strstr(low_desc, "loopback") != NULL;
+}
+
+static void classify_adapter_desc(const char *ip, const char *low_desc, ULONG if_type,
+                                  char medium[24], char freq[24]) {
+    if (strcmp(ip, "192.168.137.1") == 0 ||
+        strstr(low_desc, "wi-fi direct") != NULL ||
+        strstr(low_desc, "hosted network") != NULL ||
+        strstr(low_desc, "mobile hotspot") != NULL) {
+        snprintf(medium, 24, "hotspot");
+        snprintf(freq, 24, "2.4/5 GHz AP");
+    } else if (strstr(low_desc, "bluetooth") != NULL || strstr(low_desc, "pan") != NULL) {
+        snprintf(medium, 24, "bluetooth");
+        snprintf(freq, 24, "2.4 GHz BT");
+    } else if (strstr(low_desc, "rndis") != NULL || strstr(low_desc, "usb") != NULL ||
+               strstr(low_desc, "android") != NULL || strstr(low_desc, "apple mobile") != NULL) {
+        snprintf(medium, 24, "usb_tether");
+        snprintf(freq, 24, "USB");
+    } else if (if_type == 71 || strstr(low_desc, "wi-fi") != NULL || strstr(low_desc, "wireless") != NULL) {
+        snprintf(medium, 24, "wifi");
+        snprintf(freq, 24, "2.4/5 GHz");
+    } else {
+        snprintf(medium, 24, "ethernet");
+        snprintf(freq, 24, "LAN");
+    }
+}
+
+static void add_unique_cand(LanIpCandidate list[8], int *cnt, const LanIpCandidate *cand) {
+    if (!cand || !is_usable_ipv4(cand->ip) || *cnt >= 8) return;
+    for (int i = 0; i < *cnt; ++i) {
+        if (strcmp(list[i].ip, cand->ip) == 0) return;
+    }
+    list[*cnt] = *cand;
     (*cnt)++;
 }
 
 static void detect_lan_ips(void) {
-    char raw[8][64];
+    LanIpCandidate raw[8];
     int raw_cnt = 0;
+    memset(raw, 0, sizeof(raw));
     char probe_ip[64] = {0};
+
+    char host[128] = {0};
+    if (gethostname(host, sizeof(host) - 1) == 0 && host[0]) {
+        snprintf(g_srv.hostname_local, sizeof(g_srv.hostname_local), "%s.local", host);
+    }
 
     const char *probes[2] = { "192.168.1.1", "8.8.8.8" };
     for (int p = 0; p < 2; ++p) {
@@ -247,50 +312,121 @@ static void detect_lan_ips(void) {
                 char buf[64] = {0};
                 if (inet_ntop(AF_INET, &loc.sin_addr, buf, sizeof(buf)) && is_usable_ipv4(buf)) {
                     if (!probe_ip[0]) snprintf(probe_ip, sizeof(probe_ip), "%s", buf);
-                    add_unique_ip(raw, &raw_cnt, buf);
                 }
             }
         }
         closesocket(s);
     }
 
-    char host[128] = {0};
-    if (gethostname(host, sizeof(host) - 1) == 0) {
-        struct addrinfo hints, *res = NULL;
-        memset(&hints, 0, sizeof(hints));
-        hints.ai_family = AF_INET;
-        if (getaddrinfo(host, NULL, &hints, &res) == 0 && res) {
-            for (struct addrinfo *it = res; it; it = it->ai_next) {
-                struct sockaddr_in *sin = (struct sockaddr_in *)it->ai_addr;
-                char buf[64] = {0};
-                if (inet_ntop(AF_INET, &sin->sin_addr, buf, sizeof(buf))) {
-                    add_unique_ip(raw, &raw_cnt, buf);
+    HMODULE hIph = LoadLibraryA("iphlpapi.dll");
+    if (hIph) {
+        typedef ULONG (WINAPI *pfn_GAA)(ULONG, ULONG, PVOID, PIP_ADAPTER_ADDRESSES, PULONG);
+        pfn_GAA gaa = NULL;
+        FARPROC fp = GetProcAddress(hIph, "GetAdaptersAddresses");
+        if (fp) {
+            memcpy(&gaa, &fp, sizeof(fp));
+            ULONG bufsz = 16384;
+            PIP_ADAPTER_ADDRESSES addrs = (PIP_ADAPTER_ADDRESSES)malloc(bufsz);
+            if (addrs && gaa(AF_INET, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER,
+                             NULL, addrs, &bufsz) == ERROR_SUCCESS) {
+                for (PIP_ADAPTER_ADDRESSES a = addrs; a; a = a->Next) {
+                    if (a->OperStatus != IfOperStatusUp || a->IfType == IF_TYPE_SOFTWARE_LOOPBACK) continue;
+                    char low_desc[128] = {0};
+                    wcs_to_lower_ascii(a->Description, low_desc, sizeof(low_desc));
+                    if (is_virtual_adapter_desc(low_desc)) continue;
+                    for (PIP_ADAPTER_UNICAST_ADDRESS ua = a->FirstUnicastAddress; ua; ua = ua->Next) {
+                        if (!ua->Address.lpSockaddr || ua->Address.lpSockaddr->sa_family != AF_INET) continue;
+                        struct sockaddr_in *sin = (struct sockaddr_in *)ua->Address.lpSockaddr;
+                        LanIpCandidate cand;
+                        memset(&cand, 0, sizeof(cand));
+                        if (inet_ntop(AF_INET, &sin->sin_addr, cand.ip, sizeof(cand.ip)) && is_usable_ipv4(cand.ip)) {
+                            classify_adapter_desc(cand.ip, low_desc, a->IfType, cand.medium, cand.freq);
+                            snprintf(cand.iface, sizeof(cand.iface), "%s", low_desc);
+                            add_unique_cand(raw, &raw_cnt, &cand);
+                        }
+                    }
                 }
             }
-            freeaddrinfo(res);
+            free(addrs);
+        }
+        FreeLibrary(hIph);
+    }
+
+    if (raw_cnt == 0) {
+        if (probe_ip[0]) {
+            LanIpCandidate cand;
+            memset(&cand, 0, sizeof(cand));
+            snprintf(cand.ip, sizeof(cand.ip), "%s", probe_ip);
+            classify_adapter_desc(cand.ip, "", 71, cand.medium, cand.freq);
+            add_unique_cand(raw, &raw_cnt, &cand);
+        }
+        if (host[0]) {
+            struct addrinfo hints, *res = NULL;
+            memset(&hints, 0, sizeof(hints));
+            hints.ai_family = AF_INET;
+            if (getaddrinfo(host, NULL, &hints, &res) == 0 && res) {
+                for (struct addrinfo *it = res; it; it = it->ai_next) {
+                    struct sockaddr_in *sin = (struct sockaddr_in *)it->ai_addr;
+                    LanIpCandidate cand;
+                    memset(&cand, 0, sizeof(cand));
+                    if (inet_ntop(AF_INET, &sin->sin_addr, cand.ip, sizeof(cand.ip))) {
+                        classify_adapter_desc(cand.ip, "", 0, cand.medium, cand.freq);
+                        add_unique_cand(raw, &raw_cnt, &cand);
+                    }
+                }
+                freeaddrinfo(res);
+            }
         }
     }
 
-    /* Order: 1) Windows Mobile Hotspot (192.168.137.1), 2) default-route LAN/Wi-Fi, 3) others */
+    /* Order: 1) Default-route LAN/Wi-Fi, 2) Windows Mobile Hotspot (192.168.137.1), 3) Others */
+    LanIpCandidate ordered[8];
     int out_cnt = 0;
-    for (int i = 0; i < raw_cnt; ++i) {
-        if (strcmp(raw[i], "192.168.137.1") == 0) {
-            add_unique_ip(g_srv.ips, &out_cnt, raw[i]);
+    memset(ordered, 0, sizeof(ordered));
+    if (probe_ip[0]) {
+        for (int i = 0; i < raw_cnt; ++i) {
+            if (strcmp(raw[i].ip, probe_ip) == 0) {
+                add_unique_cand(ordered, &out_cnt, &raw[i]);
+                break;
+            }
         }
     }
-    if (probe_ip[0]) {
-        add_unique_ip(g_srv.ips, &out_cnt, probe_ip);
+    for (int i = 0; i < raw_cnt; ++i) {
+        if (strcmp(raw[i].ip, "192.168.137.1") == 0) add_unique_cand(ordered, &out_cnt, &raw[i]);
     }
     for (int i = 0; i < raw_cnt; ++i) {
-        add_unique_ip(g_srv.ips, &out_cnt, raw[i]);
+        add_unique_cand(ordered, &out_cnt, &raw[i]);
     }
     if (out_cnt == 0) {
-        snprintf(g_srv.ips[0], 64, "127.0.0.1");
+        snprintf(ordered[0].ip, 64, "127.0.0.1");
+        snprintf(ordered[0].medium, 24, "local");
+        snprintf(ordered[0].freq, 24, "loopback");
         out_cnt = 1;
     }
     g_srv.ip_count = out_cnt;
+    for (int i = 0; i < out_cnt; ++i) {
+        snprintf(g_srv.ips[i], 64, "%s", ordered[i].ip);
+        snprintf(g_srv.ip_info[i].ip, 64, "%s", ordered[i].ip);
+        snprintf(g_srv.ip_info[i].medium, 24, "%s", ordered[i].medium);
+        snprintf(g_srv.ip_info[i].freq, 24, "%s", ordered[i].freq);
+        snprintf(g_srv.ip_info[i].iface, 64, "%s", ordered[i].iface);
+    }
     if (g_srv.ip_idx < 0 || g_srv.ip_idx >= g_srv.ip_count) g_srv.ip_idx = 0;
     snprintf(g_srv.lan_ip, sizeof(g_srv.lan_ip), "%s", g_srv.ips[g_srv.ip_idx]);
+}
+
+static void lookup_ip_medium(const char *ip, char med[24], char freq[24]) {
+    EnterCriticalSection(&g_srv.lock);
+    for (int i = 0; i < g_srv.ip_count; ++i) {
+        if (strcmp(g_srv.ip_info[i].ip, ip) == 0) {
+            snprintf(med, 24, "%s", g_srv.ip_info[i].medium);
+            snprintf(freq, 24, "%s", g_srv.ip_info[i].freq);
+            LeaveCriticalSection(&g_srv.lock);
+            return;
+        }
+    }
+    LeaveCriticalSection(&g_srv.lock);
+    classify_adapter_desc(ip ? ip : "", "", 0, med, freq);
 }
 
 typedef struct {
@@ -802,26 +938,93 @@ static void handle_client(SOCKET c, const char *peer_ip) {
                     }
                 }
             }
+        } else if (strcmp(method, "GET") == 0 && strcmp(path, "/api/endpoints") == 0) {
+            char local_ip[64] = {0};
+            struct sockaddr_in sl;
+            int sl_len = (int)sizeof(sl);
+            if (getsockname(cc->s, (struct sockaddr *)&sl, &sl_len) == 0) {
+                inet_ntop(AF_INET, &sl.sin_addr, local_ip, sizeof(local_ip));
+            }
+            EnterCriticalSection(&g_srv.lock);
+            detect_lan_ips();
+            char host_l[128] = {0}, ips_json[640] = {0};
+            snprintf(host_l, sizeof(host_l), "%s", g_srv.hostname_local);
+            size_t o = 0;
+            o += (size_t)snprintf(ips_json + o, sizeof(ips_json) - o, "[");
+            for (int i = 0; i < g_srv.ip_count && o + 80 < sizeof(ips_json); ++i) {
+                o += (size_t)snprintf(ips_json + o, sizeof(ips_json) - o, "%s\"%s\"", (i > 0) ? "," : "", g_srv.ips[i]);
+            }
+            snprintf(ips_json + o, sizeof(ips_json) - o, "]");
+            unsigned short port = g_srv.port ? g_srv.port : 8768;
+            int tls_on = g_srv.tls_ready;
+            LeaveCriticalSection(&g_srv.lock);
+            char med[24] = "wifi", freq[24] = "auto";
+            lookup_ip_medium(local_ip[0] ? local_ip : g_srv.lan_ip, med, freq);
+            char out[1024];
+            snprintf(out, sizeof(out),
+                     "{\"hostname\":\"%s\",\"port\":%u,\"scheme\":\"%s\","
+                     "\"active_ip\":\"%s\",\"link_medium\":\"%s\",\"link_freq\":\"%s\",\"ips\":%s}",
+                     host_l, (unsigned)port, tls_on ? "https" : "http",
+                     local_ip[0] ? local_ip : g_srv.lan_ip, med, freq, ips_json);
+            send_http(cc, 200, "OK", "application/json", out, strlen(out));
         } else if (strcmp(method, "POST") == 0 && strcmp(path, "/api/register") == 0) {
             char node_id[64], dtype[32], caps[128];
+            char dname[64], ddetails[128], cmed[32], cfreq[32];
             extract_json_str(body, "node_id", node_id, sizeof(node_id), "phone-web");
             extract_json_str(body, "device_type", dtype, sizeof(dtype), "phone");
             extract_json_str(body, "capabilities", caps, sizeof(caps), "chat,voice,camera,eye,telemetry,vibrate,notify");
-            char reg_body[512];
+            extract_json_str(body, "device_name", dname, sizeof(dname), "");
+            extract_json_str(body, "device_details", ddetails, sizeof(ddetails), "");
+            extract_json_str(body, "link_medium", cmed, sizeof(cmed), "");
+            extract_json_str(body, "link_freq", cfreq, sizeof(cfreq), "");
+
+            char local_ip[64] = {0};
+            struct sockaddr_in sl;
+            int sl_len = (int)sizeof(sl);
+            if (getsockname(cc->s, (struct sockaddr *)&sl, &sl_len) == 0) {
+                inet_ntop(AF_INET, &sl.sin_addr, local_ip, sizeof(local_ip));
+            }
+            char smed[24] = "wifi", sfreq[24] = "auto";
+            lookup_ip_medium(local_ip[0] ? local_ip : g_srv.lan_ip, smed, sfreq);
+            const char *use_med = (strcmp(smed, "hotspot") == 0 || strcmp(smed, "bluetooth") == 0 || strcmp(smed, "usb_tether") == 0)
+                                ? smed : (cmed[0] ? cmed : smed);
+            const char *use_freq = (cfreq[0] && strcmp(cfreq, "auto") != 0) ? cfreq : sfreq;
+
+            char reg_body[1024];
             snprintf(reg_body, sizeof(reg_body),
                      "{\"node_id\":\"%s\",\"device_type\":\"%s\","
+                     "\"device_name\":\"%s\",\"device_details\":\"%s\","
+                     "\"link_medium\":\"%s\",\"link_freq\":\"%s\","
                      "\"local_host\":\"%s\",\"local_port\":%u,"
                      "\"transport_mode\":\"local_offline\",\"capabilities\":\"%s\"}",
-                     node_id, dtype, peer_ip, (unsigned)g_srv.port, caps);
+                     node_id, dtype, dname, ddetails, use_med, use_freq,
+                     peer_ip, (unsigned)g_srv.port, caps);
             char *resp = (char *)calloc(1, 8192);
-            if (resp && g_srv.daemon_fn &&
-                g_srv.daemon_fn("POST", "/hub/devices/register", reg_body, resp, 8192) == 0) {
-                send_http(cc, 200, "OK", "application/json", resp, strlen(resp));
-            } else {
-                const char *ok = "{\"registered\":true}";
-                send_http(cc, 200, "OK", "application/json", ok, strlen(ok));
+            if (resp && g_srv.daemon_fn) {
+                (void)g_srv.daemon_fn("POST", "/hub/devices/register", reg_body, resp, 8192);
             }
             free(resp);
+
+            EnterCriticalSection(&g_srv.lock);
+            detect_lan_ips();
+            char host_l[128] = {0}, ips_json[640] = {0};
+            snprintf(host_l, sizeof(host_l), "%s", g_srv.hostname_local);
+            size_t o = 0;
+            o += (size_t)snprintf(ips_json + o, sizeof(ips_json) - o, "[");
+            for (int i = 0; i < g_srv.ip_count && o + 80 < sizeof(ips_json); ++i) {
+                o += (size_t)snprintf(ips_json + o, sizeof(ips_json) - o, "%s\"%s\"", (i > 0) ? "," : "", g_srv.ips[i]);
+            }
+            snprintf(ips_json + o, sizeof(ips_json) - o, "]");
+            unsigned short port = g_srv.port ? g_srv.port : 8768;
+            int tls_on = g_srv.tls_ready;
+            LeaveCriticalSection(&g_srv.lock);
+
+            char out[1280];
+            snprintf(out, sizeof(out),
+                     "{\"registered\":true,\"node_id\":\"%s\",\"link_medium\":\"%s\","
+                     "\"link_freq\":\"%s\",\"hostname\":\"%s\",\"port\":%u,\"scheme\":\"%s\",\"ips\":%s}",
+                     node_id, use_med, use_freq, host_l, (unsigned)port, tls_on ? "https" : "http", ips_json);
+            send_http(cc, 200, "OK", "application/json", out, strlen(out));
         } else if (strcmp(method, "POST") == 0 && strcmp(path, "/api/cancel") == 0) {
             char *resp = (char *)calloc(1, 1024);
             if (resp && g_srv.daemon_fn) {
@@ -1054,6 +1257,22 @@ int lila_companion_ip_count(void) {
     int c = g_srv.ip_count;
     LeaveCriticalSection(&g_srv.lock);
     return c;
+}
+
+void lila_companion_get_active_medium(char *out, size_t cap) {
+    if (!out || cap == 0) return;
+    if (!g_srv.lock_init) { snprintf(out, cap, "LAN"); return; }
+    EnterCriticalSection(&g_srv.lock);
+    int idx = (g_srv.ip_idx >= 0 && g_srv.ip_idx < g_srv.ip_count) ? g_srv.ip_idx : 0;
+    const char *med = g_srv.ip_info[idx].medium[0] ? g_srv.ip_info[idx].medium : "wifi";
+    const char *ip  = g_srv.lan_ip[0] ? g_srv.lan_ip : "127.0.0.1";
+    const char *lbl = (strcmp(med, "hotspot") == 0) ? "Hotspot"
+                    : (strcmp(med, "bluetooth") == 0) ? "Bluetooth"
+                    : (strcmp(med, "usb_tether") == 0) ? "USB"
+                    : (strcmp(med, "ethernet") == 0) ? "Ethernet"
+                    : "Wi-Fi";
+    snprintf(out, cap, "%s · %s", lbl, ip);
+    LeaveCriticalSection(&g_srv.lock);
 }
 
 void lila_companion_push_cmd(const char *cmd, const char *text) {

@@ -20,6 +20,7 @@ void lila_companion_get_masked_url(char *out, size_t cap);
 void lila_companion_rotate_token(void);
 void lila_companion_cycle_ip(void);
 int  lila_companion_ip_count(void);
+void lila_companion_get_active_medium(char *out, size_t cap);
 void lila_companion_push_cmd(const char *cmd, const char *text);
 void lila_companion_set_theme(const char *mode, const char *palette);
 void lila_companion_set_chat_sync_cb(void (*cb)(const char *user_msg, const char *ai_reply));

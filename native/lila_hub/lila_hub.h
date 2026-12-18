@@ -74,6 +74,10 @@ typedef struct LilaEdgeNode {
     int      last_rtt_ms;
     char     auth_token[128];
     char     capabilities[128];      /* e.g. "gpio_write,gpio_read,sensor_read,command" */
+    char     device_name[64];        /* Human-friendly model/name (e.g. "Pixel 8", "ESP32-S3") */
+    char     device_details[128];    /* OS/hardware/battery/radio details */
+    char     link_medium[32];        /* "hotspot", "wifi", "bluetooth", "usb_tether", "lora", etc. */
+    char     link_freq[32];          /* "2.4 GHz", "5 GHz", "2.4 GHz BT", "433 MHz", etc. */
 } LilaEdgeNode;
 
 typedef struct LilaHub {
@@ -111,6 +115,9 @@ int  lila_hub_register_device(LilaHub *hub, const char *node_id, const char *dev
                               const char *capabilities);
 int  lila_hub_remove_device(LilaHub *hub, const char *node_id);
 int  lila_hub_set_device_relay_url(LilaHub *hub, const char *node_id, const char *relay_url);
+int  lila_hub_set_device_meta(LilaHub *hub, const char *node_id,
+                              const char *device_name, const char *device_details,
+                              const char *link_medium, const char *link_freq);
 const LilaEdgeNode *lila_hub_find_edge(const LilaHub *hub, const char *node_id);
 
 /* Probe all devices (400ms LAN check first, fallback to Relay if auto) */

@@ -337,6 +337,35 @@ int lila_hub_set_device_relay_url(LilaHub *hub, const char *node_id, const char 
     return -1;
 }
 
+static void sanitize_tsv_field(const char *src, char *dst, size_t cap) {
+    if (!dst || cap == 0) return;
+    size_t j = 0;
+    for (size_t i = 0; src && src[i] && j + 1 < cap; ++i) {
+        char c = src[i];
+        if (c == '\t' || c == '\r' || c == '\n') c = ' ';
+        dst[j++] = c;
+    }
+    dst[j] = '\0';
+}
+
+int lila_hub_set_device_meta(LilaHub *hub, const char *node_id,
+                             const char *device_name, const char *device_details,
+                             const char *link_medium, const char *link_freq) {
+    if (!hub || !node_id || !node_id[0]) return -1;
+    for (int i = 0; i < hub->edge_count; ++i) {
+        if (hub->edges[i].active && strcmp(hub->edges[i].node_id, node_id) == 0) {
+            LilaEdgeNode *e = &hub->edges[i];
+            if (device_name && device_name[0])       sanitize_tsv_field(device_name, e->device_name, sizeof(e->device_name));
+            if (device_details && device_details[0]) sanitize_tsv_field(device_details, e->device_details, sizeof(e->device_details));
+            if (link_medium && link_medium[0])       sanitize_tsv_field(link_medium, e->link_medium, sizeof(e->link_medium));
+            if (link_freq && link_freq[0])           sanitize_tsv_field(link_freq, e->link_freq, sizeof(e->link_freq));
+            (void)lila_hub_save_devices(hub);
+            return 0;
+        }
+    }
+    return -1;
+}
+
 const LilaEdgeNode *lila_hub_find_edge(const LilaHub *hub, const char *node_id) {
     if (!hub || !node_id) return NULL;
     for (int i = 0; i < hub->edge_count; ++i) {
@@ -437,10 +466,11 @@ int lila_hub_save_devices(const LilaHub *hub) {
     for (int i = 0; i < hub->edge_count; ++i) {
         const LilaEdgeNode *e = &hub->edges[i];
         if (!e->active) continue;
-        fprintf(f, "%s\t%s\t%s\t%u\t%s\t%u\t%s\t%s\t%s\t%s\n",
+        fprintf(f, "%s\t%s\t%s\t%u\t%s\t%u\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
                 e->node_id, e->device_type, e->host, (unsigned)e->port,
                 e->relay_host, (unsigned)e->relay_port, e->transport_mode,
-                e->auth_token, e->capabilities, e->relay_url);
+                e->auth_token, e->capabilities, e->relay_url,
+                e->device_name, e->device_details, e->link_medium, e->link_freq);
     }
     fclose(f);
     return 0;
@@ -460,11 +490,11 @@ int lila_hub_load_devices(LilaHub *hub) {
     while (fgets(line, sizeof(line), f) && hub->edge_count < LILA_HUB_MAX_EDGE_NODES) {
         line[strcspn(line, "\r\n")] = '\0';
         if (!line[0]) continue;
-        char *cols[10] = {0};
+        char *cols[14] = {0};
         int nc = 0;
         char *p = line;
         cols[nc++] = p;
-        while (*p && nc < 10) {
+        while (*p && nc < 14) {
             if (*p == '\t') { *p = '\0'; cols[nc++] = p + 1; }
             p++;
         }
@@ -488,6 +518,10 @@ int lila_hub_load_devices(LilaHub *hub) {
             } else if (nc > 4 && cols[4][0] && e->relay_port > 0) {
                 snprintf(e->relay_url, sizeof(e->relay_url), "http://%s:%u", cols[4], (unsigned)e->relay_port);
             }
+            if (nc > 10 && cols[10][0]) snprintf(e->device_name,    sizeof(e->device_name),    "%s", cols[10]);
+            if (nc > 11 && cols[11][0]) snprintf(e->device_details, sizeof(e->device_details), "%s", cols[11]);
+            if (nc > 12 && cols[12][0]) snprintf(e->link_medium,    sizeof(e->link_medium),    "%s", cols[12]);
+            if (nc > 13 && cols[13][0]) snprintf(e->link_freq,      sizeof(e->link_freq),      "%s", cols[13]);
             loaded++;
         }
     }
@@ -629,16 +663,18 @@ int lila_hub_devices_json(const LilaHub *hub, char *out_buf, size_t out_cap) {
         "{\"summary\":{\"total\":%d,\"close_local\":%d,\"far_relay\":%d},\"devices\":[",
         total, local_n, relay_n);
     int first = 1;
-    for (int i = 0; i < hub->edge_count && o + 320 < out_cap; ++i) {
+    for (int i = 0; i < hub->edge_count && o + 640 < out_cap; ++i) {
         const LilaEdgeNode *e = &hub->edges[i];
         if (!e->active) continue;
         o += (size_t)snprintf(out_buf + o, out_cap - o,
             "%s{\"node_id\":\"%s\",\"device_type\":\"%s\",\"local_host\":\"%s\",\"local_port\":%u,"
             "\"relay_host\":\"%s\",\"relay_port\":%u,\"transport_mode\":\"%s\","
-            "\"active_route\":\"%s\",\"rtt_ms\":%d,\"capabilities\":\"%s\"}",
+            "\"active_route\":\"%s\",\"rtt_ms\":%d,\"capabilities\":\"%s\","
+            "\"device_name\":\"%s\",\"device_details\":\"%s\",\"link_medium\":\"%s\",\"link_freq\":\"%s\"}",
             first ? "" : ",", e->node_id, e->device_type, e->host, (unsigned)e->port,
             e->relay_host, (unsigned)e->relay_port, e->transport_mode,
-            e->active_route, e->last_rtt_ms, e->capabilities);
+            e->active_route, e->last_rtt_ms, e->capabilities,
+            e->device_name, e->device_details, e->link_medium, e->link_freq);
         first = 0;
     }
     snprintf(out_buf + o, out_cap - o, "]}");

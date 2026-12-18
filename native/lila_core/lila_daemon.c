@@ -2851,6 +2851,7 @@ int lila_daemon_handle_http(
     if (strcmp(method, "POST") == 0 && strcmp(path, "/hub/devices/register") == 0) {
         char node_id[64] = {0}, dtype[32] = "device", lhost[64] = {0}, rhost[64] = {0};
         char tmode[24] = "auto", tok[64] = {0}, caps[128] = "status";
+        char dname[64] = {0}, ddetails[128] = {0}, lmed[32] = {0}, lfreq[32] = {0};
         if (!json_get_string(body, "node_id", node_id, sizeof(node_id)) || !node_id[0]) {
             return write_http_json(resp_buf, resp_cap, 400, "Bad Request", "{\"error\":\"missing_node_id\"}");
         }
@@ -2860,6 +2861,10 @@ int lila_daemon_handle_http(
         (void)json_get_string(body, "transport_mode", tmode, sizeof(tmode));
         (void)json_get_string(body, "auth_token", tok, sizeof(tok));
         (void)json_get_string(body, "capabilities", caps, sizeof(caps));
+        (void)json_get_string(body, "device_name", dname, sizeof(dname));
+        (void)json_get_string(body, "device_details", ddetails, sizeof(ddetails));
+        (void)json_get_string(body, "link_medium", lmed, sizeof(lmed));
+        (void)json_get_string(body, "link_freq", lfreq, sizeof(lfreq));
         int lport = json_get_int(body, "local_port", 0);
         int rport = json_get_int(body, "relay_port", 0);
 #ifndef _WIN32
@@ -2869,6 +2874,9 @@ int lila_daemon_handle_http(
             &d->hub, node_id, dtype, lhost, (uint16_t)(lport > 0 ? lport : 0),
             rhost, (uint16_t)(rport > 0 ? rport : 0), tmode, tok, caps
         );
+        if (rc == 0 && (dname[0] || ddetails[0] || lmed[0] || lfreq[0])) {
+            (void)lila_hub_set_device_meta(&d->hub, node_id, dname, ddetails, lmed, lfreq);
+        }
 #ifndef _WIN32
         pthread_mutex_unlock(&d->state_mu);
 #endif
