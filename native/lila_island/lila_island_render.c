@@ -493,20 +493,25 @@ static void draw_lila_creature_mark(
         }
     }
 
-    if (full_detail) {
+    if (full_detail || sz >= 56.0f) {
         /* Blush + cute smile */
+        float b_y = full_detail ? 306.0f : 316.0f;
+        float b_lx = full_detail ? 132.0f : 112.0f;
+        float b_rx = full_detail ? 344.0f : 364.0f;
         GpSolidFill *bl = NULL;
         if (gp->CreateSolidFill(GP_ARGB(140, 255, 143, 191), &bl) == 0 && bl) {
-            gp->FillEllipse(g, bl, ox + 132.0f * sc, oy + 306.0f * sc, 36.0f * sc, 20.0f * sc);
-            gp->FillEllipse(g, bl, ox + 344.0f * sc, oy + 306.0f * sc, 36.0f * sc, 20.0f * sc);
+            gp->FillEllipse(g, bl, ox + b_lx * sc, oy + b_y * sc, 36.0f * sc, 20.0f * sc);
+            gp->FillEllipse(g, bl, ox + b_rx * sc, oy + b_y * sc, 36.0f * sc, 20.0f * sc);
             gp->DeleteBrush(bl);
         }
+        float sy0 = (full_detail ? 318.0f : 330.0f) * sc;
+        float sy1 = (full_detail ? 330.0f : 344.0f) * sc;
         GpPath *sm = NULL;
         if (gp->CreatePath(GP_FILL_ALTERNATE, &sm) == 0 && sm) {
-            gp->AddPathLine(sm, ox + 240.0f * sc, oy + 318.0f * sc, ox + 256.0f * sc, oy + 330.0f * sc);
-            gp->AddPathLine(sm, ox + 256.0f * sc, oy + 330.0f * sc, ox + 272.0f * sc, oy + 318.0f * sc);
+            gp->AddPathLine(sm, ox + 240.0f * sc, oy + sy0, ox + 256.0f * sc, oy + sy1);
+            gp->AddPathLine(sm, ox + 256.0f * sc, oy + sy1, ox + 272.0f * sc, oy + sy0);
             GpPen *sp = NULL;
-            float ssw = 8.0f * sc; if (ssw < 1.2f) ssw = 1.2f;
+            float ssw = (full_detail ? 8.0f : 10.0f) * sc; if (ssw < 1.2f) ssw = 1.2f;
             if (gp->CreatePen1(GP_ARGB(255, 242, 234, 255), ssw, GP_UNIT_WORLD, &sp) == 0 && sp) {
                 gp->SetPenLineCap(sp, GP_LINECAP_ROUND, GP_LINECAP_ROUND, 0);
                 gp->SetPenLineJoin(sp, GP_LINEJOIN_ROUND);
@@ -655,7 +660,7 @@ void lila_draw_avatar(
 
     /* Clean full-size Lila creature (zero surrounding square or circle containers) */
     GpARGB rim = (state != LILA_VIS_IDLE) ? with_alpha(210, avatar_accent(state)) : 0;
-    draw_lila_creature_mark(gp, g, ox, oy, sz, rim, (sz >= 48.0f) ? 1 : 0);
+    draw_lila_creature_mark(gp, g, ox, oy, sz, rim, 0);
 
     /* 3. Mute badge (#FF5D5D bottom-right circle + white minus bar) */
     if (is_muted || state == LILA_VIS_MUTED) {
@@ -900,7 +905,9 @@ void lila_draw_icon_button(
         } else if (st->hovered) {
             bg = g_rt.ready ? with_alpha(190, g_rt.surface) : GP_ARGB(40, 255, 255, 255);
         } else {
-            bg = 0;
+            bg = g_rt.ready
+                ? (g_rt.is_light ? with_alpha(220, g_rt.surface) : GP_ARGB(220, 10, 10, 12))
+                : GP_ARGB(220, 10, 10, 12);
         }
         GpSolidFill *sb = NULL;
         if (gp->CreateSolidFill(bg, &sb) == 0 && sb) {
@@ -921,6 +928,7 @@ void lila_draw_icon_button(
         if (st->activity_state == LILA_VIS_ATTENTION) bcol = GP_ARGB(180, 255, 184, 107);
         else if (st->is_muted || st->activity_state == LILA_VIS_MUTED || st->activity_state == LILA_VIS_ERROR)
             bcol = GP_ARGB(170, 255, 93, 93);
+        else if (!st->is_primary) bcol = g_rt.ready ? with_alpha(125, g_rt.accent2) : GP_ARGB(60, 255, 255, 255);
     }
     if (bcol != 0) {
         float penw = scale * 0.7f;

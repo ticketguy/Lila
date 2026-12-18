@@ -3044,6 +3044,23 @@ static LRESULT CALLBACK low_level_kbd_proc(int code, WPARAM wp, LPARAM lp) {
 /* 4. Satellite Windows: Peek Popup, Work Drawer, Captions, Highlight, Modal */
 /* ------------------------------------------------------------------------- */
 
+static void apply_clean_rounded_dwm(HWND hwnd) {
+    if (!hwnd) return;
+    HMODULE dwm = LoadLibraryA("dwmapi.dll");
+    if (!dwm) return;
+    typedef HRESULT (WINAPI *pfn_DwmSetAttr)(HWND, DWORD, LPCVOID, DWORD);
+    pfn_DwmSetAttr set_attr = NULL;
+    FARPROC fp = GetProcAddress(dwm, "DwmSetWindowAttribute");
+    if (fp) {
+        memcpy(&set_attr, &fp, sizeof(fp));
+        DWORD corner = 2; /* DWMWCP_ROUND */
+        set_attr(hwnd, 33, &corner, sizeof(corner)); /* DWMWA_WINDOW_CORNER_PREFERENCE */
+        DWORD no_border = 0xFFFFFFFEu; /* DWMWA_COLOR_NONE */
+        set_attr(hwnd, 34, &no_border, sizeof(no_border)); /* DWMWA_BORDER_COLOR */
+    }
+    FreeLibrary(dwm);
+}
+
 static void sync_backdrop(int show_backdrop) {
     if (!g.hwnd_backdrop || !g.hwnd_main) return;
     if (!show_backdrop || g.dragging || g.animating_bounds || g.tucked || !g.expanded) {
@@ -3055,7 +3072,7 @@ static void sync_backdrop(int show_backdrop) {
     int w = rc.right - rc.left, h = rc.bottom - rc.top;
     SetWindowPos(g.hwnd_backdrop, g.hwnd_main, rc.left, rc.top, w, h, SWP_NOACTIVATE);
     HDC hdc = GetDC(g.hwnd_backdrop);
-    float rad = (float)S(g.tucked ? 14 : (g.expanded ? 16 : 18));
+    float rad = (float)S(22);
     HRGN rgn = lila_make_rounded_hrgn(&g.gp, hdc, w, h, rad);
     ReleaseDC(g.hwnd_backdrop, hdc);
     SetWindowRgn(g.hwnd_backdrop, rgn, TRUE);
@@ -3366,19 +3383,6 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 g.gp.GraphicsClear(gr, g.gp_bg);
                 lila_fill_rounded_box(&g.gp, gr, 0.5f, 0.5f, (float)(w - 1), (float)(h - 1),
                                       18.0f * g.dpi_scale, g.gp_bg, g.gp_pal_border, 1.2f);
-                GpPath *tp = lila_make_rounded_rect(&g.gp, 1.0f, 1.0f, (float)(w - 2), (float)(h - 2), 18.0f * g.dpi_scale);
-                if (tp) {
-                    GpRectF wrf = { 0.0f, 0.0f, (float)w, (float)S(100) };
-                    GpLineGradient *wg = NULL;
-                    if (g.gp.CreateLineBrush(&wrf, g.gp_pal_glow, GP_ARGB(0, 0, 0, 0),
-                                             90.0f, FALSE, GP_WRAP_TILE_FLIP_XY, &wg) == 0 && wg) {
-                        g.gp.SetClipPath(gr, tp, GP_COMBINE_REPLACE);
-                        g.gp.FillRectangle(gr, wg, 0.0f, 0.0f, (float)w, (float)S(100));
-                        g.gp.ResetClip(gr);
-                        g.gp.DeleteBrush(wg);
-                    }
-                    g.gp.DeletePath(tp);
-                }
 
                 /* Header orb + Refresh pill + Close X */
                 lila_draw_avatar(&g.gp, gr, (float)S(14), (float)S(11), (float)S(32), (float)S(32),
@@ -4638,14 +4642,13 @@ static void update_floating_layered(HWND hwnd) {
                                         g.docked_right, (g.hover_hit == HIT_EDGE_TAB),
                                         g.is_muted, g.visual_state);
             } else {
-                int isz = (w < h) ? w : h;
-                if (isz > S(64)) isz = S(64);
-                lila_draw_avatar(&g.gp, gr, (float)((w - isz) / 2), (float)((h - isz) / 2),
-                                 (float)isz, (float)isz,
+                float sz = (float)w;
+                float oy = ((float)h - sz) * 0.5f;
+                lila_draw_avatar(&g.gp, gr, 0.0f, oy, sz, sz,
                                  g.visual_state, g.is_muted, g.orb_phase, 0, 0.0f);
                 if (g.visual_state == LILA_VIS_LISTENING || g.visual_state == LILA_VIS_SPEAKING) {
                     int eqW = S(22), eqH = S(12);
-                    lila_draw_equalizer(&g.gp, gr, (float)((w - eqW) / 2), (float)(h - eqH - S(4)),
+                    lila_draw_equalizer(&g.gp, gr, (float)((w - eqW) / 2), (float)(h - eqH - S(2)),
                                         (float)eqW, (float)eqH, g.visual_state, g.eq_phase);
                 }
             }
@@ -4769,8 +4772,8 @@ static void set_expanded(int expanded, int animate) {
     GetWindowRect(g.hwnd_main, &cur);
     get_work_area_for_rect(&cur, &wa);
 
-    int tw = g.expanded ? S(380) : S(64);
-    int th = g.expanded ? S(560) : S(64);
+    int tw = g.expanded ? S(380) : S(96);
+    int th = g.expanded ? S(560) : S(80);
     if (tw > wa.right - wa.left) tw = wa.right - wa.left;
     if (th > wa.bottom - wa.top) th = wa.bottom - wa.top;
 
@@ -4874,6 +4877,10 @@ static void paint_conversation_bubbles(HDC hdc, GpGraphics *gr) {
     int cw = rc.right - rc.left, ch = rc.bottom - rc.top;
     if (cw < 20 || ch < 20) return;
 
+    /* Quiet Glass conversation well (pure black in dark mode with crisp palette border) */
+    lila_fill_rounded_box(&g.gp, gr, (float)rc.left, (float)rc.top, (float)cw, (float)ch,
+                          14.0f * g.dpi_scale, g.gp_well, g.gp_pal_border, 1.0f);
+
     if (g.msg_count == 0) {
         g.max_scroll_y = 0;
         g.scroll_y = 0;
@@ -4910,7 +4917,7 @@ static void paint_conversation_bubbles(HDC hdc, GpGraphics *gr) {
             RECT sr = g.rc_sugg[k];
             lila_fill_rounded_box(&g.gp, gr, (float)sr.left, (float)sr.top,
                                   (float)(sr.right - sr.left), (float)(sr.bottom - sr.top),
-                                  14.0f * g.dpi_scale, g.gp_pal_tint, 0, 0.0f);
+                                  14.0f * g.dpi_scale, g.gp_pal_tint, g.gp_pal_border, 1.0f);
             SetTextColor(hdc, g.col_text);
             DrawTextW(hdc, kChips[k], -1, &sr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
@@ -5025,7 +5032,7 @@ static void paint_conversation_bubbles(HDC hdc, GpGraphics *gr) {
                 g.msgs[i].thought_rect = rth;
                 lila_fill_rounded_box(&g.gp, gr, (float)rth.left, (float)rth.top,
                                       (float)(rth.right - rth.left), (float)(rth.bottom - rth.top),
-                                      6.0f * g.dpi_scale, g.gp_pal_tint, 0, 0.0f);
+                                      6.0f * g.dpi_scale, g.gp_pal_tint, g.gp_pal_border, 1.0f);
                 SelectObject(hdc, g.f_footer);
                 SetTextColor(hdc, g.col_accent2);
                 if (g.msgs[i].thought_open) {
@@ -5056,7 +5063,7 @@ static void paint_conversation_bubbles(HDC hdc, GpGraphics *gr) {
                 RECT tr_step = { bx + padX, y + padY + th_h, bx + bw - padX, y + padY + th_h + S(20) };
                 lila_fill_rounded_box(&g.gp, gr, (float)tr_step.left, (float)tr_step.top,
                                       (float)(tr_step.right - tr_step.left), (float)S(20),
-                                      6.0f * g.dpi_scale, g.gp_pal_tint, 0, 0.0f);
+                                      6.0f * g.dpi_scale, g.gp_pal_tint, g.gp_pal_border, 1.0f);
                 wchar_t ws[256];
                 MultiByteToWideChar(CP_UTF8, 0, g.msgs[i].tool_steps, -1, ws, 256);
                 SelectObject(hdc, g.f_footer);
@@ -5145,22 +5152,7 @@ static void paint_main_window(HWND hwnd, HDC target_dc) {
             }
         } else {
             lila_fill_rounded_box(&g.gp, gr, 0.5f, 0.5f, (float)(w - 1), (float)(h - 1),
-                                  22.0f * g.dpi_scale, g.gp_bg, 0, 0.0f);
-            /* Ambient room-palette top wash so the selected palette is visible even on super-black */
-            GpPath *tp = lila_make_rounded_rect(&g.gp, 1.0f, 1.0f, (float)(w - 2), (float)(h - 2),
-                                                22.0f * g.dpi_scale);
-            if (tp) {
-                GpRectF wrf = { 0.0f, 0.0f, (float)w, (float)S(110) };
-                GpLineGradient *wg = NULL;
-                if (g.gp.CreateLineBrush(&wrf, g.gp_pal_glow, GP_ARGB(0, 0, 0, 0),
-                                         90.0f, FALSE, GP_WRAP_TILE_FLIP_XY, &wg) == 0 && wg) {
-                    g.gp.SetClipPath(gr, tp, GP_COMBINE_REPLACE);
-                    g.gp.FillRectangle(gr, wg, 0.0f, 0.0f, (float)w, (float)S(110));
-                    g.gp.ResetClip(gr);
-                    g.gp.DeleteBrush(wg);
-                }
-                g.gp.DeletePath(tp);
-            }
+                                  22.0f * g.dpi_scale, g.gp_bg, g.gp_pal_border, 1.2f);
 
             float flash_t = 0.0f;
             if (g.flashing_mute) {
@@ -5238,7 +5230,7 @@ static void paint_main_window(HWND hwnd, HDC target_dc) {
                 lila_fill_rounded_box(&g.gp, gr, (float)g.rc_pill.left, (float)g.rc_pill.top,
                                       (float)(g.rc_pill.right - g.rc_pill.left), (float)(g.rc_pill.bottom - g.rc_pill.top),
                                       21.0f * g.dpi_scale, g.gp_pill,
-                                      g.input_focused ? g.gp_accent : 0, g.input_focused ? 1.2f : 0.0f);
+                                      g.input_focused ? g.gp_accent : g.gp_pal_border, g.input_focused ? 1.5f : 1.0f);
 
                 /* '+' menu button inside left of composer pill */
                 {
@@ -5465,20 +5457,20 @@ static void apply_theme_and_sync(void) {
         g.gp_pal_border = rgb_to_gp(p->c2, 95);
         g.gp_pal_tint   = rgb_to_gp(p->c4, 180);
     } else {
-        /* Super-black dark mode with visible palette glow & accents */
+        /* Super-black dark mode: black chat/input/menus with crisp room-palette accents */
         g.col_bg      = RGB(0, 0, 0);
-        g.col_well    = RGB(5, 5, 7);
-        g.col_pill    = RGB(13, 14, 18);
+        g.col_well    = RGB(6, 6, 8);
+        g.col_pill    = RGB(10, 10, 12);
         g.col_text    = RGB(244, 242, 238);
         g.col_mute    = RGB(152, 150, 163);
         g.col_accent  = p->c2;
-        g.col_accent2 = p->c1;
+        g.col_accent2 = p->c3;
         g.col_me_text = RGB(255, 255, 255);
-        g.col_chip_bg = RGB(18, 19, 24);
+        g.col_chip_bg = RGB(14, 14, 18);
         g.gp_border     = GP_ARGB(42, 255, 255, 255);
-        g.gp_pal_glow   = rgb_to_gp(p->c2, 72);
-        g.gp_pal_border = rgb_to_gp(p->c3, 115);
-        g.gp_pal_tint   = rgb_to_gp(p->c1, 46);
+        g.gp_pal_glow   = 0;
+        g.gp_pal_border = rgb_to_gp(p->c2, 150);
+        g.gp_pal_tint   = rgb_to_gp(p->c1, 60);
     }
     g.gp_bg      = rgb_to_gp(g.col_bg, 255);
     g.gp_well    = rgb_to_gp(g.col_well, 255);
@@ -7286,17 +7278,21 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow) {
     /* Paired frosted-glass DWM backdrop window */
     g.hwnd_backdrop = CreateWindowExW(
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE,
-        L"LilaBackdropExactC11", L"", WS_POPUP, 0, 0, 64, 64, NULL, NULL, hInst, NULL
+        L"LilaBackdropExactC11", L"", WS_POPUP, 0, 0, 96, 80, NULL, NULL, hInst, NULL
     );
-    if (g.hwnd_backdrop) lila_win_apply_glass_backdrop(g.hwnd_backdrop);
+    if (g.hwnd_backdrop) {
+        lila_win_apply_glass_backdrop(g.hwnd_backdrop);
+        apply_clean_rounded_dwm(g.hwnd_backdrop);
+    }
 
     /* Main Island Window */
     g.hwnd_main = CreateWindowExW(
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED,
         L"LilaIslandExactC11", L"Lila", WS_POPUP | WS_VISIBLE,
-        0, 0, 64, 64, NULL, NULL, hInst, NULL
+        0, 0, 96, 80, NULL, NULL, hInst, NULL
     );
     if (!g.hwnd_main) { cleanup_win_auth(); lila_gdip_shutdown(&g.gp); return 1; }
+    apply_clean_rounded_dwm(g.hwnd_main);
 
     /* Satellite popups (hidden until triggered) */
     g.hwnd_peek = CreateWindowExW(
@@ -7309,6 +7305,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow) {
     );
     if (g.hwnd_drawer) {
         SetLayeredWindowAttributes(g.hwnd_drawer, 0, 245, LWA_ALPHA);
+        apply_clean_rounded_dwm(g.hwnd_drawer);
     }
     g.hwnd_caption = CreateWindowExW(
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED,
@@ -7325,10 +7322,12 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow) {
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
         L"LilaPlusMenuC11", L"", WS_POPUP, 0, 0, 176, 78, g.hwnd_main, NULL, hInst, NULL
     );
+    apply_clean_rounded_dwm(g.hwnd_plus_menu);
     g.hwnd_ovf_menu = CreateWindowExW(
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
         L"LilaOverflowMenuC11", L"", WS_POPUP, 0, 0, 248, 424, g.hwnd_main, NULL, hInst, NULL
     );
+    apply_clean_rounded_dwm(g.hwnd_ovf_menu);
 
     /* Optional CLI flag `--expanded` so user or test can open expanded directly */
     if (lpCmd && strstr(lpCmd, "--expanded")) {
