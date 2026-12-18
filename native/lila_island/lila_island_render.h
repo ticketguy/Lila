@@ -150,5 +150,17 @@ void lila_render_set_theme(
     GpARGB text_col
 );
 
+void lila_draw_tucked_peeker(
+    const LilaGdipApi *gp,
+    GpGraphics *g,
+    float w,
+    float h,
+    float dpi_scale,
+    int docked_right,
+    int hovered,
+    int is_muted,
+    LilaVisualState state
+);
+
 #endif /* _WIN32 */
 #endif /* LILA_ISLAND_RENDER_H */

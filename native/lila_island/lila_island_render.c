@@ -535,6 +535,212 @@ static void draw_lila_creature_mark(
     }
 }
 
+void lila_draw_tucked_peeker(
+    const LilaGdipApi *gp,
+    GpGraphics *g,
+    float w,
+    float h,
+    float dpi_scale,
+    int docked_right,
+    int hovered,
+    int is_muted,
+    LilaVisualState state
+) {
+    if (!gp || !g || w < 8.0f || h < 8.0f) return;
+    gp->SetSmoothingMode(g, GP_SMOOTHING_ANTIALIAS);
+    gp->SetPixelOffsetMode(g, GP_PIXEL_OFFSET_HIGHQUAL);
+
+    float sc = h / 58.0f;
+    if (sc < 0.5f) sc = 0.5f;
+    float peek_margin = hovered ? (1.0f * dpi_scale) : (3.0f * dpi_scale);
+    float body_len = w - peek_margin;
+    if (body_len < 12.0f) body_len = 12.0f;
+
+    float body_y = h * 0.16f;
+    float body_h = h * 0.70f;
+    float body_r = body_h * 0.48f;
+
+    /* Extend past the wall edge by body_r so the docked side is flush */
+    float bx_raw = docked_right ? (w - body_len) : (-body_r);
+    float bw_raw = body_len + body_r;
+
+    GpPath *bp = lila_make_rounded_rect(gp, bx_raw, body_y, bw_raw, body_h, body_r);
+    if (bp) {
+        GpSolidFill *bf = NULL;
+        if (gp->CreateSolidFill(GP_ARGB(255, 21, 17, 31), &bf) == 0 && bf) {
+            gp->FillPath(g, bf, bp);
+            gp->DeleteBrush(bf);
+        }
+        /* Subtle top sheen */
+        GpRectF srf = { bx_raw, body_y, bw_raw, body_h * 0.5f };
+        GpLineGradient *sg = NULL;
+        if (gp->CreateLineBrush(&srf, GP_ARGB(46, 255, 255, 255), GP_ARGB(0, 255, 255, 255),
+                                90.0f, FALSE, GP_WRAP_TILE_FLIP_XY, &sg) == 0 && sg) {
+            gp->SetClipPath(g, bp, GP_COMBINE_REPLACE);
+            gp->FillRectangle(g, sg, bx_raw, body_y, bw_raw, body_h * 0.5f);
+            gp->ResetClip(g);
+            gp->DeleteBrush(sg);
+        }
+        int active_rim = (state == LILA_VIS_LISTENING || state == LILA_VIS_SPEAKING ||
+                          state == LILA_VIS_THINKING  || state == LILA_VIS_ATTENTION ||
+                          state == LILA_VIS_INTERRUPTED || state == LILA_VIS_ERROR ||
+                          state == LILA_VIS_MUTED);
+        if (active_rim || hovered) {
+            GpARGB rim = active_rim
+                ? with_alpha(hovered ? 225 : 165, avatar_accent(state))
+                : GP_ARGB(140, 201, 179, 255);
+            GpPen *rp = NULL;
+            float rw = 1.4f * sc;
+            if (rw < 1.0f) rw = 1.0f;
+            if (gp->CreatePen1(rim, rw, GP_UNIT_WORLD, &rp) == 0 && rp) {
+                gp->DrawPath(g, rp, bp);
+                gp->DeletePen(rp);
+            }
+        }
+        gp->DeletePath(bp);
+    }
+
+    /* Two small paws gripping the docked wall */
+    {
+        float paw_r = 4.0f * sc;
+        float paw_cx = docked_right ? (w - paw_r * 0.72f) : (paw_r * 0.72f);
+        float paw_y1 = body_y + body_h * 0.22f;
+        float paw_y2 = body_y + body_h * 0.78f;
+        GpSolidFill *pf = NULL;
+        if (gp->CreateSolidFill(GP_ARGB(255, 34, 28, 48), &pf) == 0 && pf) {
+            gp->FillEllipse(g, pf, paw_cx - paw_r, paw_y1 - paw_r, paw_r * 2.0f, paw_r * 2.0f);
+            gp->FillEllipse(g, pf, paw_cx - paw_r, paw_y2 - paw_r, paw_r * 2.0f, paw_r * 2.0f);
+            gp->DeleteBrush(pf);
+        }
+        GpPen *pp = NULL;
+        if (gp->CreatePen1(GP_ARGB(130, 180, 160, 225), 1.0f * sc, GP_UNIT_WORLD, &pp) == 0 && pp) {
+            gp->DrawEllipse(g, pp, paw_cx - paw_r, paw_y1 - paw_r, paw_r * 2.0f, paw_r * 2.0f);
+            gp->DrawEllipse(g, pp, paw_cx - paw_r, paw_y2 - paw_r, paw_r * 2.0f, paw_r * 2.0f);
+            gp->DeletePen(pp);
+        }
+    }
+
+    /* Helper macro to map t in [0..1] from wall edge toward outer tip */
+    #define PEEK_X(t) (docked_right ? (w - (t) * body_len) : ((t) * body_len))
+
+    /* Soft pink blush ovals */
+    {
+        float by_bl = body_y + body_h * 0.62f;
+        float brx = 3.6f * sc;
+        float bry = 2.0f * sc;
+        GpSolidFill *bl = NULL;
+        if (gp->CreateSolidFill(GP_ARGB(135, 255, 143, 191), &bl) == 0 && bl) {
+            float b1x = PEEK_X(0.26f);
+            float b2x = PEEK_X(0.74f);
+            gp->FillEllipse(g, bl, b1x - brx, by_bl - bry, brx * 2.0f, bry * 2.0f);
+            gp->FillEllipse(g, bl, b2x - brx, by_bl - bry, brx * 2.0f, bry * 2.0f);
+            gp->DeleteBrush(bl);
+        }
+    }
+
+    /* Glowing open oval eye (near wall) */
+    {
+        float ex = PEEK_X(0.30f);
+        float ey = body_y + body_h * 0.45f;
+        float grx = 4.2f * sc, gry = 5.4f * sc;
+        float erx = 2.8f * sc, ery = 3.8f * sc;
+        GpSolidFill *gf = NULL;
+        if (gp->CreateSolidFill(GP_ARGB(115, 205, 187, 255), &gf) == 0 && gf) {
+            gp->FillEllipse(g, gf, ex - grx, ey - gry, grx * 2.0f, gry * 2.0f);
+            gp->DeleteBrush(gf);
+        }
+        GpSolidFill *ef = NULL;
+        if (gp->CreateSolidFill(GP_ARGB(255, 242, 234, 255), &ef) == 0 && ef) {
+            gp->FillEllipse(g, ef, ex - erx, ey - ery, erx * 2.0f, ery * 2.0f);
+            gp->DeleteBrush(ef);
+        }
+    }
+
+    /* Winking upward arc (outer side) */
+    {
+        float x0 = PEEK_X(0.60f);
+        float x1 = PEEK_X(0.69f);
+        float x2 = PEEK_X(0.78f);
+        float y0 = body_y + body_h * 0.48f;
+        float y1 = y0 - 3.2f * sc;
+        float sw = 1.8f * sc;
+        if (sw < 1.2f) sw = 1.2f;
+        GpPath *arc = NULL;
+        if (gp->CreatePath(GP_FILL_ALTERNATE, &arc) == 0 && arc) {
+            gp->AddPathLine(arc, x0, y0, x1, y1);
+            gp->AddPathLine(arc, x1, y1, x2, y0);
+            GpPen *ap = NULL;
+            if (gp->CreatePen1(GP_ARGB(255, 242, 234, 255), sw, GP_UNIT_WORLD, &ap) == 0 && ap) {
+                gp->SetPenLineCap(ap, GP_LINECAP_ROUND, GP_LINECAP_ROUND, 0);
+                gp->SetPenLineJoin(ap, GP_LINEJOIN_ROUND);
+                gp->DrawPath(g, ap, arc);
+                gp->DeletePen(ap);
+            }
+            gp->DeletePath(arc);
+        }
+    }
+
+    /* Cute smile */
+    {
+        float sx0 = PEEK_X(0.43f);
+        float sx1 = PEEK_X(0.50f);
+        float sx2 = PEEK_X(0.57f);
+        float sy0 = body_y + body_h * 0.56f;
+        float sy1 = sy0 + 2.6f * sc;
+        float ssw = 1.5f * sc;
+        if (ssw < 1.1f) ssw = 1.1f;
+        GpPath *sm = NULL;
+        if (gp->CreatePath(GP_FILL_ALTERNATE, &sm) == 0 && sm) {
+            gp->AddPathLine(sm, sx0, sy0, sx1, sy1);
+            gp->AddPathLine(sm, sx1, sy1, sx2, sy0);
+            GpPen *sp = NULL;
+            if (gp->CreatePen1(GP_ARGB(255, 242, 234, 255), ssw, GP_UNIT_WORLD, &sp) == 0 && sp) {
+                gp->SetPenLineCap(sp, GP_LINECAP_ROUND, GP_LINECAP_ROUND, 0);
+                gp->SetPenLineJoin(sp, GP_LINEJOIN_ROUND);
+                gp->DrawPath(g, sp, sm);
+                gp->DeletePen(sp);
+            }
+            gp->DeletePath(sm);
+        }
+    }
+
+    /* 4-petal lilac blossom + golden center on outer top corner */
+    {
+        float fx = PEEK_X(0.76f);
+        float fy = body_y + 1.5f * sc;
+        float po = 3.2f * sc;
+        float pr2 = 2.8f * sc;
+        float cr2 = 1.7f * sc;
+        GpSolidFill *pf = NULL;
+        if (gp->CreateSolidFill(GP_ARGB(255, 244, 236, 255), &pf) == 0 && pf) {
+            gp->FillEllipse(g, pf, fx - pr2, fy - po - pr2, pr2 * 2.0f, pr2 * 2.0f);
+            gp->FillEllipse(g, pf, fx + po - pr2, fy - pr2, pr2 * 2.0f, pr2 * 2.0f);
+            gp->FillEllipse(g, pf, fx - pr2, fy + po - pr2, pr2 * 2.0f, pr2 * 2.0f);
+            gp->FillEllipse(g, pf, fx - po - pr2, fy - pr2, pr2 * 2.0f, pr2 * 2.0f);
+            gp->DeleteBrush(pf);
+        }
+        GpSolidFill *cf = NULL;
+        if (gp->CreateSolidFill(GP_ARGB(255, 255, 213, 107), &cf) == 0 && cf) {
+            gp->FillEllipse(g, cf, fx - cr2, fy - cr2, cr2 * 2.0f, cr2 * 2.0f);
+            gp->DeleteBrush(cf);
+        }
+    }
+
+    /* Subtle muted indicator dot */
+    if (is_muted) {
+        float mx = PEEK_X(0.84f);
+        float my = body_y + body_h - 4.0f * sc;
+        float mr = 2.4f * sc;
+        GpSolidFill *mf = NULL;
+        if (gp->CreateSolidFill(GP_ARGB(235, 255, 107, 129), &mf) == 0 && mf) {
+            gp->FillEllipse(g, mf, mx - mr, my - mr, mr * 2.0f, mr * 2.0f);
+            gp->DeleteBrush(mf);
+        }
+    }
+
+    #undef PEEK_X
+}
+
 void lila_draw_app_icon(
     const LilaGdipApi *gp,
     GpGraphics *g,

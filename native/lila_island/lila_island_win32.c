@@ -4591,7 +4591,7 @@ static void update_main_region_and_controls(void) {
     if (w <= 0 || h <= 0) return;
 
     HDC hdc = GetDC(g.hwnd_main);
-    float rad = g.tucked ? (float)S(14) : (g.expanded ? (float)S(22) : ((float)S(64) * (112.0f / 512.0f)));
+    float rad = g.tucked ? ((float)h * 0.45f) : (g.expanded ? (float)S(22) : ((float)S(64) * (112.0f / 512.0f)));
     HRGN rgn = lila_make_rounded_hrgn(&g.gp, hdc, w, h, rad);
     ReleaseDC(g.hwnd_main, hdc);
     SetWindowRgn(g.hwnd_main, rgn, TRUE);
@@ -4704,7 +4704,7 @@ static void set_tucked(int tucked) {
         int d_left  = abs(cur.left - wa.left);
         int d_right = abs(wa.right - cur.right);
         g.docked_right = (d_right <= d_left) ? 1 : 0;
-        int tw = S(22), th = S(56);
+        int tw = S(46), th = S(58);
         int tx = g.docked_right ? (wa.right - tw) : wa.left;
         int ty = cur.top + ((cur.bottom - cur.top) - th) / 2;
         g.tucked = 1;
@@ -5035,13 +5035,9 @@ static void paint_main_window(HWND hwnd, HDC target_dc) {
         g.gp.GraphicsClear(gr, g.gp_bg);
 
         if (g.tucked) {
-            LilaIconBtnStyle tab = {
-                g.docked_right ? LILA_ICON_CHEVRON_LEFT : LILA_ICON_CHEVRON_RIGHT,
-                g.is_muted, 0, 1, g.docked_right, 0, 1,
-                (g.hover_hit == HIT_EDGE_TAB), (g.press_hit == HIT_EDGE_TAB),
-                g.eq_phase, g.visual_state
-            };
-            lila_draw_icon_button(&g.gp, gr, 0.0f, 0.0f, (float)w, (float)h, &tab);
+            lila_draw_tucked_peeker(&g.gp, gr, (float)w, (float)h, g.dpi_scale,
+                                    g.docked_right, (g.hover_hit == HIT_EDGE_TAB),
+                                    g.is_muted, g.visual_state);
         } else if (!g.expanded) {
             /* Untucked 64x64 collapsed widget: ONLY the clean 64x64 Lila App Icon (never stretched) */
             int isz = (w < h) ? w : h;
