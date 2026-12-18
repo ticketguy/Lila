@@ -34,7 +34,12 @@ static const char LILA_COMPANION_UNAUTHORIZED_HTML[] =
     "h2{margin:0 0 10px;font-size:18px;color:#46e1ff}p{margin:0;color:#9aa5ba;font-size:14px;line-height:1.5}</style>"
     "</head><body><div class='card'><h2>Pair via Lila Island</h2>"
     "<p>Open <b>Lila Island &rarr; Devices</b> on your PC and scan the QR code with your phone camera.</p>"
-    "</div></body></html>";
+    "</div><script>"
+    "(function(){try{var t=localStorage.getItem('lila_pair');"
+    "if(t&&!sessionStorage.getItem('lila_pair_tried')){sessionStorage.setItem('lila_pair_tried','1');location.replace('/?pair='+encodeURIComponent(t));}"
+    "else if(t){localStorage.removeItem('lila_pair');sessionStorage.removeItem('lila_pair_tried');}"
+    "}catch(e){}})();"
+    "</script></body></html>";
 
 static const char LILA_COMPANION_HTML[] =
     "<!doctype html>\n"
@@ -219,6 +224,7 @@ static const char LILA_COMPANION_HTML[] =
     "const $=id=>document.getElementById(id);\n"
     "const qp=new URLSearchParams(location.search).get('pair');\n"
     "if(qp){localStorage.setItem('lila_pair',qp);history.replaceState(null,'',location.pathname);}\n"
+    "try{sessionStorage.removeItem('lila_pair_tried');}catch(e){}\n"
     "const tok=localStorage.getItem('lila_pair')||'';\n"
     "let devId=localStorage.getItem('lila_dev_id');\n"
     "if(!devId){devId='phone-'+Math.random().toString(16).slice(2,8);localStorage.setItem('lila_dev_id',devId);}\n"
