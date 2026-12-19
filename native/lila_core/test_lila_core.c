@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "lila_agent_loop.h"
 
 #ifndef _WIN32
 #include <arpa/inet.h>
@@ -705,6 +706,71 @@ static void test_duplex_and_live_status(void) {
 }
 #endif
 
+static void test_agent_execution_engine(void) {
+    /* 1. North Star: First approach fails -> RECOVER -> rejects premature Done -> succeeds -> VERIFY -> observation -> VERIFIED */
+    LilaAgentTask t;
+    lila_agent_task_init(&t, 1, "Play Like This on Spotify", LILA_EXEC_ADAPTIVE, 1000);
+    assert(t.state == LILA_AGENT_PLANNING);
+
+    uint64_t a1 = lila_agent_task_begin_action(&t, "device_act", "local:type", "Like This", 101);
+    assert(a1 == 101);
+    /* Duplicate action_id must be rejected */
+    assert(lila_agent_task_begin_action(&t, "device_act", "local:type", "Like This", 101) == 0);
+
+    LilaAgentObservation obs1 = { 0, 1, 0, 0, "Lila — Quiet Glass", "focus_is_lila_chat" };
+    LilaLoopDecision d1 = lila_agent_task_observe_and_evaluate(&t, &obs1, 1200);
+    assert(d1 == LILA_DECIDE_RECOVER);
+    assert(t.state == LILA_AGENT_RECOVERING);
+    assert(t.last_failure == LILA_FAIL_FOCUS_MISMATCH);
+
+    int needs_verify = 0;
+    assert(lila_agent_task_can_claim_done(&t, "Done", &needs_verify) == 0);
+    assert(needs_verify == 1);
+
+    /* Second approach focuses Spotify & acts with screen_changed=true -> must still VERIFY */
+    uint64_t a2 = lila_agent_task_begin_action(&t, "device_act", "local:batch", "focus:Spotify | type:Like This", 0);
+    assert(a2 > 101);
+    LilaAgentObservation obs2 = { 1, 1, 0, 1, "Spotify", "Batch done | screen_changed=true" };
+    LilaLoopDecision d2 = lila_agent_task_observe_and_evaluate(&t, &obs2, 1600);
+    assert(d2 == LILA_DECIDE_VERIFY);
+    assert(t.state == LILA_AGENT_VERIFYING);
+    /* Model trying to claim Done before post-action observation must be rejected */
+    assert(lila_agent_task_can_claim_done(&t, "Done playing", &needs_verify) == 0);
+    assert(needs_verify == 1);
+
+    /* Post-action observation confirms screen state */
+    (void)lila_agent_task_begin_action(&t, "screen_observe", "full", "", 0);
+    LilaAgentObservation obs3 = { 1, 1, 1, 0, "Spotify", "Captured JPEG screen=1920x1080" };
+    LilaLoopDecision d3 = lila_agent_task_observe_and_evaluate(&t, &obs3, 1900);
+    assert(d3 == LILA_DECIDE_ADVANCE);
+    assert(lila_agent_task_can_claim_done(&t, "Now playing Like This on Spotify.", &needs_verify) == 1);
+    assert(t.state == LILA_AGENT_VERIFIED);
+    assert(t.completion_verified == 1);
+
+    /* 2. No-progress streak -> REPLAN -> recovery budget -> ESCALATE */
+    LilaAgentTask t2;
+    lila_agent_task_init(&t2, 2, "Click button", LILA_EXEC_ADAPTIVE, 2000);
+    LilaAgentObservation no_chg = { 1, 1, 0, 0, "Brave", "Clicked (10,10) | screen_changed=false" };
+    assert(lila_agent_task_observe_and_evaluate(&t2, &no_chg, 2100) == LILA_DECIDE_RECOVER);
+    assert(lila_agent_task_observe_and_evaluate(&t2, &no_chg, 2200) == LILA_DECIDE_RECOVER);
+    assert(lila_agent_task_observe_and_evaluate(&t2, &no_chg, 2300) == LILA_DECIDE_REPLAN);
+    assert(lila_agent_task_observe_and_evaluate(&t2, &no_chg, 2400) == LILA_DECIDE_ESCALATE);
+    assert(t2.state == LILA_AGENT_BLOCKED);
+
+    /* 3. Planned execution + unconfigured handler immediate escalation */
+    LilaAgentTask t3;
+    lila_agent_task_init(&t3, 3, "Send mail", LILA_EXEC_PLANNED, 3000);
+    assert(lila_agent_task_add_step(&t3, "Open mail client", "Mail window open") == 0);
+    LilaAgentObservation uncfg = { 0, 1, 0, 0, "Desktop", "ShellExecuteW_failed: mailto:..." };
+    assert(lila_agent_task_observe_and_evaluate(&t3, &uncfg, 3100) == LILA_DECIDE_ESCALATE);
+    assert(t3.last_failure == LILA_FAIL_UNCONFIGURED_HANDLER);
+
+    char js[1024];
+    lila_agent_task_to_json(&t, js, sizeof(js));
+    assert(strstr(js, "\"state\":\"verified\"") != NULL);
+    printf("[PASS] test_agent_execution_engine (North Star recover->verify, action_id dedup, no-progress, escalation)\n");
+}
+
 int main(void) {
 #ifndef _WIN32
     mkdir("/tmp/lila_test_home", 0700);
@@ -715,6 +781,7 @@ int main(void) {
     test_oia_enroll_verify_and_lockout();
     test_daemon_http_routes();
     test_blue_knight_ui_tree_and_act();
+    test_agent_execution_engine();
 #ifndef _WIN32
     test_openai_compat_and_policy_orchestration();
     test_anthropic_direct_and_policy_orchestration();

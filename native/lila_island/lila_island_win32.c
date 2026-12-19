@@ -2914,6 +2914,11 @@ static void on_chat_sse_line(const char *line, void *user_ctx) {
             if (cur + strlen(delta) + 1 < sizeof(acc->final_reply)) strcat(acc->final_reply, delta);
             PostMessageW(g.hwnd_main, WM_LILA_CHAT_DELTA, 0, (LPARAM)_strdup(delta));
         }
+    } else if (strstr(p, "\"agent_phase\"")) {
+        char ph[160] = {0};
+        if (json_extract_str(p, "phase", ph, sizeof(ph)) && ph[0]) {
+            PostMessageW(g.hwnd_main, WM_LILA_THOUGHT, 1, (LPARAM)_strdup(ph));
+        }
     } else if (strstr(p, "\"tool_event\"")) {
         ToolEventPost *tp = (ToolEventPost *)calloc(1, sizeof(ToolEventPost));
         if (tp) {
@@ -7598,6 +7603,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 if (idx >= 0) {
                     if (wp == 1) {
                         snprintf(g.msgs[idx].thought, sizeof(g.msgs[0].thought), "%s", th);
+                        snprintf(g.dyn_sub, sizeof(g.dyn_sub), "%.120s", th);
                     } else {
                         size_t cur = strlen(g.msgs[idx].thought);
                         size_t add = strlen(th);

@@ -14,6 +14,7 @@
 #include "lila_mcp.h"
 #include "lila_duplex.h"
 #include "lila_live.h"
+#include "lila_agent_loop.h"
 #include "../lila_hub/lila_hub.h"
 #include "../lila_sandbox/lila_sandbox.h"
 #include "../lila_system/lila_system.h"
@@ -150,6 +151,8 @@ struct LilaDaemon {
     double              last_tok_per_sec;
     double              last_prefill_ms;
     char                last_thought_summary[1024];
+    LilaAgentTask       active_task;
+    uint64_t            next_task_id;
     uint64_t            started_ms;
     /* Voice session state + warm persistent Kokoro TTS server */
     int                 voice_recording;
@@ -1119,50 +1122,26 @@ static uint64_t daemon_host_rpc(LilaDaemon *d, const char *kind, const char *too
 
 typedef struct ConnIo ConnIo;
 
-typedef struct {
-    LilaDaemon *d;
-    ConnIo     *sse_io;
-} StreamActCtx;
-
-static void on_stream_action_dispatch(const char *tool, const char *target, const char *content, void *ctx) {
-    StreamActCtx *sc = (StreamActCtx *)ctx;
-    if (!sc || !sc->d || !tool || !tool[0]) return;
-    LilaPolicyDecision dec = lila_policy_for(tool);
-    if (!dec.known_tool || dec.mode != LILA_POLICY_AUTO) return;
-    if (strcmp(tool, "device_act") != 0) return;
-
-    char dev[48] = "local", act[24] = "noop", txt[128] = {0};
-    int ax = 0, ay = 0;
-    const char *colon = target ? strchr(target, ':') : NULL;
-    if (colon) {
-        size_t dl = (size_t)(colon - target);
-        if (dl >= sizeof(dev)) dl = sizeof(dev) - 1;
-        memcpy(dev, target, dl);
-        dev[dl] = '\0';
-        snprintf(act, sizeof(act), "%s", colon + 1);
-    } else if (target && target[0]) {
-        snprintf(act, sizeof(act), "%s", target);
-    }
-    if (content && content[0]) {
-        int is_coord = (strcmp(act, "click") == 0 || strcmp(act, "double_click") == 0 ||
-                        strcmp(act, "right_click") == 0 || strcmp(act, "move") == 0 ||
-                        strcmp(act, "drag") == 0 || strcmp(act, "scroll") == 0);
-        int n = is_coord ? sscanf(content, "%d,%d,%127[^\n]", &ax, &ay, txt) : 0;
-        if (n < 2) { ax = 0; ay = 0; snprintf(txt, sizeof(txt), "%s", content); }
-    }
-    const char *st = "preview";
+static void sync_agent_task_and_emit(LilaDaemon *d, const LilaAgentTask *t, int parallel_worker, ConnIo *sse_io) {
+    if (!d || !t) return;
+    if (!parallel_worker) {
 #ifndef _WIN32
-    pthread_mutex_lock(&sc->d->state_mu);
+        pthread_mutex_lock(&d->state_mu);
 #endif
-    int arc = lila_act_record(&sc->d->act, lila_hal_now_ms(), dev, act, ax, ay, txt, &st);
-    if (arc == 0 && strcmp(dev, "local") == 0) {
-        char det[192];
-        snprintf(det, sizeof(det), "%d,%d,%s", ax, ay, txt);
-        (void)emit_event_and_wake(sc->d, "os_act", act, det);
-    }
+        d->active_task = *t;
 #ifndef _WIN32
-    pthread_mutex_unlock(&sc->d->state_mu);
+        pthread_mutex_unlock(&d->state_mu);
 #endif
+    }
+    if (sse_io) {
+        char eph[256];
+        json_escape(t->phase_label, eph, sizeof(eph));
+        char frm[512];
+        int fl = snprintf(frm, sizeof(frm),
+                          "data: {\"type\":\"agent_phase\",\"state\":\"%s\",\"phase\":\"%s\",\"round\":%u,\"recoveries\":%u}\n\n",
+                          lila_agent_state_name(t->state), eph, t->round + 1u, t->recovery_attempts);
+        if (fl > 0) (void)conn_write(sse_io, frm, fl);
+    }
 }
 
 typedef struct {
@@ -1255,21 +1234,36 @@ static int run_chat_with_tools_ex(
     char thought_buf[1024] = {0};
     ThoughtAccCtx tctx = { sse_io, thought_buf, sizeof(thought_buf) };
     if (!parallel_worker) d->last_thought_summary[0] = '\0';
+    LilaAgentTask task;
+    uint64_t tid = 1;
+    if (!parallel_worker) {
+#ifndef _WIN32
+        pthread_mutex_lock(&d->state_mu);
+#endif
+        tid = ++d->next_task_id;
+        if (tid == 0) tid = ++d->next_task_id;
+#ifndef _WIN32
+        pthread_mutex_unlock(&d->state_mu);
+#endif
+    }
+    lila_agent_task_init(&task, tid, user_text, LILA_EXEC_ADAPTIVE, lila_hal_now_ms());
+    sync_agent_task_and_emit(d, &task, parallel_worker, sse_io);
+
     for (int round = 0; round < 16; ++round) {
+        task.round = (unsigned)round;
         round_reply[0] = '\0';
         memset(res, 0, sizeof(*res));
         res->text = round_reply;
         res->text_cap = 32768;
 
-        StreamActCtx sact = { d, sse_io };
         LilaInferParams ip;
         memset(&ip, 0, sizeof(ip));
         ip.max_new_tokens = 0u;
         ip.temperature = 0.55f;
         ip.enable_tools = 1;
         ip.parallel_worker = parallel_worker;
-        ip.on_stream_action = parallel_worker ? NULL : on_stream_action_dispatch;
-        ip.stream_action_ctx = &sact;
+        ip.on_stream_action = NULL;
+        ip.stream_action_ctx = NULL;
         ip.on_thought = parallel_worker ? NULL : on_thought_stream_cb;
         ip.thought_ctx = &tctx;
         if (round > 0 && !dyn_img && prev_used_vision_act) {
@@ -1343,6 +1337,16 @@ static int run_chat_with_tools_ex(
         }
 
         if (res->tool_call_count <= 0 || *use_cancel) {
+            if (!*use_cancel) {
+                int needs_verify = 0;
+                if (!lila_agent_task_can_claim_done(&task, round_reply, &needs_verify) && needs_verify) {
+                    prev_used_vision_act = 1;
+                    lila_agent_task_build_directive(&task, LILA_DECIDE_VERIFY, "", cur_prompt, 24576);
+                    sync_agent_task_and_emit(d, &task, parallel_worker, sse_io);
+                    continue;
+                }
+                sync_agent_task_and_emit(d, &task, parallel_worker, sse_io);
+            }
             snprintf(out_reply, out_cap, "%s", round_reply);
             break;
         }
@@ -1351,18 +1355,29 @@ static int run_chat_with_tools_ex(
         size_t cr_len = 0;
         combined_results[0] = '\0';
         int had_error = 0;
+        int had_real_error = 0;
         int used_vision_act = 0;
+        int used_os_mutating_act = 0;
 
         int ask_user_break = 0;
         for (int ti = 0; ti < res->tool_call_count; ++ti) {
             const LilaInferToolCall *tc = &res->tool_calls[ti];
             if (!tc->tool[0]) continue;
+            if (lila_agent_task_begin_action(&task, tc->tool, tc->target, tc->content, 0) == 0) {
+                continue;
+            }
+            sync_agent_task_and_emit(d, &task, parallel_worker, sse_io);
             if (strcmp(tc->tool, "screen_observe") == 0 ||
                 strcmp(tc->tool, "device_act") == 0 ||
                 strcmp(tc->tool, "host_control") == 0 ||
                 strcmp(tc->tool, "host_open") == 0 ||
                 strcmp(tc->tool, "ui_tree") == 0) {
                 used_vision_act = 1;
+            }
+            if (strcmp(tc->tool, "device_act") == 0 ||
+                strcmp(tc->tool, "host_control") == 0 ||
+                strcmp(tc->tool, "host_open") == 0) {
+                used_os_mutating_act = 1;
             }
 
             exec_out[0] = '\0';
@@ -1932,7 +1947,10 @@ static int run_chat_with_tools_ex(
                 snprintf(done_acts[done_act_cnt].content, 128, "%.127s", tc->content);
                 done_act_cnt++;
             }
-            if (!step_ok) had_error = 1;
+            if (!step_ok) {
+                had_error = 1;
+                if (hrc != 1) had_real_error = 1;
+            }
 #ifndef _WIN32
             pthread_mutex_lock(&d->state_mu);
 #endif
@@ -2014,6 +2032,37 @@ static int run_chat_with_tools_ex(
         if (ask_user_break) {
             break;
         }
+
+        LilaAgentObservation obs;
+        memset(&obs, 0, sizeof(obs));
+        obs.ok = !had_real_error;
+        obs.is_os_ui = used_vision_act;
+        obs.is_pure_observe = (used_vision_act && !used_os_mutating_act);
+        obs.screen_changed = (strstr(combined_results, "screen_changed=true") != NULL);
+        {
+            const char *fgp = strstr(combined_results, "fg=");
+            if (fgp) {
+                fgp += 3;
+                size_t fi = 0;
+                while (*fgp && *fgp != '|' && *fgp != '\n' && *fgp != '"' && fi + 1 < sizeof(obs.fg_window)) {
+                    obs.fg_window[fi++] = *fgp++;
+                }
+                while (fi > 0 && obs.fg_window[fi - 1] == ' ') fi--;
+                obs.fg_window[fi] = '\0';
+            }
+        }
+        snprintf(obs.evidence, sizeof(obs.evidence), "%.255s", combined_results);
+
+        LilaLoopDecision dec = lila_agent_task_observe_and_evaluate(&task, &obs, lila_hal_now_ms());
+        sync_agent_task_and_emit(d, &task, parallel_worker, sse_io);
+
+        if (dec == LILA_DECIDE_ESCALATE) {
+            snprintf(out_reply, out_cap, "%s",
+                     task.blocked_question[0] ? task.blocked_question :
+                     (round_reply[0] ? round_reply : "I reached a block or step limit before confirming the task succeeded. How would you like me to proceed?"));
+            (void)emit_event_and_wake(d, "ui_control", "toast", task.phase_label);
+            break;
+        }
         if (round == 15) {
             snprintf(out_reply, out_cap, "%s",
                      round_reply[0] ? round_reply : "I reached the step limit before confirming the task succeeded. Should I keep trying or take a different approach?");
@@ -2025,7 +2074,7 @@ static int run_chat_with_tools_ex(
 #ifndef _WIN32
             pthread_mutex_lock(&d->state_mu);
 #endif
-            (void)emit_event_and_wake(d, "ui_control", "toast", "Tool error detected — diagnosing & iterating...");
+            (void)emit_event_and_wake(d, "ui_control", "toast", task.phase_label);
             int start_ci = (d->change_count > 4) ? (d->change_count - 4) : 0;
             for (int ci = start_ci; ci < d->change_count && jo + 256 < sizeof(jctx); ++ci) {
                 jo += (size_t)snprintf(jctx + jo, sizeof(jctx) - jo,
@@ -2037,31 +2086,13 @@ static int run_chat_with_tools_ex(
 #ifndef _WIN32
             pthread_mutex_unlock(&d->state_mu);
 #endif
-            snprintf(cur_prompt, 24576,
-                     "%sRecent Before/After Change Journal:\n%s\n"
-                     "ROOT-CAUSE PROTOCOL: 1) Diagnose silently using the journal (or harness_diagnose) and retry/fix the action if recoverable; "
-                     "2) ONLY mention what failed and why if the task STILL failed after retrying — NEVER output a failure or Before/After report when it succeeded; "
-                     "3) NEVER use sandbox_* for live PC/OS actions (use host_control, host_open, device_act, ui_tree, ui_control directly); "
-                     "4) Only use the 1-for-1 sandbox for code/apps or authoring a missing skill (skill_author -> skill_run name@host to apply).",
-                     combined_results, jctx);
-        } else if (used_vision_act) {
-            if (strstr(combined_results, "screen_changed=false") || strstr(combined_results, "focus_is_lila_chat")) {
-                snprintf(cur_prompt, 24576,
-                         "%sOBSERVE & RETHINK: The screen did NOT change (or focus was on Lila's own window). "
-                         "Look at the attached live screenshot and fg window, rethink your approach, or call ask_user if blocked.",
-                         combined_results);
-            } else {
-                snprintf(cur_prompt, 24576,
-                         "%sOBSERVE & VERIFY: Inspect the attached fresh native-resolution screenshot and fg window to verify whether the user's actual goal succeeded "
-                         "(a screen change alone does not prove the right target/song/input was hit). "
-                         "Only confirm done to the user if visual evidence proves it; otherwise correct your next action or call ask_user if blocked.",
-                         combined_results);
+            lila_agent_task_build_directive(&task, dec, combined_results, cur_prompt, 24576);
+            size_t cl = strlen(cur_prompt);
+            if (cl + 256 < 24576 && jctx[0]) {
+                snprintf(cur_prompt + cl, 24576 - cl, "\nRecent Before/After Change Journal:\n%s", jctx);
             }
         } else {
-            snprintf(cur_prompt, 24576,
-                     "%sThe tool call(s) above have ALREADY been executed with the results shown. "
-                     "Do NOT call the same tool again; reply concisely to the user now (or only call a different remaining tool if still required).",
-                     combined_results);
+            lila_agent_task_build_directive(&task, dec, combined_results, cur_prompt, 24576);
         }
         prev_used_vision_act = used_vision_act;
     }
@@ -2659,6 +2690,16 @@ int lila_daemon_handle_http(
         pthread_mutex_unlock(&d->state_mu);
 #endif
         return write_http_json(resp_buf, resp_cap, 200, "OK", "{\"ok\":true}");
+    }
+    if (strcmp(method, "GET") == 0 && strcmp(path, "/agent/task") == 0) {
+#ifndef _WIN32
+        pthread_mutex_lock(&d->state_mu);
+#endif
+        lila_agent_task_to_json(&d->active_task, json, sizeof(json));
+#ifndef _WIN32
+        pthread_mutex_unlock(&d->state_mu);
+#endif
+        return write_http_json(resp_buf, resp_cap, 200, "OK", json);
     }
     if (strcmp(method, "GET") == 0 && strcmp(path, "/subagents") == 0) {
         subagent_list_json(d, json, sizeof(json));

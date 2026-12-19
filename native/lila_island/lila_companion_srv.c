@@ -977,6 +977,16 @@ static void handle_client(SOCKET c, const char *peer_ip) {
                 send_http(cc, 200, "OK", "application/json", empty_hist, strlen(empty_hist));
             }
             free(resp);
+        } else if (strcmp(method, "GET") == 0 && strcmp(path, "/api/agent/task") == 0) {
+            char *resp = (char *)calloc(1, 8192);
+            if (resp && g_srv.daemon_fn &&
+                g_srv.daemon_fn("GET", "/agent/task", "", resp, 8192) == 0 && resp[0]) {
+                send_http(cc, 200, "OK", "application/json", resp, strlen(resp));
+            } else {
+                const char *empty_at = "{\"active\":false}";
+                send_http(cc, 200, "OK", "application/json", empty_at, strlen(empty_at));
+            }
+            free(resp);
         } else if (strcmp(method, "GET") == 0 && strcmp(path, "/api/subagents") == 0) {
             char *resp = (char *)calloc(1, 32768);
             if (resp && g_srv.daemon_fn &&
