@@ -1427,6 +1427,7 @@ static int ui_cache_lookup(const char *ref, int *out_cx, int *out_cy, uint64_t *
 
 static int ui_cache_lookup_runtime(const char *ref, LONG out_runtime_id[16],
                                    int *out_count, int *out_invoke, int *out_scroll,
+                                   HWND *out_hwnd, POINT *out_center,
                                    char *out_err, size_t err_cap) {
     ui_cache_init_once();
     uint64_t want_obs = 0;
@@ -1459,6 +1460,11 @@ static int ui_cache_lookup_runtime(const char *ref, LONG out_runtime_id[16],
         if (out_count) *out_count = e->runtime_id_count;
         if (out_invoke) *out_invoke = e->invoke_available;
         if (out_scroll) *out_scroll = e->scroll_available;
+        if (out_hwnd) *out_hwnd = e->hwnd;
+        if (out_center) {
+            out_center->x = e->cx;
+            out_center->y = e->cy;
+        }
         found = 1;
         break;
     }
@@ -2719,6 +2725,26 @@ static int verify_cursor_at(int x, int y, POINT *actual) {
     return 1;
 }
 
+static int uia_element_matches_runtime_id(IUIAutomationElement *element,
+                                            const LONG *expected, int expected_count) {
+    SAFEARRAY *runtime_array = NULL;
+    LONG *runtime_data = NULL;
+    LONG lb = 0, ub = -1;
+    int matched = 0;
+    if (!element || !expected || expected_count <= 0) return 0;
+    if (FAILED(IUIAutomationElement_GetRuntimeId(element, &runtime_array)) || !runtime_array) return 0;
+    if (SafeArrayGetDim(runtime_array) == 1 &&
+        SUCCEEDED(SafeArrayGetLBound(runtime_array, 1, &lb)) &&
+        SUCCEEDED(SafeArrayGetUBound(runtime_array, 1, &ub)) &&
+        ub >= lb && (ub - lb + 1) == expected_count &&
+        SUCCEEDED(SafeArrayAccessData(runtime_array, (void **)&runtime_data)) && runtime_data) {
+        matched = (memcmp(runtime_data, expected, sizeof(LONG) * (size_t)expected_count) == 0);
+        (void)SafeArrayUnaccessData(runtime_array);
+    }
+    SafeArrayDestroy(runtime_array);
+    return matched;
+}
+
 static int win32_exec_uia_pattern(const char *action, const char *detail,
                                       char *out_ev, size_t ev_cap) {
     char element_ref[32] = {0};
@@ -2726,17 +2752,19 @@ static int win32_exec_uia_pattern(const char *action, const char *detail,
     char magnitude[16] = "large";
     LONG runtime_id[16] = {0};
     int runtime_count = 0, invoke_available = 0, scroll_available = 0;
+    HWND target_hwnd = NULL;
+    POINT target_center = {0, 0};
     char lookup_error[192] = {0};
-    SAFEARRAY *runtime_array = NULL;
-    LONG *runtime_data = NULL;
     IUIAutomation *uia = NULL;
     IUIAutomationElement *element = NULL;
+    IUIAutomationTreeWalker *walker = NULL;
     IUnknown *pattern_unknown = NULL;
     IUIAutomationInvokePattern *invoke_pattern = NULL;
     IUIAutomationScrollPattern *scroll_pattern = NULL;
     HRESULT hr_co, hr = E_FAIL;
     int did_co_init = 0;
     int result = -1;
+    int matched = 0;
 
     if (!action || !detail || !detail[0] ||
         sscanf(detail, "%31[^|]|%15[^|]|%15s", element_ref, direction, magnitude) < 1 ||
@@ -2750,6 +2778,7 @@ static int win32_exec_uia_pattern(const char *action, const char *detail,
     }
     if (!ui_cache_lookup_runtime(element_ref, runtime_id, &runtime_count,
                                  &invoke_available, &scroll_available,
+                                 &target_hwnd, &target_center,
                                  lookup_error, sizeof(lookup_error))) {
         snprintf(out_ev, ev_cap, "%s", lookup_error[0] ? lookup_error : "uia_element_lookup_failed");
         return -1;
@@ -2777,25 +2806,41 @@ static int win32_exec_uia_pattern(const char *action, const char *detail,
         goto cleanup;
     }
 
-    runtime_array = SafeArrayCreateVector(VT_I4, 0, (ULONG)runtime_count);
-    if (!runtime_array) {
-        snprintf(out_ev, ev_cap, "uia_runtime_id_array_allocation_failed");
+    /* UIA has no ElementFromRuntimeId client method. Reacquire at the cached
+       center and walk ancestors until the exact runtime ID is found. */
+    if (GetForegroundWindow() != target_hwnd) {
+        snprintf(out_ev, ev_cap, "stale_element_ref: foreground window changed; call ui_tree again");
         goto cleanup;
     }
-    hr = SafeArrayAccessData(runtime_array, (void **)&runtime_data);
-    if (FAILED(hr) || !runtime_data) {
-        snprintf(out_ev, ev_cap, "uia_runtime_id_array_access_failed: 0x%08lx", (unsigned long)hr);
-        goto cleanup;
-    }
-    memcpy(runtime_data, runtime_id, sizeof(LONG) * (size_t)runtime_count);
-    (void)SafeArrayUnaccessData(runtime_array);
-    runtime_data = NULL;
-
-    hr = IUIAutomation_ElementFromRuntimeId(uia, runtime_array, &element);
-    SafeArrayDestroy(runtime_array);
-    runtime_array = NULL;
+    hr = IUIAutomation_ElementFromPoint(uia, target_center, &element);
     if (FAILED(hr) || !element) {
-        snprintf(out_ev, ev_cap, "uia_element_rebind_failed: 0x%08lx; call ui_tree again", (unsigned long)hr);
+        snprintf(out_ev, ev_cap, "uia_element_reacquire_failed: 0x%08lx; call ui_tree again", (unsigned long)hr);
+        goto cleanup;
+    }
+    hr = IUIAutomation_get_ControlViewWalker(uia, &walker);
+    if (FAILED(hr) || !walker) {
+        snprintf(out_ev, ev_cap, "uia_control_view_walker_failed: 0x%08lx", (unsigned long)hr);
+        goto cleanup;
+    }
+    for (int depth = 0; element && depth < 24; ++depth) {
+        if (uia_element_matches_runtime_id(element, runtime_id, runtime_count)) {
+            matched = 1;
+            break;
+        }
+        IUIAutomationElement *parent = NULL;
+        hr = IUIAutomationTreeWalker_GetParentElement(walker, element, &parent);
+        IUIAutomationElement_Release(element);
+        element = parent;
+        if (FAILED(hr)) {
+            if (element) {
+                IUIAutomationElement_Release(element);
+                element = NULL;
+            }
+            break;
+        }
+    }
+    if (!matched || !element || GetForegroundWindow() != target_hwnd) {
+        snprintf(out_ev, ev_cap, "stale_element_ref: runtime ID no longer matches cached UIA target; call ui_tree again");
         goto cleanup;
     }
 
@@ -2814,8 +2859,8 @@ static int win32_exec_uia_pattern(const char *action, const char *detail,
         snprintf(out_ev, ev_cap, "UIA InvokePattern succeeded for %s", element_ref);
         result = 0;
     } else if (strcmp(action, "uia_scroll") == 0) {
-        ScrollAmount horizontal = ScrollAmount_NoAmount;
-        ScrollAmount vertical = ScrollAmount_NoAmount;
+        enum ScrollAmount horizontal = ScrollAmount_NoAmount;
+        enum ScrollAmount vertical = ScrollAmount_NoAmount;
         int large = (_stricmp(magnitude, "small") != 0);
         if (_stricmp(direction, "down") == 0) {
             vertical = large ? ScrollAmount_LargeIncrement : ScrollAmount_SmallIncrement;
@@ -2853,11 +2898,8 @@ cleanup:
     if (scroll_pattern) IUIAutomationScrollPattern_Release(scroll_pattern);
     if (invoke_pattern) IUIAutomationInvokePattern_Release(invoke_pattern);
     if (pattern_unknown) IUnknown_Release(pattern_unknown);
+    if (walker) IUIAutomationTreeWalker_Release(walker);
     if (element) IUIAutomationElement_Release(element);
-    if (runtime_array) {
-        if (runtime_data) (void)SafeArrayUnaccessData(runtime_array);
-        SafeArrayDestroy(runtime_array);
-    }
     if (uia) IUIAutomation_Release(uia);
     if (did_co_init) CoUninitialize();
     return result;

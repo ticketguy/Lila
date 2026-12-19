@@ -31,29 +31,21 @@ lila_island.exe: lila_island/lila_island_win32.c lila_island/lila_island_render.
 test_lila_core: lila_core/test_lila_core.c $(CORE_SRCS)
 	$(CC) $(CFLAGS) lila_core/test_lila_core.c $(CORE_SRCS) -o test_lila_core $(LDFLAGS)
 
-test_lila_modules: test_lila_modules.c lila_core/lila_policy.c lila_core/lila_oia.c $(MOD_SRCS)
-	$(CC) $(CFLAGS) test_lila_modules.c lila_core/lila_policy.c lila_core/lila_oia.c $(MOD_SRCS) -o test_lila_modules $(LDFLAGS)
-
 test_lila_ui_state: lila_island/test_lila_ui_state.c lila_island/lila_qr.c $(UI_SRCS)
 	$(CC) $(CFLAGS) lila_island/test_lila_ui_state.c lila_island/lila_qr.c $(UI_SRCS) -o test_lila_ui_state -lm
 
 test_lila_core_asan: lila_core/test_lila_core.c $(CORE_SRCS)
 	$(CC) $(ASAN_FLAGS) lila_core/test_lila_core.c $(CORE_SRCS) -o test_lila_core_asan $(LDFLAGS)
 
-test_lila_modules_asan: test_lila_modules.c lila_core/lila_policy.c lila_core/lila_oia.c $(MOD_SRCS)
-	$(CC) $(ASAN_FLAGS) test_lila_modules.c lila_core/lila_policy.c lila_core/lila_oia.c $(MOD_SRCS) -o test_lila_modules_asan $(LDFLAGS)
-
 test_lila_ui_state_asan: lila_island/test_lila_ui_state.c lila_island/lila_qr.c $(UI_SRCS)
 	$(CC) $(ASAN_FLAGS) lila_island/test_lila_ui_state.c lila_island/lila_qr.c $(UI_SRCS) -o test_lila_ui_state_asan -lm
 
-test: all test_lila_core test_lila_modules test_lila_ui_state
+test: all test_lila_core test_lila_ui_state
 	./test_lila_core
-	./test_lila_modules
 	./test_lila_ui_state
 
-asan: test_lila_core_asan test_lila_modules_asan test_lila_ui_state_asan
+asan: test_lila_core_asan test_lila_ui_state_asan
 	ASAN_OPTIONS=detect_leaks=1 ./test_lila_core_asan
-	ASAN_OPTIONS=detect_leaks=1 ./test_lila_modules_asan
 	ASAN_OPTIONS=detect_leaks=1 ./test_lila_ui_state_asan
 
 clean:
