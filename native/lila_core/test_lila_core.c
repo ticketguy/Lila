@@ -163,7 +163,8 @@ static void *mock_oai_thread(void *arg) {
             "data: [DONE]\n\n";
         const char *sse2 =
             "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
-            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"function\":{\"name\":\"sandbox_write\",\"arguments\":\"{\\\"target\\\":\\\"oai_test.txt\\\",\\\"content\\\":\\\"hello-oai\\\"}\"}},{\"index\":1,\"id\":\"call_2\",\"function\":{\"name\":\"bash\",\"arguments\":\"{\\\"target\\\":\\\"id\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n"
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"function\":{\"name\":\"sandbox_write\",\"arguments\":\"{\\\"target\\\":\\\"oai_test.txt\\\",\\\"content\\\":\\\"hello-oai\\\"}\"}}]}}]}\n\n"
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":1,\"id\":\"call_2\",\"function\":{\"name\":\"bash\",\"arguments\":\"{\\\"target\\\":\\\"id\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n"
             "data: [DONE]\n\n";
         const char *out = (r == 0) ? sse1 : sse2;
         (void)send(cli, out, strlen(out), 0);
@@ -224,8 +225,6 @@ static void test_openai_compat_and_policy_orchestration(void) {
              "POST /chat HTTP/1.1\r\nAuthorization: Bearer %s\r\nContent-Length: %zu\r\n\r\n%s",
              tok, strlen(cbody), cbody);
     assert(lila_daemon_handle_http(d, req, strlen(req), resp, 65536) > 0);
-    fprintf(stderr, "OpenAI /chat response: %.2500s\\n", resp);
-    fprintf(stderr, "OpenAI mock request rounds: %d\\n", msrv.round);
     assert(strstr(resp, "200 OK") != NULL);
     assert(strstr(resp, "approval") != NULL);
     assert(strstr(resp, "\"tool\":\"sandbox_write\"") != NULL);
