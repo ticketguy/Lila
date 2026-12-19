@@ -359,7 +359,6 @@ static void test_background_tasks_and_events(void) {
              "POST /tasks/add HTTP/1.1\r\nAuthorization: Bearer %s\r\nContent-Length: %zu\r\n\r\n%s",
              tok, strlen(tbody), tbody);
     assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
-    fprintf(stderr, "Skill author response: %.1500s\\n", resp);
     assert(strstr(resp, "\"ok\":true") != NULL);
 
     snprintf(req, sizeof(req), "GET /tasks HTTP/1.1\r\nAuthorization: Bearer %s\r\n\r\n", tok);
@@ -492,6 +491,7 @@ static void test_skill_book_and_dynamic_capabilities(void) {
              "POST /skills/author HTTP/1.1\r\nAuthorization: Bearer %s\r\nContent-Length: %zu\r\n\r\n%s",
              tok, strlen(abody), abody);
     assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
+    fprintf(stderr, "Skill author response: %.1500s\\n", resp);
     assert(strstr(resp, "\"ok\":true") != NULL);
 
     snprintf(req, sizeof(req), "GET /skills HTTP/1.1\r\nAuthorization: Bearer %s\r\n\r\n", tok);
