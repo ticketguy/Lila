@@ -151,6 +151,11 @@ uint64_t lila_agent_task_begin_action(
     safe_copy(t->last_action.target, sizeof(t->last_action.target), target ? target : "");
     safe_copy(t->last_action.content, sizeof(t->last_action.content), content ? content : "");
     t->last_action.dispatched = 1;
+    /* Any new action invalidates evidence gathered for the previous action. */
+    t->last_obs_fresh = 0;
+    t->post_act_frame_seen = 0;
+    t->verified_after_last_act = 0;
+    t->completion_verified = 0;
     t->state = LILA_AGENT_ACTING;
 
     if (strcmp(tool, "host_control") == 0) {
@@ -171,6 +176,49 @@ uint64_t lila_agent_task_begin_action(
         snprintf(t->phase_label, sizeof(t->phase_label), "Running %.80s", tool);
     }
     return aid;
+}
+
+int lila_agent_task_verify_step(
+    LilaAgentTask *t, size_t step_index, int passed, const char *evidence
+) {
+    if (!t || step_index >= t->step_count || step_index != t->current_step) return -1;
+    LilaTaskStep *step = &t->steps[step_index];
+    if (step->status != 1 || !step->desc[0] || !step->expected_outcome[0]) return -1;
+    if (!evidence || strlen(evidence) < 8 || !t->last_obs.ok || !t->last_obs.evidence[0]) return -1;
+
+    /* A desktop dispatch acknowledgement is not an outcome. Require a fresh
+       observation newer than the most recent action before semantic verification. */
+    if (t->any_os_ui_acted &&
+        !(t->verified_after_last_act ||
+          (t->post_act_frame_seen && t->last_frame_ms > t->last_action_ms))) {
+        t->state = LILA_AGENT_VERIFYING;
+        t->completion_verified = 0;
+        safe_copy(t->phase_label, sizeof(t->phase_label), "Fresh post-action evidence required");
+        return -2;
+    }
+    if (!passed) {
+        step->retries++;
+        t->last_failure = LILA_FAIL_UNEXPECTED_STATE;
+        t->state = LILA_AGENT_RECOVERING;
+        t->completion_verified = 0;
+        safe_copy(t->phase_label, sizeof(t->phase_label), "Expected outcome not observed — recovering");
+        return 0;
+    }
+    safe_copy(step->verification_evidence, sizeof(step->verification_evidence), evidence);
+    step->status = 2;
+    t->last_failure = LILA_FAIL_NONE;
+    t->no_progress_streak = 0;
+    t->current_step++;
+    if (t->current_step < t->step_count) {
+        t->steps[t->current_step].status = 1;
+        t->state = LILA_AGENT_PLANNING;
+        safe_copy(t->phase_label, sizeof(t->phase_label), "Next planned step ready");
+    } else {
+        t->state = LILA_AGENT_EVALUATING;
+        safe_copy(t->phase_label, sizeof(t->phase_label), "All planned outcomes verified");
+    }
+    t->completion_verified = 0;
+    return 1;
 }
 
 LilaFailureKind lila_agent_task_classify_failure(int ok, const char *evidence) {
@@ -336,13 +384,8 @@ LilaLoopDecision lila_agent_task_observe_and_evaluate(
 
     t->no_progress_streak = 0;
     t->verified_after_last_act = 1;
-    if (t->mode == LILA_EXEC_PLANNED && t->current_step < t->step_count) {
-        t->steps[t->current_step].status = 2;
-        t->current_step++;
-        if (t->current_step < t->step_count) {
-            t->steps[t->current_step].status = 1;
-        }
-    }
+    /* Tool success is execution evidence, not semantic outcome proof.
+       Planned steps advance only through lila_agent_task_verify_step(). */
     t->state = LILA_AGENT_EVALUATING;
     safe_copy(t->phase_label, sizeof(t->phase_label), "Evaluating tool output");
     return LILA_DECIDE_ADVANCE;
@@ -378,6 +421,15 @@ int lila_agent_task_can_claim_done(
         return 0;
     }
 
+    if (t->mode == LILA_EXEC_PLANNED && t->step_count > 0 &&
+        t->current_step < t->step_count) {
+        t->completion_verified = 0;
+        if (out_needs_verify) *out_needs_verify = 1;
+        t->state = LILA_AGENT_VERIFYING;
+        safe_copy(t->phase_label, sizeof(t->phase_label), "Planned steps still need explicit outcome verification");
+        return 0;
+    }
+
     int fresh_frame_ok = (t->post_act_frame_seen && t->last_frame_ms > t->last_action_ms);
     if (t->any_os_ui_acted && !t->verified_after_last_act && !fresh_frame_ok) {
         if (t->verify_redirects < 1u && (t->round + 1u < t->max_rounds)) {
@@ -408,11 +460,13 @@ void lila_agent_task_build_directive(
 ) {
     if (!t || !out || cap == 0) return;
 
-    char step_info[128] = {0};
+    char step_info[384] = {0};
     if (t->mode == LILA_EXEC_PLANNED && t->step_count > 0) {
         size_t cur = (t->current_step < t->step_count) ? (t->current_step + 1u) : t->step_count;
         const char *sdesc = (t->current_step < t->step_count) ? t->steps[t->current_step].desc : "Final verification";
-        snprintf(step_info, sizeof(step_info), " | Step %zu/%zu: %.64s", cur, t->step_count, sdesc);
+        const char *expected = (t->current_step < t->step_count) ? t->steps[t->current_step].expected_outcome : "Every planned outcome is confirmed";
+        snprintf(step_info, sizeof(step_info), " | Step %zu/%zu: %.90s | Expected: %.170s",
+                 cur, t->step_count, sdesc, expected);
     }
 
     const char *instr = "Continue toward the objective or reply concisely if the objective is verified complete.";
@@ -421,12 +475,22 @@ void lila_agent_task_build_directive(
     } else if (dec == LILA_DECIDE_REPLAN) {
         instr = "REPLAN: Repeated attempts made no progress. Reconsider your strategy completely, try a different tool/path, or call ask_user to clarify with the user.";
     } else if (dec == LILA_DECIDE_VERIFY) {
-        instr = "OBSERVE & VERIFY: Inspect the attached fresh native-resolution screenshot and fg_window to verify whether the user's actual objective succeeded. Only confirm done if visual evidence proves it; otherwise issue the next correcting action or call ask_user.";
+        instr = "OBSERVE & VERIFY: Inspect the newest screenshot, UI Automation tree, foreground window and tool receipts. Compare them with the active step's exact Expected outcome. Do not infer success from a click/send acknowledgement. Call task_verify with target=<one-based step number> and content='PASS: <specific observed evidence>' only when supported; otherwise correct the action or call ask_user.";
     } else if (dec == LILA_DECIDE_ADVANCE) {
-        instr = t->any_os_ui_acted
-            ? "Tools executed. Confirm the objective is fully satisfied from the observed state, or execute the next step."
-            : "The tool call(s) above have ALREADY been executed with the results shown. Do NOT call the same tool again; reply concisely to the user now (or only call a different remaining tool if still required).";
-    }
+        if (t->mode == LILA_EXEC_PLANNED && t->step_count > 0 &&
+            t->current_step < t->step_count && t->state == LILA_AGENT_PLANNING) {
+            instr = "The previous planned outcome was verified. Execute ONLY the currently active step now. Use its Expected outcome as the target state; then observe fresh evidence before task_verify.";
+        } else if (t->mode == LILA_EXEC_PLANNED && t->step_count > 0 &&
+                   t->current_step >= t->step_count) {
+            instr = "All planned outcomes have been explicitly verified. Do not issue more actions. Summarize the verified result and disclose any remaining uncertainty.";
+        } else if (t->mode == LILA_EXEC_PLANNED && t->step_count > 0) {
+            instr = "Compare recorded evidence with the active step's Expected outcome. Do not advance because a tool returned ok. Call task_verify with the one-based step number and content='PASS: <specific observed evidence>' only when supported; use 'FAIL: <reason>' otherwise. Do not execute a later action in the same batch as task_verify.";
+        } else {
+            instr = t->any_os_ui_acted
+                ? "Tools executed. Confirm the objective is fully satisfied from the observed state, or execute the next step."
+                : "The tool call(s) above have ALREADY been executed with the results shown. Do NOT call the same tool again; reply concisely to the user now (or only call a different remaining tool if still required).";
+        }
+    }}
 
     snprintf(out, cap,
              "%s[AGENT ENGINE | state=%s | phase=%s | round=%u/%u | recoveries=%u/%u%s | fg=%.64s]\n"

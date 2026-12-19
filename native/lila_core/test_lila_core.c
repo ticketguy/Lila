@@ -806,6 +806,36 @@ static void test_agent_execution_engine(void) {
     assert(lila_agent_task_can_claim_done(&t2d, "Done", &needs_verify) == 0);
     assert(t2d.completion_verified == 0);
 
+    /* 2e. Planned steps advance only after explicit semantic verification. */
+    LilaAgentTask tp;
+    lila_agent_task_init(&tp, 24, "Play a requested track", LILA_EXEC_PLANNED, 1000);
+    assert(lila_agent_task_add_step(&tp, "Play the requested track in Spotify",
+        "The requested track title and artist are shown as the active playing item") == 0);
+    assert(lila_agent_task_can_claim_done(&tp, "Done", &needs_verify) == 0 && needs_verify == 1);
+    (void)lila_agent_task_begin_action(&tp, "device_act", "local:click", "el_3", 0);
+    LilaAgentObservation tp_action = { 1, 1, 0, 1, 0, LILA_FAIL_NONE, 0, "Spotify",
+                                       "Clicked play control; action acknowledged" };
+    assert(lila_agent_task_observe_and_evaluate(&tp, &tp_action, 1100) == LILA_DECIDE_VERIFY);
+    (void)lila_agent_task_begin_action(&tp, "screen_observe", "full", "", 0);
+    LilaAgentObservation tp_frame = { 1, 1, 1, 0, 0, LILA_FAIL_NONE, 1300, "Spotify",
+                                      "UIA tree and frame: active item is the requested track" };
+    assert(lila_agent_task_observe_and_evaluate(&tp, &tp_frame, 1300) == LILA_DECIDE_ADVANCE);
+    assert(tp.current_step == 0 && tp.steps[0].status == 1);
+    assert(lila_agent_task_verify_step(&tp, 0, 1,
+        "PASS: UIA tree and fresh frame show the requested title as active") == 1);
+    assert(tp.current_step == 1 && tp.steps[0].status == 2);
+    assert(lila_agent_task_can_claim_done(&tp, "Done", &needs_verify) == 1);
+    assert(tp.completion_verified == 1);
+
+    LilaAgentTask tp_stale;
+    lila_agent_task_init(&tp_stale, 25, "Play a track", LILA_EXEC_PLANNED, 2000);
+    assert(lila_agent_task_add_step(&tp_stale, "Play a track", "Requested track is active") == 0);
+    (void)lila_agent_task_begin_action(&tp_stale, "device_act", "local:click", "el_2", 0);
+    assert(lila_agent_task_observe_and_evaluate(&tp_stale, &tp_action, 2100) == LILA_DECIDE_VERIFY);
+    tp_stale.last_obs.ok = 1;
+    snprintf(tp_stale.last_obs.evidence, sizeof(tp_stale.last_obs.evidence), "click acknowledged");
+    assert(lila_agent_task_verify_step(&tp_stale, 0, 1, "PASS: I think it worked") == -2);
+
     /* 3. Planned execution + unconfigured handler immediate escalation */
     LilaAgentTask t3;
     lila_agent_task_init(&t3, 3, "Send mail", LILA_EXEC_PLANNED, 3000);

@@ -546,6 +546,10 @@ typedef struct UiElemCacheEntry {
     int      left, top, right, bottom;
     int      cx, cy;
     int      interactive;
+    LONG     runtime_id[16];
+    int      runtime_id_count;
+    int      invoke_available;
+    int      scroll_available;
 } UiElemCacheEntry;
 
 static UiElemCacheEntry g_ui_cache[128];
@@ -1356,7 +1360,9 @@ static uint64_t ui_cache_reset_for(HWND hwnd) {
 }
 
 static void ui_cache_add(uint64_t obs_id, HWND hwnd, const char *id,
-                         int left, int top, int right, int bottom, int interactive) {
+                         int left, int top, int right, int bottom, int interactive,
+                         const LONG *runtime_id, int runtime_id_count,
+                         int invoke_available, int scroll_available) {
     ui_cache_init_once();
     EnterCriticalSection(&g_ui_cache_cs);
     if (g_ui_cache_count < 128) {
@@ -1368,6 +1374,12 @@ static void ui_cache_add(uint64_t obs_id, HWND hwnd, const char *id,
         e->cx = left + (right - left) / 2;
         e->cy = top + (bottom - top) / 2;
         e->interactive = interactive;
+        e->runtime_id_count = (runtime_id_count > 16) ? 16 : runtime_id_count;
+        if (e->runtime_id_count > 0 && runtime_id) {
+            memcpy(e->runtime_id, runtime_id, sizeof(LONG) * (size_t)e->runtime_id_count);
+        }
+        e->invoke_available = invoke_available;
+        e->scroll_available = scroll_available;
         g_ui_cache_count++;
     }
     LeaveCriticalSection(&g_ui_cache_cs);
@@ -1410,6 +1422,48 @@ static int ui_cache_lookup(const char *ref, int *out_cx, int *out_cy, uint64_t *
     }
     LeaveCriticalSection(&g_ui_cache_cs);
     if (!found && out_err) snprintf(out_err, err_cap, "element_id_not_found: %s", id);
+    return found;
+}
+
+static int ui_cache_lookup_runtime(const char *ref, LONG out_runtime_id[16],
+                                   int *out_count, int *out_invoke, int *out_scroll,
+                                   char *out_err, size_t err_cap) {
+    ui_cache_init_once();
+    uint64_t want_obs = 0;
+    const char *id = ref ? ref : "";
+    if (strncmp(id, "obs", 3) == 0) {
+        const char *col = strchr(id, ':');
+        if (col) {
+            want_obs = (uint64_t)strtoull(id + 3, NULL, 10);
+            id = col + 1;
+        }
+    }
+    HWND fg = GetForegroundWindow();
+    int found = 0;
+    EnterCriticalSection(&g_ui_cache_cs);
+    if ((want_obs > 0 && want_obs != g_ui_obs_seq) ||
+        (g_ui_obs_hwnd && fg != g_ui_obs_hwnd)) {
+        LeaveCriticalSection(&g_ui_cache_cs);
+        if (out_err) snprintf(out_err, err_cap, "stale_element_ref: UIA snapshot or foreground window changed; call ui_tree again");
+        return 0;
+    }
+    for (int i = 0; i < g_ui_cache_count; ++i) {
+        UiElemCacheEntry *e = &g_ui_cache[i];
+        if (strcmp(e->id, id) != 0) continue;
+        if (e->runtime_id_count <= 0) {
+            if (out_err) snprintf(out_err, err_cap, "uia_runtime_id_unavailable: use coordinate fallback only after a fresh tree");
+            break;
+        }
+        if (out_runtime_id) memcpy(out_runtime_id, e->runtime_id,
+                                   sizeof(LONG) * (size_t)e->runtime_id_count);
+        if (out_count) *out_count = e->runtime_id_count;
+        if (out_invoke) *out_invoke = e->invoke_available;
+        if (out_scroll) *out_scroll = e->scroll_available;
+        found = 1;
+        break;
+    }
+    LeaveCriticalSection(&g_ui_cache_cs);
+    if (!found && out_err && !out_err[0]) snprintf(out_err, err_cap, "element_id_not_found: %s", id);
     return found;
 }
 
@@ -1485,6 +1539,10 @@ static int win32_ui_tree_uia_inproc(HWND target_hwnd, char *out_elems, size_t ou
         RECT rc;
         char enm[160];
         int interactive;
+        LONG runtime_id[16];
+        int runtime_id_count;
+        int invoke_available;
+        int scroll_available;
     } TmpUiaItem;
     TmpUiaItem *items = (TmpUiaItem *)calloc(120, sizeof(TmpUiaItem));
     int n_inter = 0, n_other = 0;
@@ -1534,6 +1592,40 @@ static int win32_ui_tree_uia_inproc(HWND target_hwnd, char *out_elems, size_t ou
                 HRESULT hr = IUIAutomationElement_get_CurrentBoundingRectangle(el, &rc);
                 (void)IUIAutomationElement_get_CurrentControlType(el, &ct);
 
+                LONG runtime_values[16] = {0};
+                int runtime_count = 0;
+                SAFEARRAY *runtime_array = NULL;
+                if (SUCCEEDED(IUIAutomationElement_GetRuntimeId(el, &runtime_array)) && runtime_array) {
+                    LONG lb = 0, ub = -1;
+                    if (SafeArrayGetDim(runtime_array) == 1 &&
+                        SUCCEEDED(SafeArrayGetLBound(runtime_array, 1, &lb)) &&
+                        SUCCEEDED(SafeArrayGetUBound(runtime_array, 1, &ub)) && ub >= lb) {
+                        LONG *rid_data = NULL;
+                        if (SUCCEEDED(SafeArrayAccessData(runtime_array, (void **)&rid_data)) && rid_data) {
+                            LONG rid_len = ub - lb + 1;
+                            if (rid_len > 16) rid_len = 16;
+                            if (rid_len > 0) {
+                                memcpy(runtime_values, rid_data, sizeof(LONG) * (size_t)rid_len);
+                                runtime_count = (int)rid_len;
+                            }
+                            (void)SafeArrayUnaccessData(runtime_array);
+                        }
+                    }
+                    SafeArrayDestroy(runtime_array);
+                }
+                int invoke_available = 0, scroll_available = 0;
+                IUnknown *pattern_unknown = NULL;
+                if (SUCCEEDED(IUIAutomationElement_GetCurrentPattern(el, UIA_InvokePatternId, &pattern_unknown)) && pattern_unknown) {
+                    invoke_available = 1;
+                    IUnknown_Release(pattern_unknown);
+                    pattern_unknown = NULL;
+                }
+                if (SUCCEEDED(IUIAutomationElement_GetCurrentPattern(el, UIA_ScrollPatternId, &pattern_unknown)) && pattern_unknown) {
+                    scroll_available = 1;
+                    IUnknown_Release(pattern_unknown);
+                    pattern_unknown = NULL;
+                }
+
                 int rw = rc.right - rc.left;
                 int rh = rc.bottom - rc.top;
                 if (SUCCEEDED(hn) && bname && bname[0] && SUCCEEDED(hr) && rw > 0 && rh > 0) {
@@ -1547,12 +1639,20 @@ static int win32_ui_tree_uia_inproc(HWND target_hwnd, char *out_elems, size_t ou
                             items[n_inter].rc = rc;
                             snprintf(items[n_inter].enm, sizeof(items[0].enm), "%s", enm);
                             items[n_inter].interactive = 1;
+                            memcpy(items[n_inter].runtime_id, runtime_values, sizeof(runtime_values));
+                            items[n_inter].runtime_id_count = runtime_count;
+                            items[n_inter].invoke_available = invoke_available;
+                            items[n_inter].scroll_available = scroll_available;
                             n_inter++;
                         } else if (n_other < 30) {
                             others[n_other].ct = ct;
                             others[n_other].rc = rc;
                             snprintf(others[n_other].enm, sizeof(others[0].enm), "%s", enm);
                             others[n_other].interactive = 0;
+                            memcpy(others[n_other].runtime_id, runtime_values, sizeof(runtime_values));
+                            others[n_other].runtime_id_count = runtime_count;
+                            others[n_other].invoke_available = invoke_available;
+                            others[n_other].scroll_available = scroll_available;
                             n_other++;
                         }
                     }
@@ -1573,12 +1673,16 @@ static int win32_ui_tree_uia_inproc(HWND target_hwnd, char *out_elems, size_t ou
                 int rh = items[i].rc.bottom - items[i].rc.top;
                 ui_cache_add(obs_id, target_hwnd, eid,
                              (int)items[i].rc.left, (int)items[i].rc.top,
-                             (int)items[i].rc.right, (int)items[i].rc.bottom, items[i].interactive);
+                             (int)items[i].rc.right, (int)items[i].rc.bottom, items[i].interactive,
+                             items[i].runtime_id, items[i].runtime_id_count,
+                             items[i].invoke_available, items[i].scroll_available);
                 int n = snprintf(out_elems + pos, out_cap - pos - 2,
-                                 "%s{\"id\":\"%s\",\"obs\":%llu,\"role\":\"%s\",\"name\":\"%.80s\",\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d}",
+                                 "%s{\"id\":\"%s\",\"obs\":%llu,\"role\":\"%s\",\"name\":\"%.80s\",\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d,\"invoke\":%s,\"scroll\":%s}",
                                  (added > 1) ? "," : "", eid, (unsigned long long)obs_id,
                                  uia_role_name(items[i].ct), items[i].enm,
-                                 (int)items[i].rc.left, (int)items[i].rc.top, rw, rh);
+                                 (int)items[i].rc.left, (int)items[i].rc.top, rw, rh,
+                                 items[i].invoke_available ? "true" : "false",
+                                 items[i].scroll_available ? "true" : "false");
                 if (n > 0) pos += (size_t)n;
             }
             out_elems[pos++] = ']';
@@ -2615,6 +2719,150 @@ static int verify_cursor_at(int x, int y, POINT *actual) {
     return 1;
 }
 
+static int win32_exec_uia_pattern(const char *action, const char *detail,
+                                      char *out_ev, size_t ev_cap) {
+    char element_ref[32] = {0};
+    char direction[16] = "down";
+    char magnitude[16] = "large";
+    LONG runtime_id[16] = {0};
+    int runtime_count = 0, invoke_available = 0, scroll_available = 0;
+    char lookup_error[192] = {0};
+    SAFEARRAY *runtime_array = NULL;
+    LONG *runtime_data = NULL;
+    IUIAutomation *uia = NULL;
+    IUIAutomationElement *element = NULL;
+    IUnknown *pattern_unknown = NULL;
+    IUIAutomationInvokePattern *invoke_pattern = NULL;
+    IUIAutomationScrollPattern *scroll_pattern = NULL;
+    HRESULT hr_co, hr = E_FAIL;
+    int did_co_init = 0;
+    int result = -1;
+
+    if (!action || !detail || !detail[0] ||
+        sscanf(detail, "%31[^|]|%15[^|]|%15s", element_ref, direction, magnitude) < 1 ||
+        !element_ref[0]) {
+        snprintf(out_ev, ev_cap, "uia_element_reference_required");
+        return -1;
+    }
+    if (is_lila_window_focused()) {
+        snprintf(out_ev, ev_cap, "focus_is_lila_chat: native UIA action refused while Lila has focus");
+        return -1;
+    }
+    if (!ui_cache_lookup_runtime(element_ref, runtime_id, &runtime_count,
+                                 &invoke_available, &scroll_available,
+                                 lookup_error, sizeof(lookup_error))) {
+        snprintf(out_ev, ev_cap, "%s", lookup_error[0] ? lookup_error : "uia_element_lookup_failed");
+        return -1;
+    }
+    if (strcmp(action, "invoke") == 0 && !invoke_available) {
+        snprintf(out_ev, ev_cap, "uia_invoke_pattern_unavailable: refresh ui_tree or use supported input fallback");
+        return -1;
+    }
+    if (strcmp(action, "uia_scroll") == 0 && !scroll_available) {
+        snprintf(out_ev, ev_cap, "uia_scroll_pattern_unavailable: refresh ui_tree or use supported input fallback");
+        return -1;
+    }
+
+    hr_co = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    if (SUCCEEDED(hr_co)) did_co_init = 1;
+    else if (hr_co != RPC_E_CHANGED_MODE) {
+        snprintf(out_ev, ev_cap, "uia_com_initialize_failed: 0x%08lx", (unsigned long)hr_co);
+        return -1;
+    }
+
+    hr = CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER,
+                          &IID_IUIAutomation, (void **)&uia);
+    if (FAILED(hr) || !uia) {
+        snprintf(out_ev, ev_cap, "uia_activation_failed: 0x%08lx", (unsigned long)hr);
+        goto cleanup;
+    }
+
+    runtime_array = SafeArrayCreateVector(VT_I4, 0, (ULONG)runtime_count);
+    if (!runtime_array) {
+        snprintf(out_ev, ev_cap, "uia_runtime_id_array_allocation_failed");
+        goto cleanup;
+    }
+    hr = SafeArrayAccessData(runtime_array, (void **)&runtime_data);
+    if (FAILED(hr) || !runtime_data) {
+        snprintf(out_ev, ev_cap, "uia_runtime_id_array_access_failed: 0x%08lx", (unsigned long)hr);
+        goto cleanup;
+    }
+    memcpy(runtime_data, runtime_id, sizeof(LONG) * (size_t)runtime_count);
+    (void)SafeArrayUnaccessData(runtime_array);
+    runtime_data = NULL;
+
+    hr = IUIAutomation_ElementFromRuntimeId(uia, runtime_array, &element);
+    SafeArrayDestroy(runtime_array);
+    runtime_array = NULL;
+    if (FAILED(hr) || !element) {
+        snprintf(out_ev, ev_cap, "uia_element_rebind_failed: 0x%08lx; call ui_tree again", (unsigned long)hr);
+        goto cleanup;
+    }
+
+    if (strcmp(action, "invoke") == 0) {
+        hr = IUIAutomationElement_GetCurrentPattern(element, UIA_InvokePatternId, &pattern_unknown);
+        if (SUCCEEDED(hr) && pattern_unknown) {
+            hr = IUnknown_QueryInterface(pattern_unknown, &IID_IUIAutomationInvokePattern,
+                                         (void **)&invoke_pattern);
+        }
+        if (SUCCEEDED(hr) && invoke_pattern) hr = IUIAutomationInvokePattern_Invoke(invoke_pattern);
+        if (FAILED(hr) || !invoke_pattern) {
+            snprintf(out_ev, ev_cap, "uia_invoke_failed: 0x%08lx", (unsigned long)hr);
+            goto cleanup;
+        }
+        g.last_action_ms = lila_hal_now_ms();
+        snprintf(out_ev, ev_cap, "UIA InvokePattern succeeded for %s", element_ref);
+        result = 0;
+    } else if (strcmp(action, "uia_scroll") == 0) {
+        ScrollAmount horizontal = ScrollAmount_NoAmount;
+        ScrollAmount vertical = ScrollAmount_NoAmount;
+        int large = (_stricmp(magnitude, "small") != 0);
+        if (_stricmp(direction, "down") == 0) {
+            vertical = large ? ScrollAmount_LargeIncrement : ScrollAmount_SmallIncrement;
+        } else if (_stricmp(direction, "up") == 0) {
+            vertical = large ? ScrollAmount_LargeDecrement : ScrollAmount_SmallDecrement;
+        } else if (_stricmp(direction, "right") == 0) {
+            horizontal = large ? ScrollAmount_LargeIncrement : ScrollAmount_SmallIncrement;
+        } else if (_stricmp(direction, "left") == 0) {
+            horizontal = large ? ScrollAmount_LargeDecrement : ScrollAmount_SmallDecrement;
+        } else {
+            snprintf(out_ev, ev_cap, "uia_scroll_direction_invalid: use up/down/left/right");
+            goto cleanup;
+        }
+        hr = IUIAutomationElement_GetCurrentPattern(element, UIA_ScrollPatternId, &pattern_unknown);
+        if (SUCCEEDED(hr) && pattern_unknown) {
+            hr = IUnknown_QueryInterface(pattern_unknown, &IID_IUIAutomationScrollPattern,
+                                         (void **)&scroll_pattern);
+        }
+        if (SUCCEEDED(hr) && scroll_pattern) {
+            hr = IUIAutomationScrollPattern_Scroll(scroll_pattern, horizontal, vertical);
+        }
+        if (FAILED(hr) || !scroll_pattern) {
+            snprintf(out_ev, ev_cap, "uia_scroll_failed: 0x%08lx", (unsigned long)hr);
+            goto cleanup;
+        }
+        g.last_action_ms = lila_hal_now_ms();
+        snprintf(out_ev, ev_cap, "UIA ScrollPattern succeeded for %s direction=%s size=%s",
+                 element_ref, direction, magnitude);
+        result = 0;
+    } else {
+        snprintf(out_ev, ev_cap, "uia_pattern_action_unknown: %s", action);
+    }
+
+cleanup:
+    if (scroll_pattern) IUIAutomationScrollPattern_Release(scroll_pattern);
+    if (invoke_pattern) IUIAutomationInvokePattern_Release(invoke_pattern);
+    if (pattern_unknown) IUnknown_Release(pattern_unknown);
+    if (element) IUIAutomationElement_Release(element);
+    if (runtime_array) {
+        if (runtime_data) (void)SafeArrayUnaccessData(runtime_array);
+        SafeArrayDestroy(runtime_array);
+    }
+    if (uia) IUIAutomation_Release(uia);
+    if (did_co_init) CoUninitialize();
+    return result;
+}
+
 static int win32_exec_os_act(const char *action, const char *detail, char *out_ev, size_t ev_cap) {
     int ax = 0, ay = 0;
     char txt[512] = {0};
@@ -2629,6 +2877,10 @@ static int win32_exec_os_act(const char *action, const char *detail, char *out_e
             snprintf(txt, sizeof(txt), "%s", dsrc);
         }
     }
+    if (strcmp(action, "invoke") == 0 || strcmp(action, "uia_scroll") == 0) {
+        return win32_exec_uia_pattern(action, txt, out_ev, ev_cap);
+    }
+
     int vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
     int vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
     int vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
