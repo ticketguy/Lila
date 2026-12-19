@@ -19,7 +19,7 @@
 extern "C" {
 #endif
 
-#define LILA_INFER_MAX_TOOL_CALLS 4
+#define LILA_INFER_MAX_TOOL_CALLS 12
 
 #define LILA_INFER_CAP_STREAMING    (1u << 0)
 #define LILA_INFER_CAP_NATIVE_TOOLS (1u << 1)
