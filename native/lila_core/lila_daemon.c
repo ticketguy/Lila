@@ -1263,8 +1263,8 @@ static int run_chat_with_tools_ex(
     prepare_chat_capability_context(d, user_text, cap_ctx, 2048);
     snprintf(cur_prompt, 24576,
              "%s\n\n[EXECUTION CONTRACT] For tasks requiring tools, first emit a complete structured plan using "
-             "one <tool_call>{\\"tool\\":\\"task_plan\\",\\"target\\":\\"Step description\\","
-             "\\"content\\":\\"Observable expected outcome\\"}</tool_call> per step (up to 12). "
+             "one <tool_call>{\"tool\":\"task_plan\",\"target\":\"Step description\","
+             "\"content\":\"Observable expected outcome\"}</tool_call> per step (up to 12). "
              "target is the action/step description; content is a concrete outcome observable in app state, "
              "UI Automation, a screenshot, API response, receipt or file state. Do not mix plan calls and actions "
              "in one response. After each step, inspect fresh evidence and call task_verify with target=<one-based step> "

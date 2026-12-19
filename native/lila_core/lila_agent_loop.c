@@ -495,7 +495,7 @@ void lila_agent_task_build_directive(
                 ? "Tools executed. Confirm the objective is fully satisfied from the observed state, or execute the next step."
                 : "The tool call(s) above have ALREADY been executed with the results shown. Do NOT call the same tool again; reply concisely to the user now (or only call a different remaining tool if still required).";
         }
-    }}
+    }
 
     snprintf(out, cap,
              "%s[AGENT ENGINE | state=%s | phase=%s | round=%u/%u | recoveries=%u/%u%s | fg=%.64s]\n"
