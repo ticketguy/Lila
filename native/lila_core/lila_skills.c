@@ -215,11 +215,14 @@ int lila_skills_author(
 
     /* Sandbox verification run (--self-test) */
     const char *interp = (strcmp(slang, "sh") == 0) ? "/bin/sh" : "python3";
+    const char *sandbox_script = "/tmp/lila_skill_verify.py";
     const char *argv[4] = { interp, spath, "--self-test", NULL };
     LilaExecRequest req;
     memset(&req, 0, sizeof(req));
     req.argv = argv;
-    req.cwd = sb->skills_dir;
+    req.cwd = NULL;
+    req.ro_bind_source = spath;
+    req.ro_bind_target = sandbox_script;
     req.timeout_ms = 8000u;
     req.max_bytes = 8192u;
     req.require_bwrap = 0;
