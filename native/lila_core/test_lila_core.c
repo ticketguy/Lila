@@ -833,8 +833,14 @@ static void test_agent_execution_engine(void) {
         "PASS: old step evidence is still not current") == -1);
     assert(lila_agent_task_can_claim_done(&tp, "Done", &needs_verify) == 0);
     assert(needs_verify == 1);
+    assert(tp.completion_verified == 0);
+    LilaAgentObservation tp_step2 = { 1, 0, 0, 0, 1, LILA_FAIL_NONE, 1400, "Web",
+                                      "Second-step search result is the requested item" };
+    assert(lila_agent_task_observe_and_evaluate(&tp, &tp_step2, 1400) == LILA_DECIDE_ADVANCE);
     assert(lila_agent_task_verify_step(&tp, 1, 1,
-        "PASS: reusing the previous step's evidence") == -1);
+        "PASS: fresh second-step result title and destination match") == 1);
+    assert(tp.current_step == 2 && tp.steps[1].status == 2);
+    assert(lila_agent_task_can_claim_done(&tp, "Done", &needs_verify) == 1);
     assert(tp.completion_verified == 1);
 
     LilaAgentTask tp_stale;
