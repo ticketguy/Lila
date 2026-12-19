@@ -1419,7 +1419,16 @@ static int run_chat_with_tools_ex(
             break;
         }
 
-        /* Planning is a separate phase: no actions dispatch in the same
+#ifndef _WIN32
+        fprintf(stderr, "[Lila test trace] round=%d calls=%d finish=%s error=%s\\n",
+                round, res->tool_call_count, res->finish_reason, res->error);
+        for (int di = 0; di < res->tool_call_count; ++di) {
+            fprintf(stderr, "[Lila test trace] call[%d]=%s target=%s content=%.80s id=%s\\n",
+                    di, res->tool_calls[di].tool, res->tool_calls[di].target,
+                    res->tool_calls[di].content, res->tool_calls[di].call_id);
+        }
+#endif
+                /* Planning is a separate phase: no actions dispatch in the same
            model batch as a plan, and verification is a single-call boundary. */
         int plan_calls = 0, action_calls = 0, verify_calls = 0, plan_invalid = 0;
         for (int pi = 0; pi < res->tool_call_count; ++pi) {
