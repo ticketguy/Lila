@@ -39,6 +39,8 @@ typedef struct LilaExecRequest {
     size_t             max_bytes;  /* max captured stdout+stderr bytes (default 65536) */
     uint64_t           mem_limit_mb; /* optional RLIMIT_AS cap in MiB (0 = default 512 MiB) */
     int                require_bwrap; /* 1 = fail closed if bwrap unavailable */
+    const char        *ro_bind_source; /* optional host file exposed read-only inside bwrap */
+    const char        *ro_bind_target; /* absolute path visible to the child inside bwrap */
 } LilaExecRequest;
 
 typedef struct LilaExecResult {

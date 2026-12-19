@@ -132,7 +132,7 @@ static int inf_json_get_int(const char *json, const char *key, int def_val) {
 }
 
 /* Extracts up to LILA_INFER_MAX_TOOL_CALLS <tool_call>...</tool_call> blocks */
-static void extract_xml_tool_calls(char *text, LilaInferResult *res) {
+static void extract_xml_tool_calls(char *text, LilaInferResult *res, uint64_t request_id) {
     if (!text || !res) return;
     const char *cursor = text;
     while (res->tool_call_count < LILA_INFER_MAX_TOOL_CALLS) {
@@ -155,6 +155,13 @@ static void extract_xml_tool_calls(char *text, LilaInferResult *res) {
             (void)inf_json_get_string(body, "path", tc->target, sizeof(tc->target));
         }
         (void)inf_json_get_string(body, "content", tc->content, sizeof(tc->content));
+        if (!inf_json_get_string(body, "call_id", tc->call_id, sizeof(tc->call_id))) {
+            (void)inf_json_get_string(body, "id", tc->call_id, sizeof(tc->call_id));
+        }
+        if (!tc->call_id[0] && request_id) {
+            snprintf(tc->call_id, sizeof(tc->call_id), "asi-%016llx-%02d",
+                     (unsigned long long)request_id, res->tool_call_count);
+        }
         if (tc->tool[0]) {
             res->tool_call_count++;
         }
@@ -353,7 +360,7 @@ static int asi_vt_chat(
     out_res->prefix_reused = st.prefix_reused;
     out_res->cancelled     = st.cancelled;
     if (rc == 0) {
-        extract_xml_tool_calls(out_res->text, out_res);
+        extract_xml_tool_calls(out_res->text, out_res, params ? params->request_id : 0u);
         snprintf(out_res->finish_reason, sizeof(out_res->finish_reason), "%s",
                  out_res->tool_call_count > 0 ? "tool_calls" : (st.cancelled ? "cancelled" : "stop"));
     } else {
@@ -804,7 +811,7 @@ static int build_oai_request_body(
             "ask_user (pause and ask the user a clear question when blocked, an OS/app handler is not configured, or multiple approaches exist), "
             "sensa_media (inspect audio/video/image media via Sensa), "
             "device_sense (use local PC or paired device camera as external eyes [eyes:local, eyes:phone, eyes:phone_live, eyes:phone_stop], speakers as mouth [mouth:local, mouth:phone with text], mic as ears [ears:local, ears:phone], or list sensory devices). "
-            "Blue Knight Closed-Loop Rule: ALWAYS execute user actions directly using your tools (NEVER tell the user to press keys, click buttons, or do steps manually). "
+            "Internal agent controls: task_plan declares action steps and concrete observable expected outcomes before any action; task_verify compares the active expected outcome against fresh evidence using PASS: evidence or FAIL: reason. These controls are handled by the agent engine; never mix them with OS actions in the same tool batch. Prefer device_act local:invoke for UI elements exposing InvokePattern and local:uia_scroll for a supported ScrollPattern before coordinate input. Blue Knight Closed-Loop Rule: ALWAYS execute user actions directly using your tools (NEVER tell the user to press keys, click buttons, or do steps manually). "
             "Check-First Rule: Before opening any app, file, URL, or starting a task afresh, ALWAYS check if it is already open or available first (host_control(list_windows), host_processes, ui_tree, or host_files). If the app/window is already open, focus and reuse it (host_control(focus_window)) instead of launching a duplicate. "
             "NEVER guess with host_open when asked to interact with an open app or unfamiliar OS/device — Observe first (ui_tree + screen_observe), then Act (device_act by 'el_N' element ID or keys / host_control), then Verify before reporting completion. "
             "For music/media playback, prefer host_control(media_play_pause) or host_open(\\\"spotify\\\") / spotify: URI rather than opening open.spotify.com in a browser. Never repeat an action that already returned ok:true. "
@@ -839,11 +846,13 @@ static int build_oai_request_body(
     if (!params || params->enable_tools) {
         o += (size_t)snprintf(out_buf + o, out_cap - o,
             ",\"tools\":["
+            "{\"type\":\"function\",\"function\":{\"name\":\"task_plan\",\"description\":\"Declare one sequential task step before any action; target=step description, content=concrete observable expected outcome.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}}}, "
+            "{\"type\":\"function\",\"function\":{\"name\":\"task_verify\",\"description\":\"Verify the active planned step against the latest evidence; target=one-based step number, content=PASS: specific observed evidence or FAIL: reason. Call alone, not with another action.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}}}, "
             "{\"type\":\"function\",\"function\":{\"name\":\"host_control\",\"description\":\"Control host OS windows, media, volume, or brightness (target=minimize_window|maximize_window|close_window|swap_window|list_windows|focus_window|volume_set|volume_up|volume_down|volume_mute|media_next|media_prev|media_play_pause|brightness_set|brightness_up|brightness_down, content=window title or 0-100).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
             "{\"type\":\"function\",\"function\":{\"name\":\"host_open\",\"description\":\"Open a host OS app (e.g. 'explorer', 'notepad', 'calc'), URL, or file path on the user's machine.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
             "{\"type\":\"function\",\"function\":{\"name\":\"ui_tree\",\"description\":\"Inspect the live UI accessibility/window tree of the foreground or target window (target=foreground|uia|<window_title>), returning JSON elements {role,name,x,y,w,h} for precise clicking and verification.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
             "{\"type\":\"function\",\"function\":{\"name\":\"screen_observe\",\"description\":\"Capture the live host screen (target=full or window:<title>) so you can visually see what is on screen and verify actions.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"device_act\",\"description\":\"Perform a safe gated OS or paired-device action (target=local:click|local:double_click|local:right_click|local:move|local:drag|local:type|local:key|local:scroll|local:clipboard_set|local:clipboard_get|local:batch|<device_id>:<action>, content=x,y,text, x1,y1,x2,y2 for drag, or pipe-separated sequence for local:batch e.g. 'focus:Brave | wait:100 | key:Ctrl+t | wait:80 | type:youtube.com | key:Enter'). Prefer local:batch for multi-step UI sequences instead of 1 micro-action per turn. Respects dry-run preview, Double-Esc kill switch, and human input priority.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
+            "{\"type\":\"function\",\"function\":{\"name\":\"device_act\",\"description\":\"Perform a safe gated OS or paired-device action (target=local:click|local:double_click|local:right_click|local:move|local:drag|local:type|local:key|local:scroll|local:invoke|local:uia_scroll|local:clipboard_set|local:clipboard_get|local:batch|<device_id>:<action>, content=x,y,text, x1,y1,x2,y2 for drag, or pipe-separated sequence for local:batch e.g. 'focus:Brave | wait:100 | key:Ctrl+t | wait:80 | type:youtube.com | key:Enter'). Prefer local:batch for multi-step UI sequences instead of 1 micro-action per turn. Respects dry-run preview, Double-Esc kill switch, and human input priority.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
             "{\"type\":\"function\",\"function\":{\"name\":\"host_files\",\"description\":\"Search user folders (Downloads, Desktop, Documents, Pictures, Videos, Music) recursively or any custom path/drive (e.g. C:\\\\Workstation) for files/images (target=path or filename query, content=optional 'attach').\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
             "{\"type\":\"function\",\"function\":{\"name\":\"web_search\",\"description\":\"Search the live web and return top results.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
             "{\"type\":\"function\",\"function\":{\"name\":\"web_fetch\",\"description\":\"Fetch and extract text from an http:// or https:// URL.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
@@ -984,7 +993,12 @@ static int oai_vt_chat(
         if (!st->tacc[i].name[0]) continue;
         LilaInferToolCall *tc = &out_res->tool_calls[out_res->tool_call_count];
         snprintf(tc->tool, sizeof(tc->tool), "%s", st->tacc[i].name);
-        snprintf(tc->call_id, sizeof(tc->call_id), "%s", st->tacc[i].id);
+        if (st->tacc[i].id[0]) {
+            snprintf(tc->call_id, sizeof(tc->call_id), "%s", st->tacc[i].id);
+        } else if (params && params->request_id) {
+            snprintf(tc->call_id, sizeof(tc->call_id), "native-%016llx-%02d",
+                     (unsigned long long)params->request_id, out_res->tool_call_count);
+        }
         if (!inf_json_get_string(st->tacc[i].args, "target", tc->target, sizeof(tc->target))) {
             if (!inf_json_get_string(st->tacc[i].args, "path", tc->target, sizeof(tc->target))) {
                 (void)inf_json_get_string(st->tacc[i].args, "file", tc->target, sizeof(tc->target));
@@ -999,7 +1013,7 @@ static int oai_vt_chat(
 
     /* Fallback if model emitted <tool_call>...</tool_call> inside text */
     if (out_res->tool_call_count == 0) {
-        extract_xml_tool_calls(out_res->text, out_res);
+        extract_xml_tool_calls(out_res->text, out_res, params ? params->request_id : 0u);
     }
 
     uint64_t t_end = lila_hal_now_ms();
@@ -1251,6 +1265,8 @@ static int build_ant_request_body(
     if (!params || params->enable_tools) {
         o += (size_t)snprintf(out_buf + o, out_cap - o,
             ",\"tools\":["
+            "{\"name\":\"task_plan\",\"description\":\"Declare one sequential task step before any action; target=step description, content=concrete observable expected outcome.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}}, "
+            "{\"name\":\"task_verify\",\"description\":\"Verify the active planned step against fresh evidence; target=one-based step number, content=PASS: specific observed evidence or FAIL: reason. Call alone, not with another action.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}}, "
             "{\"name\":\"sandbox_write\",\"description\":\"Write a file inside Lila's isolated sandbox directory.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}},"
             "{\"name\":\"sandbox_run\",\"description\":\"Run a command inside Lila's isolated sandbox directory.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
             "{\"name\":\"artifact_create\",\"description\":\"Save a finished deliverable artifact for the user to open on Windows.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}},"
@@ -1268,7 +1284,7 @@ static int build_ant_request_body(
             "{\"name\":\"file_edit\",\"description\":\"Edit a workspace file using old\\n<<<REPLACE>>>\\nnew in content (requires owner approval).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}},"
             "{\"name\":\"schedule_task\",\"description\":\"Schedule a background autonomous task (target=reminder|health_watch|file_watch|device_watch, content=target_or_message).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}},"
             "{\"name\":\"ui_control\",\"description\":\"Control the Lila Island UI and Phone Companion (target=summon|dismiss|tuck|untuck|close_drawer|toast|focus_tab|mute|unmute|start_highlight|highlight_region|annotate|set_theme|set_palette|new_chat|send_to_companion|send_file_to_companion; content=message, tab system|hub|devices|capabilities|harness|tasks, region, 'x,y,w,h|label' for annotate 'Show me' teaching overlay, theme auto|dark|light, palette sandstone|turquoise|dahlia|burgundy|magnolia|mossy, message text, or PC file path to send to Phone Companion).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
-            "{\"name\":\"device_act\",\"description\":\"Perform a safe gated OS or paired-device action (target=local:click|local:double_click|local:right_click|local:move|local:drag|local:type|local:key|local:scroll|local:clipboard_set|local:clipboard_get|local:batch|<device_id>:<action>, content=x,y,text, x1,y1,x2,y2 for drag, or pipe-separated sequence for local:batch e.g. 'focus:Brave | wait:100 | key:Ctrl+t | wait:80 | type:youtube.com | key:Enter'). Prefer local:batch for multi-step UI sequences instead of 1 micro-action per turn. Respects dry-run preview, Double-Esc kill switch, and human input priority.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
+            "{\"name\":\"device_act\",\"description\":\"Perform a safe gated OS or paired-device action (target=local:click|local:double_click|local:right_click|local:move|local:drag|local:type|local:key|local:scroll|local:invoke|local:uia_scroll|local:clipboard_set|local:clipboard_get|local:batch|<device_id>:<action>, content=x,y,text, x1,y1,x2,y2 for drag, or pipe-separated sequence for local:batch e.g. 'focus:Brave | wait:100 | key:Ctrl+t | wait:80 | type:youtube.com | key:Enter'). Prefer local:batch for multi-step UI sequences instead of 1 micro-action per turn. Respects dry-run preview, Double-Esc kill switch, and human input priority.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
             "{\"name\":\"skill_author\",\"description\":\"Skill Book: author and sandbox-verify a new reusable Python/sh skill (target=name or name:sh, content=script supporting --self-test).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}},"
             "{\"name\":\"skill_run\",\"description\":\"Run a sandbox-verified skill (target=name for sandbox, or target=name@host to promote & run natively on the host OS device, content=optional arg).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
             "{\"name\":\"harness_diagnose\",\"description\":\"Inspect recent before/after change journal, verified skills, and live action status to diagnose root causes of any failure.\",\"input_schema\":{\"type\":\"object\",\"properties\":{}}},"
@@ -1397,7 +1413,12 @@ static int ant_vt_chat(
         if (!st->tacc[i].name[0]) continue;
         LilaInferToolCall *tc = &out_res->tool_calls[out_res->tool_call_count];
         snprintf(tc->tool, sizeof(tc->tool), "%s", st->tacc[i].name);
-        snprintf(tc->call_id, sizeof(tc->call_id), "%s", st->tacc[i].id);
+        if (st->tacc[i].id[0]) {
+            snprintf(tc->call_id, sizeof(tc->call_id), "%s", st->tacc[i].id);
+        } else if (params && params->request_id) {
+            snprintf(tc->call_id, sizeof(tc->call_id), "native-%016llx-%02d",
+                     (unsigned long long)params->request_id, out_res->tool_call_count);
+        }
         if (!inf_json_get_string(st->tacc[i].args, "target", tc->target, sizeof(tc->target))) {
             if (!inf_json_get_string(st->tacc[i].args, "path", tc->target, sizeof(tc->target))) {
                 (void)inf_json_get_string(st->tacc[i].args, "file", tc->target, sizeof(tc->target));
@@ -1410,7 +1431,7 @@ static int ant_vt_chat(
     }
     free(st);
     if (out_res->tool_call_count == 0) {
-        extract_xml_tool_calls(out_res->text, out_res);
+        extract_xml_tool_calls(out_res->text, out_res, params ? params->request_id : 0u);
     }
 
     uint64_t t_end = lila_hal_now_ms();

@@ -58,6 +58,9 @@ typedef struct {
     char     expected_outcome[192];
     int      status; /* 0=pending, 1=active, 2=done, 3=failed */
     unsigned retries;
+    unsigned actions_dispatched;
+    int      requires_ui_frame;
+    char     verification_evidence[192];
 } LilaTaskStep;
 
 typedef struct {
@@ -137,6 +140,11 @@ int lila_agent_task_add_step(
     const char *desc,
     const char *expected_outcome
 );
+
+/* Completes only the active planned step after usable evidence is available.
+   Returns 1=pass, 0=observed failure, -1=invalid step/evidence, -2=needs fresh UI frame. */
+int lila_agent_task_verify_step(LilaAgentTask *t, size_t step_index,
+                                int passed, const char *evidence);
 
 uint64_t lila_agent_task_begin_action(
     LilaAgentTask *t,

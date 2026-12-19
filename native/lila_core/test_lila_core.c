@@ -159,12 +159,12 @@ static void *mock_oai_thread(void *arg) {
 
         const char *sse1 =
             "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
-            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"function\":{\"name\":\"sandbox_write\",\"arguments\":\"{\\\"target\\\":\\\"oai_test.txt\\\",\\\"content\\\":\\\"hello-oai\\\"}\"}}]}}]}\n\n"
-            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":1,\"id\":\"call_2\",\"function\":{\"name\":\"bash\",\"arguments\":\"{\\\"target\\\":\\\"id\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n"
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"plan_1\",\"function\":{\"name\":\"task_plan\",\"arguments\":\"{\\\"target\\\":\\\"Create oai_test.txt and run bash\\\",\\\"content\\\":\\\"The file is created and the requested command returns output after approval.\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n"
             "data: [DONE]\n\n";
         const char *sse2 =
             "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
-            "data: {\"choices\":[{\"delta\":{\"content\":\"All done safely.\"},\"finish_reason\":\"stop\"}]}\n\n"
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"function\":{\"name\":\"sandbox_write\",\"arguments\":\"{\\\"target\\\":\\\"oai_test.txt\\\",\\\"content\\\":\\\"hello-oai\\\"}\"}}]}}]}\n\n"
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":1,\"id\":\"call_2\",\"function\":{\"name\":\"bash\",\"arguments\":\"{\\\"target\\\":\\\"id\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n"
             "data: [DONE]\n\n";
         const char *out = (r == 0) ? sse1 : sse2;
         (void)send(cli, out, strlen(out), 0);
@@ -226,7 +226,7 @@ static void test_openai_compat_and_policy_orchestration(void) {
              tok, strlen(cbody), cbody);
     assert(lila_daemon_handle_http(d, req, strlen(req), resp, 65536) > 0);
     assert(strstr(resp, "200 OK") != NULL);
-    assert(strstr(resp, "All done safely.") != NULL);
+    assert(strstr(resp, "approval") != NULL);
     assert(strstr(resp, "\"tool\":\"sandbox_write\"") != NULL);
     assert(strstr(resp, "\"status\":\"ok\"") != NULL);
     assert(strstr(resp, "\"tool\":\"bash\"") != NULL);
@@ -256,17 +256,21 @@ static void *mock_ant_thread(void *arg) {
 
         const char *sse1 =
             "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+            "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"plan_1\",\"name\":\"task_plan\"}}\n\n"
+            "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"target\\\":\\\"Create ant_test.txt and run uname\\\",\\\"content\\\":\\\"The file is created and uname returns output after approval.\\\"}\"}}\n\n"
+            "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
+            "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}\n\n"
+        ;
+        const char *sse2 =
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
             "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"sandbox_write\"}}\n\n"
             "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"target\\\":\\\"ant_test.txt\\\",\\\"content\\\":\\\"hello-claude\\\"}\"}}\n\n"
             "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
             "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_2\",\"name\":\"bash\"}}\n\n"
             "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"target\\\":\\\"uname\\\"}\"}}\n\n"
             "data: {\"type\":\"content_block_stop\",\"index\":1}\n\n"
-            "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}\n\n";
-        const char *sse2 =
-            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
-            "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Claude finished safely.\"}}\n\n"
-            "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n";
+            "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}\n\n"
+        ;
         const char *out = (r == 0) ? sse1 : sse2;
         (void)send(cli, out, strlen(out), 0);
         close(cli);
@@ -324,7 +328,7 @@ static void test_anthropic_direct_and_policy_orchestration(void) {
              tok, strlen(cbody), cbody);
     assert(lila_daemon_handle_http(d, req, strlen(req), resp, 65536) > 0);
     assert(strstr(resp, "200 OK") != NULL);
-    assert(strstr(resp, "Claude finished safely.") != NULL);
+    assert(strstr(resp, "approval") != NULL);
     assert(strstr(resp, "\"tool\":\"sandbox_write\"") != NULL);
     assert(strstr(resp, "\"status\":\"ok\"") != NULL);
     assert(strstr(resp, "\"tool\":\"bash\"") != NULL);
@@ -740,7 +744,7 @@ static void test_agent_execution_engine(void) {
 
     /* Post-action observation confirms screen state */
     (void)lila_agent_task_begin_action(&t, "screen_observe", "full", "", 0);
-    LilaAgentObservation obs3 = { 1, 1, 1, 0, 0, LILA_FAIL_NONE, 0, "Spotify", "Captured JPEG screen=1920x1080" };
+    LilaAgentObservation obs3 = { 1, 1, 1, 0, 0, LILA_FAIL_NONE, 1900, "Spotify", "Captured JPEG screen=1920x1080" };
     LilaLoopDecision d3 = lila_agent_task_observe_and_evaluate(&t, &obs3, 1900);
     assert(d3 == LILA_DECIDE_ADVANCE);
     assert(lila_agent_task_can_claim_done(&t, "Now playing Like This on Spotify.", &needs_verify) == 1);
@@ -775,6 +779,16 @@ static void test_agent_execution_engine(void) {
     assert(lila_agent_task_can_claim_done(&t2b, "Verified on screen.", &needs_verify) == 1);
     assert(t2b.state == LILA_AGENT_VERIFIED);
 
+    /* 2b-1. Missing frame timestamps are not accepted as fresh post-action observations. */
+    LilaAgentTask t2_missing_frame;
+    lila_agent_task_init(&t2_missing_frame, 23, "Verify UI state", LILA_EXEC_ADAPTIVE, 5000);
+    (void)lila_agent_task_begin_action(&t2_missing_frame, "device_act", "local:click", "el_2", 0);
+    assert(lila_agent_task_observe_and_evaluate(&t2_missing_frame, &act_ok, 5100) == LILA_DECIDE_VERIFY);
+    LilaAgentObservation missing_frame = { 1, 1, 1, 0, 0, LILA_FAIL_NONE, 0, "Spotify", "Captured frame without timestamp" };
+    assert(lila_agent_task_observe_and_evaluate(&t2_missing_frame, &missing_frame, 5200) == LILA_DECIDE_VERIFY);
+    assert(t2_missing_frame.verified_after_last_act == 0);
+    assert(t2_missing_frame.last_obs_fresh == 0);
+
     /* 2c. Failed-state completion loophole: second plain-text Done without recovery must NEVER return 1 */
     LilaAgentTask t2c;
     lila_agent_task_init(&t2c, 21, "Click broken", LILA_EXEC_ADAPTIVE, 3000);
@@ -791,10 +805,96 @@ static void test_agent_execution_engine(void) {
     LilaAgentTask t2d;
     lila_agent_task_init(&t2d, 22, "Edit file", LILA_EXEC_ADAPTIVE, 4000);
     LilaAgentObservation app_obs = { 1, 0, 0, 0, 1, LILA_FAIL_NONE, 0, "", "approval_pending" };
-    assert(lila_agent_task_observe_and_evaluate(&t2d, &app_obs, 4100) == LILA_DECIDE_ADVANCE);
+    assert(lila_agent_task_observe_and_evaluate(&t2d, &app_obs, 4100) == LILA_DECIDE_ESCALATE);
     assert(t2d.state == LILA_AGENT_PENDING_APPROVAL);
     assert(lila_agent_task_can_claim_done(&t2d, "Done", &needs_verify) == 0);
     assert(t2d.completion_verified == 0);
+
+    /* 2e. Planned steps advance only after explicit semantic verification. */
+    LilaAgentTask tp;
+    lila_agent_task_init(&tp, 24, "Play a requested track", LILA_EXEC_PLANNED, 1000);
+    assert(lila_agent_task_add_step(&tp, "Play the requested track in Spotify",
+        "The requested track title and artist are shown as the active playing item") == 0);
+    assert(lila_agent_task_add_step(&tp, "Cross-check the requested track metadata",
+        "A fresh search result matches the requested title and artist") == 0);
+    assert(tp.step_count == 2);
+    assert(lila_agent_task_can_claim_done(&tp, "Done", &needs_verify) == 0 && needs_verify == 1);
+    (void)lila_agent_task_begin_action(&tp, "device_act", "local:click", "el_3", 0);
+    LilaAgentObservation tp_action = { 1, 1, 0, 1, 0, LILA_FAIL_NONE, 0, "Spotify",
+                                       "Clicked play control; action acknowledged" };
+    assert(lila_agent_task_observe_and_evaluate(&tp, &tp_action, 1100) == LILA_DECIDE_VERIFY);
+    (void)lila_agent_task_begin_action(&tp, "screen_observe", "full", "", 0);
+    LilaAgentObservation tp_frame = { 1, 1, 1, 0, 0, LILA_FAIL_NONE, 1300, "Spotify",
+                                      "UIA tree and frame: active item is the requested track" };
+    assert(lila_agent_task_observe_and_evaluate(&tp, &tp_frame, 1300) == LILA_DECIDE_ADVANCE);
+    assert(tp.post_act_frame_seen == 1 && tp.last_obs_fresh == 1);
+    assert(tp.current_step == 0 && tp.steps[0].status == 1);
+    assert(lila_agent_task_verify_step(&tp, 0, 1,
+        "PASS: UIA tree and fresh frame show the requested title as active") == 1);
+    assert(tp.current_step == 1 && tp.steps[0].status == 2);
+    /* Step 2 cannot reuse step 1's screenshot/receipt to pass without an action. */
+    assert(lila_agent_task_verify_step(&tp, 1, 1,
+        "PASS: reusing the previous step's evidence") == -1);
+    (void)lila_agent_task_begin_action(&tp, "web_search", "step two query", "", 0);
+    assert(lila_agent_task_verify_step(&tp, 1, 1,
+        "PASS: old step evidence is still not current") == -1);
+    assert(lila_agent_task_can_claim_done(&tp, "Done", &needs_verify) == 0);
+    assert(needs_verify == 1);
+    assert(tp.completion_verified == 0);
+    LilaAgentObservation tp_step2 = { 1, 0, 0, 0, 0, LILA_FAIL_NONE, 1400, "Web",
+                                      "Second-step search result is the requested item" };
+    assert(lila_agent_task_observe_and_evaluate(&tp, &tp_step2, 1400) == LILA_DECIDE_ADVANCE);
+    assert(lila_agent_task_verify_step(&tp, 1, 1,
+        "PASS: fresh second-step result title and destination match") == 1);
+    assert(tp.current_step == 2 && tp.steps[1].status == 2);
+    assert(lila_agent_task_can_claim_done(&tp, "Done", &needs_verify) == 1);
+    assert(tp.completion_verified == 1);
+
+    /* A non-UI lookup after a UI click must not satisfy the same step's UI freshness gate. */
+    LilaAgentTask tp_mixed;
+    lila_agent_task_init(&tp_mixed, 27, "Choose the requested control", LILA_EXEC_PLANNED, 3000);
+    assert(lila_agent_task_add_step(&tp_mixed, "Open the requested control",
+                                    "The target control is visibly open") == 0);
+    (void)lila_agent_task_begin_action(&tp_mixed, "device_act", "local:click", "el_5", 0);
+    LilaAgentObservation mixed_ui_action = { 1, 1, 0, 1, 0, LILA_FAIL_NONE, 0, "Target App",
+                                              "UI click dispatched" };
+    assert(lila_agent_task_observe_and_evaluate(&tp_mixed, &mixed_ui_action, 3100) == LILA_DECIDE_VERIFY);
+    (void)lila_agent_task_begin_action(&tp_mixed, "web_search", "unrelated lookup", "", 0);
+    LilaAgentObservation mixed_web = { 1, 0, 0, 0, 0, LILA_FAIL_NONE, 0, "Web",
+                                       "Lookup returned a result" };
+    assert(lila_agent_task_observe_and_evaluate(&tp_mixed, &mixed_web, 3200) == LILA_DECIDE_ADVANCE);
+    assert(lila_agent_task_verify_step(&tp_mixed, 0, 1,
+        "PASS: the target control is open") == -2);
+    (void)lila_agent_task_begin_action(&tp_mixed, "screen_observe", "full", "", 0);
+    LilaAgentObservation mixed_frame = { 1, 1, 1, 0, 0, LILA_FAIL_NONE, 3400, "Target App",
+                                         "Fresh frame shows the target control open" };
+    assert(lila_agent_task_observe_and_evaluate(&tp_mixed, &mixed_frame, 3400) == LILA_DECIDE_ADVANCE);
+    assert(lila_agent_task_verify_step(&tp_mixed, 0, 1,
+        "PASS: fresh frame shows the target control open") == 1);
+
+    LilaAgentTask tp_stale;
+    lila_agent_task_init(&tp_stale, 25, "Play a track", LILA_EXEC_PLANNED, 2000);
+    assert(lila_agent_task_add_step(&tp_stale, "Play a track", "Requested track is active") == 0);
+    (void)lila_agent_task_begin_action(&tp_stale, "device_act", "local:click", "el_2", 0);
+    assert(lila_agent_task_observe_and_evaluate(&tp_stale, &tp_action, 2100) == LILA_DECIDE_VERIFY);
+    tp_stale.last_obs.ok = 1;
+    tp_stale.last_obs_fresh = 1;
+    snprintf(tp_stale.last_obs.evidence, sizeof(tp_stale.last_obs.evidence), "click acknowledged");
+    assert(lila_agent_task_verify_step(&tp_stale, 0, 1, "PASS: I think it worked") == -2);
+
+    /* Non-UI steps also require a dispatched action and a fresh tool result. */
+    LilaAgentTask t_nonui;
+    lila_agent_task_init(&t_nonui, 26, "Look up an item", LILA_EXEC_PLANNED, 2500);
+    assert(lila_agent_task_add_step(&t_nonui, "Search for the requested item",
+                                    "The result set contains the requested item") == 0);
+    (void)lila_agent_task_begin_action(&t_nonui, "web_search", "item query", "", 0);
+    LilaAgentObservation web_obs = { 1, 0, 0, 0, 0, LILA_FAIL_NONE, 0, "Web",
+                                      "Search result contains the requested item" };
+    assert(lila_agent_task_observe_and_evaluate(&t_nonui, &web_obs, 2600) == LILA_DECIDE_ADVANCE);
+    assert(t_nonui.current_step == 0 && t_nonui.steps[0].status == 1);
+    assert(t_nonui.verified_after_last_act == 1);
+    assert(lila_agent_task_verify_step(&t_nonui, 0, 1,
+        "PASS: result title and destination match the requested item") == 1);
 
     /* 3. Planned execution + unconfigured handler immediate escalation */
     LilaAgentTask t3;
@@ -803,6 +903,10 @@ static void test_agent_execution_engine(void) {
     LilaAgentObservation uncfg = { 0, 1, 0, 0, 0, LILA_FAIL_NONE, 0, "Desktop", "ShellExecuteW_failed: mailto:..." };
     assert(lila_agent_task_observe_and_evaluate(&t3, &uncfg, 3100) == LILA_DECIDE_ESCALATE);
     assert(t3.last_failure == LILA_FAIL_UNCONFIGURED_HANDLER);
+
+    char directive[2048];
+    lila_agent_task_build_directive(&t, LILA_DECIDE_ADVANCE, "", directive, sizeof(directive));
+    assert(strstr(directive, "read-only scrolling") != NULL);
 
     char js[1024];
     lila_agent_task_to_json(&t, js, sizeof(js));

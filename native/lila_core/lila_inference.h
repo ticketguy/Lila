@@ -19,7 +19,7 @@
 extern "C" {
 #endif
 
-#define LILA_INFER_MAX_TOOL_CALLS 4
+#define LILA_INFER_MAX_TOOL_CALLS 12
 
 #define LILA_INFER_CAP_STREAMING    (1u << 0)
 #define LILA_INFER_CAP_NATIVE_TOOLS (1u << 1)
@@ -71,6 +71,7 @@ typedef struct {
     int         enable_tools;
     const char *image_base64;        /* optional base64 PNG for vision-capable models */
     int         parallel_worker;     /* 1 = use lock-free parallel ASI session */
+    uint64_t    request_id;           /* stable across retries of this inference turn */
     void      (*on_stream_action)(const char *tool, const char *target, const char *content, void *ctx);
     void       *stream_action_ctx;
     void      (*on_thought)(const char *utf8_piece, size_t len, void *ctx);

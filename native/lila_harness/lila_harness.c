@@ -307,7 +307,7 @@ static int exec_tool_now(LilaHarness *h, const char *tool, const char *target_ar
         argv[argc] = NULL;
         if (argc == 0) return -1;
 
-        LilaExecRequest req = { argv, sbox_dir, 10000u, out_cap > 1 ? (out_cap - 1) : 0, 512u, 0 };
+        LilaExecRequest req = { argv, sbox_dir, 10000u, out_cap > 1 ? (out_cap - 1) : 0, 512u, 0, NULL, NULL };
         LilaExecResult res;
         int rc = lila_sandbox_exec(&req, out_buf, out_cap, &res);
         record_trace(h, tool, (rc == 0 && res.exit_code == 0 && !res.timed_out) ? "ok" : "error",
@@ -422,7 +422,7 @@ static int exec_tool_now(LilaHarness *h, const char *tool, const char *target_ar
             NULL
         };
         const char *argv_lnx[] = { "ps", "-eo", "pid,comm,%cpu,%mem", "--sort=-%cpu", NULL };
-        LilaExecRequest req = { is_wsl_env() ? argv_wsl : argv_lnx, NULL, 8000u, out_cap > 1 ? (out_cap - 1) : 0, 512u, 0 };
+        LilaExecRequest req = { is_wsl_env() ? argv_wsl : argv_lnx, NULL, 8000u, out_cap > 1 ? (out_cap - 1) : 0, 512u, 0, NULL, NULL };
         LilaExecResult res;
         int rc = lila_sandbox_exec(&req, out_buf, out_cap, &res);
         record_trace(h, tool, (rc == 0 && res.exit_code == 0) ? "ok" : "error",
@@ -456,7 +456,7 @@ static int exec_tool_now(LilaHarness *h, const char *tool, const char *target_ar
         char *raw = (char *)calloc(1, 65536);
         if (!raw) return -1;
         const char *argv[] = { "curl", "-sSL", "--max-time", "8", "--max-filesize", "262144", "-A", "Lila/2.7", url, NULL };
-        LilaExecRequest req = { argv, NULL, 10000u, 65535u, 512u, 0 };
+        LilaExecRequest req = { argv, NULL, 10000u, 65535u, 512u, 0, NULL, NULL };
         LilaExecResult res;
         int rc = lila_sandbox_exec(&req, raw, 65536, &res);
         if (rc == 0 && res.exit_code == 0 && raw[0]) {
@@ -482,11 +482,11 @@ static int exec_tool_now(LilaHarness *h, const char *tool, const char *target_ar
         int rc = -1;
         if (content_arg && content_arg[0]) {
             const char *argv[] = { "grep", "-rnI", "--max-count=30", content_arg, dir, NULL };
-            LilaExecRequest req = { argv, NULL, 8000u, out_cap > 1 ? (out_cap - 1) : 0, 512u, 0 };
+            LilaExecRequest req = { argv, NULL, 8000u, out_cap > 1 ? (out_cap - 1) : 0, 512u, 0, NULL, NULL };
             rc = lila_sandbox_exec(&req, out_buf, out_cap, &res);
         } else {
             const char *argv[] = { "find", dir, "-maxdepth", "3", "-type", "f", NULL };
-            LilaExecRequest req = { argv, NULL, 8000u, out_cap > 1 ? (out_cap - 1) : 0, 512u, 0 };
+            LilaExecRequest req = { argv, NULL, 8000u, out_cap > 1 ? (out_cap - 1) : 0, 512u, 0, NULL, NULL };
             rc = lila_sandbox_exec(&req, out_buf, out_cap, &res);
         }
         if (rc == 0 && !out_buf[0]) snprintf(out_buf, out_cap, "no_matches");
@@ -584,7 +584,7 @@ static int exec_tool_now(LilaHarness *h, const char *tool, const char *target_ar
         argv[argc] = NULL;
         if (argc == 0) return -1;
 
-        LilaExecRequest req = { argv, NULL, 10000u, out_cap > 1 ? (out_cap - 1) : 0, 512u, 0 };
+        LilaExecRequest req = { argv, NULL, 10000u, out_cap > 1 ? (out_cap - 1) : 0, 512u, 0, NULL, NULL };
         LilaExecResult res;
         int rc = lila_sandbox_exec(&req, out_buf, out_cap, &res);
         record_trace(h, tool, (rc == 0 && res.exit_code == 0 && !res.timed_out) ? "ok" : "error",

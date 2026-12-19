@@ -1,0 +1,37 @@
+name: Native C11 validation
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  core-tests:
+    name: Linux core and module tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run native tests
+        working-directory: native
+        run: make test
+
+  windows-island-build:
+    name: Windows UI Automation and island compile
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.13.0
+      - name: Cross-compile Windows island
+        working-directory: native
+        shell: bash
+        run: |
+          zig cc -target x86_64-windows-gnu -O3 -std=c11 -Wall -Wextra -Werror -Wl,--subsystem,windows \
+            lila_island/lila_island_win32.c lila_island/lila_island_render.c \
+            lila_island/lila_schannel.c lila_island/lila_ui_state.c \
+            lila_island/lila_qr.c lila_island/lila_companion_srv.c \
+            lila_core/lila_oia.c -o lila_island.exe \
+            -lgdi32 -luser32 -lshell32 -lcomdlg32 -ladvapi32 -lcrypt32 \
+            -lsecur32 -lws2_32 -lwinmm -lole32 -loleaut32 -luuid -lm

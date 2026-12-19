@@ -1147,6 +1147,29 @@ static uint64_t fnv1a_action_id(int ti, const char *tool, const char *target, co
     return h ? h : 1ULL;
 }
 
+/* Provider call IDs are stable across a replay of the same tool-call envelope.
+   Use them for dispatch deduplication without suppressing a later, intentional
+   repeat that has a new call ID. */
+static uint64_t fnv1a_call_id(const char *call_id) {
+    uint64_t h = 14695981039346656037ULL;
+    const unsigned char *s = (const unsigned char *)(call_id ? call_id : "");
+    for (; *s; ++s) {
+        h ^= (uint64_t)(*s);
+        h *= 1099511628211ULL;
+    }
+    return h ? h : 1ULL;
+}
+
+static int starts_with_ci(const char *s, const char *prefix) {
+    if (!s || !prefix) return 0;
+    while (*prefix) {
+        if (!*s || tolower((unsigned char)*s) != tolower((unsigned char)*prefix)) return 0;
+        ++s;
+        ++prefix;
+    }
+    return 1;
+}
+
 typedef struct ConnIo ConnIo;
 
 static void sync_agent_task_and_emit(LilaDaemon *d, const LilaAgentTask *t, int parallel_worker, ConnIo *sse_io) {
@@ -1238,7 +1261,17 @@ static int run_chat_with_tools_ex(
     }
 
     prepare_chat_capability_context(d, user_text, cap_ctx, 2048);
-    snprintf(cur_prompt, 24576, "%s", user_text);
+    snprintf(cur_prompt, 24576,
+             "%s\n\n[EXECUTION CONTRACT] For tasks requiring tools, first emit a complete structured plan using "
+             "one <tool_call>{\"tool\":\"task_plan\",\"target\":\"Step description\","
+             "\"content\":\"Observable expected outcome\"}</tool_call> per step (up to 12). "
+             "target is the action/step description; content is a concrete outcome observable in app state, "
+             "UI Automation, a screenshot, API response, receipt or file state. Do not mix plan calls and actions "
+             "in one response. After each step, inspect fresh evidence and call task_verify with target=<one-based step> "
+             "and content='PASS: <specific observed evidence>' or 'FAIL: <what was not observed>'. "
+             "Never mark a step complete from an input/tool acknowledgement alone; never put later actions in the "
+             "same response as task_verify.",
+             user_text);
 
     size_t tj_len = 0;
     if (out_tools_json && out_tools_cap > 4) {
@@ -1273,7 +1306,7 @@ static int run_chat_with_tools_ex(
         pthread_mutex_unlock(&d->state_mu);
 #endif
     }
-    lila_agent_task_init(&task, tid, user_text, LILA_EXEC_ADAPTIVE, lila_hal_now_ms());
+    lila_agent_task_init(&task, tid, user_text, LILA_EXEC_PLANNED, lila_hal_now_ms());
     sync_agent_task_and_emit(d, &task, parallel_worker, sse_io);
 
     for (int round = 0; round < 24; ++round) {
@@ -1289,6 +1322,7 @@ static int run_chat_with_tools_ex(
         ip.temperature = 0.55f;
         ip.enable_tools = 1;
         ip.parallel_worker = parallel_worker;
+        ip.request_id = (task.task_id * 0x9e3779b97f4a7c15ULL) ^ ((uint64_t)round + 1u);
         ip.on_stream_action = NULL;
         ip.stream_action_ctx = NULL;
         ip.on_thought = parallel_worker ? NULL : on_thought_stream_cb;
@@ -1329,6 +1363,18 @@ static int run_chat_with_tools_ex(
             attached_frame_ms > task.last_action_ms) {
             task.post_act_frame_seen = 1;
             task.last_frame_ms = attached_frame_ms;
+            task.last_obs.frame_ms = attached_frame_ms;
+            task.last_obs.ok = 1;
+            task.last_obs_fresh = 1;
+            {
+                size_t evlen = strlen(task.last_obs.evidence);
+                if (evlen + 1 < sizeof(task.last_obs.evidence)) {
+                    snprintf(task.last_obs.evidence + evlen,
+                             sizeof(task.last_obs.evidence) - evlen,
+                             " | fresh_screen_frame_ms=%llu",
+                             (unsigned long long)attached_frame_ms);
+                }
+            }
         }
         if (!parallel_worker) {
             lila_infer_set_transient_context(d->infer, NULL);
@@ -1373,6 +1419,58 @@ static int run_chat_with_tools_ex(
             break;
         }
 
+                /* Planning is a separate phase: no actions dispatch in the same
+           model batch as a plan, and verification is a single-call boundary. */
+        int plan_calls = 0, action_calls = 0, verify_calls = 0, plan_invalid = 0;
+        for (int pi = 0; pi < res->tool_call_count; ++pi) {
+            const LilaInferToolCall *ptc = &res->tool_calls[pi];
+            if (!ptc->tool[0]) continue;
+            if (strcmp(ptc->tool, "task_plan") == 0) {
+                plan_calls++;
+                if (task.step_count == 0) {
+                    if (!ptc->target[0] || !ptc->content[0] ||
+                        lila_agent_task_add_step(&task, ptc->target, ptc->content) != 0) plan_invalid = 1;
+                }
+            } else if (strcmp(ptc->tool, "task_verify") == 0) {
+                verify_calls++;
+            } else {
+                action_calls++;
+            }
+        }
+        if (plan_invalid) {
+            memset(task.steps, 0, sizeof(task.steps));
+            task.step_count = 0;
+            task.current_step = 0;
+            sync_agent_task_and_emit(d, &task, parallel_worker, sse_io);
+            snprintf(cur_prompt, 24576,
+                     "[INVALID PLAN] No tool was executed. Supply up to %d non-empty task_plan calls. "
+                     "Every step needs a description in target and an observable expected outcome in content.",
+                     LILA_AGENT_MAX_STEPS);
+            continue;
+        }
+        if (plan_calls > 0 && (action_calls > 0 || verify_calls > 0)) {
+            sync_agent_task_and_emit(d, &task, parallel_worker, sse_io);
+            snprintf(cur_prompt, 24576,
+                     "[PLAN BOUNDARY] No tool was executed. Emit the complete task_plan by itself; do not "
+                     "combine task_plan with action calls or task_verify. Retry the plan only.");
+            continue;
+        }
+        if (verify_calls > 0 && (verify_calls != 1 || action_calls > 0)) {
+            snprintf(cur_prompt, 24576,
+                     "[VERIFICATION BOUNDARY] No action was executed. Emit exactly one task_verify call by itself; "
+                     "do not combine verification with another verification or any later action.");
+            continue;
+        }
+        if (action_calls > 0 && task.step_count == 0) {
+            snprintf(cur_prompt, 24576,
+                     "[PLAN REQUIRED — NO TOOL WAS EXECUTED] This task needs tools but has no accepted plan. "
+                     "Emit task_plan calls only, one per step, with a concrete observable expected outcome. "
+                     "The limit is %d steps. No actions are allowed until the plan is accepted.",
+                     LILA_AGENT_MAX_STEPS);
+            continue;
+        }
+        int plan_only = (plan_calls > 0 && action_calls == 0 && verify_calls == 0 && task.step_count > 0);
+
         if (res->tool_call_count <= 0 || *use_cancel) {
             if (!*use_cancel) {
                 int needs_verify = 0;
@@ -1412,15 +1510,72 @@ static int run_chat_with_tools_ex(
         int used_os_mutating_act = 0;
 
         int ask_user_break = 0;
+        int task_verify_break = 0;
         for (int ti = 0; ti < res->tool_call_count; ++ti) {
             const LilaInferToolCall *tc = &res->tool_calls[ti];
             if (!tc->tool[0]) continue;
+            if (strcmp(tc->tool, "task_plan") == 0) continue;
+            if (strcmp(tc->tool, "task_verify") == 0) {
+                int step_no = atoi(tc->target);
+                const char *claim = tc->content;
+                int passed = 0;
+                if (starts_with_ci(claim, "PASS:")) {
+                    passed = 1;
+                    claim += 5;
+                } else if (starts_with_ci(claim, "FAIL:")) {
+                    claim += 5;
+                } else {
+                    claim = "";
+                }
+                while (*claim == ' ' || *claim == '\t' || *claim == '\r' || *claim == '\n') claim++;
+                int vrc = (step_no > 0)
+                    ? lila_agent_task_verify_step(&task, (size_t)(step_no - 1), passed, claim)
+                    : -1;
+                char eclaim[512] = {0}, eexpected[512] = {0};
+                if (step_no > 0 && (size_t)(step_no - 1) < task.step_count) {
+                    json_escape(task.steps[step_no - 1].verification_evidence, eclaim, sizeof(eclaim));
+                    json_escape(task.steps[step_no - 1].expected_outcome, eexpected, sizeof(eexpected));
+                }
+                const char *reason = (vrc == -2) ? "fresh_post_action_observation_required"
+                                    : (vrc == 0) ? "expected_outcome_not_observed"
+                                    : (vrc < 0) ? "invalid_step_or_missing_evidence" : "";
+                if (vrc == 1) {
+                    snprintf(exec_out, 16384,
+                             "{\"ok\":true,\"verified\":true,\"step\":%d,\"expected\":\"%s\",\"evidence\":\"%s\"}",
+                             step_no, eexpected, eclaim);
+                } else {
+                    snprintf(exec_out, 16384,
+                             "{\"ok\":false,\"verified\":false,\"step\":%d,\"error\":\"%s\"}",
+                             step_no, reason);
+                    had_error = 1;
+                    had_real_error = 1;
+                    round_failure = LILA_FAIL_UNEXPECTED_STATE;
+                }
+                {
+                    int cn = snprintf(combined_results + cr_len, sizeof(combined_results) - cr_len,
+                                      "<tool_result tool=\"task_verify\" target=\"%d\" status=\"%s\">%.450s</tool_result>\n",
+                                      step_no, (vrc == 1) ? "verified" : "not_verified", exec_out);
+                    if (cn > 0) cr_len += (size_t)cn;
+                }
+                task_verify_break = 1;
+                break;
+            }
             int is_dedup_once = (strcmp(tc->tool, "host_open") == 0 ||
                                  strcmp(tc->tool, "ui_control") == 0 ||
                                  strcmp(tc->tool, "artifact_create") == 0 ||
                                  strcmp(tc->tool, "subagent_spawn") == 0);
-            uint64_t exp_id = is_dedup_once ? fnv1a_action_id(ti, tc->tool, tc->target, tc->content) : 0u;
+            uint64_t exp_id = tc->call_id[0]
+                ? fnv1a_call_id(tc->call_id)
+                : (is_dedup_once ? fnv1a_action_id(ti, tc->tool, tc->target, tc->content) : 0u);
             if (lila_agent_task_begin_action(&task, tc->tool, tc->target, tc->content, exp_id) == 0) {
+                if (cr_len + 256 < sizeof(combined_results)) {
+                    int cn = snprintf(combined_results + cr_len, sizeof(combined_results) - cr_len,
+                                      "<tool_result tool=\"%.31s\" target=\"%.127s\" status=\"duplicate_suppressed\">"
+                                      "This provider tool-call ID was already dispatched in this task; it was not executed again. "
+                                      "Inspect the latest state and continue without replaying this call.</tool_result>\n",
+                                      tc->tool, tc->target);
+                    if (cn > 0) cr_len += (size_t)cn;
+                }
                 continue;
             }
             sync_agent_task_and_emit(d, &task, parallel_worker, sse_io);
@@ -2098,10 +2253,32 @@ static int run_chat_with_tools_ex(
                                   tc->tool, tc->target, st_label, exec_out);
                 if (cn > 0) cr_len += (size_t)cn;
             }
+            /* Approval is a hard boundary: do not execute later tool calls
+               from the same model batch until the owner has decided. */
+            if (hrc == 1) break;
         }
 
         if (ask_user_break) {
             break;
+        }
+        if (plan_only) {
+            task.state = LILA_AGENT_PLANNING;
+            snprintf(task.phase_label, sizeof(task.phase_label), "Structured plan accepted — starting first step");
+            sync_agent_task_and_emit(d, &task, parallel_worker, sse_io);
+            lila_agent_task_build_directive(&task, LILA_DECIDE_ADVANCE,
+                                            "Plan accepted. No actions were dispatched in the planning turn.",
+                                            cur_prompt, 24576);
+            prev_used_vision_act = 0;
+            continue;
+        }
+        if (task_verify_break) {
+            sync_agent_task_and_emit(d, &task, parallel_worker, sse_io);
+            LilaLoopDecision vdec = (round_failure == LILA_FAIL_NONE)
+                ? LILA_DECIDE_ADVANCE
+                : ((task.state == LILA_AGENT_VERIFYING) ? LILA_DECIDE_VERIFY : LILA_DECIDE_RECOVER);
+            lila_agent_task_build_directive(&task, vdec, combined_results, cur_prompt, 24576);
+            prev_used_vision_act = 0;
+            continue;
         }
 
         LilaAgentObservation obs;
