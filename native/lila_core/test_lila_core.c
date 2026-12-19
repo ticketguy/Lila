@@ -159,12 +159,11 @@ static void *mock_oai_thread(void *arg) {
 
         const char *sse1 =
             "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
-            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"function\":{\"name\":\"sandbox_write\",\"arguments\":\"{\\\"target\\\":\\\"oai_test.txt\\\",\\\"content\\\":\\\"hello-oai\\\"}\"}}]}}]}\n\n"
-            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":1,\"id\":\"call_2\",\"function\":{\"name\":\"bash\",\"arguments\":\"{\\\"target\\\":\\\"id\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n"
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"plan_1\",\"function\":{\"name\":\"task_plan\",\"arguments\":\"{\\\"target\\\":\\\"Create oai_test.txt and run bash\\\",\\\"content\\\":\\\"The file is created and the requested command returns output after approval.\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n"
             "data: [DONE]\n\n";
         const char *sse2 =
             "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
-            "data: {\"choices\":[{\"delta\":{\"content\":\"All done safely.\"},\"finish_reason\":\"stop\"}]}\n\n"
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"function\":{\"name\":\"sandbox_write\",\"arguments\":\"{\\\"target\\\":\\\"oai_test.txt\\\",\\\"content\\\":\\\"hello-oai\\\"}\"}},{\"index\":1,\"id\":\"call_2\",\"function\":{\"name\":\"bash\",\"arguments\":\"{\\\"target\\\":\\\"id\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n"
             "data: [DONE]\n\n";
         const char *out = (r == 0) ? sse1 : sse2;
         (void)send(cli, out, strlen(out), 0);
@@ -226,7 +225,7 @@ static void test_openai_compat_and_policy_orchestration(void) {
              tok, strlen(cbody), cbody);
     assert(lila_daemon_handle_http(d, req, strlen(req), resp, 65536) > 0);
     assert(strstr(resp, "200 OK") != NULL);
-    assert(strstr(resp, "All done safely.") != NULL);
+    assert(strstr(resp, "approval") != NULL);
     assert(strstr(resp, "\"tool\":\"sandbox_write\"") != NULL);
     assert(strstr(resp, "\"status\":\"ok\"") != NULL);
     assert(strstr(resp, "\"tool\":\"bash\"") != NULL);
@@ -256,17 +255,21 @@ static void *mock_ant_thread(void *arg) {
 
         const char *sse1 =
             "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+            "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"plan_1\",\"name\":\"task_plan\"}}\n\n"
+            "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"target\\\":\\\"Create ant_test.txt and run uname\\\",\\\"content\\\":\\\"The file is created and uname returns output after approval.\\\"}\"}}\n\n"
+            "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
+            "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}\n\n"
+        ;
+        const char *sse2 =
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
             "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"sandbox_write\"}}\n\n"
             "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"target\\\":\\\"ant_test.txt\\\",\\\"content\\\":\\\"hello-claude\\\"}\"}}\n\n"
             "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
             "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_2\",\"name\":\"bash\"}}\n\n"
             "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"target\\\":\\\"uname\\\"}\"}}\n\n"
             "data: {\"type\":\"content_block_stop\",\"index\":1}\n\n"
-            "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}\n\n";
-        const char *sse2 =
-            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
-            "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Claude finished safely.\"}}\n\n"
-            "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n";
+            "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}\n\n"
+        ;
         const char *out = (r == 0) ? sse1 : sse2;
         (void)send(cli, out, strlen(out), 0);
         close(cli);
@@ -324,7 +327,7 @@ static void test_anthropic_direct_and_policy_orchestration(void) {
              tok, strlen(cbody), cbody);
     assert(lila_daemon_handle_http(d, req, strlen(req), resp, 65536) > 0);
     assert(strstr(resp, "200 OK") != NULL);
-    assert(strstr(resp, "Claude finished safely.") != NULL);
+    assert(strstr(resp, "approval") != NULL);
     assert(strstr(resp, "\"tool\":\"sandbox_write\"") != NULL);
     assert(strstr(resp, "\"status\":\"ok\"") != NULL);
     assert(strstr(resp, "\"tool\":\"bash\"") != NULL);
