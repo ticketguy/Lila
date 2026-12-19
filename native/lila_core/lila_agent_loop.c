@@ -154,6 +154,11 @@ uint64_t lila_agent_task_begin_action(
     if (t->mode == LILA_EXEC_PLANNED && t->current_step < t->step_count &&
         t->steps[t->current_step].status == 1) {
         t->steps[t->current_step].actions_dispatched++;
+        if (strcmp(tool, "device_act") == 0 ||
+            strcmp(tool, "host_control") == 0 ||
+            strcmp(tool, "host_open") == 0) {
+            t->steps[t->current_step].requires_ui_frame = 1;
+        }
     }
     /* Any new action invalidates evidence gathered for the previous action. */
     t->last_obs_fresh = 0;
@@ -194,9 +199,8 @@ int lila_agent_task_verify_step(
 
     /* A desktop dispatch acknowledgement is not an outcome. Require a fresh
        observation newer than the most recent action before semantic verification. */
-    if (t->any_os_ui_acted &&
-        !(t->verified_after_last_act ||
-          (t->post_act_frame_seen && t->last_frame_ms > t->last_action_ms))) {
+    if (step->requires_ui_frame &&
+        !(t->post_act_frame_seen && t->last_frame_ms > t->last_action_ms)) {
         t->state = LILA_AGENT_VERIFYING;
         t->completion_verified = 0;
         safe_copy(t->phase_label, sizeof(t->phase_label), "Fresh post-action evidence required");

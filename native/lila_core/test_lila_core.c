@@ -843,6 +843,28 @@ static void test_agent_execution_engine(void) {
     assert(lila_agent_task_can_claim_done(&tp, "Done", &needs_verify) == 1);
     assert(tp.completion_verified == 1);
 
+    /* A non-UI lookup after a UI click must not satisfy the same step's UI freshness gate. */
+    LilaAgentTask tp_mixed;
+    lila_agent_task_init(&tp_mixed, 27, "Choose the requested control", LILA_EXEC_PLANNED, 3000);
+    assert(lila_agent_task_add_step(&tp_mixed, "Open the requested control",
+                                    "The target control is visibly open") == 0);
+    (void)lila_agent_task_begin_action(&tp_mixed, "device_act", "local:click", "el_5", 0);
+    LilaAgentObservation mixed_ui_action = { 1, 1, 0, 1, 0, LILA_FAIL_NONE, 0, "Target App",
+                                              "UI click dispatched" };
+    assert(lila_agent_task_observe_and_evaluate(&tp_mixed, &mixed_ui_action, 3100) == LILA_DECIDE_VERIFY);
+    (void)lila_agent_task_begin_action(&tp_mixed, "web_search", "unrelated lookup", "", 0);
+    LilaAgentObservation mixed_web = { 1, 0, 0, 0, 0, LILA_FAIL_NONE, 0, "Web",
+                                       "Lookup returned a result" };
+    assert(lila_agent_task_observe_and_evaluate(&tp_mixed, &mixed_web, 3200) == LILA_DECIDE_ADVANCE);
+    assert(lila_agent_task_verify_step(&tp_mixed, 0, 1,
+        "PASS: the target control is open") == -2);
+    (void)lila_agent_task_begin_action(&tp_mixed, "screen_observe", "full", "", 0);
+    LilaAgentObservation mixed_frame = { 1, 1, 1, 0, 0, LILA_FAIL_NONE, 3400, "Target App",
+                                         "Fresh frame shows the target control open" };
+    assert(lila_agent_task_observe_and_evaluate(&tp_mixed, &mixed_frame, 3400) == LILA_DECIDE_ADVANCE);
+    assert(lila_agent_task_verify_step(&tp_mixed, 0, 1,
+        "PASS: fresh frame shows the target control open") == 1);
+
     LilaAgentTask tp_stale;
     lila_agent_task_init(&tp_stale, 25, "Play a track", LILA_EXEC_PLANNED, 2000);
     assert(lila_agent_task_add_step(&tp_stale, "Play a track", "Requested track is active") == 0);
