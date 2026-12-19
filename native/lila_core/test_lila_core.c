@@ -740,7 +740,7 @@ static void test_agent_execution_engine(void) {
 
     /* Post-action observation confirms screen state */
     (void)lila_agent_task_begin_action(&t, "screen_observe", "full", "", 0);
-    LilaAgentObservation obs3 = { 1, 1, 1, 0, 0, LILA_FAIL_NONE, 0, "Spotify", "Captured JPEG screen=1920x1080" };
+    LilaAgentObservation obs3 = { 1, 1, 1, 0, 0, LILA_FAIL_NONE, 1900, "Spotify", "Captured JPEG screen=1920x1080" };
     LilaLoopDecision d3 = lila_agent_task_observe_and_evaluate(&t, &obs3, 1900);
     assert(d3 == LILA_DECIDE_ADVANCE);
     assert(lila_agent_task_can_claim_done(&t, "Now playing Like This on Spotify.", &needs_verify) == 1);
@@ -775,6 +775,16 @@ static void test_agent_execution_engine(void) {
     assert(lila_agent_task_can_claim_done(&t2b, "Verified on screen.", &needs_verify) == 1);
     assert(t2b.state == LILA_AGENT_VERIFIED);
 
+    /* 2b-1. Missing frame timestamps are not accepted as fresh post-action observations. */
+    LilaAgentTask t2_missing_frame;
+    lila_agent_task_init(&t2_missing_frame, 23, "Verify UI state", LILA_EXEC_ADAPTIVE, 5000);
+    (void)lila_agent_task_begin_action(&t2_missing_frame, "device_act", "local:click", "el_2", 0);
+    assert(lila_agent_task_observe_and_evaluate(&t2_missing_frame, &act_ok, 5100) == LILA_DECIDE_VERIFY);
+    LilaAgentObservation missing_frame = { 1, 1, 1, 0, 0, LILA_FAIL_NONE, 0, "Spotify", "Captured frame without timestamp" };
+    assert(lila_agent_task_observe_and_evaluate(&t2_missing_frame, &missing_frame, 5200) == LILA_DECIDE_VERIFY);
+    assert(t2_missing_frame.verified_after_last_act == 0);
+    assert(t2_missing_frame.last_obs_fresh == 0);
+
     /* 2c. Failed-state completion loophole: second plain-text Done without recovery must NEVER return 1 */
     LilaAgentTask t2c;
     lila_agent_task_init(&t2c, 21, "Click broken", LILA_EXEC_ADAPTIVE, 3000);
@@ -791,7 +801,7 @@ static void test_agent_execution_engine(void) {
     LilaAgentTask t2d;
     lila_agent_task_init(&t2d, 22, "Edit file", LILA_EXEC_ADAPTIVE, 4000);
     LilaAgentObservation app_obs = { 1, 0, 0, 0, 1, LILA_FAIL_NONE, 0, "", "approval_pending" };
-    assert(lila_agent_task_observe_and_evaluate(&t2d, &app_obs, 4100) == LILA_DECIDE_ADVANCE);
+    assert(lila_agent_task_observe_and_evaluate(&t2d, &app_obs, 4100) == LILA_DECIDE_ESCALATE);
     assert(t2d.state == LILA_AGENT_PENDING_APPROVAL);
     assert(lila_agent_task_can_claim_done(&t2d, "Done", &needs_verify) == 0);
     assert(t2d.completion_verified == 0);
@@ -803,6 +813,10 @@ static void test_agent_execution_engine(void) {
     LilaAgentObservation uncfg = { 0, 1, 0, 0, 0, LILA_FAIL_NONE, 0, "Desktop", "ShellExecuteW_failed: mailto:..." };
     assert(lila_agent_task_observe_and_evaluate(&t3, &uncfg, 3100) == LILA_DECIDE_ESCALATE);
     assert(t3.last_failure == LILA_FAIL_UNCONFIGURED_HANDLER);
+
+    char directive[2048];
+    lila_agent_task_build_directive(&t, LILA_DECIDE_ADVANCE, "", directive, sizeof(directive));
+    assert(strstr(directive, "read-only scrolling") != NULL);
 
     char js[1024];
     lila_agent_task_to_json(&t, js, sizeof(js));

@@ -2598,6 +2598,23 @@ static void glide_cursor_to(int tx, int ty, int duration_ms) {
     }
 }
 
+/* Never click, drag or scroll on an assumed pointer position. Verify the
+   desktop's actual cursor location, with a single bounded SetCursorPos
+   correction when the normal glide/input path misses. */
+static int verify_cursor_at(int x, int y, POINT *actual) {
+    POINT p = {0, 0};
+    if (InterlockedCompareExchange(&g.act_killed, 1, 1) == 1) return 0;
+    if (!GetCursorPos(&p) || abs(p.x - x) > 2 || abs(p.y - y) > 2) {
+        if (InterlockedCompareExchange(&g.act_killed, 1, 1) == 1) return 0;
+        if (!SetCursorPos(x, y)) return 0;
+        Sleep(20);
+        if (!GetCursorPos(&p)) return 0;
+    }
+    if (abs(p.x - x) > 2 || abs(p.y - y) > 2) return 0;
+    if (actual) *actual = p;
+    return 1;
+}
+
 static int win32_exec_os_act(const char *action, const char *detail, char *out_ev, size_t ev_cap) {
     int ax = 0, ay = 0;
     char txt[512] = {0};
@@ -2644,28 +2661,31 @@ static int win32_exec_os_act(const char *action, const char *detail, char *out_e
         mv.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
         UINT sent_mv = SendInput(1, &mv, sizeof(INPUT));
         Sleep(55); /* Hover settle for Chromium/Electron targets */
-        POINT actual = { ax, ay };
-        if (GetCursorPos(&actual) && (abs(actual.x - ax) > 12 || abs(actual.y - ay) > 12)) {
-            SetCursorPos(ax, ay);
-            Sleep(20);
-            GetCursorPos(&actual);
+        POINT actual = {0, 0};
+        if (!verify_cursor_at(ax, ay, &actual)) {
+            snprintf(out_ev, ev_cap,
+                     "cursor_target_unverified: target=(%d,%d) move_sent=%u",
+                     ax, ay, (unsigned)sent_mv);
+            return -1;
         }
         if (strcmp(action, "click") == 0) {
             INPUT clk[2];
             memset(clk, 0, sizeof(clk));
             clk[0].type = INPUT_MOUSE; clk[0].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
             clk[1].type = INPUT_MOUSE; clk[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
-            UINT s1 = SendInput(1, &clk[0], sizeof(INPUT));
-            Sleep(20);
-            UINT s2 = SendInput(1, &clk[1], sizeof(INPUT));
-            if (s1 != 1 || s2 != 1) {
-                snprintf(out_ev, ev_cap, "sendinput_blocked_by_os: click s1=%u s2=%u", (unsigned)s1, (unsigned)s2);
+            UINT sc = SendInput(2, clk, sizeof(INPUT));
+            if (sc != 2) {
+                INPUT release = {0};
+                release.type = INPUT_MOUSE;
+                release.mi.dwFlags = MOUSEEVENTF_LEFTUP;
+                (void)SendInput(1, &release, sizeof(INPUT));
+                snprintf(out_ev, ev_cap, "sendinput_blocked_by_os: click sent=%u", (unsigned)sc);
                 return -1;
             }
             show_cursor_fx(ax, ay, 0, 0, el_ref[0] ? el_ref : "Click", 0);
             snprintf(out_ev, ev_cap, "Clicked %s target=(%d,%d) actual=(%d,%d) sendinput=%u obs=%llu",
                      el_ref[0] ? el_ref : "xy", ax, ay, (int)actual.x, (int)actual.y,
-                     (unsigned)(sent_mv + s1 + s2), (unsigned long long)ref_obs);
+                     (unsigned)(sent_mv + sc), (unsigned long long)ref_obs);
         } else if (strcmp(action, "double_click") == 0) {
             INPUT clk[4];
             memset(clk, 0, sizeof(clk));
@@ -2675,9 +2695,14 @@ static int win32_exec_os_act(const char *action, const char *detail, char *out_e
             clk[3].type = INPUT_MOUSE; clk[3].mi.dwFlags = MOUSEEVENTF_LEFTUP;
             UINT s1 = SendInput(2, &clk[0], sizeof(INPUT));
             Sleep(35);
-            UINT s2 = SendInput(2, &clk[2], sizeof(INPUT));
+            UINT s2 = (s1 == 2) ? SendInput(2, &clk[2], sizeof(INPUT)) : 0;
             if (s1 != 2 || s2 != 2) {
-                snprintf(out_ev, ev_cap, "sendinput_blocked_by_os: double_click s1=%u s2=%u", (unsigned)s1, (unsigned)s2);
+                INPUT release = {0};
+                release.type = INPUT_MOUSE;
+                release.mi.dwFlags = MOUSEEVENTF_LEFTUP;
+                (void)SendInput(1, &release, sizeof(INPUT));
+                snprintf(out_ev, ev_cap, "sendinput_blocked_by_os: double_click first=%u second=%u",
+                         (unsigned)s1, (unsigned)s2);
                 return -1;
             }
             show_cursor_fx(ax, ay, 0, 0, el_ref[0] ? el_ref : "Double-click", 0);
@@ -2689,23 +2714,22 @@ static int win32_exec_os_act(const char *action, const char *detail, char *out_e
             memset(clk, 0, sizeof(clk));
             clk[0].type = INPUT_MOUSE; clk[0].mi.dwFlags = MOUSEEVENTF_RIGHTDOWN;
             clk[1].type = INPUT_MOUSE; clk[1].mi.dwFlags = MOUSEEVENTF_RIGHTUP;
-            UINT s1 = SendInput(1, &clk[0], sizeof(INPUT));
-            Sleep(20);
-            UINT s2 = SendInput(1, &clk[1], sizeof(INPUT));
-            if (s1 != 1 || s2 != 1) {
-                snprintf(out_ev, ev_cap, "sendinput_blocked_by_os: right_click s1=%u s2=%u", (unsigned)s1, (unsigned)s2);
+            UINT sc = SendInput(2, clk, sizeof(INPUT));
+            if (sc != 2) {
+                INPUT release = {0};
+                release.type = INPUT_MOUSE;
+                release.mi.dwFlags = MOUSEEVENTF_RIGHTUP;
+                (void)SendInput(1, &release, sizeof(INPUT));
+                snprintf(out_ev, ev_cap, "sendinput_blocked_by_os: right_click sent=%u", (unsigned)sc);
                 return -1;
             }
             show_cursor_fx(ax, ay, 0, 0, el_ref[0] ? el_ref : "Right-click", 0);
             snprintf(out_ev, ev_cap, "Right-clicked %s target=(%d,%d) actual=(%d,%d) sendinput=%u obs=%llu",
                      el_ref[0] ? el_ref : "xy", ax, ay, (int)actual.x, (int)actual.y,
-                     (unsigned)(sent_mv + s1 + s2), (unsigned long long)ref_obs);
+                     (unsigned)(sent_mv + sc), (unsigned long long)ref_obs);
         } else {
-            if (sent_mv != 1) {
-                snprintf(out_ev, ev_cap, "sendinput_blocked_by_os: move sent=%u", (unsigned)sent_mv);
-                return -1;
-            }
-            snprintf(out_ev, ev_cap, "Moved cursor to (%d,%d) actual=(%d,%d)", ax, ay, (int)actual.x, (int)actual.y);
+            snprintf(out_ev, ev_cap, "Moved cursor to (%d,%d) actual=(%d,%d) move_sent=%u",
+                     ax, ay, (int)actual.x, (int)actual.y, (unsigned)sent_mv);
         }
         g.last_action_ms = lila_hal_now_ms();
         return 0;
@@ -2716,6 +2740,11 @@ static int win32_exec_os_act(const char *action, const char *detail, char *out_e
             return -1;
         }
         glide_cursor_to(ax, ay, 150);
+        POINT drag_point = {0, 0};
+        if (!verify_cursor_at(ax, ay, &drag_point)) {
+            snprintf(out_ev, ev_cap, "drag_start_unverified: (%d,%d)", ax, ay);
+            return -1;
+        }
         INPUT in[2];
         memset(in, 0, sizeof(in));
         in[0].type = INPUT_MOUSE;
@@ -2723,18 +2752,47 @@ static int win32_exec_os_act(const char *action, const char *detail, char *out_e
         in[0].mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
         in[1].type = INPUT_MOUSE;
         in[1].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
-        SendInput(2, in, sizeof(INPUT));
+        UINT down_sent = SendInput(2, in, sizeof(INPUT));
+        if (down_sent != 2) {
+            INPUT release = {0};
+            release.type = INPUT_MOUSE;
+            release.mi.dwFlags = MOUSEEVENTF_LEFTUP;
+            (void)SendInput(1, &release, sizeof(INPUT));
+            snprintf(out_ev, ev_cap, "sendinput_blocked_by_os: drag_start sent=%u", (unsigned)down_sent);
+            return -1;
+        }
         glide_cursor_to(x2, y2, 220);
+        if (!verify_cursor_at(x2, y2, &drag_point)) {
+            INPUT release = {0};
+            release.type = INPUT_MOUSE;
+            release.mi.dwFlags = MOUSEEVENTF_LEFTUP;
+            (void)SendInput(1, &release, sizeof(INPUT));
+            snprintf(out_ev, ev_cap, "drag_end_unverified: target=(%d,%d)", x2, y2);
+            return -1;
+        }
         memset(in, 0, sizeof(in));
         in[0].type = INPUT_MOUSE;
         win32_norm_virtual_xy(x2, y2, vx, vy, vw, vh, &in[0].mi.dx, &in[0].mi.dy);
         in[0].mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
         in[1].type = INPUT_MOUSE;
         in[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
-        SendInput(2, in, sizeof(INPUT));
+        UINT up_sent = SendInput(2, in, sizeof(INPUT));
+        if (up_sent != 2) {
+            INPUT release = {0};
+            release.type = INPUT_MOUSE;
+            release.mi.dwFlags = MOUSEEVENTF_LEFTUP;
+            (void)SendInput(1, &release, sizeof(INPUT));
+            snprintf(out_ev, ev_cap, "sendinput_blocked_by_os: drag_end sent=%u", (unsigned)up_sent);
+            return -1;
+        }
+        if (!verify_cursor_at(x2, y2, &drag_point)) {
+            snprintf(out_ev, ev_cap, "drag_final_cursor_unverified: target=(%d,%d)", x2, y2);
+            return -1;
+        }
         show_cursor_fx(x2, y2, 0, 0, "Drag", 0);
         g.last_action_ms = lila_hal_now_ms();
-        snprintf(out_ev, ev_cap, "Dragged (%d,%d)->(%d,%d)", ax, ay, x2, y2);
+        snprintf(out_ev, ev_cap, "Dragged (%d,%d)->(%d,%d) verified_cursor=(%d,%d)",
+                 ax, ay, x2, y2, (int)drag_point.x, (int)drag_point.y);
         return 0;
     } else if (strcmp(action, "scroll") == 0) {
         int delta = ay;
@@ -2746,7 +2804,11 @@ static int win32_exec_os_act(const char *action, const char *detail, char *out_e
         in.type = INPUT_MOUSE;
         in.mi.dwFlags = MOUSEEVENTF_WHEEL;
         in.mi.mouseData = (DWORD)(delta != 0 ? delta : -120);
-        SendInput(1, &in, sizeof(INPUT));
+        UINT scroll_sent = SendInput(1, &in, sizeof(INPUT));
+        if (scroll_sent != 1) {
+            snprintf(out_ev, ev_cap, "sendinput_blocked_by_os: scroll sent=%u", (unsigned)scroll_sent);
+            return -1;
+        }
         g.last_action_ms = lila_hal_now_ms();
         snprintf(out_ev, ev_cap, "Scrolled (%d)", (int)in.mi.mouseData);
         return 0;

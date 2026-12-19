@@ -1147,6 +1147,19 @@ static uint64_t fnv1a_action_id(int ti, const char *tool, const char *target, co
     return h ? h : 1ULL;
 }
 
+/* Provider call IDs are stable across a replay of the same tool-call envelope.
+   Use them for dispatch deduplication without suppressing a later, intentional
+   repeat that has a new call ID. */
+static uint64_t fnv1a_call_id(const char *call_id) {
+    uint64_t h = 14695981039346656037ULL;
+    const unsigned char *s = (const unsigned char *)(call_id ? call_id : "");
+    for (; *s; ++s) {
+        h ^= (uint64_t)(*s);
+        h *= 1099511628211ULL;
+    }
+    return h ? h : 1ULL;
+}
+
 typedef struct ConnIo ConnIo;
 
 static void sync_agent_task_and_emit(LilaDaemon *d, const LilaAgentTask *t, int parallel_worker, ConnIo *sse_io) {
@@ -1419,8 +1432,18 @@ static int run_chat_with_tools_ex(
                                  strcmp(tc->tool, "ui_control") == 0 ||
                                  strcmp(tc->tool, "artifact_create") == 0 ||
                                  strcmp(tc->tool, "subagent_spawn") == 0);
-            uint64_t exp_id = is_dedup_once ? fnv1a_action_id(ti, tc->tool, tc->target, tc->content) : 0u;
+            uint64_t exp_id = tc->call_id[0]
+                ? fnv1a_call_id(tc->call_id)
+                : (is_dedup_once ? fnv1a_action_id(ti, tc->tool, tc->target, tc->content) : 0u);
             if (lila_agent_task_begin_action(&task, tc->tool, tc->target, tc->content, exp_id) == 0) {
+                if (cr_len + 256 < sizeof(combined_results)) {
+                    int cn = snprintf(combined_results + cr_len, sizeof(combined_results) - cr_len,
+                                      "<tool_result tool=\"%.31s\" target=\"%.127s\" status=\"duplicate_suppressed\">"
+                                      "This provider tool-call ID was already dispatched in this task; it was not executed again. "
+                                      "Inspect the latest state and continue without replaying this call.</tool_result>\n",
+                                      tc->tool, tc->target);
+                    if (cn > 0) cr_len += (size_t)cn;
+                }
                 continue;
             }
             sync_agent_task_and_emit(d, &task, parallel_worker, sse_io);
@@ -2098,6 +2121,9 @@ static int run_chat_with_tools_ex(
                                   tc->tool, tc->target, st_label, exec_out);
                 if (cn > 0) cr_len += (size_t)cn;
             }
+            /* Approval is a hard boundary: do not execute later tool calls
+               from the same model batch until the owner has decided. */
+            if (hrc == 1) break;
         }
 
         if (ask_user_break) {

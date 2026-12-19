@@ -216,7 +216,7 @@ LilaLoopDecision lila_agent_task_observe_and_evaluate(
         safe_copy(t->phase_label, sizeof(t->phase_label), "Waiting for owner approval");
         safe_copy(t->blocked_question, sizeof(t->blocked_question),
                   "An action requires your approval before I can continue. Please approve or deny it to proceed.");
-        return LILA_DECIDE_ADVANCE;
+        return LILA_DECIDE_ESCALATE;
     }
     t->has_pending_approval = 0;
 
@@ -300,22 +300,23 @@ LilaLoopDecision lila_agent_task_observe_and_evaluate(
 
     if (obs->is_os_ui) {
         if (obs->is_pure_observe) {
-            int frame_fresh = (obs->frame_ms == 0 || obs->frame_ms > t->last_action_ms);
-            if (obs->ok && frame_fresh) {
-                t->last_obs_fresh = 1;
-                t->verified_after_last_act = 1;
-                if (obs->frame_ms > 0) t->last_frame_ms = obs->frame_ms;
+            int frame_fresh = (obs->frame_ms > 0 && obs->frame_ms > t->last_action_ms);
+            if (!obs->ok || !frame_fresh) {
+                t->last_obs_fresh = 0;
+                t->verified_after_last_act = 0;
+                t->state = LILA_AGENT_VERIFYING;
+                safe_copy(t->phase_label, sizeof(t->phase_label),
+                          "Observation missing a fresh post-action frame");
+                return LILA_DECIDE_VERIFY;
             }
+            t->last_obs_fresh = 1;
+            t->verified_after_last_act = 1;
+            t->last_frame_ms = obs->frame_ms;
             t->no_progress_streak = 0;
-            if (t->mode == LILA_EXEC_PLANNED && t->current_step < t->step_count) {
-                t->steps[t->current_step].status = 2;
-                t->current_step++;
-                if (t->current_step < t->step_count) {
-                    t->steps[t->current_step].status = 1;
-                }
-            }
+            /* A fresh frame proves chronology, not a planned step's expected outcome.
+               Leave planned-step advancement to an explicit outcome check. */
             t->state = LILA_AGENT_OBSERVING;
-            safe_copy(t->phase_label, sizeof(t->phase_label), "Evaluated screen state");
+            safe_copy(t->phase_label, sizeof(t->phase_label), "Captured fresh screen state");
             return LILA_DECIDE_ADVANCE;
         } else {
             t->any_os_ui_acted = 1;
@@ -429,7 +430,12 @@ void lila_agent_task_build_directive(
 
     snprintf(out, cap,
              "%s[AGENT ENGINE | state=%s | phase=%s | round=%u/%u | recoveries=%u/%u%s | fg=%.64s]\n"
-             "Objective: %.240s\n%s",
+             "Objective: %.240s\n%s\n"
+             "CONTINUATION POLICY: When the user explicitly requests a complete read or retrieval, "
+             "treat bounded read-only scrolling and waiting for generation as authorized intermediate steps. "
+             "Continue until there is a reliable end-of-content signal; do not ask for confirmation after each scroll. "
+             "Do not claim completeness when the end cannot be established. Ask only when the next action changes scope, "
+             "has meaningful side effects, or the state is genuinely ambiguous.",
              tool_results ? tool_results : "",
              lila_agent_state_name(t->state),
              t->phase_label,
