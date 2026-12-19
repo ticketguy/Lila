@@ -834,7 +834,7 @@ static void test_agent_execution_engine(void) {
     assert(lila_agent_task_can_claim_done(&tp, "Done", &needs_verify) == 0);
     assert(needs_verify == 1);
     assert(tp.completion_verified == 0);
-    LilaAgentObservation tp_step2 = { 1, 0, 0, 0, 1, LILA_FAIL_NONE, 1400, "Web",
+    LilaAgentObservation tp_step2 = { 1, 0, 0, 0, 0, LILA_FAIL_NONE, 1400, "Web",
                                       "Second-step search result is the requested item" };
     assert(lila_agent_task_observe_and_evaluate(&tp, &tp_step2, 1400) == LILA_DECIDE_ADVANCE);
     assert(lila_agent_task_verify_step(&tp, 1, 1,
@@ -881,7 +881,7 @@ static void test_agent_execution_engine(void) {
     assert(lila_agent_task_add_step(&t_nonui, "Search for the requested item",
                                     "The result set contains the requested item") == 0);
     (void)lila_agent_task_begin_action(&t_nonui, "web_search", "item query", "", 0);
-    LilaAgentObservation web_obs = { 1, 0, 0, 0, 1, LILA_FAIL_NONE, 0, "Web",
+    LilaAgentObservation web_obs = { 1, 0, 0, 0, 0, LILA_FAIL_NONE, 0, "Web",
                                       "Search result contains the requested item" };
     assert(lila_agent_task_observe_and_evaluate(&t_nonui, &web_obs, 2600) == LILA_DECIDE_ADVANCE);
     assert(t_nonui.current_step == 0 && t_nonui.steps[0].status == 1);
