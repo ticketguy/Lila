@@ -1912,7 +1912,9 @@ static int run_chat_with_tools_ex(
                     else snprintf(det, sizeof(det), "%s", txt);
                     int ack_ok = 0;
                     char ev[512] = {0}, eev[768] = {0};
-                    uint64_t act_seq = daemon_host_rpc(d, "os_act", act, det, 2500, &ack_ok, ev, sizeof(ev));
+                    uint64_t act_seq = daemon_host_rpc(d, "os_act", act, det,
+                                                       (strcmp(act, "batch") == 0) ? 12000 : 4000,
+                                                       &ack_ok, ev, sizeof(ev));
                     uint64_t t_a1 = lila_hal_now_ms();
                     LilaActionClock6 c6;
                     memset(&c6, 0, sizeof(c6));
