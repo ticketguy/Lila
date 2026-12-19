@@ -280,8 +280,23 @@ int lila_sandbox_exec(const LilaExecRequest *req, char *out_buf, size_t out_cap,
             bargv[bi++] = "--proc"; bargv[bi++] = "/proc";
             bargv[bi++] = "--dev";  bargv[bi++] = "/dev";
             bargv[bi++] = "--tmpfs"; bargv[bi++] = "/tmp";
+            if (!req->cwd || !req->cwd[0]) {
+                bargv[bi++] = "--chdir"; bargv[bi++] = "/";
+            }
+            if (req->ro_bind_source && req->ro_bind_source[0] &&
+                req->ro_bind_target && req->ro_bind_target[0] == '/' &&
+                access(req->ro_bind_source, R_OK) == 0 && bi < 59) {
+                bargv[bi++] = "--ro-bind";
+                bargv[bi++] = req->ro_bind_source;
+                bargv[bi++] = req->ro_bind_target;
+            }
             bargv[bi++] = "--";
-            for (int i = 0; req->argv[i] && bi < 63; ++i) bargv[bi++] = req->argv[i];
+            for (int i = 0; req->argv[i] && bi < 63; ++i) {
+                const char *arg = req->argv[i];
+                if (req->ro_bind_source && req->ro_bind_target &&
+                    strcmp(arg, req->ro_bind_source) == 0) arg = req->ro_bind_target;
+                bargv[bi++] = arg;
+            }
             bargv[bi] = NULL;
             execve(iso.bwrap_path, (char *const *)bargv, safe_env);
             _exit(127);

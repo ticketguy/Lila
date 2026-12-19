@@ -311,11 +311,14 @@ int lila_skills_run(
     }
 
     const char *interp = (strcmp(s->lang, "sh") == 0) ? "/bin/sh" : "python3";
+    const char *sandbox_script = "/tmp/lila_skill_run.py";
     const char *argv[4] = { interp, s->path, (arg_str && arg_str[0]) ? arg_str : NULL, NULL };
     LilaExecRequest req;
     memset(&req, 0, sizeof(req));
     req.argv = argv;
-    req.cwd = sb->skills_dir;
+    req.cwd = NULL;
+    req.ro_bind_source = s->path;
+    req.ro_bind_target = sandbox_script;
     req.timeout_ms = 12000u;
     req.max_bytes = out_cap;
     req.require_bwrap = 0;
