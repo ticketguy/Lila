@@ -502,13 +502,13 @@ int lila_hub_load_devices(LilaHub *hub) {
             LilaEdgeNode *e = &hub->edges[hub->edge_count++];
             memset(e, 0, sizeof(*e));
             e->active = 1;
-            snprintf(e->node_id,        sizeof(e->node_id),        "%s", cols[0]);
-            snprintf(e->device_type,    sizeof(e->device_type),    "%s", cols[1][0] ? cols[1] : "smart_device");
-            snprintf(e->host,           sizeof(e->host),           "%s", cols[2]);
+            snprintf(e->node_id,        sizeof(e->node_id),        "%.63s", cols[0]);
+            snprintf(e->device_type,    sizeof(e->device_type),    "%.23s", cols[1][0] ? cols[1] : "smart_device");
+            snprintf(e->host,           sizeof(e->host),           "%.127s", cols[2]);
             e->port       = (uint16_t)atoi(cols[3]);
-            snprintf(e->relay_host,     sizeof(e->relay_host),     "%s", (nc > 4) ? cols[4] : "");
+            snprintf(e->relay_host,     sizeof(e->relay_host),     "%.127s", (nc > 4) ? cols[4] : "");
             e->relay_port = (nc > 5) ? (uint16_t)atoi(cols[5]) : 0;
-            snprintf(e->transport_mode, sizeof(e->transport_mode), "%s", (nc > 6 && cols[6][0]) ? cols[6] : "auto");
+            snprintf(e->transport_mode, sizeof(e->transport_mode), "%.15s", (nc > 6 && cols[6][0]) ? cols[6] : "auto");
             snprintf(e->active_route,   sizeof(e->active_route),   "offline");
             e->last_rtt_ms = -1;
             if (nc > 7) snprintf(e->auth_token, sizeof(e->auth_token), "%s", cols[7]);

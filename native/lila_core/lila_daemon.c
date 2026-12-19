@@ -1526,7 +1526,7 @@ static int run_chat_with_tools_ex(
                 } else {
                     claim = "";
                 }
-                while (*claim == ' ' || *claim == '\\t' || *claim == '\\r' || *claim == '\\n') claim++;
+                while (*claim == ' ' || *claim == '\t' || *claim == '\r' || *claim == '\n') claim++;
                 int vrc = (step_no > 0)
                     ? lila_agent_task_verify_step(&task, (size_t)(step_no - 1), passed, claim)
                     : -1;
@@ -1539,12 +1539,12 @@ static int run_chat_with_tools_ex(
                                     : (vrc == 0) ? "expected_outcome_not_observed"
                                     : (vrc < 0) ? "invalid_step_or_missing_evidence" : "";
                 if (vrc == 1) {
-                    snprintf(exec_out, sizeof(exec_out),
-                             "{\\"ok\\":true,\\"verified\\":true,\\"step\\":%d,\\"expected\\":\\"%s\\",\\"evidence\\":\\"%s\\"}",
+                    snprintf(exec_out, 16384,
+                             "{\"ok\":true,\"verified\":true,\"step\":%d,\"expected\":\"%s\",\"evidence\":\"%s\"}",
                              step_no, eexpected, eclaim);
                 } else {
-                    snprintf(exec_out, sizeof(exec_out),
-                             "{\\"ok\\":false,\\"verified\\":false,\\"step\\":%d,\\"error\\":\\"%s\\"}",
+                    snprintf(exec_out, 16384,
+                             "{\"ok\":false,\"verified\":false,\"step\":%d,\"error\":\"%s\"}",
                              step_no, reason);
                     had_error = 1;
                     had_real_error = 1;
@@ -1552,7 +1552,7 @@ static int run_chat_with_tools_ex(
                 }
                 {
                     int cn = snprintf(combined_results + cr_len, sizeof(combined_results) - cr_len,
-                                      "<tool_result tool=\\"task_verify\\" target=\\"%d\\" status=\\"%s\\">%.450s</tool_result>\\n",
+                                      "<tool_result tool=\"task_verify\" target=\"%d\" status=\"%s\">%.450s</tool_result>\n",
                                       step_no, (vrc == 1) ? "verified" : "not_verified", exec_out);
                     if (cn > 0) cr_len += (size_t)cn;
                 }
