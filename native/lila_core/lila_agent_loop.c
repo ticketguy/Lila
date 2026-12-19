@@ -366,6 +366,7 @@ LilaLoopDecision lila_agent_task_observe_and_evaluate(
             t->last_obs_fresh = 1;
             t->verified_after_last_act = 1;
             t->last_frame_ms = obs->frame_ms;
+            t->post_act_frame_seen = 1;
             t->no_progress_streak = 0;
             /* A fresh frame proves chronology, not a planned step's expected outcome.
                Leave planned-step advancement to an explicit outcome check. */

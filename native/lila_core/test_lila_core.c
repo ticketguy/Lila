@@ -820,6 +820,7 @@ static void test_agent_execution_engine(void) {
     LilaAgentObservation tp_frame = { 1, 1, 1, 0, 0, LILA_FAIL_NONE, 1300, "Spotify",
                                       "UIA tree and frame: active item is the requested track" };
     assert(lila_agent_task_observe_and_evaluate(&tp, &tp_frame, 1300) == LILA_DECIDE_ADVANCE);
+    assert(tp.post_act_frame_seen == 1 && tp.last_obs_fresh == 1);
     assert(tp.current_step == 0 && tp.steps[0].status == 1);
     assert(lila_agent_task_verify_step(&tp, 0, 1,
         "PASS: UIA tree and fresh frame show the requested title as active") == 1);
