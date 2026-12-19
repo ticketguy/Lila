@@ -811,6 +811,9 @@ static void test_agent_execution_engine(void) {
     lila_agent_task_init(&tp, 24, "Play a requested track", LILA_EXEC_PLANNED, 1000);
     assert(lila_agent_task_add_step(&tp, "Play the requested track in Spotify",
         "The requested track title and artist are shown as the active playing item") == 0);
+    assert(lila_agent_task_add_step(&tp, "Cross-check the requested track metadata",
+        "A fresh search result matches the requested title and artist") == 0);
+    assert(tp.step_count == 2);
     assert(lila_agent_task_can_claim_done(&tp, "Done", &needs_verify) == 0 && needs_verify == 1);
     (void)lila_agent_task_begin_action(&tp, "device_act", "local:click", "el_3", 0);
     LilaAgentObservation tp_action = { 1, 1, 0, 1, 0, LILA_FAIL_NONE, 0, "Spotify",
