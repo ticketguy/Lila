@@ -279,16 +279,18 @@ int lila_sandbox_exec(const LilaExecRequest *req, char *out_buf, size_t out_cap,
             }
             bargv[bi++] = "--proc"; bargv[bi++] = "/proc";
             bargv[bi++] = "--dev";  bargv[bi++] = "/dev";
-            bargv[bi++] = "--tmpfs"; bargv[bi++] = "/tmp";
-            if (!req->cwd || !req->cwd[0]) {
-                bargv[bi++] = "--chdir"; bargv[bi++] = "/";
-            }
+            /* Bind host-backed skill files before masking /tmp, because the
+               source may itself live under the host /tmp directory. */
             if (req->ro_bind_source && req->ro_bind_source[0] &&
                 req->ro_bind_target && req->ro_bind_target[0] == '/' &&
                 access(req->ro_bind_source, R_OK) == 0 && bi < 59) {
                 bargv[bi++] = "--ro-bind";
                 bargv[bi++] = req->ro_bind_source;
                 bargv[bi++] = req->ro_bind_target;
+            }
+            bargv[bi++] = "--tmpfs"; bargv[bi++] = "/tmp";
+            if (!req->cwd || !req->cwd[0]) {
+                bargv[bi++] = "--chdir"; bargv[bi++] = "/";
             }
             bargv[bi++] = "--";
             for (int i = 0; req->argv[i] && bi < 63; ++i) {

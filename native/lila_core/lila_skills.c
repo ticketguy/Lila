@@ -215,7 +215,7 @@ int lila_skills_author(
 
     /* Sandbox verification run (--self-test) */
     const char *interp = (strcmp(slang, "sh") == 0) ? "/bin/sh" : "python3";
-    const char *sandbox_script = "/tmp/lila_skill_verify.py";
+    const char *sandbox_script = "/lila_skill_verify.py";
     const char *argv[4] = { interp, spath, "--self-test", NULL };
     LilaExecRequest req;
     memset(&req, 0, sizeof(req));
@@ -314,7 +314,7 @@ int lila_skills_run(
     }
 
     const char *interp = (strcmp(s->lang, "sh") == 0) ? "/bin/sh" : "python3";
-    const char *sandbox_script = "/tmp/lila_skill_run.py";
+    const char *sandbox_script = "/lila_skill_run.py";
     const char *argv[4] = { interp, s->path, (arg_str && arg_str[0]) ? arg_str : NULL, NULL };
     LilaExecRequest req;
     memset(&req, 0, sizeof(req));
