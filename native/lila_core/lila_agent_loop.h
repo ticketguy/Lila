@@ -58,6 +58,7 @@ typedef struct {
     char     expected_outcome[192];
     int      status; /* 0=pending, 1=active, 2=done, 3=failed */
     unsigned retries;
+    unsigned actions_dispatched;
     char     verification_evidence[192];
 } LilaTaskStep;
 

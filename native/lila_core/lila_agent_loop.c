@@ -151,6 +151,10 @@ uint64_t lila_agent_task_begin_action(
     safe_copy(t->last_action.target, sizeof(t->last_action.target), target ? target : "");
     safe_copy(t->last_action.content, sizeof(t->last_action.content), content ? content : "");
     t->last_action.dispatched = 1;
+    if (t->mode == LILA_EXEC_PLANNED && t->current_step < t->step_count &&
+        t->steps[t->current_step].status == 1) {
+        t->steps[t->current_step].actions_dispatched++;
+    }
     /* Any new action invalidates evidence gathered for the previous action. */
     t->last_obs_fresh = 0;
     t->post_act_frame_seen = 0;
@@ -183,7 +187,8 @@ int lila_agent_task_verify_step(
 ) {
     if (!t || step_index >= t->step_count || step_index != t->current_step) return -1;
     LilaTaskStep *step = &t->steps[step_index];
-    if (step->status != 1 || !step->desc[0] || !step->expected_outcome[0]) return -1;
+    if (step->status != 1 || !step->desc[0] || !step->expected_outcome[0] ||
+        step->actions_dispatched == 0) return -1;
     if (!evidence || strlen(evidence) < 8 || !t->last_obs.ok || !t->last_obs.evidence[0]) return -1;
 
     /* A desktop dispatch acknowledgement is not an outcome. Require a fresh

@@ -824,7 +824,13 @@ static void test_agent_execution_engine(void) {
     assert(lila_agent_task_verify_step(&tp, 0, 1,
         "PASS: UIA tree and fresh frame show the requested title as active") == 1);
     assert(tp.current_step == 1 && tp.steps[0].status == 2);
-    assert(lila_agent_task_can_claim_done(&tp, "Done", &needs_verify) == 1);
+    /* Step 2 cannot reuse step 1's screenshot/receipt to pass without an action. */
+    assert(lila_agent_task_verify_step(&tp, 1, 1,
+        "PASS: reusing the previous step's evidence") == -1);
+    assert(lila_agent_task_can_claim_done(&tp, "Done", &needs_verify) == 0);
+    assert(needs_verify == 1);
+    assert(lila_agent_task_verify_step(&tp, 1, 1,
+        "PASS: reusing the previous step's evidence") == -1);
     assert(tp.completion_verified == 1);
 
     LilaAgentTask tp_stale;
@@ -835,6 +841,20 @@ static void test_agent_execution_engine(void) {
     tp_stale.last_obs.ok = 1;
     snprintf(tp_stale.last_obs.evidence, sizeof(tp_stale.last_obs.evidence), "click acknowledged");
     assert(lila_agent_task_verify_step(&tp_stale, 0, 1, "PASS: I think it worked") == -2);
+
+    /* Non-UI steps also require a dispatched action and a fresh tool result. */
+    LilaAgentTask t_nonui;
+    lila_agent_task_init(&t_nonui, 26, "Look up an item", LILA_EXEC_PLANNED, 2500);
+    assert(lila_agent_task_add_step(&t_nonui, "Search for the requested item",
+                                    "The result set contains the requested item") == 0);
+    (void)lila_agent_task_begin_action(&t_nonui, "web_search", "item query", "", 0);
+    LilaAgentObservation web_obs = { 1, 0, 0, 0, 1, LILA_FAIL_NONE, 0, "Web",
+                                      "Search result contains the requested item" };
+    assert(lila_agent_task_observe_and_evaluate(&t_nonui, &web_obs, 2600) == LILA_DECIDE_ADVANCE);
+    assert(t_nonui.current_step == 0 && t_nonui.steps[0].status == 1);
+    assert(t_nonui.verified_after_last_act == 1);
+    assert(lila_agent_task_verify_step(&t_nonui, 0, 1,
+        "PASS: result title and destination match the requested item") == 1);
 
     /* 3. Planned execution + unconfigured handler immediate escalation */
     LilaAgentTask t3;
