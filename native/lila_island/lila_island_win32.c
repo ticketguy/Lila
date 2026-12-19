@@ -539,6 +539,22 @@ typedef struct {
 
 static LilaApp g;
 
+typedef struct UiElemCacheEntry {
+    uint64_t obs_id;
+    HWND     hwnd;
+    char     id[16];
+    int      left, top, right, bottom;
+    int      cx, cy;
+    int      interactive;
+} UiElemCacheEntry;
+
+static UiElemCacheEntry g_ui_cache[128];
+static int              g_ui_cache_count = 0;
+static uint64_t         g_ui_obs_seq = 0;
+static HWND             g_ui_obs_hwnd = NULL;
+static CRITICAL_SECTION g_ui_cache_cs;
+static volatile LONG    g_ui_cache_cs_init = 0;
+
 static void show_cursor_fx(int x, int y, int w, int h, const char *label, int is_annotate);
 static void show_peek_popup(const char *text);
 static int  win32_exec_host_control(const char *action, const char *val, char *out_ev, size_t ev_cap);
@@ -870,6 +886,58 @@ static int capture_screen_jpeg_b64(char *out, size_t cap) {
     }
     HGDIOBJ ob = SelectObject(mem, hbm);
     BitBlt(mem, 0, 0, dw, dh, scr, 0, 0, SRCCOPY | CAPTUREBLT);
+
+    /* Draw live mouse cursor onto capture */
+    {
+        CURSORINFO ci;
+        memset(&ci, 0, sizeof(ci));
+        ci.cbSize = sizeof(ci);
+        if (GetCursorInfo(&ci) && (ci.flags & CURSOR_SHOWING) && ci.hCursor) {
+            ICONINFO ii;
+            memset(&ii, 0, sizeof(ii));
+            if (GetIconInfo(ci.hCursor, &ii)) {
+                DrawIconEx(mem, ci.ptScreenPos.x - (int)ii.xHotspot,
+                           ci.ptScreenPos.y - (int)ii.yHotspot,
+                           ci.hCursor, 0, 0, 0, NULL, DI_NORMAL);
+                if (ii.hbmMask) DeleteObject(ii.hbmMask);
+                if (ii.hbmColor) DeleteObject(ii.hbmColor);
+            }
+        }
+    }
+
+    /* Draw Set-of-Mark numbered boxes for cached interactive elements on current foreground window */
+    {
+        HWND fg_som = GetForegroundWindow();
+        if (fg_som && fg_som == g_ui_obs_hwnd && g_ui_cache_count > 0) {
+            HBRUSH br_box = CreateSolidBrush(RGB(255, 200, 40));
+            HBRUSH br_tag = CreateSolidBrush(RGB(20, 18, 28));
+            HFONT hf = CreateFontA(13, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+                                   DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                   CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, "Segoe UI");
+            HGDIOBJ old_f = hf ? SelectObject(mem, hf) : NULL;
+            SetBkMode(mem, TRANSPARENT);
+            SetTextColor(mem, RGB(255, 220, 80));
+            int drawn = 0;
+            EnterCriticalSection(&g_ui_cache_cs);
+            for (int i = 0; i < g_ui_cache_count && drawn < 40; ++i) {
+                if (!g_ui_cache[i].interactive) continue;
+                RECT er = { g_ui_cache[i].left, g_ui_cache[i].top, g_ui_cache[i].right, g_ui_cache[i].bottom };
+                if (er.right <= 0 || er.bottom <= 0 || er.left >= dw || er.top >= dh) continue;
+                if (er.right - er.left < 6 || er.bottom - er.top < 6) continue;
+                if (br_box) FrameRect(mem, &er, br_box);
+                RECT tr = { er.left, er.top > 15 ? er.top - 15 : er.top, er.left + 40, (er.top > 15 ? er.top : er.top + 15) };
+                if (br_tag) FillRect(mem, &tr, br_tag);
+                DrawTextA(mem, g_ui_cache[i].id, -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                drawn++;
+            }
+            LeaveCriticalSection(&g_ui_cache_cs);
+            if (old_f) SelectObject(mem, old_f);
+            if (hf) DeleteObject(hf);
+            if (br_tag) DeleteObject(br_tag);
+            if (br_box) DeleteObject(br_box);
+        }
+    }
+
     SelectObject(mem, ob);
     DeleteDC(mem);
     ReleaseDC(NULL, scr);
@@ -878,40 +946,63 @@ static int capture_screen_jpeg_b64(char *out, size_t cap) {
     GpImage *gimg = NULL;
     if (g.gp.CreateBitmapFromHBITMAP && g.gp.CreateBitmapFromHBITMAP(hbm, NULL, &gimg) == 0 && gimg) {
         static const GUID jpg_clsid = { 0x557cf401, 0x1a04, 0x11d3, { 0x9a, 0x73, 0x00, 0x00, 0xf8, 0x1e, 0xf3, 0x2e } };
+        static const GUID enc_quality = { 0x1d5be4b5, 0xfa4a, 0x452d, { 0x9c, 0xdd, 0x5d, 0xb3, 0x51, 0x05, 0xe7, 0xeb } };
         wchar_t tdir[MAX_PATH], tpath[MAX_PATH];
         GetTempPathW(MAX_PATH, tdir);
         _snwprintf(tpath, MAX_PATH, L"%slila_obs.jpg", tdir);
-        if (g.gp.SaveImageToFile(gimg, tpath, &jpg_clsid, NULL) == 0) {
-            FILE *pf = _wfopen(tpath, L"rb");
-            if (pf) {
-                fseek(pf, 0, SEEK_END);
-                long sz = ftell(pf);
-                fseek(pf, 0, SEEK_SET);
-                if (sz > 0 && sz < 750000) {
-                    size_t out_len = ((size_t)sz + 2) / 3 * 4;
-                    if (out_len + 1 <= cap) {
-                        uint8_t *raw = (uint8_t *)malloc((size_t)sz);
-                        if (raw && fread(raw, 1, (size_t)sz, pf) == (size_t)sz) {
-                            static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-                            size_t j = 0;
-                            for (long k = 0; k < sz; k += 3) {
-                                uint32_t v = ((uint32_t)raw[k] << 16) |
-                                             ((k + 1 < sz) ? ((uint32_t)raw[k + 1] << 8) : 0u) |
-                                             ((k + 2 < sz) ? (uint32_t)raw[k + 2] : 0u);
-                                out[j++] = b64[(v >> 18) & 63];
-                                out[j++] = b64[(v >> 12) & 63];
-                                out[j++] = (k + 1 < sz) ? b64[(v >> 6) & 63] : '=';
-                                out[j++] = (k + 2 < sz) ? b64[v & 63] : '=';
+
+        typedef struct {
+            GUID  Guid;
+            ULONG NumberOfValues;
+            ULONG Type;
+            void *Value;
+        } GdipEncParam;
+        typedef struct {
+            UINT Count;
+            GdipEncParam Parameter[1];
+        } GdipEncParams;
+
+        static const ULONG qualities[3] = { 75, 55, 38 };
+        for (int qi = 0; qi < 3 && rc != 0; ++qi) {
+            ULONG qval = qualities[qi];
+            GdipEncParams ep;
+            ep.Count = 1;
+            ep.Parameter[0].Guid = enc_quality;
+            ep.Parameter[0].NumberOfValues = 1;
+            ep.Parameter[0].Type = 4; /* EncoderParameterValueTypeLong */
+            ep.Parameter[0].Value = &qval;
+            if (g.gp.SaveImageToFile(gimg, tpath, &jpg_clsid, &ep) == 0) {
+                FILE *pf = _wfopen(tpath, L"rb");
+                if (pf) {
+                    fseek(pf, 0, SEEK_END);
+                    long sz = ftell(pf);
+                    fseek(pf, 0, SEEK_SET);
+                    if (sz > 0 && sz < 720000) {
+                        size_t out_len = ((size_t)sz + 2) / 3 * 4;
+                        if (out_len + 1 <= cap) {
+                            uint8_t *raw = (uint8_t *)malloc((size_t)sz);
+                            if (raw && fread(raw, 1, (size_t)sz, pf) == (size_t)sz) {
+                                static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+                                size_t j = 0;
+                                for (long k = 0; k < sz; k += 3) {
+                                    uint32_t v = ((uint32_t)raw[k] << 16) |
+                                                 ((k + 1 < sz) ? ((uint32_t)raw[k + 1] << 8) : 0u) |
+                                                 ((k + 2 < sz) ? (uint32_t)raw[k + 2] : 0u);
+                                    out[j++] = b64[(v >> 18) & 63];
+                                    out[j++] = b64[(v >> 12) & 63];
+                                    out[j++] = (k + 1 < sz) ? b64[(v >> 6) & 63] : '=';
+                                    out[j++] = (k + 2 < sz) ? b64[v & 63] : '=';
+                                }
+                                out[j] = '\0';
+                                rc = 0;
                             }
-                            out[j] = '\0';
-                            rc = 0;
+                            free(raw);
                         }
-                        free(raw);
                     }
+                    fclose(pf);
                 }
-                fclose(pf);
+                DeleteFileW(tpath);
             }
-            DeleteFileW(tpath);
         }
         g.gp.DisposeImage(gimg);
     }
@@ -1246,55 +1337,97 @@ static BOOL CALLBACK find_tree_win_cb(HWND hwnd, LPARAM lp) {
     return TRUE;
 }
 
-typedef struct UiElemCacheEntry {
-    char id[16];
-    int  cx, cy;
-} UiElemCacheEntry;
-
-static UiElemCacheEntry g_ui_cache[128];
-static int              g_ui_cache_count = 0;
-static CRITICAL_SECTION g_ui_cache_cs;
-static volatile LONG    g_ui_cache_cs_init = 0;
-
 static void ui_cache_init_once(void) {
     if (InterlockedCompareExchange(&g_ui_cache_cs_init, 1, 0) == 0) {
         InitializeCriticalSection(&g_ui_cache_cs);
     }
 }
 
-static void ui_cache_reset(void) {
+static uint64_t ui_cache_reset_for(HWND hwnd) {
     ui_cache_init_once();
     EnterCriticalSection(&g_ui_cache_cs);
     g_ui_cache_count = 0;
+    g_ui_obs_seq++;
+    if (g_ui_obs_seq == 0) g_ui_obs_seq = 1;
+    g_ui_obs_hwnd = hwnd;
+    uint64_t seq = g_ui_obs_seq;
     LeaveCriticalSection(&g_ui_cache_cs);
+    return seq;
 }
 
-static void ui_cache_add(const char *id, int cx, int cy) {
+static void ui_cache_add(uint64_t obs_id, HWND hwnd, const char *id,
+                         int left, int top, int right, int bottom, int interactive) {
     ui_cache_init_once();
     EnterCriticalSection(&g_ui_cache_cs);
     if (g_ui_cache_count < 128) {
-        snprintf(g_ui_cache[g_ui_cache_count].id, 16, "%s", id);
-        g_ui_cache[g_ui_cache_count].cx = cx;
-        g_ui_cache[g_ui_cache_count].cy = cy;
+        UiElemCacheEntry *e = &g_ui_cache[g_ui_cache_count];
+        e->obs_id = obs_id;
+        e->hwnd = hwnd;
+        snprintf(e->id, 16, "%s", id);
+        e->left = left; e->top = top; e->right = right; e->bottom = bottom;
+        e->cx = left + (right - left) / 2;
+        e->cy = top + (bottom - top) / 2;
+        e->interactive = interactive;
         g_ui_cache_count++;
     }
     LeaveCriticalSection(&g_ui_cache_cs);
 }
 
-static int ui_cache_lookup(const char *id, int *out_cx, int *out_cy) {
+static int ui_cache_lookup(const char *ref, int *out_cx, int *out_cy, uint64_t *out_obs,
+                           char *out_err, size_t err_cap) {
     ui_cache_init_once();
+    uint64_t want_obs = 0;
+    const char *id = ref ? ref : "";
+    if (strncmp(id, "obs", 3) == 0) {
+        const char *col = strchr(id, ':');
+        if (col) {
+            want_obs = (uint64_t)strtoull(id + 3, NULL, 10);
+            id = col + 1;
+        }
+    }
+    HWND fg = GetForegroundWindow();
     EnterCriticalSection(&g_ui_cache_cs);
+    if (want_obs > 0 && want_obs != g_ui_obs_seq) {
+        LeaveCriticalSection(&g_ui_cache_cs);
+        if (out_err) snprintf(out_err, err_cap, "stale_element_ref: obs=%llu != current=%llu",
+                              (unsigned long long)want_obs, (unsigned long long)g_ui_obs_seq);
+        return 0;
+    }
+    if (g_ui_obs_hwnd && fg && g_ui_obs_hwnd != fg) {
+        LeaveCriticalSection(&g_ui_cache_cs);
+        if (out_err) snprintf(out_err, err_cap, "stale_element_ref: foreground window changed — call ui_tree again");
+        return 0;
+    }
     int found = 0;
     for (int i = 0; i < g_ui_cache_count; ++i) {
         if (strcmp(g_ui_cache[i].id, id) == 0) {
             if (out_cx) *out_cx = g_ui_cache[i].cx;
             if (out_cy) *out_cy = g_ui_cache[i].cy;
+            if (out_obs) *out_obs = g_ui_cache[i].obs_id;
             found = 1;
             break;
         }
     }
     LeaveCriticalSection(&g_ui_cache_cs);
+    if (!found && out_err) snprintf(out_err, err_cap, "element_id_not_found: %s", id);
     return found;
+}
+
+static int uia_is_interactive_role(CONTROLTYPEID ct) {
+    switch (ct) {
+        case UIA_ButtonControlTypeId:
+        case UIA_EditControlTypeId:
+        case UIA_TabItemControlTypeId:
+        case UIA_MenuItemControlTypeId:
+        case UIA_HyperlinkControlTypeId:
+        case UIA_ListItemControlTypeId:
+        case UIA_TreeItemControlTypeId:
+        case UIA_CheckBoxControlTypeId:
+        case UIA_ComboBoxControlTypeId:
+            return 1;
+        default:
+            return 0;
+    }
 }
 
 static const char *uia_role_name(CONTROLTYPEID ct) {
@@ -1319,7 +1452,7 @@ static const char *uia_role_name(CONTROLTYPEID ct) {
 static int win32_ui_tree_uia_inproc(HWND target_hwnd, char *out_elems, size_t out_cap) {
     if (!target_hwnd || !out_elems || out_cap < 32) return 0;
     out_elems[0] = '\0';
-    ui_cache_reset();
+    uint64_t obs_id = ui_cache_reset_for(target_hwnd);
 
     HRESULT hr_co = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     IUIAutomation *uia = NULL;
@@ -1347,14 +1480,26 @@ static int win32_ui_tree_uia_inproc(HWND target_hwnd, char *out_elems, size_t ou
         (void)IUIAutomation_CreateTrueCondition(uia, &cond);
     }
 
-    if (cond && SUCCEEDED(IUIAutomationElement_FindAll(root, TreeScope_Descendants, cond, &arr)) && arr) {
+    typedef struct {
+        CONTROLTYPEID ct;
+        RECT rc;
+        char enm[160];
+        int interactive;
+    } TmpUiaItem;
+    TmpUiaItem *items = (TmpUiaItem *)calloc(120, sizeof(TmpUiaItem));
+    int n_inter = 0, n_other = 0;
+
+    if (items && cond && SUCCEEDED(IUIAutomationElement_FindAll(root, TreeScope_Descendants, cond, &arr)) && arr) {
         int len = 0;
         if (SUCCEEDED(IUIAutomationElementArray_get_Length(arr, &len))) {
-            size_t pos = 0;
-            out_elems[pos++] = '[';
-            for (int i = 0; i < len && added < 120 && pos + 220 < out_cap; ++i) {
+            TmpUiaItem others[32];
+            for (int i = 0; i < len && n_inter < 90; ++i) {
                 IUIAutomationElement *el = NULL;
                 if (FAILED(IUIAutomationElementArray_GetElement(arr, i, &el)) || !el) continue;
+
+                BOOL is_en = TRUE;
+                (void)IUIAutomationElement_get_CurrentIsEnabled(el, &is_en);
+                if (!is_en) { IUIAutomationElement_Release(el); continue; }
 
                 BSTR bname = NULL;
                 RECT rc = {0};
@@ -1366,28 +1511,56 @@ static int win32_ui_tree_uia_inproc(HWND target_hwnd, char *out_elems, size_t ou
                 int rw = rc.right - rc.left;
                 int rh = rc.bottom - rc.top;
                 if (SUCCEEDED(hn) && bname && bname[0] && SUCCEEDED(hr) && rw > 0 && rh > 0) {
-                    char nm[160] = {0}, enm[260] = {0}, eid[16];
+                    char nm[160] = {0}, enm[160] = {0};
                     WideCharToMultiByte(CP_UTF8, 0, bname, -1, nm, sizeof(nm), NULL, NULL);
                     json_escape_str(nm, enm, sizeof(enm));
                     if (enm[0]) {
-                        added++;
-                        snprintf(eid, sizeof(eid), "el_%d", added);
-                        ui_cache_add(eid, rc.left + rw / 2, rc.top + rh / 2);
-                        int n = snprintf(out_elems + pos, out_cap - pos - 2,
-                                         "%s{\"id\":\"%s\",\"role\":\"%s\",\"name\":\"%.80s\",\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d}",
-                                         (added > 1) ? "," : "", eid, uia_role_name(ct), enm,
-                                         (int)rc.left, (int)rc.top, rw, rh);
-                        if (n > 0) pos += (size_t)n;
+                        int inter = uia_is_interactive_role(ct);
+                        if (inter) {
+                            items[n_inter].ct = ct;
+                            items[n_inter].rc = rc;
+                            snprintf(items[n_inter].enm, sizeof(items[0].enm), "%s", enm);
+                            items[n_inter].interactive = 1;
+                            n_inter++;
+                        } else if (n_other < 30) {
+                            others[n_other].ct = ct;
+                            others[n_other].rc = rc;
+                            snprintf(others[n_other].enm, sizeof(others[0].enm), "%s", enm);
+                            others[n_other].interactive = 0;
+                            n_other++;
+                        }
                     }
                 }
                 if (bname) SysFreeString(bname);
                 IUIAutomationElement_Release(el);
+            }
+            for (int oi = 0; oi < n_other && n_inter < 120; ++oi) {
+                items[n_inter++] = others[oi];
+            }
+            size_t pos = 0;
+            out_elems[pos++] = '[';
+            for (int i = 0; i < n_inter && pos + 240 < out_cap; ++i) {
+                char eid[16];
+                added++;
+                snprintf(eid, sizeof(eid), "el_%d", added);
+                int rw = items[i].rc.right - items[i].rc.left;
+                int rh = items[i].rc.bottom - items[i].rc.top;
+                ui_cache_add(obs_id, target_hwnd, eid,
+                             (int)items[i].rc.left, (int)items[i].rc.top,
+                             (int)items[i].rc.right, (int)items[i].rc.bottom, items[i].interactive);
+                int n = snprintf(out_elems + pos, out_cap - pos - 2,
+                                 "%s{\"id\":\"%s\",\"obs\":%llu,\"role\":\"%s\",\"name\":\"%.80s\",\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d}",
+                                 (added > 1) ? "," : "", eid, (unsigned long long)obs_id,
+                                 uia_role_name(items[i].ct), items[i].enm,
+                                 (int)items[i].rc.left, (int)items[i].rc.top, rw, rh);
+                if (n > 0) pos += (size_t)n;
             }
             out_elems[pos++] = ']';
             out_elems[pos] = '\0';
         }
         IUIAutomationElementArray_Release(arr);
     }
+    free(items);
 
     if (cond) IUIAutomationCondition_Release(cond);
     IUIAutomationElement_Release(root);
@@ -2109,8 +2282,9 @@ static void duplex_dispatch_cmd(uint64_t seq, const char *kind, const char *tool
             snprintf(ut->target, sizeof(ut->target), "%s", tool);
             HANDLE th = CreateThread(NULL, 0, ui_tree_worker_fn, ut, 0, NULL);
             if (th) {
+                WaitForSingleObject(th, 3500);
                 CloseHandle(th);
-                duplex_send_ack(seq, 1, "ui_tree_dispatched");
+                duplex_send_ack(seq, 1, "ui_tree_ready");
             } else {
                 free(ut);
                 duplex_send_ack(seq, 0, "ui_tree_thread_failed");
@@ -2421,49 +2595,73 @@ static int win32_exec_os_act(const char *action, const char *detail, char *out_e
 
     if (strcmp(action, "click") == 0 || strcmp(action, "double_click") == 0 ||
         strcmp(action, "right_click") == 0 || strcmp(action, "move") == 0) {
-        char el_ref[16] = {0};
-        if (strncmp(txt, "el_", 3) == 0) {
-            snprintf(el_ref, sizeof(el_ref), "%.15s", txt);
+        char el_ref[24] = {0};
+        uint64_t ref_obs = 0;
+        if (strncmp(txt, "el_", 3) == 0 || strncmp(txt, "obs", 3) == 0) {
+            snprintf(el_ref, sizeof(el_ref), "%.23s", txt);
             for (char *p = el_ref; *p; ++p) {
                 if (*p == ',' || *p == ' ' || *p == '\r' || *p == '\n') { *p = '\0'; break; }
             }
-            if (!ui_cache_lookup(el_ref, &ax, &ay)) {
-                snprintf(out_ev, ev_cap, "element_id_not_found: %s", el_ref);
+            char lerr[128] = {0};
+            if (!ui_cache_lookup(el_ref, &ax, &ay, &ref_obs, lerr, sizeof(lerr))) {
+                snprintf(out_ev, ev_cap, "%s", lerr[0] ? lerr : "element_id_not_found");
                 return -1;
             }
         }
-        glide_cursor_to(ax, ay, 180);
-        INPUT in[5];
-        memset(in, 0, sizeof(in));
-        in[0].type = INPUT_MOUSE;
-        win32_norm_virtual_xy(ax, ay, vx, vy, vw, vh, &in[0].mi.dx, &in[0].mi.dy);
-        in[0].mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+        glide_cursor_to(ax, ay, 140);
+        INPUT mv;
+        memset(&mv, 0, sizeof(mv));
+        mv.type = INPUT_MOUSE;
+        win32_norm_virtual_xy(ax, ay, vx, vy, vw, vh, &mv.mi.dx, &mv.mi.dy);
+        mv.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+        UINT sent_mv = SendInput(1, &mv, sizeof(INPUT));
+        Sleep(55); /* Hover settle for Chromium/Electron targets */
+        POINT actual = { ax, ay };
+        if (GetCursorPos(&actual) && (abs(actual.x - ax) > 12 || abs(actual.y - ay) > 12)) {
+            SetCursorPos(ax, ay);
+            Sleep(20);
+            GetCursorPos(&actual);
+        }
         if (strcmp(action, "click") == 0) {
-            in[1].type = INPUT_MOUSE; in[1].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
-            in[2].type = INPUT_MOUSE; in[2].mi.dwFlags = MOUSEEVENTF_LEFTUP;
-            SendInput(3, in, sizeof(INPUT));
+            INPUT clk[2];
+            memset(clk, 0, sizeof(clk));
+            clk[0].type = INPUT_MOUSE; clk[0].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+            clk[1].type = INPUT_MOUSE; clk[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
+            UINT s1 = SendInput(1, &clk[0], sizeof(INPUT));
+            Sleep(20);
+            UINT s2 = SendInput(1, &clk[1], sizeof(INPUT));
             show_cursor_fx(ax, ay, 0, 0, el_ref[0] ? el_ref : "Click", 0);
-            if (el_ref[0]) snprintf(out_ev, ev_cap, "Clicked %s (%d,%d)", el_ref, ax, ay);
-            else snprintf(out_ev, ev_cap, "Clicked (%d,%d)", ax, ay);
+            snprintf(out_ev, ev_cap, "Clicked %s target=(%d,%d) actual=(%d,%d) sendinput=%u obs=%llu",
+                     el_ref[0] ? el_ref : "xy", ax, ay, (int)actual.x, (int)actual.y,
+                     (unsigned)(sent_mv + s1 + s2), (unsigned long long)ref_obs);
         } else if (strcmp(action, "double_click") == 0) {
-            in[1].type = INPUT_MOUSE; in[1].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
-            in[2].type = INPUT_MOUSE; in[2].mi.dwFlags = MOUSEEVENTF_LEFTUP;
-            in[3].type = INPUT_MOUSE; in[3].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
-            in[4].type = INPUT_MOUSE; in[4].mi.dwFlags = MOUSEEVENTF_LEFTUP;
-            SendInput(5, in, sizeof(INPUT));
+            INPUT clk[4];
+            memset(clk, 0, sizeof(clk));
+            clk[0].type = INPUT_MOUSE; clk[0].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+            clk[1].type = INPUT_MOUSE; clk[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
+            clk[2].type = INPUT_MOUSE; clk[2].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+            clk[3].type = INPUT_MOUSE; clk[3].mi.dwFlags = MOUSEEVENTF_LEFTUP;
+            UINT s1 = SendInput(2, &clk[0], sizeof(INPUT));
+            Sleep(35);
+            UINT s2 = SendInput(2, &clk[2], sizeof(INPUT));
             show_cursor_fx(ax, ay, 0, 0, el_ref[0] ? el_ref : "Double-click", 0);
-            if (el_ref[0]) snprintf(out_ev, ev_cap, "Double-clicked %s (%d,%d)", el_ref, ax, ay);
-            else snprintf(out_ev, ev_cap, "Double-clicked (%d,%d)", ax, ay);
+            snprintf(out_ev, ev_cap, "Double-clicked %s target=(%d,%d) actual=(%d,%d) sendinput=%u obs=%llu",
+                     el_ref[0] ? el_ref : "xy", ax, ay, (int)actual.x, (int)actual.y,
+                     (unsigned)(sent_mv + s1 + s2), (unsigned long long)ref_obs);
         } else if (strcmp(action, "right_click") == 0) {
-            in[1].type = INPUT_MOUSE; in[1].mi.dwFlags = MOUSEEVENTF_RIGHTDOWN;
-            in[2].type = INPUT_MOUSE; in[2].mi.dwFlags = MOUSEEVENTF_RIGHTUP;
-            SendInput(3, in, sizeof(INPUT));
+            INPUT clk[2];
+            memset(clk, 0, sizeof(clk));
+            clk[0].type = INPUT_MOUSE; clk[0].mi.dwFlags = MOUSEEVENTF_RIGHTDOWN;
+            clk[1].type = INPUT_MOUSE; clk[1].mi.dwFlags = MOUSEEVENTF_RIGHTUP;
+            UINT s1 = SendInput(1, &clk[0], sizeof(INPUT));
+            Sleep(20);
+            UINT s2 = SendInput(1, &clk[1], sizeof(INPUT));
             show_cursor_fx(ax, ay, 0, 0, el_ref[0] ? el_ref : "Right-click", 0);
-            if (el_ref[0]) snprintf(out_ev, ev_cap, "Right-clicked %s (%d,%d)", el_ref, ax, ay);
-            else snprintf(out_ev, ev_cap, "Right-clicked (%d,%d)", ax, ay);
+            snprintf(out_ev, ev_cap, "Right-clicked %s target=(%d,%d) actual=(%d,%d) sendinput=%u obs=%llu",
+                     el_ref[0] ? el_ref : "xy", ax, ay, (int)actual.x, (int)actual.y,
+                     (unsigned)(sent_mv + s1 + s2), (unsigned long long)ref_obs);
         } else {
-            SendInput(1, in, sizeof(INPUT));
-            snprintf(out_ev, ev_cap, "Moved cursor to (%d,%d)", ax, ay);
+            snprintf(out_ev, ev_cap, "Moved cursor to (%d,%d) actual=(%d,%d)", ax, ay, (int)actual.x, (int)actual.y);
         }
         g.last_action_ms = lila_hal_now_ms();
         return 0;
@@ -3638,7 +3836,7 @@ static LRESULT CALLBACK low_level_kbd_proc(int code, WPARAM wp, LPARAM lp) {
         int is_down = (wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN);
         int is_up   = (wp == WM_KEYUP   || wp == WM_SYSKEYUP);
         DWORD vk = kb->vkCode;
-        if (!(kb->flags & LLKHF_INJECTED) && is_down) {
+        if (!(kb->flags & LLKHF_INJECTED) && is_down && (vk == VK_ESCAPE || !is_lila_window_focused())) {
             g.last_human_input_ms = lila_hal_now_ms();
         }
 

@@ -1120,6 +1120,20 @@ static uint64_t daemon_host_rpc(LilaDaemon *d, const char *kind, const char *too
     return seq;
 }
 
+static uint64_t fnv1a_action_id(int ti, const char *tool, const char *target, const char *content) {
+    uint64_t h = 14695981039346656037ULL ^ (uint64_t)(ti + 1);
+    const char *parts[3] = { tool ? tool : "", target ? target : "", content ? content : "" };
+    for (int p = 0; p < 3; ++p) {
+        for (const unsigned char *s = (const unsigned char *)parts[p]; *s; ++s) {
+            h ^= (uint64_t)(*s);
+            h *= 1099511628211ULL;
+        }
+        h ^= 0xffULL;
+        h *= 1099511628211ULL;
+    }
+    return h ? h : 1ULL;
+}
+
 typedef struct ConnIo ConnIo;
 
 static void sync_agent_task_and_emit(LilaDaemon *d, const LilaAgentTask *t, int parallel_worker, ConnIo *sse_io) {
@@ -1249,7 +1263,7 @@ static int run_chat_with_tools_ex(
     lila_agent_task_init(&task, tid, user_text, LILA_EXEC_ADAPTIVE, lila_hal_now_ms());
     sync_agent_task_and_emit(d, &task, parallel_worker, sse_io);
 
-    for (int round = 0; round < 16; ++round) {
+    for (int round = 0; round < 24; ++round) {
         task.round = (unsigned)round;
         round_reply[0] = '\0';
         memset(res, 0, sizeof(*res));
@@ -1266,11 +1280,13 @@ static int run_chat_with_tools_ex(
         ip.stream_action_ctx = NULL;
         ip.on_thought = parallel_worker ? NULL : on_thought_stream_cb;
         ip.thought_ctx = &tctx;
-        if (round > 0 && !dyn_img && prev_used_vision_act) {
+        if (!dyn_img && ((round > 0 && prev_used_vision_act) || (round == 0 && (!image_b64 || !image_b64[0])))) {
+            uint64_t now_f = lila_hal_now_ms();
 #ifndef _WIN32
             pthread_mutex_lock(&d->state_mu);
 #endif
-            if (d->latest_screen_b64 && d->latest_screen_b64[0]) {
+            if (d->latest_screen_b64 && d->latest_screen_b64[0] &&
+                (round > 0 || (d->latest_screen_ms > 0 && (now_f - d->latest_screen_ms) < 15000u))) {
                 dyn_img = strdup(d->latest_screen_b64);
             }
 #ifndef _WIN32
@@ -1293,6 +1309,9 @@ static int run_chat_with_tools_ex(
             d->infer, use_ctx, cur_prompt, &ip, use_cancel,
             on_token, token_ctx, res
         );
+        if (rc == 0 && round > 0 && prev_used_vision_act && ip.image_base64 != NULL) {
+            task.post_act_frame_seen = 1;
+        }
         if (!parallel_worker) {
             lila_infer_set_transient_context(d->infer, NULL);
         }
@@ -1363,7 +1382,12 @@ static int run_chat_with_tools_ex(
         for (int ti = 0; ti < res->tool_call_count; ++ti) {
             const LilaInferToolCall *tc = &res->tool_calls[ti];
             if (!tc->tool[0]) continue;
-            if (lila_agent_task_begin_action(&task, tc->tool, tc->target, tc->content, 0) == 0) {
+            int is_dedup_once = (strcmp(tc->tool, "host_open") == 0 ||
+                                 strcmp(tc->tool, "ui_control") == 0 ||
+                                 strcmp(tc->tool, "artifact_create") == 0 ||
+                                 strcmp(tc->tool, "subagent_spawn") == 0);
+            uint64_t exp_id = is_dedup_once ? fnv1a_action_id(ti, tc->tool, tc->target, tc->content) : 0u;
+            if (lila_agent_task_begin_action(&task, tc->tool, tc->target, tc->content, exp_id) == 0) {
                 continue;
             }
             sync_agent_task_and_emit(d, &task, parallel_worker, sse_io);
@@ -2063,7 +2087,7 @@ static int run_chat_with_tools_ex(
             (void)emit_event_and_wake(d, "ui_control", "toast", task.phase_label);
             break;
         }
-        if (round == 15) {
+        if (round == 23) {
             snprintf(out_reply, out_cap, "%s",
                      round_reply[0] ? round_reply : "I reached the step limit before confirming the task succeeded. Should I keep trying or take a different approach?");
             break;
@@ -2279,9 +2303,10 @@ int lila_daemon_handle_http(
         snprintf(
             json, sizeof(json),
             "{\"provider\":\"%s\",\"model\":\"%s\",\"endpoint\":\"%s\","
-            "\"engine_version\":\"%s\",\"ready\":%s,\"caps\":%u}",
+            "\"engine_version\":\"%s\",\"ready\":%s,\"caps\":%u,\"vision_mode\":\"%s\"}",
             iinfo.provider, iinfo.model_name, eep,
-            iinfo.engine_version, iinfo.ready ? "true" : "false", iinfo.caps
+            iinfo.engine_version, iinfo.ready ? "true" : "false", iinfo.caps,
+            (strcmp(iinfo.provider, "asi") == 0) ? "asiv_caption" : "multimodal_pixels"
         );
         return write_http_json(resp_buf, resp_cap, 200, "OK", json);
     }

@@ -85,10 +85,10 @@ void lila_agent_task_init(
     t->state = LILA_AGENT_PLANNING;
     t->last_failure = LILA_FAIL_NONE;
     t->next_action_id = 1u;
-    t->max_rounds = 16u;
-    t->max_recoveries = 4u;
+    t->max_rounds = 24u;
+    t->max_recoveries = 8u;
     t->started_ms = now_ms;
-    t->deadline_ms = now_ms + 120000u;
+    t->deadline_ms = now_ms + 180000u;
     safe_copy(t->phase_label, sizeof(t->phase_label),
               (mode == LILA_EXEC_PLANNED) ? "Planning task" : "Analyzing objective");
 }
@@ -183,9 +183,9 @@ LilaFailureKind lila_agent_task_classify_failure(int ok, const char *evidence) {
         strstr(ev, "use_host_open_for_os_apps") != NULL) {
         return LILA_FAIL_UNCONFIGURED_HANDLER;
     }
-    if (strstr(ev, "timeout") != NULL ||
-        strstr(ev, "unavailable") != NULL ||
-        strstr(ev, "blocked_human") != NULL) {
+    if (strstr(ev, "blocked_human_or_kill_switch") != NULL ||
+        strstr(ev, "timeout_no_host_ack") != NULL ||
+        strstr(ev, "daemon_unavailable") != NULL) {
         return LILA_FAIL_TRANSIENT_ENV;
     }
     if (strstr(ev, "screen_changed=false") != NULL) {
@@ -286,6 +286,7 @@ LilaLoopDecision lila_agent_task_observe_and_evaluate(
 
     if (obs->is_os_ui) {
         if (obs->is_pure_observe) {
+            t->last_obs_fresh = 1;
             t->verified_after_last_act = 1;
             t->no_progress_streak = 0;
             if (t->mode == LILA_EXEC_PLANNED && t->current_step < t->step_count) {
@@ -301,6 +302,8 @@ LilaLoopDecision lila_agent_task_observe_and_evaluate(
         } else {
             t->any_os_ui_acted = 1;
             t->verified_after_last_act = 0;
+            t->post_act_frame_seen = 0;
+            t->verify_redirects = 0;
             if (obs->screen_changed) {
                 t->no_progress_streak = 0;
             }
@@ -334,7 +337,8 @@ int lila_agent_task_can_claim_done(
     if (!t) return 1;
 
     if (t->last_failure != LILA_FAIL_NONE) {
-        if (t->round + 1u < t->max_rounds) {
+        if (t->verify_redirects < 1u && t->round + 1u < t->max_rounds) {
+            t->verify_redirects++;
             if (out_needs_verify) *out_needs_verify = 1;
             t->state = LILA_AGENT_RECOVERING;
             safe_copy(t->phase_label, sizeof(t->phase_label), "Cannot finish while last step failed");
@@ -344,7 +348,9 @@ int lila_agent_task_can_claim_done(
         return 1;
     }
 
-    if (t->any_os_ui_acted && !t->verified_after_last_act && (t->round + 1u < t->max_rounds)) {
+    if (t->any_os_ui_acted && !t->verified_after_last_act && !t->post_act_frame_seen &&
+        t->verify_redirects < 1u && (t->round + 1u < t->max_rounds)) {
+        t->verify_redirects++;
         if (out_needs_verify) *out_needs_verify = 1;
         t->state = LILA_AGENT_VERIFYING;
         safe_copy(t->phase_label, sizeof(t->phase_label), "Verifying completion evidence");

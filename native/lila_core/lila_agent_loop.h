@@ -107,7 +107,10 @@ typedef struct {
     uint64_t             deadline_ms;
 
     int                  any_os_ui_acted;
+    int                  last_obs_fresh;
+    int                  post_act_frame_seen;
     int                  verified_after_last_act;
+    unsigned             verify_redirects;
     int                  completion_verified;
 
     char                 phase_label[128];

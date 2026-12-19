@@ -747,15 +747,29 @@ static void test_agent_execution_engine(void) {
     assert(t.state == LILA_AGENT_VERIFIED);
     assert(t.completion_verified == 1);
 
-    /* 2. No-progress streak -> REPLAN -> recovery budget -> ESCALATE */
+    /* 2. No-progress streak -> REPLAN -> recovery budget (max_recoveries=8) -> ESCALATE */
     LilaAgentTask t2;
     lila_agent_task_init(&t2, 2, "Click button", LILA_EXEC_ADAPTIVE, 2000);
     LilaAgentObservation no_chg = { 1, 1, 0, 0, "Brave", "Clicked (10,10) | screen_changed=false" };
     assert(lila_agent_task_observe_and_evaluate(&t2, &no_chg, 2100) == LILA_DECIDE_RECOVER);
     assert(lila_agent_task_observe_and_evaluate(&t2, &no_chg, 2200) == LILA_DECIDE_RECOVER);
     assert(lila_agent_task_observe_and_evaluate(&t2, &no_chg, 2300) == LILA_DECIDE_REPLAN);
-    assert(lila_agent_task_observe_and_evaluate(&t2, &no_chg, 2400) == LILA_DECIDE_ESCALATE);
+    assert(lila_agent_task_observe_and_evaluate(&t2, &no_chg, 2400) == LILA_DECIDE_REPLAN);
+    assert(lila_agent_task_observe_and_evaluate(&t2, &no_chg, 2500) == LILA_DECIDE_REPLAN);
+    assert(lila_agent_task_observe_and_evaluate(&t2, &no_chg, 2600) == LILA_DECIDE_REPLAN);
+    assert(lila_agent_task_observe_and_evaluate(&t2, &no_chg, 2700) == LILA_DECIDE_REPLAN);
+    assert(lila_agent_task_observe_and_evaluate(&t2, &no_chg, 2800) == LILA_DECIDE_ESCALATE);
     assert(t2.state == LILA_AGENT_BLOCKED);
+
+    /* 2b. post_act_frame_seen allows completion without reply-looping */
+    LilaAgentTask t2b;
+    lila_agent_task_init(&t2b, 20, "Check window", LILA_EXEC_ADAPTIVE, 2000);
+    (void)lila_agent_task_begin_action(&t2b, "device_act", "local:click", "el_1", 0);
+    LilaAgentObservation act_ok = { 1, 1, 0, 1, "Spotify", "Clicked el_1 | screen_changed=true" };
+    assert(lila_agent_task_observe_and_evaluate(&t2b, &act_ok, 2100) == LILA_DECIDE_VERIFY);
+    t2b.post_act_frame_seen = 1;
+    assert(lila_agent_task_can_claim_done(&t2b, "Verified on screen.", &needs_verify) == 1);
+    assert(t2b.state == LILA_AGENT_VERIFIED);
 
     /* 3. Planned execution + unconfigured handler immediate escalation */
     LilaAgentTask t3;
