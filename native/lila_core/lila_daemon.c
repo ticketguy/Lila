@@ -1904,8 +1904,12 @@ static int run_chat_with_tools_ex(
                 pthread_mutex_unlock(&d->state_mu);
 #endif
                 if (arc == 0 && strcmp(dev, "local") == 0) {
+                    int is_coord_act = (strcmp(act, "click") == 0 || strcmp(act, "double_click") == 0 ||
+                                        strcmp(act, "right_click") == 0 || strcmp(act, "move") == 0 ||
+                                        strcmp(act, "drag") == 0 || strcmp(act, "scroll") == 0);
                     char det[1152];
-                    snprintf(det, sizeof(det), "%d,%d,%s", ax, ay, txt);
+                    if (is_coord_act) snprintf(det, sizeof(det), "%d,%d,%s", ax, ay, txt);
+                    else snprintf(det, sizeof(det), "%s", txt);
                     int ack_ok = 0;
                     char ev[512] = {0}, eev[768] = {0};
                     uint64_t act_seq = daemon_host_rpc(d, "os_act", act, det, 2500, &ack_ok, ev, sizeof(ev));

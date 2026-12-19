@@ -1491,6 +1491,32 @@ static int win32_ui_tree_uia_inproc(HWND target_hwnd, char *out_elems, size_t ou
 
     if (items && cond && SUCCEEDED(IUIAutomationElement_FindAll(root, TreeScope_Descendants, cond, &arr)) && arr) {
         int len = 0;
+        (void)IUIAutomationElementArray_get_Length(arr, &len);
+        if (len == 0) {
+            IUIAutomationElementArray_Release(arr);
+            arr = NULL;
+            HWND core = FindWindowExW(target_hwnd, NULL, L"Windows.UI.Core.CoreWindow", NULL);
+            if (core) {
+                IUIAutomationElement *croot = NULL;
+                if (SUCCEEDED(IUIAutomation_ElementFromHandle(uia, (UIA_HWND)core, &croot)) && croot) {
+                    IUIAutomationElement_Release(root);
+                    root = croot;
+                    (void)IUIAutomationElement_FindAll(root, TreeScope_Descendants, cond, &arr);
+                    if (arr) (void)IUIAutomationElementArray_get_Length(arr, &len);
+                }
+            }
+            if (!arr || len == 0) {
+                if (arr) { IUIAutomationElementArray_Release(arr); arr = NULL; }
+                IUIAutomationCondition *tcond = NULL;
+                if (SUCCEEDED(IUIAutomation_CreateTrueCondition(uia, &tcond)) && tcond) {
+                    (void)IUIAutomationElement_FindAll(root, TreeScope_Descendants, tcond, &arr);
+                    IUIAutomationCondition_Release(tcond);
+                }
+            }
+        }
+    }
+    if (items && arr) {
+        int len = 0;
         if (SUCCEEDED(IUIAutomationElementArray_get_Length(arr, &len))) {
             TmpUiaItem others[32];
             for (int i = 0; i < len && n_inter < 90; ++i) {
@@ -2581,7 +2607,8 @@ static int win32_exec_os_act(const char *action, const char *detail, char *out_e
         int n = is_coord ? sscanf(detail, "%d,%d,%511[^\n]", &ax, &ay, txt) : 0;
         if (n < 2) {
             ax = 0; ay = 0;
-            snprintf(txt, sizeof(txt), "%s", detail);
+            const char *dsrc = (!is_coord && strncmp(detail, "0,0,", 4) == 0) ? (detail + 4) : detail;
+            snprintf(txt, sizeof(txt), "%s", dsrc);
         }
     }
     int vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
@@ -3025,7 +3052,13 @@ static int win32_exec_host_control(const char *action, const char *val, char *ou
         EnumWindows(enum_focus_win_cb, (LPARAM)&ctx);
         if (ctx.found) {
             if (IsIconic(ctx.found)) ShowWindow(ctx.found, SW_RESTORE);
+            DWORD fg_tid = GetWindowThreadProcessId(GetForegroundWindow(), NULL);
+            DWORD cur_tid = GetCurrentThreadId();
+            if (fg_tid && fg_tid != cur_tid) AttachThreadInput(cur_tid, fg_tid, TRUE);
+            AllowSetForegroundWindow(ASFW_ANY);
+            BringWindowToTop(ctx.found);
             SetForegroundWindow(ctx.found);
+            if (fg_tid && fg_tid != cur_tid) AttachThreadInput(cur_tid, fg_tid, FALSE);
             char wt[128]; get_win_title_u8(ctx.found, wt, sizeof(wt));
             snprintf(out_ev, ev_cap, "Swapped to: %s", wt);
             return 0;
@@ -3054,7 +3087,19 @@ static int win32_exec_host_control(const char *action, const char *val, char *ou
         char wt[128]; get_win_title_u8(target, wt, sizeof(wt));
         if (strcmp(action, "focus_window") == 0) {
             if (IsIconic(target)) ShowWindow(target, SW_RESTORE);
+            DWORD fg_tid = GetWindowThreadProcessId(GetForegroundWindow(), NULL);
+            DWORD cur_tid = GetCurrentThreadId();
+            if (fg_tid && fg_tid != cur_tid) AttachThreadInput(cur_tid, fg_tid, TRUE);
+            AllowSetForegroundWindow(ASFW_ANY);
+            BringWindowToTop(target);
             SetForegroundWindow(target);
+            if (fg_tid && fg_tid != cur_tid) AttachThreadInput(cur_tid, fg_tid, FALSE);
+            Sleep(60);
+            HWND now_fg = GetForegroundWindow();
+            if (now_fg != target && GetAncestor(now_fg, GA_ROOT) != target) {
+                SwitchToThisWindow(target, TRUE);
+                Sleep(60);
+            }
             snprintf(out_ev, ev_cap, "Focused: %s", wt);
         } else if (strcmp(action, "minimize_window") == 0) {
             ShowWindow(target, SW_MINIMIZE);
