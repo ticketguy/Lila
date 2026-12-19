@@ -25,6 +25,7 @@ typedef enum {
     LILA_AGENT_REPLANNING,
     LILA_AGENT_VERIFYING,
     LILA_AGENT_VERIFIED,
+    LILA_AGENT_PENDING_APPROVAL,
     LILA_AGENT_BLOCKED,
     LILA_AGENT_FAILED
 } LilaAgentState;
@@ -69,12 +70,15 @@ typedef struct {
 } LilaAgentAction;
 
 typedef struct {
-    int  ok;
-    int  is_os_ui;
-    int  is_pure_observe;
-    int  screen_changed;
-    char fg_window[96];
-    char evidence[256];
+    int             ok;
+    int             is_os_ui;
+    int             is_pure_observe;
+    int             screen_changed;
+    int             has_pending_approval;
+    LilaFailureKind explicit_failure;
+    uint64_t        frame_ms;
+    char            fg_window[96];
+    char            evidence[256];
 } LilaAgentObservation;
 
 typedef struct {
@@ -107,11 +111,14 @@ typedef struct {
     uint64_t             deadline_ms;
 
     int                  any_os_ui_acted;
+    int                  has_pending_approval;
     int                  last_obs_fresh;
     int                  post_act_frame_seen;
     int                  verified_after_last_act;
     unsigned             verify_redirects;
     int                  completion_verified;
+    uint64_t             last_action_ms;
+    uint64_t             last_frame_ms;
 
     char                 phase_label[128];
     char                 blocked_question[256];

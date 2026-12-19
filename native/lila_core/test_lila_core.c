@@ -717,7 +717,7 @@ static void test_agent_execution_engine(void) {
     /* Duplicate action_id must be rejected */
     assert(lila_agent_task_begin_action(&t, "device_act", "local:type", "Like This", 101) == 0);
 
-    LilaAgentObservation obs1 = { 0, 1, 0, 0, "Lila — Quiet Glass", "focus_is_lila_chat" };
+    LilaAgentObservation obs1 = { 0, 1, 0, 0, 0, LILA_FAIL_NONE, 0, "Lila — Quiet Glass", "focus_is_lila_chat" };
     LilaLoopDecision d1 = lila_agent_task_observe_and_evaluate(&t, &obs1, 1200);
     assert(d1 == LILA_DECIDE_RECOVER);
     assert(t.state == LILA_AGENT_RECOVERING);
@@ -730,7 +730,7 @@ static void test_agent_execution_engine(void) {
     /* Second approach focuses Spotify & acts with screen_changed=true -> must still VERIFY */
     uint64_t a2 = lila_agent_task_begin_action(&t, "device_act", "local:batch", "focus:Spotify | type:Like This", 0);
     assert(a2 > 101);
-    LilaAgentObservation obs2 = { 1, 1, 0, 1, "Spotify", "Batch done | screen_changed=true" };
+    LilaAgentObservation obs2 = { 1, 1, 0, 1, 0, LILA_FAIL_NONE, 0, "Spotify", "Batch done | screen_changed=true" };
     LilaLoopDecision d2 = lila_agent_task_observe_and_evaluate(&t, &obs2, 1600);
     assert(d2 == LILA_DECIDE_VERIFY);
     assert(t.state == LILA_AGENT_VERIFYING);
@@ -740,7 +740,7 @@ static void test_agent_execution_engine(void) {
 
     /* Post-action observation confirms screen state */
     (void)lila_agent_task_begin_action(&t, "screen_observe", "full", "", 0);
-    LilaAgentObservation obs3 = { 1, 1, 1, 0, "Spotify", "Captured JPEG screen=1920x1080" };
+    LilaAgentObservation obs3 = { 1, 1, 1, 0, 0, LILA_FAIL_NONE, 0, "Spotify", "Captured JPEG screen=1920x1080" };
     LilaLoopDecision d3 = lila_agent_task_observe_and_evaluate(&t, &obs3, 1900);
     assert(d3 == LILA_DECIDE_ADVANCE);
     assert(lila_agent_task_can_claim_done(&t, "Now playing Like This on Spotify.", &needs_verify) == 1);
@@ -750,7 +750,7 @@ static void test_agent_execution_engine(void) {
     /* 2. No-progress streak -> REPLAN -> recovery budget (max_recoveries=8) -> ESCALATE */
     LilaAgentTask t2;
     lila_agent_task_init(&t2, 2, "Click button", LILA_EXEC_ADAPTIVE, 2000);
-    LilaAgentObservation no_chg = { 1, 1, 0, 0, "Brave", "Clicked (10,10) | screen_changed=false" };
+    LilaAgentObservation no_chg = { 1, 1, 0, 0, 0, LILA_FAIL_NONE, 0, "Brave", "Clicked (10,10) | screen_changed=false" };
     assert(lila_agent_task_observe_and_evaluate(&t2, &no_chg, 2100) == LILA_DECIDE_RECOVER);
     assert(lila_agent_task_observe_and_evaluate(&t2, &no_chg, 2200) == LILA_DECIDE_RECOVER);
     assert(lila_agent_task_observe_and_evaluate(&t2, &no_chg, 2300) == LILA_DECIDE_REPLAN);
@@ -761,21 +761,46 @@ static void test_agent_execution_engine(void) {
     assert(lila_agent_task_observe_and_evaluate(&t2, &no_chg, 2800) == LILA_DECIDE_ESCALATE);
     assert(t2.state == LILA_AGENT_BLOCKED);
 
-    /* 2b. post_act_frame_seen allows completion without reply-looping */
+    /* 2b. Stale frame (last_frame_ms <= last_action_ms) must NOT satisfy completion; fresh frame (> last_action_ms) DOES */
     LilaAgentTask t2b;
     lila_agent_task_init(&t2b, 20, "Check window", LILA_EXEC_ADAPTIVE, 2000);
     (void)lila_agent_task_begin_action(&t2b, "device_act", "local:click", "el_1", 0);
-    LilaAgentObservation act_ok = { 1, 1, 0, 1, "Spotify", "Clicked el_1 | screen_changed=true" };
+    LilaAgentObservation act_ok = { 1, 1, 0, 1, 0, LILA_FAIL_NONE, 0, "Spotify", "Clicked el_1 | screen_changed=true" };
     assert(lila_agent_task_observe_and_evaluate(&t2b, &act_ok, 2100) == LILA_DECIDE_VERIFY);
     t2b.post_act_frame_seen = 1;
+    t2b.last_frame_ms = 2050; /* Stale: older than last_action_ms (2100) */
+    assert(lila_agent_task_can_claim_done(&t2b, "Done", &needs_verify) == 0);
+    assert(needs_verify == 1);
+    t2b.last_frame_ms = 2250; /* Fresh: newer than last_action_ms (2100) */
     assert(lila_agent_task_can_claim_done(&t2b, "Verified on screen.", &needs_verify) == 1);
     assert(t2b.state == LILA_AGENT_VERIFIED);
+
+    /* 2c. Failed-state completion loophole: second plain-text Done without recovery must NEVER return 1 */
+    LilaAgentTask t2c;
+    lila_agent_task_init(&t2c, 21, "Click broken", LILA_EXEC_ADAPTIVE, 3000);
+    LilaAgentObservation fail_obs = { 0, 1, 0, 0, 0, LILA_FAIL_ACTION_ERROR, 0, "Brave", "sendinput_blocked_by_os" };
+    assert(lila_agent_task_observe_and_evaluate(&t2c, &fail_obs, 3100) == LILA_DECIDE_RECOVER);
+    assert(lila_agent_task_can_claim_done(&t2c, "Done", &needs_verify) == 0);
+    assert(needs_verify == 1);
+    assert(lila_agent_task_can_claim_done(&t2c, "Done anyway", &needs_verify) == 0);
+    assert(needs_verify == 0);
+    assert(t2c.state == LILA_AGENT_FAILED);
+    assert(t2c.completion_verified == 0);
+
+    /* 2d. Approval-pending blocks completion */
+    LilaAgentTask t2d;
+    lila_agent_task_init(&t2d, 22, "Edit file", LILA_EXEC_ADAPTIVE, 4000);
+    LilaAgentObservation app_obs = { 1, 0, 0, 0, 1, LILA_FAIL_NONE, 0, "", "approval_pending" };
+    assert(lila_agent_task_observe_and_evaluate(&t2d, &app_obs, 4100) == LILA_DECIDE_ADVANCE);
+    assert(t2d.state == LILA_AGENT_PENDING_APPROVAL);
+    assert(lila_agent_task_can_claim_done(&t2d, "Done", &needs_verify) == 0);
+    assert(t2d.completion_verified == 0);
 
     /* 3. Planned execution + unconfigured handler immediate escalation */
     LilaAgentTask t3;
     lila_agent_task_init(&t3, 3, "Send mail", LILA_EXEC_PLANNED, 3000);
     assert(lila_agent_task_add_step(&t3, "Open mail client", "Mail window open") == 0);
-    LilaAgentObservation uncfg = { 0, 1, 0, 0, "Desktop", "ShellExecuteW_failed: mailto:..." };
+    LilaAgentObservation uncfg = { 0, 1, 0, 0, 0, LILA_FAIL_NONE, 0, "Desktop", "ShellExecuteW_failed: mailto:..." };
     assert(lila_agent_task_observe_and_evaluate(&t3, &uncfg, 3100) == LILA_DECIDE_ESCALATE);
     assert(t3.last_failure == LILA_FAIL_UNCONFIGURED_HANDLER);
 

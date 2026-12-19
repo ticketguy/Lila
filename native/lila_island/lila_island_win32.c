@@ -2375,6 +2375,7 @@ static DWORD WINAPI duplex_client_thread_fn(LPVOID arg) {
             continue;
         }
 
+        g.last_executed_seq = 0;
         char auth_line[320];
         int alen = snprintf(auth_line, sizeof(auth_line), "AUTH %s\n", g.auth.token);
         if (alen <= 0 || send(s, auth_line, alen, 0) != alen) {
@@ -2565,8 +2566,8 @@ static int win32_send_key_combo(const char *spec) {
     for (int i = nmods - 1; i >= 0 && cnt < 24; --i) {
         in[cnt].type = INPUT_KEYBOARD; in[cnt].ki.wVk = mods[i]; in[cnt].ki.dwFlags = KEYEVENTF_KEYUP; ++cnt;
     }
-    SendInput((UINT)cnt, in, sizeof(INPUT));
-    return 0;
+    UINT sk = SendInput((UINT)cnt, in, sizeof(INPUT));
+    return (sk == (UINT)cnt) ? 0 : -2;
 }
 
 static void win32_norm_virtual_xy(int x, int y, int vx, int vy, int vw, int vh, LONG *out_dx, LONG *out_dy) {
@@ -2657,6 +2658,10 @@ static int win32_exec_os_act(const char *action, const char *detail, char *out_e
             UINT s1 = SendInput(1, &clk[0], sizeof(INPUT));
             Sleep(20);
             UINT s2 = SendInput(1, &clk[1], sizeof(INPUT));
+            if (s1 != 1 || s2 != 1) {
+                snprintf(out_ev, ev_cap, "sendinput_blocked_by_os: click s1=%u s2=%u", (unsigned)s1, (unsigned)s2);
+                return -1;
+            }
             show_cursor_fx(ax, ay, 0, 0, el_ref[0] ? el_ref : "Click", 0);
             snprintf(out_ev, ev_cap, "Clicked %s target=(%d,%d) actual=(%d,%d) sendinput=%u obs=%llu",
                      el_ref[0] ? el_ref : "xy", ax, ay, (int)actual.x, (int)actual.y,
@@ -2671,6 +2676,10 @@ static int win32_exec_os_act(const char *action, const char *detail, char *out_e
             UINT s1 = SendInput(2, &clk[0], sizeof(INPUT));
             Sleep(35);
             UINT s2 = SendInput(2, &clk[2], sizeof(INPUT));
+            if (s1 != 2 || s2 != 2) {
+                snprintf(out_ev, ev_cap, "sendinput_blocked_by_os: double_click s1=%u s2=%u", (unsigned)s1, (unsigned)s2);
+                return -1;
+            }
             show_cursor_fx(ax, ay, 0, 0, el_ref[0] ? el_ref : "Double-click", 0);
             snprintf(out_ev, ev_cap, "Double-clicked %s target=(%d,%d) actual=(%d,%d) sendinput=%u obs=%llu",
                      el_ref[0] ? el_ref : "xy", ax, ay, (int)actual.x, (int)actual.y,
@@ -2683,11 +2692,19 @@ static int win32_exec_os_act(const char *action, const char *detail, char *out_e
             UINT s1 = SendInput(1, &clk[0], sizeof(INPUT));
             Sleep(20);
             UINT s2 = SendInput(1, &clk[1], sizeof(INPUT));
+            if (s1 != 1 || s2 != 1) {
+                snprintf(out_ev, ev_cap, "sendinput_blocked_by_os: right_click s1=%u s2=%u", (unsigned)s1, (unsigned)s2);
+                return -1;
+            }
             show_cursor_fx(ax, ay, 0, 0, el_ref[0] ? el_ref : "Right-click", 0);
             snprintf(out_ev, ev_cap, "Right-clicked %s target=(%d,%d) actual=(%d,%d) sendinput=%u obs=%llu",
                      el_ref[0] ? el_ref : "xy", ax, ay, (int)actual.x, (int)actual.y,
                      (unsigned)(sent_mv + s1 + s2), (unsigned long long)ref_obs);
         } else {
+            if (sent_mv != 1) {
+                snprintf(out_ev, ev_cap, "sendinput_blocked_by_os: move sent=%u", (unsigned)sent_mv);
+                return -1;
+            }
             snprintf(out_ev, ev_cap, "Moved cursor to (%d,%d) actual=(%d,%d)", ax, ay, (int)actual.x, (int)actual.y);
         }
         g.last_action_ms = lila_hal_now_ms();
@@ -2738,12 +2755,13 @@ static int win32_exec_os_act(const char *action, const char *detail, char *out_e
             snprintf(out_ev, ev_cap, "focus_is_lila_chat: Lila Quiet Glass currently has focus — focus the target app/input box first");
             return -1;
         }
-        if (win32_send_key_combo(txt) == 0) {
+        int krc = win32_send_key_combo(txt);
+        if (krc == 0) {
             g.last_action_ms = lila_hal_now_ms();
             snprintf(out_ev, ev_cap, "Sent key: %s", txt);
             return 0;
         }
-        snprintf(out_ev, ev_cap, "unknown_key: %s", txt);
+        snprintf(out_ev, ev_cap, (krc == -2) ? "sendinput_blocked_by_os: key=%s" : "unknown_key: %s", txt);
         return -1;
     } else if (strcmp(action, "type") == 0 && txt[0]) {
         if (is_lila_window_focused()) {
@@ -2781,7 +2799,10 @@ static int win32_exec_os_act(const char *action, const char *detail, char *out_e
                 in[0].type = INPUT_KEYBOARD; in[0].ki.wScan = (WORD)wtxt[i]; in[0].ki.dwFlags = KEYEVENTF_UNICODE;
                 in[1].type = INPUT_KEYBOARD; in[1].ki.wScan = (WORD)wtxt[i]; in[1].ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
             }
-            SendInput(2, in, sizeof(INPUT));
+            if (SendInput(2, in, sizeof(INPUT)) != 2) {
+                snprintf(out_ev, ev_cap, "sendinput_blocked_by_os: type at char %d", i);
+                return -1;
+            }
             if (InterlockedCompareExchange(&g.act_killed, 1, 1) == 1) break;
             Sleep(10);
         }
@@ -3099,6 +3120,13 @@ static int win32_exec_host_control(const char *action, const char *val, char *ou
             if (now_fg != target && GetAncestor(now_fg, GA_ROOT) != target) {
                 SwitchToThisWindow(target, TRUE);
                 Sleep(60);
+                now_fg = GetForegroundWindow();
+            }
+            if (now_fg != target && GetAncestor(now_fg, GA_ROOT) != target) {
+                char act_t[96] = {0};
+                get_win_title_u8(now_fg, act_t, sizeof(act_t));
+                snprintf(out_ev, ev_cap, "focus_window_failed: %.80s (fg=%.60s)", wt, act_t[0] ? act_t : "none");
+                return -1;
             }
             snprintf(out_ev, ev_cap, "Focused: %s", wt);
         } else if (strcmp(action, "minimize_window") == 0) {

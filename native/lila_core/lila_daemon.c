@@ -141,7 +141,7 @@ struct LilaDaemon {
     LilaLiveSession    *live;
     char                live_last_text[4096];
     uint64_t            next_duplex_seq;
-    LilaSubagentSlot   *subagents;
+    LilaSubagentSlot  **subagents;
     int                 subagents_cap;
     uint32_t            next_subagent_num;
     int                 active_subagents;
@@ -517,7 +517,7 @@ LilaDaemon *lila_daemon_create(const LilaDaemonConfig *cfg) {
         { LILA_HUB_ABI_VERSION, LILA_MOD_HARNESS,      "lila-harness",      "3.0.0", "C11 Blue Knight + Parallel Subagents + MCP + 6-Clock + Relay", NULL, NULL, NULL },
     };
     d->subagents_cap = 16;
-    d->subagents = (LilaSubagentSlot *)calloc((size_t)d->subagents_cap, sizeof(LilaSubagentSlot));
+    d->subagents = (LilaSubagentSlot **)calloc((size_t)d->subagents_cap, sizeof(LilaSubagentSlot *));
     for (size_t i = 0; i < sizeof(builtin_mods) / sizeof(builtin_mods[0]); ++i) {
         lila_hub_register_static(&d->hub, &builtin_mods[i], "builtin-c11");
     }
@@ -593,7 +593,12 @@ void lila_daemon_destroy(LilaDaemon *d) {
     lila_skills_free(&d->skills);
     free(d->latest_screen_b64);
     free(d->latest_ui_tree_json);
-    free(d->subagents);
+    if (d->subagents) {
+        for (int i = 0; i < d->subagents_cap; ++i) {
+            free(d->subagents[i]);
+        }
+        free(d->subagents);
+    }
 #ifndef _WIN32
     pthread_cond_destroy(&d->event_cond);
     pthread_mutex_destroy(&d->state_mu);
@@ -692,12 +697,13 @@ static void *subagent_worker_fn(void *arg) {
     LilaContextWindow *sub_ctx = NULL;
     volatile int *sub_cancel = NULL;
     pthread_mutex_lock(&d->state_mu);
-    if (d->subagents && idx >= 0 && idx < d->subagents_cap) {
-        snprintf(prompt_copy, sizeof(prompt_copy), "%s", d->subagents[idx].prompt);
-        snprintf(id_copy, sizeof(id_copy), "%s", d->subagents[idx].id);
-        snprintf(role_copy, sizeof(role_copy), "%s", d->subagents[idx].role);
-        sub_ctx = &d->subagents[idx].sub_ctx;
-        sub_cancel = &d->subagents[idx].cancel_flag;
+    if (d->subagents && idx >= 0 && idx < d->subagents_cap && d->subagents[idx]) {
+        LilaSubagentSlot *s = d->subagents[idx];
+        snprintf(prompt_copy, sizeof(prompt_copy), "%s", s->prompt);
+        snprintf(id_copy, sizeof(id_copy), "%s", s->id);
+        snprintf(role_copy, sizeof(role_copy), "%s", s->role);
+        sub_ctx = &s->sub_ctx;
+        sub_cancel = &s->cancel_flag;
     }
     pthread_mutex_unlock(&d->state_mu);
 
@@ -711,27 +717,28 @@ static void *subagent_worker_fn(void *arg) {
     }
 
     pthread_mutex_lock(&d->state_mu);
-    if (d->subagents && idx >= 0 && idx < d->subagents_cap) {
+    if (d->subagents && idx >= 0 && idx < d->subagents_cap && d->subagents[idx]) {
+        LilaSubagentSlot *s = d->subagents[idx];
         int is_blocked = (reply && strncmp(reply, "BLOCKED_QUESTION:", 17) == 0);
         if (is_blocked) {
             const char *q = reply + 17;
             while (*q == ' ') q++;
-            snprintf(d->subagents[idx].status, sizeof(d->subagents[idx].status), "blocked");
-            snprintf(d->subagents[idx].question, sizeof(d->subagents[idx].question), "%.511s", q);
-            snprintf(d->subagents[idx].result, sizeof(d->subagents[idx].result), "%.16383s", q);
+            snprintf(s->status, sizeof(s->status), "blocked");
+            snprintf(s->question, sizeof(s->question), "%.511s", q);
+            snprintf(s->result, sizeof(s->result), "%.16383s", q);
         } else {
-            snprintf(d->subagents[idx].status, sizeof(d->subagents[idx].status), "%s", (rc == 0) ? "done" : "error");
-            snprintf(d->subagents[idx].result, sizeof(d->subagents[idx].result), "%s",
+            snprintf(s->status, sizeof(s->status), "%s", (rc == 0) ? "done" : "error");
+            snprintf(s->result, sizeof(s->result), "%s",
                      (reply && reply[0]) ? reply : (rc == 0 ? "Completed." : "subagent_execution_failed"));
         }
-        d->subagents[idx].finished_ms = lila_hal_now_ms();
+        s->finished_ms = lila_hal_now_ms();
         if (d->active_subagents > 0) d->active_subagents--;
         char msg[256], tmsg[192];
-        snprintf(msg, sizeof(msg), "Subagent %s (%s): %s", id_copy, role_copy, d->subagents[idx].status);
+        snprintf(msg, sizeof(msg), "Subagent %s (%s): %s", id_copy, role_copy, s->status);
         (void)emit_event_and_wake(d, is_blocked ? "subagent_blocked" : "subagent_done", id_copy, msg);
         snprintf(tmsg, sizeof(tmsg), is_blocked ? "Agent %s needs input: %.120s" : "Agent %s (%s) %s",
-                 id_copy, is_blocked ? d->subagents[idx].question : role_copy,
-                 is_blocked ? "" : d->subagents[idx].status);
+                 id_copy, is_blocked ? s->question : role_copy,
+                 is_blocked ? "" : s->status);
         (void)emit_event_and_wake(d, "ui_control", "toast", tmsg);
     }
     pthread_mutex_unlock(&d->state_mu);
@@ -743,29 +750,36 @@ static void *subagent_worker_fn(void *arg) {
 static int subagent_spawn_internal(LilaDaemon *d, const char *role, const char *prompt, char *out_id, size_t id_cap) {
     if (!d || !d->subagents || !prompt || !prompt[0]) return -1;
 #ifndef _WIN32
+    LilaSubagentArg *sa = (LilaSubagentArg *)malloc(sizeof(LilaSubagentArg));
+    if (!sa) return -1;
     pthread_mutex_lock(&d->state_mu);
 #endif
     int slot = -1;
     for (int i = 0; i < d->subagents_cap; ++i) {
-        if (!d->subagents[i].active) { slot = i; break; }
+        if (!d->subagents[i] || !d->subagents[i]->active) { slot = i; break; }
     }
     if (slot < 0) {
         int new_cap = d->subagents_cap > 0 ? d->subagents_cap * 2 : 16;
-        LilaSubagentSlot *arr = (LilaSubagentSlot *)realloc(d->subagents, (size_t)new_cap * sizeof(LilaSubagentSlot));
+        LilaSubagentSlot **arr = (LilaSubagentSlot **)realloc(d->subagents, (size_t)new_cap * sizeof(LilaSubagentSlot *));
         if (arr) {
-            memset(arr + d->subagents_cap, 0, (size_t)(new_cap - d->subagents_cap) * sizeof(LilaSubagentSlot));
+            memset(arr + d->subagents_cap, 0, (size_t)(new_cap - d->subagents_cap) * sizeof(LilaSubagentSlot *));
             slot = d->subagents_cap;
             d->subagents = arr;
             d->subagents_cap = new_cap;
         }
     }
+    if (slot >= 0 && !d->subagents[slot]) {
+        d->subagents[slot] = (LilaSubagentSlot *)calloc(1, sizeof(LilaSubagentSlot));
+        if (!d->subagents[slot]) slot = -1;
+    }
     if (slot < 0) {
 #ifndef _WIN32
         pthread_mutex_unlock(&d->state_mu);
+        free(sa);
 #endif
         return -2;
     }
-    LilaSubagentSlot *s = &d->subagents[slot];
+    LilaSubagentSlot *s = d->subagents[slot];
     memset(s, 0, sizeof(*s));
     s->active = 1;
     lila_context_init(&s->sub_ctx);
@@ -780,8 +794,6 @@ static int subagent_spawn_internal(LilaDaemon *d, const char *role, const char *
     d->active_subagents++;
 #ifndef _WIN32
     pthread_mutex_unlock(&d->state_mu);
-    LilaSubagentArg *sa = (LilaSubagentArg *)malloc(sizeof(LilaSubagentArg));
-    if (!sa) return -1;
     sa->d = d;
     sa->slot = slot;
     pthread_t th;
@@ -791,6 +803,7 @@ static int subagent_spawn_internal(LilaDaemon *d, const char *role, const char *
     }
     free(sa);
     pthread_mutex_lock(&d->state_mu);
+    s->active = 0;
     snprintf(s->status, sizeof(s->status), "error");
     snprintf(s->result, sizeof(s->result), "pthread_create_failed");
     if (d->active_subagents > 0) d->active_subagents--;
@@ -810,8 +823,8 @@ static void subagent_list_json(LilaDaemon *d, char *out, size_t cap) {
     int first = 1;
     if (d->subagents) {
         for (int i = 0; i < d->subagents_cap && o + 256 < cap; ++i) {
-            const LilaSubagentSlot *s = &d->subagents[i];
-            if (!s->active) continue;
+            const LilaSubagentSlot *s = d->subagents[i];
+            if (!s || !s->active) continue;
             char erole[160], eres[512], eq[256], els[160];
             json_escape(s->role, erole, sizeof(erole));
             json_escape(s->result, eres, sizeof(eres));
@@ -838,8 +851,8 @@ static int subagent_status_json(LilaDaemon *d, const char *id, char *out, size_t
 #endif
     int found = 0;
     for (int i = 0; i < d->subagents_cap; ++i) {
-        const LilaSubagentSlot *s = &d->subagents[i];
-        if (s->active && strcmp(s->id, id) == 0) {
+        const LilaSubagentSlot *s = d->subagents[i];
+        if (s && s->active && strcmp(s->id, id) == 0) {
             char erole[160], eq[256];
             char *eres = (char *)calloc(1, 8192);
             json_escape(s->role, erole, sizeof(erole));
@@ -878,8 +891,8 @@ static int subagent_wait_internal(LilaDaemon *d, const char *target, int timeout
         pthread_mutex_lock(&d->state_mu);
 #endif
         for (int i = 0; i < d->subagents_cap; ++i) {
-            const LilaSubagentSlot *s = &d->subagents[i];
-            if (!s->active) continue;
+            const LilaSubagentSlot *s = d->subagents[i];
+            if (!s || !s->active) continue;
             if (wait_all || strcmp(s->id, target) == 0) {
                 found = 1;
                 if (strcmp(s->status, "running") == 0 || strcmp(s->status, "verifying") == 0) {
@@ -1280,14 +1293,17 @@ static int run_chat_with_tools_ex(
         ip.stream_action_ctx = NULL;
         ip.on_thought = parallel_worker ? NULL : on_thought_stream_cb;
         ip.thought_ctx = &tctx;
+        uint64_t attached_frame_ms = 0;
         if (!dyn_img && ((round > 0 && prev_used_vision_act) || (round == 0 && (!image_b64 || !image_b64[0])))) {
             uint64_t now_f = lila_hal_now_ms();
 #ifndef _WIN32
             pthread_mutex_lock(&d->state_mu);
 #endif
             if (d->latest_screen_b64 && d->latest_screen_b64[0] &&
-                (round > 0 || (d->latest_screen_ms > 0 && (now_f - d->latest_screen_ms) < 15000u))) {
+                ((round > 0 && d->latest_screen_ms > task.last_action_ms) ||
+                 (round == 0 && d->latest_screen_ms > 0 && (now_f - d->latest_screen_ms) < 15000u))) {
                 dyn_img = strdup(d->latest_screen_b64);
+                attached_frame_ms = d->latest_screen_ms;
             }
 #ifndef _WIN32
             pthread_mutex_unlock(&d->state_mu);
@@ -1309,8 +1325,10 @@ static int run_chat_with_tools_ex(
             d->infer, use_ctx, cur_prompt, &ip, use_cancel,
             on_token, token_ctx, res
         );
-        if (rc == 0 && round > 0 && prev_used_vision_act && ip.image_base64 != NULL) {
+        if (rc == 0 && round > 0 && prev_used_vision_act && ip.image_base64 != NULL &&
+            attached_frame_ms > task.last_action_ms) {
             task.post_act_frame_seen = 1;
+            task.last_frame_ms = attached_frame_ms;
         }
         if (!parallel_worker) {
             lila_infer_set_transient_context(d->infer, NULL);
@@ -1358,13 +1376,26 @@ static int run_chat_with_tools_ex(
         if (res->tool_call_count <= 0 || *use_cancel) {
             if (!*use_cancel) {
                 int needs_verify = 0;
-                if (!lila_agent_task_can_claim_done(&task, round_reply, &needs_verify) && needs_verify) {
+                int can_done = lila_agent_task_can_claim_done(&task, round_reply, &needs_verify);
+                if (!can_done && needs_verify) {
                     prev_used_vision_act = 1;
                     lila_agent_task_build_directive(&task, LILA_DECIDE_VERIFY, "", cur_prompt, 24576);
                     sync_agent_task_and_emit(d, &task, parallel_worker, sse_io);
                     continue;
                 }
                 sync_agent_task_and_emit(d, &task, parallel_worker, sse_io);
+                if (!can_done) {
+                    if (task.state == LILA_AGENT_PENDING_APPROVAL && round_reply[0]) {
+                        snprintf(out_reply, out_cap, "%s", round_reply);
+                    } else {
+                        snprintf(out_reply, out_cap, "%s",
+                                 task.blocked_question[0] ? task.blocked_question :
+                                 (task.state == LILA_AGENT_PENDING_APPROVAL
+                                  ? "Waiting for your approval before continuing."
+                                  : "I could not verify that the task succeeded (the last step failed or lacked fresh confirmation)."));
+                    }
+                    break;
+                }
             }
             snprintf(out_reply, out_cap, "%s", round_reply);
             break;
@@ -1375,6 +1406,8 @@ static int run_chat_with_tools_ex(
         combined_results[0] = '\0';
         int had_error = 0;
         int had_real_error = 0;
+        int has_pending_approval = 0;
+        LilaFailureKind round_failure = LILA_FAIL_NONE;
         int used_vision_act = 0;
         int used_os_mutating_act = 0;
 
@@ -1977,9 +2010,17 @@ static int run_chat_with_tools_ex(
                 snprintf(done_acts[done_act_cnt].content, 128, "%.127s", tc->content);
                 done_act_cnt++;
             }
+            if (hrc == 1) has_pending_approval = 1;
             if (!step_ok) {
                 had_error = 1;
-                if (hrc != 1) had_real_error = 1;
+                if (hrc != 1) {
+                    had_real_error = 1;
+                    LilaFailureKind tfk = lila_agent_task_classify_failure(0, exec_out);
+                    if (tfk != LILA_FAIL_NONE) round_failure = tfk;
+                }
+            } else if (used_os_mutating_act && round_failure == LILA_FAIL_NONE) {
+                LilaFailureKind tfk = lila_agent_task_classify_failure(1, exec_out);
+                if (tfk != LILA_FAIL_NONE) round_failure = tfk;
             }
 #ifndef _WIN32
             pthread_mutex_lock(&d->state_mu);
@@ -2068,6 +2109,17 @@ static int run_chat_with_tools_ex(
         obs.ok = !had_real_error;
         obs.is_os_ui = used_vision_act;
         obs.is_pure_observe = (used_vision_act && !used_os_mutating_act);
+        obs.has_pending_approval = has_pending_approval;
+        obs.explicit_failure = round_failure;
+        if (obs.is_pure_observe) {
+#ifndef _WIN32
+            pthread_mutex_lock(&d->state_mu);
+#endif
+            obs.frame_ms = d->latest_screen_ms;
+#ifndef _WIN32
+            pthread_mutex_unlock(&d->state_mu);
+#endif
+        }
         obs.screen_changed = (strstr(combined_results, "screen_changed=true") != NULL);
         {
             const char *fgp = strstr(combined_results, "fg=");

@@ -48,9 +48,10 @@ const char *lila_agent_state_name(LilaAgentState s) {
         case LILA_AGENT_RECOVERING: return "recovering";
         case LILA_AGENT_REPLANNING: return "replanning";
         case LILA_AGENT_VERIFYING:  return "verifying";
-        case LILA_AGENT_VERIFIED:   return "verified";
-        case LILA_AGENT_BLOCKED:    return "blocked";
-        case LILA_AGENT_FAILED:     return "failed";
+        case LILA_AGENT_VERIFIED:         return "verified";
+        case LILA_AGENT_PENDING_APPROVAL: return "pending_approval";
+        case LILA_AGENT_BLOCKED:          return "blocked";
+        case LILA_AGENT_FAILED:           return "failed";
         default:                    return "unknown";
     }
 }
@@ -208,7 +209,20 @@ LilaLoopDecision lila_agent_task_observe_and_evaluate(
     t->last_action.ok = obs->ok;
     t->state = LILA_AGENT_EVALUATING;
 
-    LilaFailureKind fk = lila_agent_task_classify_failure(obs->ok, obs->evidence);
+    if (obs->has_pending_approval) {
+        t->has_pending_approval = 1;
+        t->verified_after_last_act = 0;
+        t->state = LILA_AGENT_PENDING_APPROVAL;
+        safe_copy(t->phase_label, sizeof(t->phase_label), "Waiting for owner approval");
+        safe_copy(t->blocked_question, sizeof(t->blocked_question),
+                  "An action requires your approval before I can continue. Please approve or deny it to proceed.");
+        return LILA_DECIDE_ADVANCE;
+    }
+    t->has_pending_approval = 0;
+
+    LilaFailureKind fk = (obs->explicit_failure != LILA_FAIL_NONE)
+        ? obs->explicit_failure
+        : lila_agent_task_classify_failure(obs->ok, obs->evidence);
     t->last_failure = fk;
 
     if ((t->deadline_ms > 0 && now_ms > t->deadline_ms) ||
@@ -286,8 +300,12 @@ LilaLoopDecision lila_agent_task_observe_and_evaluate(
 
     if (obs->is_os_ui) {
         if (obs->is_pure_observe) {
-            t->last_obs_fresh = 1;
-            t->verified_after_last_act = 1;
+            int frame_fresh = (obs->frame_ms == 0 || obs->frame_ms > t->last_action_ms);
+            if (obs->ok && frame_fresh) {
+                t->last_obs_fresh = 1;
+                t->verified_after_last_act = 1;
+                if (obs->frame_ms > 0) t->last_frame_ms = obs->frame_ms;
+            }
             t->no_progress_streak = 0;
             if (t->mode == LILA_EXEC_PLANNED && t->current_step < t->step_count) {
                 t->steps[t->current_step].status = 2;
@@ -301,7 +319,9 @@ LilaLoopDecision lila_agent_task_observe_and_evaluate(
             return LILA_DECIDE_ADVANCE;
         } else {
             t->any_os_ui_acted = 1;
+            t->last_action_ms = now_ms;
             t->verified_after_last_act = 0;
+            t->last_obs_fresh = 0;
             t->post_act_frame_seen = 0;
             t->verify_redirects = 0;
             if (obs->screen_changed) {
@@ -336,6 +356,13 @@ int lila_agent_task_can_claim_done(
     if (out_needs_verify) *out_needs_verify = 0;
     if (!t) return 1;
 
+    if (t->has_pending_approval) {
+        t->state = LILA_AGENT_PENDING_APPROVAL;
+        t->completion_verified = 0;
+        safe_copy(t->phase_label, sizeof(t->phase_label), "Waiting for owner approval");
+        return 0;
+    }
+
     if (t->last_failure != LILA_FAIL_NONE) {
         if (t->verify_redirects < 1u && t->round + 1u < t->max_rounds) {
             t->verify_redirects++;
@@ -345,15 +372,23 @@ int lila_agent_task_can_claim_done(
             return 0;
         }
         t->state = LILA_AGENT_FAILED;
-        return 1;
+        t->completion_verified = 0;
+        safe_copy(t->phase_label, sizeof(t->phase_label), "Task failed — unrecovered error");
+        return 0;
     }
 
-    if (t->any_os_ui_acted && !t->verified_after_last_act && !t->post_act_frame_seen &&
-        t->verify_redirects < 1u && (t->round + 1u < t->max_rounds)) {
-        t->verify_redirects++;
-        if (out_needs_verify) *out_needs_verify = 1;
-        t->state = LILA_AGENT_VERIFYING;
-        safe_copy(t->phase_label, sizeof(t->phase_label), "Verifying completion evidence");
+    int fresh_frame_ok = (t->post_act_frame_seen && t->last_frame_ms > t->last_action_ms);
+    if (t->any_os_ui_acted && !t->verified_after_last_act && !fresh_frame_ok) {
+        if (t->verify_redirects < 1u && (t->round + 1u < t->max_rounds)) {
+            t->verify_redirects++;
+            if (out_needs_verify) *out_needs_verify = 1;
+            t->state = LILA_AGENT_VERIFYING;
+            safe_copy(t->phase_label, sizeof(t->phase_label), "Verifying completion evidence");
+            return 0;
+        }
+        t->state = LILA_AGENT_FAILED;
+        t->completion_verified = 0;
+        safe_copy(t->phase_label, sizeof(t->phase_label), "Task unverified — no fresh evidence");
         return 0;
     }
 
