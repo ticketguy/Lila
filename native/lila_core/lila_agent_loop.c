@@ -189,7 +189,8 @@ int lila_agent_task_verify_step(
     LilaTaskStep *step = &t->steps[step_index];
     if (step->status != 1 || !step->desc[0] || !step->expected_outcome[0] ||
         step->actions_dispatched == 0) return -1;
-    if (!evidence || strlen(evidence) < 8 || !t->last_obs.ok || !t->last_obs.evidence[0]) return -1;
+    if (!evidence || strlen(evidence) < 8 || !t->last_obs.ok ||
+        !t->last_obs_fresh || !t->last_obs.evidence[0]) return -1;
 
     /* A desktop dispatch acknowledgement is not an outcome. Require a fresh
        observation newer than the most recent action before semantic verification. */
@@ -388,7 +389,8 @@ LilaLoopDecision lila_agent_task_observe_and_evaluate(
     }
 
     t->no_progress_streak = 0;
-    t->verified_after_last_act = 1;
+    t->last_obs_fresh = obs->ok ? 1 : 0;
+    t->verified_after_last_act = obs->ok ? 1 : 0;
     /* Tool success is execution evidence, not semantic outcome proof.
        Planned steps advance only through lila_agent_task_verify_step(). */
     t->state = LILA_AGENT_EVALUATING;

@@ -1365,6 +1365,7 @@ static int run_chat_with_tools_ex(
             task.last_frame_ms = attached_frame_ms;
             task.last_obs.frame_ms = attached_frame_ms;
             task.last_obs.ok = 1;
+            task.last_obs_fresh = 1;
             {
                 size_t evlen = strlen(task.last_obs.evidence);
                 if (evlen + 1 < sizeof(task.last_obs.evidence)) {

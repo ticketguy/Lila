@@ -827,6 +827,9 @@ static void test_agent_execution_engine(void) {
     /* Step 2 cannot reuse step 1's screenshot/receipt to pass without an action. */
     assert(lila_agent_task_verify_step(&tp, 1, 1,
         "PASS: reusing the previous step's evidence") == -1);
+    (void)lila_agent_task_begin_action(&tp, "web_search", "step two query", "", 0);
+    assert(lila_agent_task_verify_step(&tp, 1, 1,
+        "PASS: old step evidence is still not current") == -1);
     assert(lila_agent_task_can_claim_done(&tp, "Done", &needs_verify) == 0);
     assert(needs_verify == 1);
     assert(lila_agent_task_verify_step(&tp, 1, 1,
@@ -839,6 +842,7 @@ static void test_agent_execution_engine(void) {
     (void)lila_agent_task_begin_action(&tp_stale, "device_act", "local:click", "el_2", 0);
     assert(lila_agent_task_observe_and_evaluate(&tp_stale, &tp_action, 2100) == LILA_DECIDE_VERIFY);
     tp_stale.last_obs.ok = 1;
+    tp_stale.last_obs_fresh = 1;
     snprintf(tp_stale.last_obs.evidence, sizeof(tp_stale.last_obs.evidence), "click acknowledged");
     assert(lila_agent_task_verify_step(&tp_stale, 0, 1, "PASS: I think it worked") == -2);
 
