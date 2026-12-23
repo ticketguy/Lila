@@ -21,6 +21,7 @@
 #include <netdb.h>
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <time.h>
 #include <sys/types.h>
 #include <unistd.h>
 #endif
@@ -971,59 +972,80 @@ static int oai_vt_chat(
         "Connection: close\r\n\r\n",
         im->path, im->host, (unsigned)im->port, auth_hdr, blen);
 
-    OaiConn conn;
-    if (oai_conn_open(&conn, im, out_res->error, sizeof(out_res->error)) != 0) {
-        free(body); free(hdr);
-        return -1;
-    }
-    if (oai_conn_write(&conn, hdr, hlen) < 0 || oai_conn_write(&conn, body, blen) < 0) {
-        snprintf(out_res->error, sizeof(out_res->error), "http_write_failed");
+    SseParseState *st = NULL;
+    int http_status = 0;
+    uint64_t t_first_tok = 0;
+
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        if (attempt > 0) {
+            uint64_t wait_ms = (attempt == 1) ? 1500ULL : 3000ULL;
+            struct timespec ts = { (time_t)(wait_ms / 1000ULL), (long)((wait_ms % 1000ULL) * 1000000L) };
+            nanosleep(&ts, NULL);
+            if (cancel_flag && *cancel_flag) break;
+        }
+        OaiConn conn;
+        if (oai_conn_open(&conn, im, out_res->error, sizeof(out_res->error)) != 0) {
+            free(body); free(hdr);
+            return -1;
+        }
+        if (oai_conn_write(&conn, hdr, hlen) < 0 || oai_conn_write(&conn, body, blen) < 0) {
+            snprintf(out_res->error, sizeof(out_res->error), "http_write_failed");
+            oai_conn_close(&conn);
+            free(body); free(hdr);
+            return -1;
+        }
+
+        st = (SseParseState *)calloc(1, sizeof(SseParseState));
+        HttpStreamDecoder *dec = (HttpStreamDecoder *)calloc(1, sizeof(HttpStreamDecoder));
+        char *line = (char *)malloc(65536);
+        if (!st || !dec || !line) {
+            free(st); free(dec); free(line);
+            oai_conn_close(&conn);
+            free(body); free(hdr);
+            return -1;
+        }
+        st->res = out_res;
+        st->on_token = on_token;
+        st->user_ctx = user_ctx;
+        st->on_thought = params ? params->on_thought : NULL;
+        st->thought_ctx = params ? params->thought_ctx : NULL;
+        if (params && params->on_stream_action) {
+            st->action_acc.cb = params->on_stream_action;
+            st->action_acc.ctx = params->stream_action_ctx;
+        }
+        dec->line = line;
+        dec->line_cap = 65536;
+
+        char chunk[2048];
+        while (!(cancel_flag && *cancel_flag)) {
+            int n = oai_conn_read(&conn, chunk, sizeof(chunk));
+            if (n <= 0) break;
+            http_dec_feed(dec, chunk, n, on_oai_line, st);
+        }
+        stream_action_flush(&st->action_acc);
+        http_status = dec->http_status;
+        t_first_tok = st->t_first_tok;
+        free(line);
+        free(dec);
         oai_conn_close(&conn);
-        free(body); free(hdr);
-        return -1;
+
+        if ((http_status == 429 || http_status == 503) && attempt < 2 && !(cancel_flag && *cancel_flag)) {
+            memset(out_res, 0, sizeof(*out_res));
+            free(st);
+            st = NULL;
+            continue;
+        }
+        break;
     }
     free(body);
     free(hdr);
-
-    SseParseState *st = (SseParseState *)calloc(1, sizeof(SseParseState));
-    HttpStreamDecoder *dec = (HttpStreamDecoder *)calloc(1, sizeof(HttpStreamDecoder));
-    char *line = (char *)malloc(65536);
-    if (!st || !dec || !line) {
-        free(st); free(dec); free(line);
-        oai_conn_close(&conn);
-        return -1;
-    }
-    st->res = out_res;
-    st->on_token = on_token;
-    st->user_ctx = user_ctx;
-    st->on_thought = params ? params->on_thought : NULL;
-    st->thought_ctx = params ? params->thought_ctx : NULL;
-    if (params && params->on_stream_action) {
-        st->action_acc.cb = params->on_stream_action;
-        st->action_acc.ctx = params->stream_action_ctx;
-    }
-    dec->line = line;
-    dec->line_cap = 65536;
-
-    char chunk[2048];
-    while (!(cancel_flag && *cancel_flag)) {
-        int n = oai_conn_read(&conn, chunk, sizeof(chunk));
-        if (n <= 0) break;
-        http_dec_feed(dec, chunk, n, on_oai_line, st);
-    }
-    stream_action_flush(&st->action_acc);
-    int http_status = dec->http_status;
-    uint64_t t_first_tok = st->t_first_tok;
-    free(line);
-    free(dec);
-    oai_conn_close(&conn);
 
     if (cancel_flag && *cancel_flag) {
         out_res->cancelled = 1;
         snprintf(out_res->finish_reason, sizeof(out_res->finish_reason), "cancelled");
     }
     if (http_status >= 400 || http_status == 0) {
-        if (st->err_body[0]) {
+        if (st && st->err_body[0]) {
             snprintf(out_res->error, sizeof(out_res->error), "http_status_%d: %.100s", http_status, st->err_body);
         } else {
             snprintf(out_res->error, sizeof(out_res->error), "http_status_%d", http_status);

@@ -4473,12 +4473,17 @@ static int run_chat_with_tools_ex(
                 json_escape(tc->tool, etool, sizeof(etool));
                 json_escape(tc->target, etarg, sizeof(etarg));
                 json_escape(exec_out, eout, sizeof(eout));
-                int n = snprintf(out_tools_json + tj_len, out_tools_cap - tj_len,
+                size_t avail = out_tools_cap - tj_len - 2; /* reserve "]\0" */
+                int n = snprintf(out_tools_json + tj_len, avail,
                                  "%s{\"tool\":\"%s\",\"target\":\"%s\",\"status\":\"%s\","
                                  "\"truncated\":%s,\"handle\":\"%s\",\"output\":\"%s\"}",
                                  (tj_len > 1) ? "," : "", etool, etarg, st_label,
                                  tool_truncated ? "true" : "false", tool_handle, eout);
-                if (n > 0) tj_len += (size_t)n;
+                if (n > 0 && (size_t)n < avail) {
+                    tj_len += (size_t)n;
+                } else {
+                    out_tools_json[tj_len] = '\0';
+                }
             }
 
             if (sse_io) {
@@ -5183,9 +5188,9 @@ int lila_daemon_handle_http(
             return write_http_json(resp_buf, resp_cap, 503, "Service Unavailable", "{\"error\":\"inference_not_loaded\"}");
         }
         char *reply = (char *)calloc(1, 32768);
-        char *tools_json = (char *)calloc(1, 8192);
+        char *tools_json = (char *)calloc(1, 16384);
         char *esc = (char *)calloc(1, 49152);
-        char *resp_json = (char *)calloc(1, 61440);
+        char *resp_json = (char *)calloc(1, 69632);
         if (!reply || !tools_json || !esc || !resp_json) {
             free(reply); free(tools_json); free(esc); free(resp_json);
             return write_http_json(resp_buf, resp_cap, 500, "Internal Server Error", "{\"error\":\"oom\"}");
@@ -5196,21 +5201,27 @@ int lila_daemon_handle_http(
             (void)json_get_string(body, "image_base64", img_b64, 1048576);
         }
         LilaAsiGenStats st;
-        int rc = run_chat_with_tools(d, text, img_b64, NULL, NULL, NULL, reply, 32768, tools_json, 8192, &st);
+        int rc = run_chat_with_tools(d, text, img_b64, NULL, NULL, NULL, reply, 32768, tools_json, 16384, &st);
         free(img_b64);
         if (rc != 0) {
+            char edet[1024] = {0};
+            json_escape(reply[0] ? reply : "unknown", edet, sizeof(edet));
+            snprintf(resp_json, 69632, "{\"error\":\"asi_generation_failed\",\"detail\":\"%s\"}", edet);
+            int er = write_http_json(resp_buf, resp_cap, 500, "Internal Server Error", resp_json);
             free(reply); free(tools_json); free(esc); free(resp_json);
-            return write_http_json(resp_buf, resp_cap, 500, "Internal Server Error", "{\"error\":\"asi_generation_failed\"}");
+            return er;
         }
+        size_t tjl = strlen(tools_json);
+        const char *safe_tools = (tjl >= 2 && tools_json[0] == '[' && tools_json[tjl - 1] == ']') ? tools_json : "[]";
         char ethought[1536] = {0};
         json_escape(d->last_thought_summary, ethought, sizeof(ethought));
         json_escape(reply, esc, 49152);
         snprintf(
-            resp_json, 61440,
+            resp_json, 69632,
             "{\"response\":\"%s\",\"thought_summary\":\"%s\",\"tool_results\":%s,\"tool_results_omitted\":0,"
             "\"tokens\":%u,\"tok_per_sec\":%.2f,\"prefill_ms\":%.1f,\"decode_ms\":%.1f,"
             "\"prefix_reused\":%s}",
-            esc, ethought, tools_json[0] ? tools_json : "[]",
+            esc, ethought, safe_tools,
             st.gen_tokens, st.tok_per_sec, st.prefill_ms, st.decode_ms,
             st.prefix_reused ? "true" : "false"
         );
@@ -7503,9 +7514,9 @@ static void handle_client_connection(LilaDaemon *d, lila_sock_t cli) {
                 (void)conn_write(&io, sse_hdr, (int)strlen(sse_hdr));
 
                 char *reply = (char *)calloc(1, 32768);
-                char *tools_json = (char *)calloc(1, 8192);
+                char *tools_json = (char *)calloc(1, 16384);
                 char *esc = (char *)calloc(1, 49152);
-                char *done_frame = (char *)calloc(1, 61440);
+                char *done_frame = (char *)calloc(1, 69632);
                 char *img_b64 = (char *)malloc(1048576);
                 if (img_b64) {
                     img_b64[0] = '\0';
@@ -7515,20 +7526,22 @@ static void handle_client_connection(LilaDaemon *d, lila_sock_t cli) {
                     LilaAsiGenStats st;
                     int rc = run_chat_with_tools(
                         d, text, img_b64, sse_on_token, &io, &io,
-                        reply, 32768, tools_json, 8192, &st
+                        reply, 32768, tools_json, 16384, &st
                     );
                     if (rc != 0 && !reply[0]) {
                         snprintf(reply, 32768, "(generation error)");
                     }
+                    size_t tjl = strlen(tools_json);
+                    const char *safe_tools = (tjl >= 2 && tools_json[0] == '[' && tools_json[tjl - 1] == ']') ? tools_json : "[]";
                     char ethought[1536] = {0};
                     json_escape(d->last_thought_summary, ethought, sizeof(ethought));
                     json_escape(reply, esc, 49152);
                     int dlen = snprintf(
-                        done_frame, 61440,
+                        done_frame, 69632,
                         "data: {\"type\":\"answer_done\",\"response\":\"%s\",\"thought_summary\":\"%s\","
                         "\"tool_results\":%s,\"tool_results_omitted\":0,"
                         "\"tokens\":%u,\"tok_per_sec\":%.2f,\"prefix_reused\":%s}\n\n",
-                        esc, ethought, tools_json[0] ? tools_json : "[]",
+                        esc, ethought, safe_tools,
                         st.gen_tokens, st.tok_per_sec,
                         st.prefix_reused ? "true" : "false"
                     );
