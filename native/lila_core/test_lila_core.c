@@ -1544,7 +1544,7 @@ static void test_harness_60_endpoints(void) {
     assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
     assert(strstr(resp, "200 OK") != NULL && strstr(resp, "Noted.") != NULL);
 
-    const char *routes[13][3] = {
+    const char *routes[15][3] = {
         { "POST", "/chat/pause", "" },
         { "GET",  "/chat/state", "" },
         { "POST", "/chat/resume", "" },
@@ -1557,10 +1557,12 @@ static void test_harness_60_endpoints(void) {
         { "POST", "/conversations/extract/commit", "" },
         { "POST", "/agent/mode", "{\"mode\":\"background\"}" },
         { "POST", "/harness/eval/behavior", "{}" },
-        { "GET",  "/harness/eval/history", "" }
+        { "GET",  "/harness/eval/history", "" },
+        { "POST", "/harness/evolve/review", "{\"objective\":\"Test review\",\"outcome\":\"failed\",\"rounds\":3,\"max_rounds\":8,\"recoveries\":1,\"last_failure\":\"target_not_found\"}" },
+        { "GET",  "/harness/evolve/reviews", "" }
     };
     int turns_before = 0, turns_after_rewind = 0;
-    for (int i = 0; i < 13; ++i) {
+    for (int i = 0; i < 15; ++i) {
         if (strcmp(routes[i][0], "POST") == 0) {
             snprintf(req, sizeof(req),
                      "POST %s HTTP/1.1\r\nAuthorization: Bearer %s\r\nContent-Length: %zu\r\n\r\n%s",
@@ -1594,7 +1596,9 @@ static void test_harness_60_endpoints(void) {
         if (i == 9) assert(strstr(resp, "\"committed\":") != NULL);
         if (i == 10) assert(strstr(resp, "\"mode\":\"background\"") != NULL);
         if (i == 11) assert(strstr(resp, "\"passed\":2") != NULL && strstr(resp, "\"score_pct\":100.0") != NULL);
-        if (i == 12) assert(strstr(resp, "\"count\":1") != NULL);
+        if (i == 12) assert(strstr(resp, "\"count\":") != NULL && strstr(resp, "\"runs\":[") != NULL);
+        if (i == 13) assert(strstr(resp, "\"triggered\":true") != NULL && strstr(resp, "\"proposal_id\":\"prop_") != NULL);
+        if (i == 14) assert(strstr(resp, "\"reviews\":[") != NULL && strstr(resp, "target_not_found") != NULL);
     }
     pthread_join(th, NULL);
     close(srv);

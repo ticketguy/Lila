@@ -351,6 +351,106 @@ int main(void) {
     (void)art_copied;
     (void)active_path;
 
+    /* --- 12. R3: vault-sandboxed C11 patch evaluation --- */
+    {
+        char r3_root[512], r3_src[512], r3_mod[600], r3_mk[600], r3_c[700], r3_good[512], r3_bad[512];
+        snprintf(r3_root, sizeof(r3_root), "%s/r3_evolve", base);
+        snprintf(r3_src, sizeof(r3_src), "%s/r3_native_src", base);
+        snprintf(r3_mod, sizeof(r3_mod), "%s/mod", r3_src);
+        mkdir(r3_root, 0700); mkdir(r3_src, 0700); mkdir(r3_mod, 0700);
+        snprintf(r3_mk, sizeof(r3_mk), "%s/Makefile", r3_src);
+        snprintf(r3_c, sizeof(r3_c), "%s/helper.c", r3_mod);
+        snprintf(r3_good, sizeof(r3_good), "%s/helper_good.c", base);
+        snprintf(r3_bad, sizeof(r3_bad), "%s/helper_bad.c", base);
+        write_text(r3_mk,
+            "CC ?= gcc\n"
+            "test-new:\n"
+            "\t@$(CC) -std=c11 -Wall -Wextra -Werror mod/helper.c -o helper_test && ./helper_test\n");
+        write_text(r3_c, "#include <stdio.h>\nint main(void){ printf(\"1 passed, 0 failed\\n\"); return 1; }\n");
+        write_text(r3_good, "#include <stdio.h>\nint main(void){ printf(\"2 passed, 0 failed\\n\"); return 0; }\n");
+        write_text(r3_bad, "#include <stdio.h>\nint main(void){ this_is_invalid_c; return 0; }\n");
+
+        LilaEvolveEngine *er3 = lila_evolve_open(r3_root, &budget, err, sizeof(err));
+        CHECK(er3 != NULL, "open R3 evolve engine");
+        if (er3) {
+            char rp[LE_ID_CAP] = {0}, rc_good[LE_ID_CAP] = {0}, rc_bad[LE_ID_CAP] = {0};
+            CHECK(lila_evolve_diagnose(er3, "helper_returns_1", "trace:r3", "mod.helper",
+                                       "return 0 and pass 2 checks", rp, err, sizeof(err)) == 0,
+                  "R3 proposal created");
+            CHECK(lila_evolve_candidate_create(er3, rp, LE_KIND_MODULE_PATCH, "mod.helper", "v1",
+                                               r3_good, rc_good, err, sizeof(err)) == 0,
+                  "R3 good C patch candidate created");
+            CHECK(lila_evolve_candidate_create(er3, rp, LE_KIND_MODULE_PATCH, "mod.helper", "v1",
+                                               r3_bad, rc_bad, err, sizeof(err)) == 0,
+                  "R3 bad C patch candidate created");
+
+            /* Protected and traversal targets must be rejected */
+            LilaEvalRecord ev_r3;
+            CHECK(lila_evolve_evaluate_c_patch(er3, rc_good, r3_src, "lila_core/lila_policy.c",
+                                               "test-new", &ev_r3, err, sizeof(err)) != 0,
+                  "R3 rejects protected lila_policy target");
+            CHECK(lila_evolve_evaluate_c_patch(er3, rc_good, r3_src, "lila_evolve/lila_evolve.c",
+                                               "test-new", &ev_r3, err, sizeof(err)) != 0,
+                  "R3 rejects self-patching lila_evolve target");
+            CHECK(lila_evolve_evaluate_c_patch(er3, rc_good, r3_src, "../escape.c",
+                                               "test-new", &ev_r3, err, sizeof(err)) != 0,
+                  "R3 rejects path traversal target");
+
+            /* Good C patch compiles and passes in isolated vault; original r3_c stays untouched */
+            CHECK(lila_evolve_evaluate_c_patch(er3, rc_good, r3_src, "mod/helper.c",
+                                               "test-new", &ev_r3, err, sizeof(err)) == 0 &&
+                  ev_r3.verdict == LE_EVAL_PASS && ev_r3.tests_passed == 2 && ev_r3.tests_failed == 0,
+                  "R3 good C patch passes inside vault sandbox");
+            CHECK(file_has(r3_c, "return 1;"), "R3 vault evaluation did not mutate live source tree");
+
+            /* Broken C patch fails cleanly */
+            LilaEvalRecord ev_r3_bad;
+            CHECK(lila_evolve_evaluate_c_patch(er3, rc_bad, r3_src, "mod/helper.c",
+                                               "test-new", &ev_r3_bad, err, sizeof(err)) == 0 &&
+                  ev_r3_bad.verdict == LE_EVAL_FAIL,
+                  "R3 broken C patch records LE_EVAL_FAIL");
+
+            /* --- 13. R4: bounded post-task self-review --- */
+            LilaTaskReviewInput rin_clean;
+            memset(&rin_clean, 0, sizeof(rin_clean));
+            snprintf(rin_clean.objective, sizeof(rin_clean.objective), "Say ok");
+            snprintf(rin_clean.outcome, sizeof(rin_clean.outcome), "verified");
+            rin_clean.rounds = 1; rin_clean.max_rounds = 6;
+            snprintf(rin_clean.last_failure, sizeof(rin_clean.last_failure), "none");
+            LilaTaskReviewResult rout_clean;
+            CHECK(lila_evolve_post_task_review(er3, &rin_clean, 0, &rout_clean, err, sizeof(err)) == 0 &&
+                  rout_clean.triggered == 0 && strcmp(rout_clean.skip_reason, "clean_run") == 0,
+                  "R4 clean 1-round run skips proposal");
+
+            LilaTaskReviewInput rin_fail;
+            memset(&rin_fail, 0, sizeof(rin_fail));
+            snprintf(rin_fail.objective, sizeof(rin_fail.objective), "Open Brave and send email");
+            snprintf(rin_fail.outcome, sizeof(rin_fail.outcome), "failed");
+            rin_fail.rounds = 4; rin_fail.max_rounds = 8;
+            rin_fail.recoveries = 2; rin_fail.max_recoveries = 3;
+            snprintf(rin_fail.last_failure, sizeof(rin_fail.last_failure), "target_not_found");
+            snprintf(rin_fail.model_reflection, sizeof(rin_fail.model_reflection),
+                     "Verify window focus before clicking target element");
+            LilaTaskReviewResult rout_fail;
+            CHECK(lila_evolve_post_task_review(er3, &rin_fail, 60000ULL, &rout_fail, err, sizeof(err)) == 0 &&
+                  rout_fail.triggered == 1 && rout_fail.proposal_id[0] != '\0',
+                  "R4 failed/recovered task logs proposal");
+
+            LilaTaskReviewResult rout_cd;
+            CHECK(lila_evolve_post_task_review(er3, &rin_fail, 60000ULL, &rout_cd, err, sizeof(err)) == 0 &&
+                  rout_cd.triggered == 0 && strcmp(rout_cd.skip_reason, "cooldown_active") == 0,
+                  "R4 cooldown suppresses immediate repeat review");
+
+            char rev_json[4096];
+            CHECK(lila_evolve_reviews_json(er3, rev_json, sizeof(rev_json)) > 0 &&
+                  strstr(rev_json, "\"reviews\":[") != NULL &&
+                  strstr(rev_json, "target_not_found") != NULL,
+                  "R4 reviews json returns persisted reviews");
+
+            lila_evolve_close(er3);
+        }
+    }
+
     printf("\n=== lila_evolve / lila_release tests: %d passed, %d failed ===\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

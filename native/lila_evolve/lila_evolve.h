@@ -125,6 +125,40 @@ int lila_evolve_candidate_create(LilaEvolveEngine *e, const char *proposal_id, L
 int lila_evolve_evaluate(LilaEvolveEngine *e, const char *candidate_id, const char *eval_cmd,
                          LilaEvalRecord *out_eval, char *err, size_t err_cap);
 
+/* R3: evaluate a C11 module patch inside an isolated vault copy of source_native_dir. */
+int lila_evolve_evaluate_c_patch(LilaEvolveEngine *e, const char *candidate_id,
+                                 const char *source_native_dir,
+                                 const char *target_rel_path,
+                                 const char *make_target,
+                                 LilaEvalRecord *out_eval,
+                                 char *err, size_t err_cap);
+
+/* R4: bounded post-task self-review (never auto-promotes; logs review + optional proposal). */
+typedef struct {
+    char objective[512];
+    char outcome[32];            /* "verified" | "failed" | "escalated" | "cancelled" */
+    unsigned rounds;
+    unsigned max_rounds;
+    unsigned recoveries;
+    unsigned max_recoveries;
+    char last_failure[64];
+    char trace_summary[1024];
+    char model_reflection[1024]; /* optional model-authored reflection */
+} LilaTaskReviewInput;
+
+typedef struct {
+    int  triggered;              /* 1 if a proposal was logged, 0 otherwise */
+    char skip_reason[64];        /* empty if proposal logged, else "cooldown_active" / "clean_run" / etc. */
+    char review_id[LE_ID_CAP];
+    char proposal_id[LE_ID_CAP];
+    char summary[512];
+} LilaTaskReviewResult;
+
+int lila_evolve_post_task_review(LilaEvolveEngine *e, const LilaTaskReviewInput *in,
+                                 uint64_t cooldown_ms, LilaTaskReviewResult *out,
+                                 char *err, size_t err_cap);
+int lila_evolve_reviews_json(const LilaEvolveEngine *e, char *out, size_t out_cap);
+
 int lila_evolve_binding_build(const LilaCandidate *c, const LilaEvalRecord *ev, const char *scope,
                               uint64_t expires_ms, const char *owner_identity, const char *nonce,
                               LilaApprovalBinding *out, char out_hash[LE_DIGEST_CAP]);

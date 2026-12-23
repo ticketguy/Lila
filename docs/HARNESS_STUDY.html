@@ -343,7 +343,7 @@ footer b { color: var(--ink); font-weight: 500; }
     <div class="rung"><div class="lv">L1</div><h4>Tool loop</h4><p>Static prompt, serial calls, name-based policy, exit-code feedback.</p><div class="who">Superseded</div></div>
     <div class="rung"><div class="lv">L2</div><h4>Context runtime</h4><p>Append-only transcript, compaction, working memory, prompt cache, result handles.</p><div class="who">Superseded</div></div>
     <div class="rung"><div class="lv">L3</div><h4>Verified autonomy</h4><p>Independent verifiers, durable tasks, resumable approvals, subagent budgets, eval gates.</p><div class="who here">Nexora live</div></div>
-    <div class="rung"><div class="lv">L4</div><h4>Delegated self-improvement</h4><p>Capability tokens, taint tracking, skill release pipeline, replay + OIA-gated evolution (R1/R2 live; R3/R4 next).</p><div class="who front">Early L4 live</div></div>
+    <div class="rung"><div class="lv">L4</div><h4>Delegated self-improvement</h4><p>Capability tokens, taint tracking, skill release pipeline, replay + OIA-gated evolution (R1–R4 live: vault C11 patch eval + post-task self-review).</p><div class="who front">L4 active</div></div>
   </div>
 </section>
 
@@ -579,7 +579,7 @@ footer b { color: var(--ink); font-weight: 500; }
   <ul>
     <li><strong>Island UI wiring:</strong> Phone Companion now has Pause/Resume, Rewind, and Foreground/Background mode controls; Quiet Glass Win32 native buttons and the <code>/harness/evolve/brief</code> approval card remain to be wired into the desktop overlay.</li>
     <li><strong>Broader typed native handlers:</strong> Extend <code>lila_handlers.c</code> beyond <code>file_read</code>, <code>file_list</code>, and <code>result_read</code> to cover <code>file_edit</code>, <code>file_search</code>, and interactive PTY shell sessions with persistent cwd.</li>
-    <li><strong>R3 / R4 evolution &amp; semantic intelligence:</strong> Add automated C11 candidate patch compilation under ASan/UBSan (R3), bounded autonomous observer cycling (R4), symbol/call-graph code indexing, and copy-on-write speculative sandboxes.</li>
+    <li><strong>R3 / R4 evolution &amp; semantic intelligence:</strong> Vault-sandboxed C11 patch evaluation (<code>lila_evolve_evaluate_c_patch</code> / <code>POST /harness/evolve/evaluate-c-patch</code>) and bounded post-task self-review (<code>lila_evolve_post_task_review</code> / <code>GET|POST /harness/evolve/review*</code>) are now live and OIA-gated; symbol/call-graph code indexing and copy-on-write speculative sandboxes remain next.</li>
     <li><strong>Observability &amp; steering:</strong> <code>task_tick_thread_fn</code> now runs a periodic background regression check (<code>runs/regression_monitor.jsonl</code> + <code>regression_alert</code> events), <code>POST /harness/eval/behavior</code> persists to <code>runs/behavior_eval.jsonl</code> (<code>GET /harness/eval/history</code>), <code>/chat/rewind</code> persists across reseeds, and <code>GET|POST /agent/mode</code> switches between <code>foreground</code> (desktop/Skydive) and <code>background</code> (headless dev/no UI hijack).</li>
   </ul>
 </section>

@@ -22,6 +22,7 @@
 #  include <direct.h>
 #  include <sys/stat.h>
 #else
+#  include <dirent.h>
 #  include <sys/stat.h>
 #  include <unistd.h>
 #endif
@@ -72,10 +73,11 @@ struct LilaEvolveEngine {
     int  candidate_count;
     LilaEvalRecord evals[LE_MAX_EVALS];
     int  eval_count;
-    int  prop_seq, cand_seq, eval_seq, ticket_seq, version_seq, evalrun_seq, event_seq;
+    int  prop_seq, cand_seq, eval_seq, ticket_seq, version_seq, evalrun_seq, event_seq, review_seq;
     int  iterations;
     uint64_t tokens_used;
     uint64_t storage_used;
+    uint64_t last_review_ms;
 };
 
 static void rsafe(char *d, size_t cap, const char *s) {
@@ -1104,6 +1106,100 @@ static void count_outcome_tokens(const char *out, int *passed, int *failed, int 
     }
 }
 
+static int record_eval_result(LilaEvolveEngine *e, LilaCandidate *cand,
+                              const char *suite_digest, const char *env_digest,
+                              LilaEvalVerdict verdict, int total, int passed, int failed,
+                              int rc, int timed_out, const char *outbuf,
+                              const char *lineage_type, LilaEvalRecord *out_eval,
+                              char *err, size_t err_cap) {
+    double delta = (double)passed / (double)(total > 0 ? total : 1) - 1.0;
+    if (verdict == LE_EVAL_PASS) delta = 0.0;
+
+    LilaEvalRecord r;
+    memset(&r, 0, sizeof(r));
+    e->eval_seq++;
+    snprintf(r.eval_id, sizeof(r.eval_id), "eval_%04d", e->eval_seq);
+    e->evalrun_seq++;
+    snprintf(r.eval_run_id, sizeof(r.eval_run_id), "evalrun-%llu-%d",
+             (unsigned long long)le_now_ms(), e->evalrun_seq);
+    rsafe(r.candidate_id, sizeof(r.candidate_id), cand->candidate_id);
+    rsafe(r.baseline_version, sizeof(r.baseline_version), cand->parent_version);
+    rsafe(r.baseline_digest, sizeof(r.baseline_digest), cand->base_digest);
+    rsafe(r.candidate_version, sizeof(r.candidate_version), cand->candidate_id);
+    rsafe(r.candidate_digest, sizeof(r.candidate_digest), cand->candidate_digest);
+    rsafe(r.eval_suite_digest, sizeof(r.eval_suite_digest), suite_digest);
+    rsafe(r.environment_digest, sizeof(r.environment_digest), env_digest);
+    r.verdict = verdict;
+    r.tests_total = total;
+    r.tests_passed = passed;
+    r.tests_failed = failed;
+    r.regression_delta = delta;
+    r.started_ms = le_now_ms();
+    r.finished_ms = le_now_ms();
+    /* deterministic eval digest (excludes run id/timestamps) */
+    char canon[1024];
+    int cn = snprintf(canon, sizeof(canon),
+        "%s|%s|%s|%s|%s|%s|%d|%d|%d|%d|%.6f",
+        r.candidate_digest, r.baseline_version, r.baseline_digest,
+        r.eval_suite_digest, r.environment_digest, verdict_name(r.verdict),
+        (int)r.verdict, r.tests_total, r.tests_passed, r.tests_failed, r.regression_delta);
+    if (cn <= 0 || (size_t)cn >= sizeof(canon)) {
+        if (err && err_cap) rsafe(err, err_cap, "eval_digest_canonicalization_failed");
+        return -1;
+    }
+    rt_sha256_hex(canon, (size_t)cn, r.eval_digest);
+
+    char eroot[1024], edir[1200], rpath[1400], epath[1400];
+    if (path_join(eroot, sizeof(eroot), e->root, "evaluations") != 0 ||
+        path_join(edir, sizeof(edir), eroot, r.eval_id) != 0) {
+        if (err && err_cap) rsafe(err, err_cap, "path_too_long");
+        return -1;
+    }
+    mkdir_p(edir);
+    if (path_join(rpath, sizeof(rpath), edir, "results.json") != 0 ||
+        path_join(epath, sizeof(epath), edir, "evaluation.json") != 0) {
+        if (err && err_cap) rsafe(err, err_cap, "path_too_long");
+        return -1;
+    }
+    rsafe(r.results_path, sizeof(r.results_path), rpath);
+    char esc_out[2048];
+    json_esc(outbuf ? outbuf : "", esc_out, sizeof(esc_out));
+    char results[4096];
+    int rn = snprintf(results, sizeof(results),
+        "{\"eval_id\":\"%s\",\"candidate_id\":\"%s\",\"eval_run_id\":\"%s\","
+        "\"exit_code\":%d,\"timed_out\":%s,\"tests_total\":%d,\"tests_passed\":%d,"
+        "\"tests_failed\":%d,\"verdict\":\"%s\",\"output_tail\":\"%s\"}",
+        r.eval_id, r.candidate_id, r.eval_run_id, rc, timed_out ? "true" : "false",
+        r.tests_total, r.tests_passed, r.tests_failed, verdict_name(r.verdict), esc_out);
+    if (rn <= 0 || write_atomic(rpath, results, (size_t)rn) != 0) {
+        if (err && err_cap) rsafe(err, err_cap, "results_write_failed");
+        return -1;
+    }
+    write_eval_json(e, &r);
+    index_append(e, "evaluations", r.eval_id);
+    e->evals[e->eval_count++] = r;
+    cand->state = LE_CAND_EVALUATED;
+    write_candidate_json(e, cand);
+    lineage_event(e, cand->component_id, lineage_type ? lineage_type : "evaluated",
+                  cand->proposal_id, cand->candidate_id,
+                  r.eval_id, verdict_name(r.verdict), r.regression_delta, "", "", cand->parent_version,
+                  r.eval_digest);
+    if (out_eval) *out_eval = r;
+    return 0;
+}
+
+static void build_env_digest(const LilaEvolveEngine *e, char out_digest[LE_DIGEST_CAP]) {
+    char env_src[512];
+#ifdef __VERSION__
+    const char *compiler_version = __VERSION__;
+#else
+    const char *compiler_version = "c11-compiler";
+#endif
+    snprintf(env_src, sizeof(env_src), "env|os=generic|arch=%zu|compiler=%s|cflags=O3-std=c11|timeout=%u",
+             sizeof(void *), compiler_version, e->budget.eval_timeout_ms);
+    sha256_str(env_src, out_digest);
+}
+
 int lila_evolve_evaluate(LilaEvolveEngine *e, const char *candidate_id, const char *eval_cmd,
                          LilaEvalRecord *out_eval, char *err, size_t err_cap) {
     if (err && err_cap) err[0] = '\0';
@@ -1157,15 +1253,7 @@ int lila_evolve_evaluate(LilaEvolveEngine *e, const char *candidate_id, const ch
     snprintf(suite_src, sizeof(suite_src), "evalsuite|%s|nexora_evolve_suite_v1", eval_cmd);
     char suite_digest[LE_DIGEST_CAP], env_digest[LE_DIGEST_CAP];
     sha256_str(suite_src, suite_digest);
-    char env_src[512];
-#ifdef __VERSION__
-    const char *compiler_version = __VERSION__;
-#else
-    const char *compiler_version = "c11-compiler";
-#endif
-    snprintf(env_src, sizeof(env_src), "env|os=generic|arch=%zu|compiler=%s|cflags=O3-std=c11|timeout=%u",
-             sizeof(void *), compiler_version, e->budget.eval_timeout_ms);
-    sha256_str(env_src, env_digest);
+    build_env_digest(e, env_digest);
 
     int total = 1, passed = 0, failed = 0, rc = 0, timed_out = 0;
     LilaEvalVerdict verdict = LE_EVAL_ERROR;
@@ -1224,79 +1312,263 @@ int lila_evolve_evaluate(LilaEvolveEngine *e, const char *candidate_id, const ch
             else verdict = LE_EVAL_FAIL;
         }
     }
-    double delta = (double)passed / (double)(total > 0 ? total : 1) - 1.0;
-    if (verdict == LE_EVAL_PASS) delta = 0.0;
+    return record_eval_result(e, cand, suite_digest, env_digest, verdict,
+                              total, passed, failed, rc, timed_out, outbuf,
+                              "evaluated", out_eval, err, err_cap);
+}
 
-    LilaEvalRecord r;
-    memset(&r, 0, sizeof(r));
-    e->eval_seq++;
-    snprintf(r.eval_id, sizeof(r.eval_id), "eval_%04d", e->eval_seq);
-    e->evalrun_seq++;
-    snprintf(r.eval_run_id, sizeof(r.eval_run_id), "evalrun-%llu-%d",
-             (unsigned long long)le_now_ms(), e->evalrun_seq);
-    rsafe(r.candidate_id, sizeof(r.candidate_id), cand->candidate_id);
-    rsafe(r.baseline_version, sizeof(r.baseline_version), cand->parent_version);
-    rsafe(r.baseline_digest, sizeof(r.baseline_digest), cand->base_digest);
-    rsafe(r.candidate_version, sizeof(r.candidate_version), cand->candidate_id);
-    rsafe(r.candidate_digest, sizeof(r.candidate_digest), cand->candidate_digest);
-    rsafe(r.eval_suite_digest, sizeof(r.eval_suite_digest), suite_digest);
-    rsafe(r.environment_digest, sizeof(r.environment_digest), env_digest);
-    r.verdict = verdict;
-    r.tests_total = total;
-    r.tests_passed = passed;
-    r.tests_failed = failed;
-    r.regression_delta = delta;
-    r.started_ms = le_now_ms();
-    r.finished_ms = le_now_ms();
-    /* deterministic eval digest (excludes run id/timestamps) */
-    char canon[1024];
-    int cn = snprintf(canon, sizeof(canon),
-        "%s|%s|%s|%s|%s|%s|%d|%d|%d|%d|%.6f",
-        r.candidate_digest, r.baseline_version, r.baseline_digest,
-        r.eval_suite_digest, r.environment_digest, verdict_name(r.verdict),
-        (int)r.verdict, r.tests_total, r.tests_passed, r.tests_failed, r.regression_delta);
-    if (cn <= 0 || (size_t)cn >= sizeof(canon)) {
-        if (err && err_cap) rsafe(err, err_cap, "eval_digest_canonicalization_failed");
-        return -1;
+#ifndef _WIN32
+static int is_safe_c_rel_path(const char *p) {
+    if (!p || !p[0] || p[0] == '/') return 0;
+    if (strstr(p, "..") != NULL) return 0;
+    size_t n = strlen(p);
+    if (n >= 240) return 0;
+    for (size_t i = 0; i < n; ++i) {
+        unsigned char c = (unsigned char)p[i];
+        if (!(isalnum(c) || c == '.' || c == '_' || c == '-' || c == '/')) return 0;
     }
-    rt_sha256_hex(canon, (size_t)cn, r.eval_digest);
-
-    char eroot[1024], edir[1200], rpath[1400], epath[1400];
-    if (path_join(eroot, sizeof(eroot), e->root, "evaluations") != 0 ||
-        path_join(edir, sizeof(edir), eroot, r.eval_id) != 0) {
-        if (err && err_cap) rsafe(err, err_cap, "path_too_long");
-        return -1;
-    }
-    mkdir_p(edir);
-    if (path_join(rpath, sizeof(rpath), edir, "results.json") != 0 ||
-        path_join(epath, sizeof(epath), edir, "evaluation.json") != 0) {
-        if (err && err_cap) rsafe(err, err_cap, "path_too_long");
-        return -1;
-    }
-    rsafe(r.results_path, sizeof(r.results_path), rpath);
-    char esc_out[2048];
-    json_esc(outbuf, esc_out, sizeof(esc_out));
-    char results[4096];
-    int rn = snprintf(results, sizeof(results),
-        "{\"eval_id\":\"%s\",\"candidate_id\":\"%s\",\"eval_run_id\":\"%s\","
-        "\"exit_code\":%d,\"timed_out\":%s,\"tests_total\":%d,\"tests_passed\":%d,"
-        "\"tests_failed\":%d,\"verdict\":\"%s\",\"output_tail\":\"%s\"}",
-        r.eval_id, r.candidate_id, r.eval_run_id, rc, timed_out ? "true" : "false",
-        r.tests_total, r.tests_passed, r.tests_failed, verdict_name(r.verdict), esc_out);
-    if (rn <= 0 || write_atomic(rpath, results, (size_t)rn) != 0) {
-        if (err && err_cap) rsafe(err, err_cap, "results_write_failed");
-        return -1;
-    }
-    write_eval_json(e, &r);
-    index_append(e, "evaluations", r.eval_id);
-    e->evals[e->eval_count++] = r;
-    cand->state = LE_CAND_EVALUATED;
-    write_candidate_json(e, cand);
-    lineage_event(e, cand->component_id, "evaluated", cand->proposal_id, cand->candidate_id,
-                  r.eval_id, verdict_name(r.verdict), r.regression_delta, "", "", cand->parent_version,
-                  r.eval_digest);
-    if (out_eval) *out_eval = r;
+    if (n >= 2 && strcmp(p + n - 2, ".c") == 0) return 1;
+    if (n >= 2 && strcmp(p + n - 2, ".h") == 0) return 1;
     return 0;
+}
+
+static int is_vault_copy_file(const char *name) {
+    if (!name || !name[0]) return 0;
+    if (strcmp(name, "Makefile") == 0) return 1;
+    size_t n = strlen(name);
+    if (n >= 2 && strcmp(name + n - 2, ".c") == 0) return 1;
+    if (n >= 2 && strcmp(name + n - 2, ".h") == 0) return 1;
+    return 0;
+}
+
+static int copy_c_sources_tree(const char *src_dir, const char *dst_dir, int depth) {
+    if (depth > 8) return 0;
+    DIR *dp = opendir(src_dir);
+    if (!dp) return -1;
+    mkdir_p(dst_dir);
+    struct dirent *de;
+    while ((de = readdir(dp)) != NULL) {
+        if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) continue;
+        if (strcmp(de->d_name, ".git") == 0 || strcmp(de->d_name, "build") == 0 ||
+            strcmp(de->d_name, "dist") == 0 || strcmp(de->d_name, "runs") == 0) continue;
+        char sp[1400], tp[1400];
+        if (snprintf(sp, sizeof(sp), "%s/%s", src_dir, de->d_name) >= (int)sizeof(sp) ||
+            snprintf(tp, sizeof(tp), "%s/%s", dst_dir, de->d_name) >= (int)sizeof(tp)) continue;
+        struct stat st;
+        if (lstat(sp, &st) != 0 || S_ISLNK(st.st_mode)) continue;
+        if (S_ISDIR(st.st_mode)) {
+            if (copy_c_sources_tree(sp, tp, depth + 1) != 0) { closedir(dp); return -1; }
+        } else if (S_ISREG(st.st_mode) && is_vault_copy_file(de->d_name)) {
+            unsigned char *buf = NULL; size_t blen = 0;
+            if (read_file(sp, &buf, &blen) != 0) { closedir(dp); return -1; }
+            int wrc = write_atomic(tp, buf, blen);
+            free(buf);
+            if (wrc != 0) { closedir(dp); return -1; }
+        }
+    }
+    closedir(dp);
+    return 0;
+}
+
+static void rm_rf_vault(const char *path, int depth) {
+    if (!path || !path[0] || depth > 10) return;
+    struct stat st;
+    if (lstat(path, &st) != 0) return;
+    if (S_ISDIR(st.st_mode) && !S_ISLNK(st.st_mode)) {
+        DIR *dp = opendir(path);
+        if (dp) {
+            struct dirent *de;
+            while ((de = readdir(dp)) != NULL) {
+                if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) continue;
+                char cp[1400];
+                if (snprintf(cp, sizeof(cp), "%s/%s", path, de->d_name) < (int)sizeof(cp)) {
+                    rm_rf_vault(cp, depth + 1);
+                }
+            }
+            closedir(dp);
+        }
+        rmdir(path);
+    } else {
+        unlink(path);
+    }
+}
+#endif
+
+int lila_evolve_evaluate_c_patch(LilaEvolveEngine *e, const char *candidate_id,
+                                 const char *source_native_dir,
+                                 const char *target_rel_path,
+                                 const char *make_target,
+                                 LilaEvalRecord *out_eval,
+                                 char *err, size_t err_cap) {
+    if (err && err_cap) err[0] = '\0';
+#ifdef _WIN32
+    (void)e; (void)candidate_id; (void)source_native_dir;
+    (void)target_rel_path; (void)make_target; (void)out_eval;
+    if (err && err_cap) rsafe(err, err_cap, "c_patch_eval_posix_only");
+    return -1;
+#else
+    if (!e || !candidate_id || !source_native_dir || !source_native_dir[0] || !target_rel_path) {
+        if (err && err_cap) rsafe(err, err_cap, "invalid_c_patch_args");
+        return -1;
+    }
+    LilaCandidate *cand = find_candidate_mut(e, candidate_id);
+    if (!cand) {
+        if (err && err_cap) rsafe(err, err_cap, "unknown_candidate");
+        return -1;
+    }
+    if (cand->kind != LE_KIND_MODULE_PATCH) {
+        if (err && err_cap) rsafe(err, err_cap, "candidate_not_module_patch");
+        return -1;
+    }
+    if (cand->state == LE_CAND_PROMOTED || cand->state == LE_CAND_REJECTED || cand->state == LE_CAND_ROLLED_BACK) {
+        if (err && err_cap) rsafe(err, err_cap, "candidate_not_evaluable_in_state");
+        return -1;
+    }
+    if (e->eval_count >= LE_MAX_EVALS) {
+        if (err && err_cap) rsafe(err, err_cap, "evaluation_store_full");
+        return -1;
+    }
+    if (!is_safe_c_rel_path(target_rel_path) ||
+        is_protected_target(target_rel_path) ||
+        icontains(target_rel_path, "lila_evolve")) {
+        if (err && err_cap) rsafe(err, err_cap, "protected_or_invalid_c_target");
+        return -1;
+    }
+    const char *mtarget = (make_target && make_target[0]) ? make_target : "test-new";
+    if (strlen(mtarget) > 64) {
+        if (err && err_cap) rsafe(err, err_cap, "make_target_too_long");
+        return -1;
+    }
+    for (const char *mp = mtarget; *mp; ++mp) {
+        unsigned char mc = (unsigned char)*mp;
+        if (!(isalnum(mc) || mc == '_' || mc == '-' || mc == ' ')) {
+            if (err && err_cap) rsafe(err, err_cap, "invalid_make_target");
+            return -1;
+        }
+    }
+    unsigned char *patch_bytes = NULL;
+    size_t patch_len = 0;
+    if (read_file(cand->content_path, &patch_bytes, &patch_len) != 0 || patch_len == 0) {
+        free(patch_bytes);
+        if (err && err_cap) rsafe(err, err_cap, "candidate_artifact_unreadable");
+        return -1;
+    }
+    char actual_digest[LE_DIGEST_CAP];
+    rt_sha256_hex(patch_bytes, patch_len, actual_digest);
+    if (strcmp(actual_digest, cand->artifact_digest) != 0) {
+        free(patch_bytes);
+        if (err && err_cap) rsafe(err, err_cap, "candidate_digest_tampered");
+        return -1;
+    }
+
+    char wroot[1024], wdir[1200], vault[1400], dst_file[1700];
+    if (path_join(wroot, sizeof(wroot), e->root, "workspaces") != 0 ||
+        path_join(wdir, sizeof(wdir), wroot, candidate_id) != 0 ||
+        path_join(vault, sizeof(vault), wdir, "vault_native") != 0 ||
+        snprintf(dst_file, sizeof(dst_file), "%s/%s", vault, target_rel_path) >= (int)sizeof(dst_file)) {
+        free(patch_bytes);
+        if (err && err_cap) rsafe(err, err_cap, "path_too_long");
+        return -1;
+    }
+    rm_rf_vault(vault, 0);
+    if (copy_c_sources_tree(source_native_dir, vault, 0) != 0) {
+        free(patch_bytes);
+        rm_rf_vault(vault, 0);
+        if (err && err_cap) rsafe(err, err_cap, "vault_copy_failed");
+        return -1;
+    }
+    /* Ensure parent directory of target_rel_path exists in source tree */
+    {
+        char parent[1700];
+        rsafe(parent, sizeof(parent), dst_file);
+        char *slash = strrchr(parent, '/');
+        if (slash) *slash = '\0';
+        struct stat pst;
+        if (stat(parent, &pst) != 0 || !S_ISDIR(pst.st_mode)) {
+            free(patch_bytes);
+            rm_rf_vault(vault, 0);
+            if (err && err_cap) rsafe(err, err_cap, "target_parent_dir_missing");
+            return -1;
+        }
+    }
+    if (write_atomic(dst_file, patch_bytes, patch_len) != 0) {
+        free(patch_bytes);
+        rm_rf_vault(vault, 0);
+        if (err && err_cap) rsafe(err, err_cap, "vault_patch_write_failed");
+        return -1;
+    }
+    free(patch_bytes);
+
+    char mt_buf[80];
+    rsafe(mt_buf, sizeof(mt_buf), mtarget);
+    const char *argv[16];
+    int argc = 0;
+    argv[argc++] = "make";
+    argv[argc++] = "-C";
+    argv[argc++] = vault;
+    char *sp = mt_buf;
+    while (*sp && argc < 15) {
+        while (*sp == ' ') ++sp;
+        if (!*sp) break;
+        argv[argc++] = sp;
+        while (*sp && *sp != ' ') ++sp;
+        if (*sp) *sp++ = '\0';
+    }
+    argv[argc] = NULL;
+    if (argc <= 3) {
+        rm_rf_vault(vault, 0);
+        if (err && err_cap) rsafe(err, err_cap, "empty_make_target");
+        return -1;
+    }
+
+    char suite_src[640], suite_digest[LE_DIGEST_CAP], env_digest[LE_DIGEST_CAP];
+    snprintf(suite_src, sizeof(suite_src), "c_patch|%s|%s|nexora_r3_v1", target_rel_path, mtarget);
+    sha256_str(suite_src, suite_digest);
+    build_env_digest(e, env_digest);
+
+    LilaExecRequest req;
+    memset(&req, 0, sizeof(req));
+    req.argv = argv;
+    req.cwd = vault;
+    req.timeout_ms = e->budget.eval_timeout_ms > 0 ? e->budget.eval_timeout_ms : 60000u;
+    req.max_bytes = 32768;
+    req.mem_limit_mb = 1024;
+    req.require_bwrap = 0;
+    LilaExecResult res;
+    memset(&res, 0, sizeof(res));
+    char outbuf[32769];
+    outbuf[0] = '\0';
+    int total = 1, passed = 0, failed = 0, rc = 0, timed_out = 0;
+    LilaEvalVerdict verdict = LE_EVAL_ERROR;
+    int erc = lila_sandbox_exec(&req, outbuf, sizeof(outbuf), &res);
+    rm_rf_vault(vault, 0);
+    if (erc != 0) {
+        rc = -1;
+        verdict = LE_EVAL_ERROR;
+        total = 1; passed = 0; failed = 1;
+        snprintf(outbuf, sizeof(outbuf), "sandbox_exec_error=%d\n", erc);
+    } else {
+        rc = res.exit_code;
+        timed_out = res.timed_out;
+        int fp = 0, ff = 0, found = 0;
+        count_outcome_tokens(outbuf, &fp, &ff, &found);
+        if (found) {
+            passed = fp; failed = ff;
+            total = fp + ff;
+            if (total <= 0) { total = 1; passed = rc == 0 ? 1 : 0; failed = rc == 0 ? 0 : 1; }
+        } else {
+            total = 1;
+            passed = (rc == 0 && !timed_out) ? 1 : 0;
+            failed = (rc == 0 && !timed_out) ? 0 : 1;
+        }
+        if (timed_out) verdict = LE_EVAL_ERROR;
+        else if (rc == 0 && failed == 0) verdict = LE_EVAL_PASS;
+        else verdict = LE_EVAL_FAIL;
+    }
+    return record_eval_result(e, cand, suite_digest, env_digest, verdict,
+                              total, passed, failed, rc, timed_out, outbuf,
+                              "c_patch_evaluated", out_eval, err, err_cap);
+#endif
 }
 
 /* --------------------------- approval binding ----------------------------- */
@@ -1747,4 +2019,137 @@ int lila_evolve_promotion_brief_json(const LilaEvolveEngine *e, const char *cand
         ev->tests_passed, ev->tests_total, ev->tests_failed,
         ev->regression_delta, escope, erb, esum);
     return (n > 0 && (size_t)n < out_cap) ? n : -1;
+}
+
+/* ------------------------ R4: post-task self-review ----------------------- */
+
+int lila_evolve_post_task_review(LilaEvolveEngine *e, const LilaTaskReviewInput *in,
+                                 uint64_t cooldown_ms, LilaTaskReviewResult *out,
+                                 char *err, size_t err_cap) {
+    if (err && err_cap) err[0] = '\0';
+    if (!e || !in || !in->objective[0]) {
+        if (err && err_cap) rsafe(err, err_cap, "invalid_review_args");
+        return -1;
+    }
+    LilaTaskReviewResult res;
+    memset(&res, 0, sizeof(res));
+    uint64_t now = le_now_ms();
+    if (cooldown_ms > 0 && e->last_review_ms > 0 && now >= e->last_review_ms &&
+        (now - e->last_review_ms) < cooldown_ms) {
+        rsafe(res.skip_reason, sizeof(res.skip_reason), "cooldown_active");
+        rsafe(res.summary, sizeof(res.summary), "Post-task review skipped (cooldown active).");
+        if (out) *out = res;
+        return 0;
+    }
+
+    e->review_seq++;
+    snprintf(res.review_id, sizeof(res.review_id), "rev_%04d", e->review_seq);
+
+    const char *outcome = in->outcome[0] ? in->outcome : "unknown";
+    const char *last_fail = in->last_failure[0] ? in->last_failure : "none";
+    int has_failure = (strcmp(last_fail, "none") != 0);
+    int not_verified = (strcmp(outcome, "verified") != 0);
+    int multi_round_reflect = (in->rounds >= 3 && in->model_reflection[0] != '\0');
+    int needs_proposal = (in->recoveries > 0) || has_failure || not_verified || multi_round_reflect;
+
+    if (!needs_proposal) {
+        rsafe(res.skip_reason, sizeof(res.skip_reason), "clean_run");
+        snprintf(res.summary, sizeof(res.summary),
+                 "Clean run (%s in %u/%u rounds, 0 recoveries); no harness change proposed.",
+                 outcome, in->rounds, in->max_rounds);
+    } else {
+        char cluster[256];
+        snprintf(cluster, sizeof(cluster), "%s:%s",
+                 has_failure ? last_fail : outcome, outcome);
+        char hyp[512];
+        if (in->model_reflection[0]) {
+            rsafe(hyp, sizeof(hyp), in->model_reflection);
+        } else {
+            snprintf(hyp, sizeof(hyp),
+                     "Task '%.120s' finished '%.31s' after %u/%u rounds (%u recoveries, last_failure=%.48s); "
+                     "tighten verification/recovery procedure. %.140s",
+                     in->objective, outcome, in->rounds, in->max_rounds,
+                     in->recoveries, last_fail, in->trace_summary);
+        }
+        char pid[LE_ID_CAP] = {0};
+        char derr[128] = {0};
+        if (lila_evolve_diagnose(e, cluster, res.review_id,
+                                 "harness.execution.procedure", hyp,
+                                 pid, derr, sizeof(derr)) == 0) {
+            res.triggered = 1;
+            rsafe(res.proposal_id, sizeof(res.proposal_id), pid);
+            snprintf(res.summary, sizeof(res.summary),
+                     "Logged proposal %s for %s (%u recoveries, %u/%u rounds); requires OIA before promotion.",
+                     pid, cluster, in->recoveries, in->rounds, in->max_rounds);
+        } else {
+            rsafe(res.skip_reason, sizeof(res.skip_reason), derr[0] ? derr : "diagnose_skipped");
+            snprintf(res.summary, sizeof(res.summary),
+                     "Review recorded (%s), proposal skipped: %s.",
+                     cluster, res.skip_reason);
+        }
+    }
+
+    if (needs_proposal) e->last_review_ms = now;
+    char rdir[1024], rpath[1200];
+    if (path_join(rdir, sizeof(rdir), e->root, "reviews") == 0) {
+        mkdir_p(rdir);
+        if (path_join(rpath, sizeof(rpath), rdir, "reviews.jsonl") == 0) {
+            char eobj[384], eout[64], efail[96], esum[640], eskip[96];
+            json_esc(in->objective, eobj, sizeof(eobj));
+            json_esc(outcome, eout, sizeof(eout));
+            json_esc(last_fail, efail, sizeof(efail));
+            json_esc(res.summary, esum, sizeof(esum));
+            json_esc(res.skip_reason, eskip, sizeof(eskip));
+            char line[2048];
+            int ln = snprintf(line, sizeof(line),
+                "{\"review_id\":\"%s\",\"ts_ms\":%llu,\"objective\":\"%s\",\"outcome\":\"%s\","
+                "\"rounds\":%u,\"max_rounds\":%u,\"recoveries\":%u,\"last_failure\":\"%s\","
+                "\"triggered\":%s,\"proposal_id\":\"%s\",\"skip_reason\":\"%s\",\"summary\":\"%s\"}\n",
+                res.review_id, (unsigned long long)now, eobj, eout,
+                in->rounds, in->max_rounds, in->recoveries, efail,
+                res.triggered ? "true" : "false", res.proposal_id, eskip, esum);
+            if (ln > 0 && (size_t)ln < sizeof(line)) {
+                FILE *rf = fopen(rpath, "ab");
+                if (rf) {
+                    (void)fwrite(line, 1, (size_t)ln, rf);
+                    fclose(rf);
+                }
+            }
+        }
+    }
+    if (out) *out = res;
+    return 0;
+}
+
+int lila_evolve_reviews_json(const LilaEvolveEngine *e, char *out, size_t out_cap) {
+    if (!e || !out || out_cap < 64) return -1;
+    char rdir[1024], rpath[1200];
+    if (path_join(rdir, sizeof(rdir), e->root, "reviews") != 0 ||
+        path_join(rpath, sizeof(rpath), rdir, "reviews.jsonl") != 0) return -1;
+    FILE *f = fopen(rpath, "rb");
+    if (!f) {
+        return snprintf(out, out_cap, "{\"reviews\":[],\"count\":0}");
+    }
+    char lines[20][2048];
+    int total = 0;
+    char buf[2048];
+    while (fgets(buf, sizeof(buf), f)) {
+        size_t l = strlen(buf);
+        while (l > 0 && (buf[l - 1] == '\n' || buf[l - 1] == '\r')) buf[--l] = '\0';
+        if (l == 0) continue;
+        rsafe(lines[total % 20], sizeof(lines[0]), buf);
+        total++;
+    }
+    fclose(f);
+    int count = total < 20 ? total : 20;
+    int start = total < 20 ? 0 : (total % 20);
+    size_t o = (size_t)snprintf(out, out_cap, "{\"reviews\":[");
+    for (int i = 0; i < count && o + 64 < out_cap; ++i) {
+        const char *ln = lines[(start + i) % 20];
+        size_t ll = strlen(ln);
+        if (o + ll + 32 >= out_cap) break;
+        o += (size_t)snprintf(out + o, out_cap - o, "%s%s", i ? "," : "", ln);
+    }
+    o += (size_t)snprintf(out + o, out_cap - o, "],\"count\":%d}", total);
+    return (o < out_cap) ? (int)o : -1;
 }

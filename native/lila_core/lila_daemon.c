@@ -4561,6 +4561,23 @@ static int run_chat_with_tools_ex(
 #endif
         (void)lila_ember_task_save(d->ember, "harness-current", user_text, task.phase_label, tstate,
                                    task.state == LILA_AGENT_VERIFIED);
+        if (d->evolve && (task.round > 1 || task.recovery_attempts > 0 || task.state != LILA_AGENT_VERIFIED)) {
+            LilaTaskReviewInput rin;
+            memset(&rin, 0, sizeof(rin));
+            snprintf(rin.objective, sizeof(rin.objective), "%.500s", user_text);
+            snprintf(rin.outcome, sizeof(rin.outcome), "%s",
+                     task.state == LILA_AGENT_VERIFIED ? "verified" :
+                     (task.state == LILA_AGENT_BLOCKED ? "blocked" : "failed"));
+            rin.rounds = task.round;
+            rin.max_rounds = task.max_rounds;
+            rin.recoveries = task.recovery_attempts;
+            rin.max_recoveries = task.max_recoveries;
+            snprintf(rin.last_failure, sizeof(rin.last_failure), "%s",
+                     lila_failure_kind_name(task.last_failure));
+            snprintf(rin.trace_summary, sizeof(rin.trace_summary), "%.1000s", tstate);
+            LilaTaskReviewResult rout;
+            (void)lila_evolve_post_task_review(d->evolve, &rin, 60000ULL, &rout, NULL, 0);
+        }
 #ifndef _WIN32
         pthread_mutex_unlock(&d->state_mu);
 #endif
@@ -6107,6 +6124,112 @@ int lila_daemon_handle_http(
                  ev.eval_id, evolve_verdict_str(ev.verdict), ev.tests_total, ev.tests_passed,
                  ev.tests_failed, ev.regression_delta, ev.eval_digest, ev.eval_suite_digest,
                  ev.environment_digest, ev.eval_run_id);
+        return write_http_json(resp_buf, resp_cap, 200, "OK", json);
+    }
+    if (strcmp(method, "POST") == 0 && strcmp(path, "/harness/evolve/evaluate-c-patch") == 0) {
+        if (!d->evolve) {
+            return write_http_json(resp_buf, resp_cap, 503, "Service Unavailable",
+                                   "{\"error\":\"evolve_unavailable\"}");
+        }
+        char cid[LE_ID_CAP] = {0}, src_dir[LE_PATH_CAP] = {0}, rel_path[256] = {0}, mtarget[64] = {0};
+        if (!json_get_string(body, "candidate_id", cid, sizeof(cid)) || !cid[0] ||
+            !json_get_string(body, "target_rel_path", rel_path, sizeof(rel_path)) || !rel_path[0]) {
+            return write_http_json(resp_buf, resp_cap, 400, "Bad Request",
+                                   "{\"error\":\"missing_candidate_id_or_target_rel_path\"}");
+        }
+        (void)json_get_string(body, "source_native_dir", src_dir, sizeof(src_dir));
+        if (!src_dir[0]) {
+            const char *env_dir = getenv("LILA_NATIVE_DIR");
+            snprintf(src_dir, sizeof(src_dir), "%s", (env_dir && env_dir[0]) ? env_dir : ".");
+        }
+        (void)json_get_string(body, "make_target", mtarget, sizeof(mtarget));
+        LilaEvalRecord ev;
+        memset(&ev, 0, sizeof(ev));
+        char err[160] = {0};
+#ifndef _WIN32
+        pthread_mutex_lock(&d->state_mu);
+#endif
+        int rc = lila_evolve_evaluate_c_patch(d->evolve, cid, src_dir, rel_path,
+                                              mtarget[0] ? mtarget : "test-new",
+                                              &ev, err, sizeof(err));
+#ifndef _WIN32
+        pthread_mutex_unlock(&d->state_mu);
+#endif
+        if (rc != 0) {
+            snprintf(json, sizeof(json), "{\"error\":\"c_patch_eval_failed\",\"detail\":\"%s\"}",
+                     err[0] ? err : "unknown");
+            return write_http_json(resp_buf, resp_cap, 409, "Conflict", json);
+        }
+        snprintf(json, sizeof(json),
+                 "{\"eval_id\":\"%s\",\"verdict\":\"%s\",\"tests\":{\"total\":%d,\"passed\":%d,\"failed\":%d},"
+                 "\"regression_delta\":%.6f,\"eval_digest\":\"%s\",\"eval_suite_digest\":\"%s\","
+                 "\"environment_digest\":\"%s\",\"eval_run_id\":\"%s\"}",
+                 ev.eval_id, evolve_verdict_str(ev.verdict), ev.tests_total, ev.tests_passed,
+                 ev.tests_failed, ev.regression_delta, ev.eval_digest, ev.eval_suite_digest,
+                 ev.environment_digest, ev.eval_run_id);
+        return write_http_json(resp_buf, resp_cap, 200, "OK", json);
+    }
+    if (strcmp(method, "GET") == 0 && strcmp(path, "/harness/evolve/reviews") == 0) {
+        if (!d->evolve) {
+            return write_http_json(resp_buf, resp_cap, 503, "Service Unavailable",
+                                   "{\"error\":\"evolve_unavailable\"}");
+        }
+#ifndef _WIN32
+        pthread_mutex_lock(&d->state_mu);
+#endif
+        int rc = lila_evolve_reviews_json(d->evolve, json, sizeof(json));
+#ifndef _WIN32
+        pthread_mutex_unlock(&d->state_mu);
+#endif
+        if (rc <= 0) {
+            return write_http_json(resp_buf, resp_cap, 500, "Internal Server Error",
+                                   "{\"error\":\"reviews_read_failed\"}");
+        }
+        return write_http_json(resp_buf, resp_cap, 200, "OK", json);
+    }
+    if (strcmp(method, "POST") == 0 && strcmp(path, "/harness/evolve/review") == 0) {
+        if (!d->evolve) {
+            return write_http_json(resp_buf, resp_cap, 503, "Service Unavailable",
+                                   "{\"error\":\"evolve_unavailable\"}");
+        }
+        LilaTaskReviewInput rin;
+        memset(&rin, 0, sizeof(rin));
+        if (!json_get_string(body, "objective", rin.objective, sizeof(rin.objective)) || !rin.objective[0]) {
+            return write_http_json(resp_buf, resp_cap, 400, "Bad Request",
+                                   "{\"error\":\"missing_objective\"}");
+        }
+        (void)json_get_string(body, "outcome", rin.outcome, sizeof(rin.outcome));
+        (void)json_get_string(body, "last_failure", rin.last_failure, sizeof(rin.last_failure));
+        (void)json_get_string(body, "trace_summary", rin.trace_summary, sizeof(rin.trace_summary));
+        (void)json_get_string(body, "model_reflection", rin.model_reflection, sizeof(rin.model_reflection));
+        int iv = 0;
+        iv = json_get_int(body, "rounds", 0); if (iv > 0) rin.rounds = (unsigned)iv;
+        iv = json_get_int(body, "max_rounds", 0); if (iv > 0) rin.max_rounds = (unsigned)iv;
+        iv = json_get_int(body, "recoveries", 0); if (iv > 0) rin.recoveries = (unsigned)iv;
+        iv = json_get_int(body, "max_recoveries", 0); if (iv > 0) rin.max_recoveries = (unsigned)iv;
+        iv = json_get_int(body, "cooldown_ms", 0);
+        uint64_t cd = (iv > 0) ? (uint64_t)iv : 0ULL;
+        LilaTaskReviewResult rout;
+        char err[160] = {0};
+#ifndef _WIN32
+        pthread_mutex_lock(&d->state_mu);
+#endif
+        int rc = lila_evolve_post_task_review(d->evolve, &rin, cd, &rout, err, sizeof(err));
+#ifndef _WIN32
+        pthread_mutex_unlock(&d->state_mu);
+#endif
+        if (rc != 0) {
+            snprintf(json, sizeof(json), "{\"error\":\"review_failed\",\"detail\":\"%s\"}",
+                     err[0] ? err : "unknown");
+            return write_http_json(resp_buf, resp_cap, 400, "Bad Request", json);
+        }
+        char esum[700];
+        json_escape(rout.summary, esum, sizeof(esum));
+        snprintf(json, sizeof(json),
+                 "{\"review_id\":\"%s\",\"triggered\":%s,\"proposal_id\":\"%s\","
+                 "\"skip_reason\":\"%s\",\"summary\":\"%s\"}",
+                 rout.review_id, rout.triggered ? "true" : "false", rout.proposal_id,
+                 rout.skip_reason, esum);
         return write_http_json(resp_buf, resp_cap, 200, "OK", json);
     }
     if (strcmp(method, "POST") == 0 && strcmp(path, "/harness/evolve/request-promotion") == 0) {
