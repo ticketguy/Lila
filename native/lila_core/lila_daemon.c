@@ -192,6 +192,26 @@ struct LilaDaemon {
     char                harness_profile[16];
     volatile int        tainted;
     LilaUiFrameStore    uiframe;
+    struct {
+        uint64_t seq;
+        uint64_t ts_ms;
+        char     state[24];
+        char     action[48];
+        char     target[128];
+        int      unsafe_to_repeat;
+        uint64_t pre_frame_seq;
+        uint64_t post_frame_seq;
+        int      width;
+        int      height;
+        int      dpi;
+        int      dhash_hamming;
+        char     pre_fg[96];
+        char     post_fg[96];
+        char     evidence[192];
+    } cua_trace[32];
+    int                 cua_trace_head;
+    int                 cua_trace_count;
+    uint64_t            next_cua_seq;
     LilaTokenStore      tokens;
     LilaLedger          ledger;
     LilaToolRegistry    registry;
@@ -1501,13 +1521,18 @@ static void wait_for_host_ack(LilaDaemon *d, uint64_t seq, int timeout_ms,
     }
 }
 
-static void daemon_record_frame_locked(LilaDaemon *d, const char *b64_jpeg, uint64_t now_ms) {
+static void daemon_record_frame_locked(LilaDaemon *d, const char *b64_jpeg, uint64_t now_ms,
+                                       int width, int height, int dpi,
+                                       uint64_t ext_dhash64, const char *fg_window) {
     if (!d || !b64_jpeg || !b64_jpeg[0]) return;
     size_t blen = strlen(b64_jpeg);
-    uint64_t h = 14695981039346656037ULL ^ (uint64_t)blen;
-    for (size_t i = 0; i < blen; i += 256) {
-        h ^= (uint64_t)(unsigned char)b64_jpeg[i];
-        h *= 1099511628211ULL;
+    uint64_t h = ext_dhash64;
+    if (h == 0) {
+        h = 14695981039346656037ULL ^ (uint64_t)blen;
+        for (size_t i = 0; i < blen; i += 256) {
+            h ^= (uint64_t)(unsigned char)b64_jpeg[i];
+            h *= 1099511628211ULL;
+        }
     }
     int changed = 1;
     if (d->frame_ring_count > 0) {
@@ -1535,8 +1560,81 @@ static void daemon_record_frame_locked(LilaDaemon *d, const char *b64_jpeg, uint
     snprintf(uf.handle, sizeof(uf.handle), "screen_frame_%llu", (unsigned long long)fseq);
     uf.ts_ms = now_ms;
     uf.dhash64 = h;
+    uf.width = width;
+    uf.height = height;
+    uf.dpi = dpi;
+    if (fg_window && fg_window[0]) snprintf(uf.fg_window, sizeof(uf.fg_window), "%s", fg_window);
     rt_sha256(b64_jpeg, blen, uf.sha256);
     (void)lila_ui_frame_publish(&d->uiframe, &uf, now_ms);
+}
+
+static void daemon_update_latest_frame_meta_locked(LilaDaemon *d, int width, int height, int dpi,
+                                                   uint64_t ext_dhash64, const char *fg_window) {
+    if (!d || d->uiframe.count <= 0) return;
+    int idx = (d->uiframe.head - 1 + LILA_UI_FRAME_MAX) % LILA_UI_FRAME_MAX;
+    LilaUiFrame *cur = &d->uiframe.frames[idx];
+    if (width > 0) cur->width = width;
+    if (height > 0) cur->height = height;
+    if (dpi > 0) cur->dpi = dpi;
+    if (ext_dhash64 != 0) {
+        cur->dhash64 = ext_dhash64;
+        if (d->uiframe.count > 1) {
+            int pidx = (idx - 1 + LILA_UI_FRAME_MAX) % LILA_UI_FRAME_MAX;
+            int hd = lila_ui_hamming64(d->uiframe.frames[pidx].dhash64, ext_dhash64);
+            cur->changed_pct = (uint32_t)((hd * 100 + 32) / 64);
+        }
+    }
+    if (fg_window && fg_window[0]) snprintf(cur->fg_window, sizeof(cur->fg_window), "%s", fg_window);
+}
+
+static int cua_icontains(const char *hay, const char *needle) {
+    if (!hay || !needle || !needle[0]) return 0;
+    size_t nl = strlen(needle);
+    for (const char *p = hay; *p; ++p) {
+        size_t i = 0;
+        while (i < nl && p[i] && tolower((unsigned char)p[i]) == tolower((unsigned char)needle[i])) i++;
+        if (i == nl) return 1;
+    }
+    return 0;
+}
+
+static int cua_is_unsafe_to_repeat(const char *action, const char *target, const char *content) {
+    (void)action;
+    static const char *const kw[] = {
+        "pay", "purchase", "checkout", "transfer", "delete",
+        "send_mail", "submit_order", "confirm_payment", NULL
+    };
+    for (int i = 0; kw[i]; ++i) {
+        if ((target && cua_icontains(target, kw[i])) || (content && cua_icontains(content, kw[i]))) return 1;
+    }
+    return 0;
+}
+
+static void daemon_record_cua_trace_locked(LilaDaemon *d, const char *state, const char *action,
+                                           const char *target, int unsafe_rep,
+                                           const LilaUiFrame *before, const LilaUiFrame *after,
+                                           const char *evidence) {
+    if (!d) return;
+    int slot = d->cua_trace_head;
+    memset(&d->cua_trace[slot], 0, sizeof(d->cua_trace[slot]));
+    d->cua_trace[slot].seq = ++d->next_cua_seq;
+    d->cua_trace[slot].ts_ms = lila_hal_now_ms();
+    snprintf(d->cua_trace[slot].state, sizeof(d->cua_trace[slot].state), "%s", state ? state : "UNKNOWN");
+    snprintf(d->cua_trace[slot].action, sizeof(d->cua_trace[slot].action), "%s", action ? action : "");
+    snprintf(d->cua_trace[slot].target, sizeof(d->cua_trace[slot].target), "%s", target ? target : "");
+    d->cua_trace[slot].unsafe_to_repeat = unsafe_rep ? 1 : 0;
+    d->cua_trace[slot].pre_frame_seq = before ? before->seq : 0;
+    d->cua_trace[slot].post_frame_seq = after ? after->seq : 0;
+    d->cua_trace[slot].width = after && after->width > 0 ? after->width : (before ? before->width : 0);
+    d->cua_trace[slot].height = after && after->height > 0 ? after->height : (before ? before->height : 0);
+    d->cua_trace[slot].dpi = after && after->dpi > 0 ? after->dpi : (before ? before->dpi : 0);
+    d->cua_trace[slot].dhash_hamming = (before && after && after->seq > before->seq)
+                                           ? lila_ui_hamming64(before->dhash64, after->dhash64) : 0;
+    if (before && before->fg_window[0]) snprintf(d->cua_trace[slot].pre_fg, sizeof(d->cua_trace[slot].pre_fg), "%.95s", before->fg_window);
+    if (after && after->fg_window[0]) snprintf(d->cua_trace[slot].post_fg, sizeof(d->cua_trace[slot].post_fg), "%.95s", after->fg_window);
+    if (evidence && evidence[0]) snprintf(d->cua_trace[slot].evidence, sizeof(d->cua_trace[slot].evidence), "%.191s", evidence);
+    d->cua_trace_head = (slot + 1) % 32;
+    if (d->cua_trace_count < 32) d->cua_trace_count++;
 }
 
 static void daemon_get_perception_stream_locked(
@@ -1573,7 +1671,7 @@ static void on_duplex_frame(const char *b64_jpeg, const char *evidence, void *ct
         snprintf(d->latest_screen_b64, 1048576, "%s", b64_jpeg);
     }
     d->latest_screen_ms = now_f;
-    daemon_record_frame_locked(d, b64_jpeg, now_f);
+    daemon_record_frame_locked(d, b64_jpeg, now_f, 0, 0, 0, 0, NULL);
     live = d->live;
 #ifndef _WIN32
     pthread_mutex_unlock(&d->state_mu);
@@ -4218,6 +4316,7 @@ static int run_chat_with_tools_ex(
                 }
                 char uev[256] = {0};
                 int uv = got ? lila_ui_verify_mutation(&ui_before, &ui_after, uev, sizeof(uev)) : 0;
+                int unsafe_rep = cua_is_unsafe_to_repeat(tc->tool, tc->target, tc->content);
                 if (uv == 1) {
                     task.independent_evidence = 1;
                     ui_verdict = "verified";
@@ -4238,6 +4337,28 @@ static int run_chat_with_tools_ex(
                     snprintf(ui_ev, sizeof(ui_ev), "no fresh post-action frame");
                     append_and_emit_thought(&tctx, "\nUI verification: unverified (no fresh post-action frame yet)\n", 0);
                 }
+                if (unsafe_rep && uv <= 0 && strlen(exec_out) + 80 < 65536) {
+                    strcat(exec_out, "\nUNSAFE_TO_REPEAT: verify state manually before retrying.");
+                }
+#ifndef _WIN32
+                pthread_mutex_lock(&d->state_mu);
+#endif
+                daemon_record_cua_trace_locked(d,
+                    uv == 1 ? "VERIFIED" : (uv == -1 ? "CONTRADICTED" : "UNVERIFIED"),
+                    tc->tool, tc->target, unsafe_rep, &ui_before, got ? &ui_after : NULL, ui_ev);
+#ifndef _WIN32
+                pthread_mutex_unlock(&d->state_mu);
+#endif
+            } else if (ui_verify_tool) {
+#ifndef _WIN32
+                pthread_mutex_lock(&d->state_mu);
+#endif
+                daemon_record_cua_trace_locked(d, hrc == 0 ? "UNVERIFIED" : "FAILED",
+                    tc->tool, tc->target, cua_is_unsafe_to_repeat(tc->tool, tc->target, tc->content),
+                    ui_has_before ? &ui_before : NULL, NULL, exec_out);
+#ifndef _WIN32
+                pthread_mutex_unlock(&d->state_mu);
+#endif
             }
             if (!parallel_worker) {
                 int untrusted_out = (strcmp(tc->tool, "web_search") == 0 ||
@@ -5138,9 +5259,17 @@ int lila_daemon_handle_http(
     }
     if (strcmp(method, "POST") == 0 && strcmp(path, "/screen/frame") == 0) {
         int seq_i = json_get_int(body, "seq", 0);
+        int fw = json_get_int(body, "width", 0);
+        int fh = json_get_int(body, "height", 0);
+        int fdpi = json_get_int(body, "dpi", 0);
+        int meta_only = strstr(body, "\"meta_only\":true") != NULL;
+        char dhash_hex[32] = {0}, fg_win[192] = {0};
+        (void)json_get_string(body, "dhash64", dhash_hex, sizeof(dhash_hex));
+        (void)json_get_string(body, "fg_window", fg_win, sizeof(fg_win));
+        uint64_t ext_dhash = dhash_hex[0] ? (uint64_t)strtoull(dhash_hex, NULL, 16) : 0;
         char ev[512] = {0};
         (void)json_get_string(body, "evidence", ev, sizeof(ev));
-        char *img = (char *)calloc(1, 1048576);
+        char *img = meta_only ? NULL : (char *)calloc(1, 1048576);
         int has_img = (img && json_get_string(body, "image_base64", img, 1048576) && img[0]);
         LilaLiveSession *live = NULL;
 #ifndef _WIN32
@@ -5153,7 +5282,9 @@ int lila_daemon_handle_http(
             }
             d->latest_screen_seq = (uint64_t)(seq_i > 0 ? seq_i : 0);
             d->latest_screen_ms = now_f;
-            daemon_record_frame_locked(d, img, now_f);
+            daemon_record_frame_locked(d, img, now_f, fw, fh, fdpi, ext_dhash, fg_win);
+        } else if (meta_only) {
+            daemon_update_latest_frame_meta_locked(d, fw, fh, fdpi, ext_dhash, fg_win);
         }
         live = d->live;
         if (seq_i > 0) {
@@ -6167,6 +6298,41 @@ int lila_daemon_handle_http(
                  ev.eval_id, evolve_verdict_str(ev.verdict), ev.tests_total, ev.tests_passed,
                  ev.tests_failed, ev.regression_delta, ev.eval_digest, ev.eval_suite_digest,
                  ev.environment_digest, ev.eval_run_id);
+        return write_http_json(resp_buf, resp_cap, 200, "OK", json);
+    }
+    if (strcmp(method, "GET") == 0 && strcmp(path, "/harness/cua/trace") == 0) {
+#ifndef _WIN32
+        pthread_mutex_lock(&d->state_mu);
+#endif
+        size_t o = (size_t)snprintf(json, sizeof(json), "{\"count\":%d,\"traces\":[", d->cua_trace_count);
+        int start = (d->cua_trace_count < 32) ? 0 : (d->cua_trace_head % 32);
+        for (int i = 0; i < d->cua_trace_count && o + 640 < sizeof(json); ++i) {
+            int idx = (start + i) % 32;
+            char eact[96], etgt[192], epfg[160], eqfg[160], eev[320];
+            json_escape(d->cua_trace[idx].action, eact, sizeof(eact));
+            json_escape(d->cua_trace[idx].target, etgt, sizeof(etgt));
+            json_escape(d->cua_trace[idx].pre_fg, epfg, sizeof(epfg));
+            json_escape(d->cua_trace[idx].post_fg, eqfg, sizeof(eqfg));
+            json_escape(d->cua_trace[idx].evidence, eev, sizeof(eev));
+            o += (size_t)snprintf(json + o, sizeof(json) - o,
+                "%s{\"seq\":%llu,\"ts_ms\":%llu,\"state\":\"%s\",\"action\":\"%s\","
+                "\"target\":\"%s\",\"unsafe_to_repeat\":%s,\"pre_frame_seq\":%llu,"
+                "\"post_frame_seq\":%llu,\"width\":%d,\"height\":%d,\"dpi\":%d,"
+                "\"dhash_hamming\":%d,\"pre_fg\":\"%s\",\"post_fg\":\"%s\",\"evidence\":\"%s\"}",
+                i ? "," : "",
+                (unsigned long long)d->cua_trace[idx].seq,
+                (unsigned long long)d->cua_trace[idx].ts_ms,
+                d->cua_trace[idx].state, eact, etgt,
+                d->cua_trace[idx].unsafe_to_repeat ? "true" : "false",
+                (unsigned long long)d->cua_trace[idx].pre_frame_seq,
+                (unsigned long long)d->cua_trace[idx].post_frame_seq,
+                d->cua_trace[idx].width, d->cua_trace[idx].height, d->cua_trace[idx].dpi,
+                d->cua_trace[idx].dhash_hamming, epfg, eqfg, eev);
+        }
+        snprintf(json + o, sizeof(json) - o, "]}");
+#ifndef _WIN32
+        pthread_mutex_unlock(&d->state_mu);
+#endif
         return write_http_json(resp_buf, resp_cap, 200, "OK", json);
     }
     if (strcmp(method, "GET") == 0 && strcmp(path, "/harness/evolve/reviews") == 0) {

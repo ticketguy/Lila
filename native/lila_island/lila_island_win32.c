@@ -55,6 +55,9 @@
 #ifndef EM_SETCUEBANNER
 #define EM_SETCUEBANNER 0x1501
 #endif
+#ifndef WM_DPICHANGED
+#define WM_DPICHANGED 0x02E0
+#endif
 
 /* Window Messages & IDs */
 #define WM_LILA_HEALTH       (WM_APP + 1)
@@ -870,9 +873,62 @@ static char *capture_scaled_screen_b64(int x1, int y1, int rw, int rh, int max_w
     return enc;
 }
 
-static int capture_screen_jpeg_b64(char *out, size_t cap) {
+typedef struct {
+    int      width;
+    int      height;
+    int      dpi;
+    uint64_t dhash64;
+    char     fg_window[192];
+} LilaCaptureMeta;
+
+static uint64_t compute_memdc_dhash64(HDC src_dc, int sw, int sh) {
+    if (!src_dc || sw <= 0 || sh <= 0) return 0;
+    HDC tiny_dc = CreateCompatibleDC(src_dc);
+    if (!tiny_dc) return 0;
+    BITMAPINFO bmi;
+    memset(&bmi, 0, sizeof(bmi));
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = 9;
+    bmi.bmiHeader.biHeight = -8; /* top-down */
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+    uint32_t px[9 * 8];
+    void *bits = NULL;
+    HBITMAP hbm = CreateDIBSection(src_dc, &bmi, DIB_RGB_COLORS, &bits, NULL, 0);
+    if (!hbm || !bits) {
+        if (hbm) DeleteObject(hbm);
+        DeleteDC(tiny_dc);
+        return 0;
+    }
+    HGDIOBJ old = SelectObject(tiny_dc, hbm);
+    SetStretchBltMode(tiny_dc, HALFTONE);
+    StretchBlt(tiny_dc, 0, 0, 9, 8, src_dc, 0, 0, sw, sh, SRCCOPY);
+    GdiFlush();
+    memcpy(px, bits, sizeof(px));
+    SelectObject(tiny_dc, old);
+    DeleteObject(hbm);
+    DeleteDC(tiny_dc);
+
+    uint64_t hash = 0;
+    int bit = 0;
+    for (int y = 0; y < 8; ++y) {
+        for (int x = 0; x < 8; ++x) {
+            uint32_t c0 = px[y * 9 + x];
+            uint32_t c1 = px[y * 9 + x + 1];
+            uint32_t l0 = (((c0 >> 16) & 0xFFu) * 77u + ((c0 >> 8) & 0xFFu) * 150u + (c0 & 0xFFu) * 29u) >> 8;
+            uint32_t l1 = (((c1 >> 16) & 0xFFu) * 77u + ((c1 >> 8) & 0xFFu) * 150u + (c1 & 0xFFu) * 29u) >> 8;
+            if (l0 < l1) hash |= (1ULL << bit);
+            bit++;
+        }
+    }
+    return hash;
+}
+
+static int capture_screen_jpeg_b64_ex(char *out, size_t cap, LilaCaptureMeta *meta) {
     if (!out || cap < 64) return -1;
     out[0] = '\0';
+    if (meta) memset(meta, 0, sizeof(*meta));
     int sw = GetSystemMetrics(SM_CXSCREEN);
     int sh = GetSystemMetrics(SM_CYSCREEN);
     if (sw <= 8 || sh <= 8) return -1;
@@ -880,6 +936,7 @@ static int capture_screen_jpeg_b64(char *out, size_t cap) {
 
     HDC scr = GetDC(NULL);
     if (!scr) return -1;
+    int sys_dpi = GetDeviceCaps(scr, LOGPIXELSY);
     HDC mem = CreateCompatibleDC(scr);
     HBITMAP hbm = CreateCompatibleBitmap(scr, dw, dh);
     if (!mem || !hbm) {
@@ -890,6 +947,27 @@ static int capture_screen_jpeg_b64(char *out, size_t cap) {
     }
     HGDIOBJ ob = SelectObject(mem, hbm);
     BitBlt(mem, 0, 0, dw, dh, scr, 0, 0, SRCCOPY | CAPTUREBLT);
+
+    if (meta) {
+        meta->width = dw;
+        meta->height = dh;
+        meta->dpi = sys_dpi > 0 ? sys_dpi : 96;
+        /* Compute perceptual dHash on the clean desktop BEFORE cursor and Set-of-Mark overlays */
+        meta->dhash64 = compute_memdc_dhash64(mem, dw, dh);
+        HWND fg_cap = GetForegroundWindow();
+        if (fg_cap) {
+            get_win_title_u8(fg_cap, meta->fg_window, sizeof(meta->fg_window));
+            HMODULE u32 = GetModuleHandleA("user32.dll");
+            if (u32) {
+                typedef UINT (WINAPI *GetDpiForWinFn)(HWND);
+                GetDpiForWinFn pfn = (GetDpiForWinFn)(void *)GetProcAddress(u32, "GetDpiForWindow");
+                if (pfn) {
+                    UINT wd = pfn(fg_cap);
+                    if (wd > 0) meta->dpi = (int)wd;
+                }
+            }
+        }
+    }
 
     /* Draw live mouse cursor onto capture */
     {
@@ -1014,6 +1092,10 @@ static int capture_screen_jpeg_b64(char *out, size_t cap) {
     return rc;
 }
 
+static int capture_screen_jpeg_b64(char *out, size_t cap) {
+    return capture_screen_jpeg_b64_ex(out, cap, NULL);
+}
+
 static int duplex_send_raw(const char *buf, size_t len) {
     if (!buf || len == 0) return -1;
     int rc = -1;
@@ -1112,24 +1194,36 @@ static void post_event_ack(uint64_t seq, int ok, const char *evidence) {
 static void push_screen_frame_now(const char *reason) {
     char *b64 = (char *)malloc(1048576);
     if (!b64) return;
-    if (capture_screen_jpeg_b64(b64, 1048576) == 0) {
+    LilaCaptureMeta meta;
+    if (capture_screen_jpeg_b64_ex(b64, 1048576, &meta) == 0) {
         g.last_frame_push_ms = lila_hal_now_ms();
+        char esc_fg[512] = {0};
+        json_escape_str(meta.fg_window, esc_fg, sizeof(esc_fg));
         if (duplex_send_frame(b64) != 0) {
-            char fg_title[128] = {0}, raw_ev[256] = {0}, esc_ev[512] = {0};
-            HWND fg = GetForegroundWindow();
-            if (fg) get_win_title_u8(fg, fg_title, sizeof(fg_title));
-            snprintf(raw_ev, sizeof(raw_ev), "%s:%s", reason ? reason : "frame_push", fg_title);
+            char raw_ev[256] = {0}, esc_ev[512] = {0};
+            snprintf(raw_ev, sizeof(raw_ev), "%s:%s", reason ? reason : "frame_push", meta.fg_window);
             json_escape_str(raw_ev, esc_ev, sizeof(esc_ev));
             size_t blen = strlen(b64);
-            char *body = (char *)calloc(1, blen + 1024);
+            char *body = (char *)calloc(1, blen + 1536);
             if (body) {
-                snprintf(body, blen + 1024,
-                         "{\"seq\":0,\"image_base64\":\"%s\",\"evidence\":\"%s\"}",
-                         b64, esc_ev);
+                snprintf(body, blen + 1536,
+                         "{\"seq\":0,\"image_base64\":\"%s\",\"evidence\":\"%s\","
+                         "\"width\":%d,\"height\":%d,\"dpi\":%d,\"dhash64\":\"%016llx\",\"fg_window\":\"%s\"}",
+                         b64, esc_ev, meta.width, meta.height, meta.dpi,
+                         (unsigned long long)meta.dhash64, esc_fg);
                 char resp[256];
                 (void)lila_http_json("POST", "/screen/frame", body, resp, sizeof(resp));
                 free(body);
             }
+        } else {
+            char mbody[1024];
+            snprintf(mbody, sizeof(mbody),
+                     "{\"meta_only\":true,\"width\":%d,\"height\":%d,\"dpi\":%d,"
+                     "\"dhash64\":\"%016llx\",\"fg_window\":\"%s\"}",
+                     meta.width, meta.height, meta.dpi,
+                     (unsigned long long)meta.dhash64, esc_fg);
+            char resp[128];
+            (void)lila_http_json("POST", "/screen/frame", mbody, resp, sizeof(resp));
         }
     }
     free(b64);
@@ -2799,10 +2893,6 @@ static int win32_exec_uia_pattern(const char *action, const char *detail,
         snprintf(out_ev, ev_cap, "%s", lookup_error[0] ? lookup_error : "uia_element_lookup_failed");
         return -1;
     }
-    if (strcmp(action, "invoke") == 0 && !invoke_available) {
-        snprintf(out_ev, ev_cap, "uia_invoke_pattern_unavailable: refresh ui_tree or use supported input fallback");
-        return -1;
-    }
     if (strcmp(action, "uia_scroll") == 0 && !scroll_available) {
         snprintf(out_ev, ev_cap, "uia_scroll_pattern_unavailable: refresh ui_tree or use supported input fallback");
         return -1;
@@ -2861,18 +2951,51 @@ static int win32_exec_uia_pattern(const char *action, const char *detail,
     }
 
     if (strcmp(action, "invoke") == 0) {
-        hr = IUIAutomationElement_GetCurrentPattern(element, UIA_InvokePatternId, &pattern_unknown);
-        if (SUCCEEDED(hr) && pattern_unknown) {
-            hr = IUnknown_QueryInterface(pattern_unknown, &IID_IUIAutomationInvokePattern,
-                                         (void **)&invoke_pattern);
+        int pat_ok = 0;
+        const char *used_pat = "InvokePattern";
+        if (invoke_available) {
+            hr = IUIAutomationElement_GetCurrentPattern(element, UIA_InvokePatternId, &pattern_unknown);
+            if (SUCCEEDED(hr) && pattern_unknown) {
+                hr = IUnknown_QueryInterface(pattern_unknown, &IID_IUIAutomationInvokePattern,
+                                             (void **)&invoke_pattern);
+            }
+            if (SUCCEEDED(hr) && invoke_pattern) {
+                hr = IUIAutomationInvokePattern_Invoke(invoke_pattern);
+                if (SUCCEEDED(hr)) pat_ok = 1;
+            }
         }
-        if (SUCCEEDED(hr) && invoke_pattern) hr = IUIAutomationInvokePattern_Invoke(invoke_pattern);
-        if (FAILED(hr) || !invoke_pattern) {
-            snprintf(out_ev, ev_cap, "uia_invoke_failed: 0x%08lx", (unsigned long)hr);
+        if (!pat_ok) {
+            if (pattern_unknown) { IUnknown_Release(pattern_unknown); pattern_unknown = NULL; }
+            hr = IUIAutomationElement_GetCurrentPattern(element, UIA_TogglePatternId, &pattern_unknown);
+            if (SUCCEEDED(hr) && pattern_unknown) {
+                IUIAutomationTogglePattern *tog = NULL;
+                hr = IUnknown_QueryInterface(pattern_unknown, &IID_IUIAutomationTogglePattern, (void **)&tog);
+                if (SUCCEEDED(hr) && tog) {
+                    hr = IUIAutomationTogglePattern_Toggle(tog);
+                    IUIAutomationTogglePattern_Release(tog);
+                    if (SUCCEEDED(hr)) { pat_ok = 1; used_pat = "TogglePattern"; }
+                }
+            }
+        }
+        if (!pat_ok) {
+            if (pattern_unknown) { IUnknown_Release(pattern_unknown); pattern_unknown = NULL; }
+            hr = IUIAutomationElement_GetCurrentPattern(element, UIA_SelectionItemPatternId, &pattern_unknown);
+            if (SUCCEEDED(hr) && pattern_unknown) {
+                IUIAutomationSelectionItemPattern *sel = NULL;
+                hr = IUnknown_QueryInterface(pattern_unknown, &IID_IUIAutomationSelectionItemPattern, (void **)&sel);
+                if (SUCCEEDED(hr) && sel) {
+                    hr = IUIAutomationSelectionItemPattern_Select(sel);
+                    IUIAutomationSelectionItemPattern_Release(sel);
+                    if (SUCCEEDED(hr)) { pat_ok = 1; used_pat = "SelectionItemPattern"; }
+                }
+            }
+        }
+        if (!pat_ok) {
+            snprintf(out_ev, ev_cap, "uia_invoke_failed: 0x%08lx (tried Invoke/Toggle/SelectionItem)", (unsigned long)hr);
             goto cleanup;
         }
         g.last_action_ms = lila_hal_now_ms();
-        snprintf(out_ev, ev_cap, "UIA InvokePattern succeeded for %s", element_ref);
+        snprintf(out_ev, ev_cap, "UIA %s succeeded for %s", used_pat, element_ref);
         result = 0;
     } else if (strcmp(action, "uia_scroll") == 0) {
         enum ScrollAmount horizontal = ScrollAmount_NoAmount;
@@ -9064,6 +9187,12 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             return 0;
         }
 
+        case WM_DPICHANGED: {
+            UINT ndpi = HIWORD(wp);
+            if (ndpi > 0) g.dpi_scale = (float)ndpi / 96.0f;
+            return 0;
+        }
+
         case WM_SHOWWINDOW:
             if (!wp) close_all_island_menus();
             break;
@@ -9095,7 +9224,14 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
 int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow) {
     (void)hPrev; (void)nShow;
-    SetProcessDPIAware();
+    {
+        HMODULE u32 = GetModuleHandleA("user32.dll");
+        typedef BOOL (WINAPI *SetDpiCtxFn)(void *);
+        SetDpiCtxFn pfn = u32 ? (SetDpiCtxFn)(void *)GetProcAddress(u32, "SetProcessDpiAwarenessContext") : NULL;
+        if (!pfn || !pfn((void *)(intptr_t)-4)) {
+            SetProcessDPIAware();
+        }
+    }
 
     memset(&g, 0, sizeof(g));
     g.hInst = hInst;

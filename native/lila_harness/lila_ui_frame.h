@@ -27,6 +27,9 @@ typedef struct LilaUiFrame {
     uint64_t dhash64;         /* 9x8 luma perceptual hash */
     uint8_t  sha256[32];      /* exact frame digest */
     int      width, height;
+    int      dpi;
+    int      monitor_index;
+    int      vx, vy;
     uint32_t changed_pct;     /* percent of 64 dhash bits differing from previous frame of same device (0..100) */
     char     device_id[LILA_UI_DEVICE_CAP];
     char     fg_window[LILA_UI_WINDOW_CAP];
@@ -65,6 +68,11 @@ int lila_ui_snapshot_current(const LilaUiFrameStore *s, const char *device_id,
  *  -1  contradicted (fresh after-frame but identical content/dhash) */
 int lila_ui_verify_mutation(const LilaUiFrame *before, const LilaUiFrame *after,
                             char *evidence, size_t evidence_cap);
+
+/* Verify a mutating UI action against an expected foreground window substring (optional). */
+int lila_ui_verify_outcome(const LilaUiFrame *before, const LilaUiFrame *after,
+                           const char *expected_fg_substr,
+                           char *evidence, size_t evidence_cap);
 
 /* Verify a pure observation: verified when it has a real frame seq and digest. */
 int lila_ui_verify_observation(const LilaUiFrame *frame, char *evidence, size_t evidence_cap);

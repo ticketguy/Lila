@@ -288,6 +288,16 @@ int main(int argc, char **argv) {
     check(fresh && lila_ui_verify_mutation(&f2, &after, uev, sizeof(uev)) == -1 && strstr(uev, "screen_unchanged"),
           "ui_frame", "fresh identical frame contradicts mutation");
     check(lila_ui_verify_mutation(&f2, &f2, uev, sizeof(uev)) == 0, "ui_frame", "stale frame is unverified, never verified");
+    {
+        LilaUiFrame fg_ok = after;
+        fg_ok.seq = after.seq + 10;
+        snprintf(fg_ok.fg_window, sizeof(fg_ok.fg_window), "Gmail - Brave Browser");
+        fg_ok.dpi = 144;
+        check(lila_ui_verify_outcome(&f2, &fg_ok, "brave", uev, sizeof(uev)) == 1 && strstr(uev, "outcome_fg_verified"),
+              "ui_frame", "expected foreground window verifies outcome");
+        check(lila_ui_verify_outcome(&f2, &fg_ok, "calculator", uev, sizeof(uev)) == -1 && strstr(uev, "fg_window_mismatch"),
+              "ui_frame", "mismatched foreground window contradicts outcome");
+    }
     (void)seq3;
 
     /* Native bound handlers (Tool ABI 5/5) */

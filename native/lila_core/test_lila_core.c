@@ -1544,7 +1544,7 @@ static void test_harness_60_endpoints(void) {
     assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
     assert(strstr(resp, "200 OK") != NULL && strstr(resp, "Noted.") != NULL);
 
-    const char *routes[15][3] = {
+    const char *routes[17][3] = {
         { "POST", "/chat/pause", "" },
         { "GET",  "/chat/state", "" },
         { "POST", "/chat/resume", "" },
@@ -1559,10 +1559,12 @@ static void test_harness_60_endpoints(void) {
         { "POST", "/harness/eval/behavior", "{}" },
         { "GET",  "/harness/eval/history", "" },
         { "POST", "/harness/evolve/review", "{\"objective\":\"Test review\",\"outcome\":\"failed\",\"rounds\":3,\"max_rounds\":8,\"recoveries\":1,\"last_failure\":\"target_not_found\"}" },
-        { "GET",  "/harness/evolve/reviews", "" }
+        { "GET",  "/harness/evolve/reviews", "" },
+        { "POST", "/screen/frame", "{\"seq\":0,\"image_base64\":\"/9j/4AAQSkZJRgABAQ==\",\"width\":1920,\"height\":1080,\"dpi\":144,\"dhash64\":\"0123456789abcdef\",\"fg_window\":\"Brave Browser\"}" },
+        { "GET",  "/harness/cua/trace", "" }
     };
     int turns_before = 0, turns_after_rewind = 0;
-    for (int i = 0; i < 15; ++i) {
+    for (int i = 0; i < 17; ++i) {
         if (strcmp(routes[i][0], "POST") == 0) {
             snprintf(req, sizeof(req),
                      "POST %s HTTP/1.1\r\nAuthorization: Bearer %s\r\nContent-Length: %zu\r\n\r\n%s",
@@ -1599,6 +1601,8 @@ static void test_harness_60_endpoints(void) {
         if (i == 12) assert(strstr(resp, "\"count\":") != NULL && strstr(resp, "\"runs\":[") != NULL);
         if (i == 13) assert(strstr(resp, "\"triggered\":true") != NULL && strstr(resp, "\"proposal_id\":\"prop_") != NULL);
         if (i == 14) assert(strstr(resp, "\"reviews\":[") != NULL && strstr(resp, "target_not_found") != NULL);
+        if (i == 15) assert(strstr(resp, "\"ok\":true") != NULL);
+        if (i == 16) assert(strstr(resp, "\"traces\":[") != NULL);
     }
     pthread_join(th, NULL);
     close(srv);
