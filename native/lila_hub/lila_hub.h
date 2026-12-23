@@ -35,7 +35,10 @@ typedef enum {
     LILA_MOD_MEMORY       = 8,
     LILA_MOD_PLUGIN       = 9,
     LILA_MOD_CAPABILITIES = 10,
-    LILA_MOD_HARNESS      = 11
+    LILA_MOD_HARNESS      = 11,
+    LILA_MOD_EVOLVE       = 12,
+    LILA_MOD_RELEASE      = 13,
+    LILA_MOD_REPLAY       = 14
 } LilaModuleKind;
 
 /* Universal C11 Standalone Plugin Descriptor (exported by .so/.dll or static MCU table) */
@@ -97,8 +100,20 @@ int  lila_hub_register_static(LilaHub *hub, const LilaPluginDescriptorV1 *desc, 
 /* Dynamically load a standalone .so/.dll exporting `lila_plugin_descriptor_v1()` (no-op on bare-metal) */
 int  lila_hub_load_shared(LilaHub *hub, const char *shared_lib_path);
 
-/* Scan drop-in `plugins/<name>/lila_plugin.json` manifests (no-op on bare-metal) */
+/* Scan drop-in `plugins/<name>/lila_plugin.json` manifests in one directory.
+ * Portable: uses opendir on POSIX and FindFirstFileA on Windows; no-op only
+ * on bare-metal (LILA_HUB_BAREMETAL). Returns number of plugins registered. */
 int  lila_hub_scan_plugins_dir(LilaHub *hub, const char *plugins_dir);
+
+/* Scan a list of directories separated by ':' (POSIX) or ';' (Windows), or
+ * by ',' on any platform. Returns total plugins registered. */
+int  lila_hub_scan_plugins_paths(LilaHub *hub, const char *path_list);
+
+/* Discover plugins from the standard search path plus an optional extra
+ * directory: $LILA_PLUGINS_DIR, $HOME/.local/share/lila/plugins,
+ * $HOME/.lila/plugins, ./plugins, /home/ticket/workspaces/lila/plugins (when
+ * present), and `extra_dir` when non-NULL. Returns total plugins registered. */
+int  lila_hub_discover_plugins(LilaHub *hub, const char *extra_dir);
 
 /* Lookup & invoke a module action */
 const LilaHubModule *lila_hub_find_module(const LilaHub *hub, const char *module_id);
@@ -118,6 +133,14 @@ int  lila_hub_set_device_relay_url(LilaHub *hub, const char *node_id, const char
 int  lila_hub_set_device_meta(LilaHub *hub, const char *node_id,
                               const char *device_name, const char *device_details,
                               const char *link_medium, const char *link_freq);
+
+/* Normalize link-medium aliases to canonical codes: wifi, hotspot, bluetooth,
+ * usb_tether, ethernet, cellular, lora, rf. Returns out. */
+const char *lila_hub_normalize_medium(const char *raw, char *out, size_t cap);
+
+/* Mark an existing paired device as reachable on `route` (e.g. a live
+ * companion heartbeat). Returns 0 if found, -1 otherwise. */
+int  lila_hub_touch_device(LilaHub *hub, const char *node_id, const char *route);
 const LilaEdgeNode *lila_hub_find_edge(const LilaHub *hub, const char *node_id);
 
 /* Probe all devices (400ms LAN check first, fallback to Relay if auto) */

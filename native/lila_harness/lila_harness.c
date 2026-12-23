@@ -19,10 +19,8 @@
 #  include <unistd.h>
 #endif
 
+#ifndef _WIN32
 static int is_wsl_env(void) {
-#ifdef _WIN32
-    return 0;
-#else
     FILE *f = fopen("/proc/version", "r");
     if (!f) return 0;
     char buf[256] = {0};
@@ -30,9 +28,10 @@ static int is_wsl_env(void) {
     buf[rn] = '\0';
     fclose(f);
     return (strstr(buf, "Microsoft") || strstr(buf, "microsoft") || strstr(buf, "WSL")) ? 1 : 0;
-#endif
 }
+#endif
 
+#ifndef _WIN32
 static int has_unsafe_shell_chars(const char *s) {
     if (!s) return 0;
     for (const char *p = s; *p; ++p) {
@@ -41,6 +40,7 @@ static int has_unsafe_shell_chars(const char *s) {
     }
     return 0;
 }
+#endif
 
 static void json_esc_copy(const char *src, char *dst, size_t cap) {
     size_t o = 0;
@@ -51,6 +51,7 @@ static void json_esc_copy(const char *src, char *dst, size_t cap) {
     dst[o] = '\0';
 }
 
+#ifndef _WIN32
 static void url_encode_str(const char *src, char *dst, size_t cap) {
     static const char hex[] = "0123456789ABCDEF";
     size_t o = 0;
@@ -89,6 +90,7 @@ static void strip_html_text(const char *html, char *out, size_t cap) {
     }
     out[o] = '\0';
 }
+#endif
 
 static int sanitize_sandbox_name(const char *raw, char *out, size_t cap) {
     if (!raw || !raw[0] || !out || cap < 8) return -1;
@@ -129,6 +131,11 @@ static void get_lila_sub_dir(const char *sub, char *out, size_t cap) {
 
 void lila_harness_init(LilaHarness *h) {
     if (h) memset(h, 0, sizeof(*h));
+}
+
+void lila_harness_set_run_id(LilaHarness *h, const char *run_id) {
+    if (!h) return;
+    snprintf(h->current_run_id, sizeof(h->current_run_id), "%s", run_id ? run_id : "");
 }
 
 static void rm_rf_dir(const char *path) {
@@ -206,6 +213,28 @@ static void record_trace(LilaHarness *h, const char *tool, const char *status,
     t->duration_ms  = duration_ms;
     snprintf(t->tool,   sizeof(t->tool),   "%s", tool ? tool : "");
     snprintf(t->status, sizeof(t->status), "%s", status ? status : "");
+    snprintf(t->run_id, sizeof(t->run_id), "%s", h->current_run_id);
+#if !defined(_WIN32) && !defined(LILA_SANDBOX_BAREMETAL)
+    {
+        char dir[384], path[512];
+        get_lila_sub_dir("runs", dir, sizeof(dir));
+        snprintf(path, sizeof(path), "%.460s/traces.jsonl", dir);
+        FILE *tf = fopen(path, "ab");
+        if (tf) {
+            fprintf(tf, "{\"run_id\":\"%s\",\"seq\":%llu,\"ts_ms\":%llu,\"tool\":\"%s\",\"status\":\"%s\","
+                        "\"verified\":%s,\"exit_code\":%d,\"duration_ms\":%llu}\n",
+                    t->run_id, (unsigned long long)t->seq, (unsigned long long)t->timestamp_ms,
+                    t->tool, t->status, verified ? "true" : "false",
+                    exit_code, (unsigned long long)t->duration_ms);
+            fclose(tf);
+        }
+    }
+#endif
+}
+
+void lila_harness_trace_native(LilaHarness *h, const char *tool, const char *status,
+                               int verified, int exit_code, uint64_t duration_ms) {
+    record_trace(h, tool, status, verified, exit_code, duration_ms);
 }
 
 static int exec_tool_now(LilaHarness *h, const char *tool, const char *target_arg,
@@ -243,10 +272,27 @@ static int exec_tool_now(LilaHarness *h, const char *tool, const char *target_ar
             return -1;
         }
         const char *data = content_arg ? content_arg : "";
-        size_t wn = fwrite(data, 1, strlen(data), f);
+        size_t dlen = strlen(data);
+        size_t wn = fwrite(data, 1, dlen, f);
         fclose(f);
+        /* Independent read-back: the write is only verified if the bytes on
+           disk equal the bytes we intended to write. */
+        int readback_ok = 0;
+        if (wn == dlen) {
+            FILE *vf = fopen(full_path, "rb");
+            if (vf) {
+                char *back = (char *)malloc(dlen + 1);
+                if (back) {
+                    size_t rn = fread(back, 1, dlen + 1, vf);
+                    readback_ok = (rn == dlen && memcmp(back, data, dlen) == 0);
+                    free(back);
+                }
+                fclose(vf);
+            }
+        }
         if (is_art) {
             char raw_win[560];
+#ifndef _WIN32
             struct stat pst;
             if (stat("/mnt/c/Users/Public", &pst) == 0) {
                 mkdir("/mnt/c/Users/Public/LilaArtifacts", 0755);
@@ -264,17 +310,24 @@ static int exec_tool_now(LilaHarness *h, const char *tool, const char *target_ar
             } else {
                 snprintf(raw_win, sizeof(raw_win), "%s", full_path);
             }
+#else
+            /* Windows: the artifact path is already a native Windows path. */
+            snprintf(raw_win, sizeof(raw_win), "%s", full_path);
+#endif
             char esc_win[1024];
             json_esc_copy(raw_win, esc_win, sizeof(esc_win));
             snprintf(out_buf, out_cap,
-                     "{\"ok\":true,\"name\":\"%s\",\"bytes\":%zu,\"path\":\"%s\",\"win_path\":\"%s\"}",
-                     safe_name, wn, full_path, esc_win);
+                     "{\"ok\":%s,\"name\":\"%s\",\"bytes\":%zu,\"path\":\"%s\",\"win_path\":\"%s\"%s}",
+                     readback_ok ? "true" : "false", safe_name, wn, full_path, esc_win,
+                     readback_ok ? ",\"readback\":\"verified\"" : ",\"warning\":\"read-back verification failed\"");
         } else {
-            snprintf(out_buf, out_cap, "{\"ok\":true,\"file\":\"%s\",\"bytes\":%zu,\"sandbox_dir\":\"%s\"}",
-                     safe_name, wn, dir);
+            snprintf(out_buf, out_cap,
+                     "{\"ok\":%s,\"file\":\"%s\",\"bytes\":%zu,\"sandbox_dir\":\"%s\"%s}",
+                     readback_ok ? "true" : "false", safe_name, wn, dir,
+                     readback_ok ? ",\"readback\":\"verified\"" : ",\"warning\":\"read-back verification failed\"");
         }
-        record_trace(h, tool, "ok", 1, 0, lila_hal_now_ms() - t0);
-        return 0;
+        record_trace(h, tool, readback_ok ? "ok" : "error", readback_ok, readback_ok ? 0 : -1, lila_hal_now_ms() - t0);
+        return readback_ok ? 0 : -1;
     }
 
     if (strcmp(tool, "sandbox_run") == 0) {
@@ -311,7 +364,7 @@ static int exec_tool_now(LilaHarness *h, const char *tool, const char *target_ar
         LilaExecResult res;
         int rc = lila_sandbox_exec(&req, out_buf, out_cap, &res);
         record_trace(h, tool, (rc == 0 && res.exit_code == 0 && !res.timed_out) ? "ok" : "error",
-                     (rc == 0 && res.exit_code == 0) ? 1 : 0, res.exit_code, res.duration_ms);
+                     0, res.exit_code, res.duration_ms);
         return (rc == 0 && res.exit_code == 0) ? 0 : -1;
     }
 
@@ -325,7 +378,8 @@ static int exec_tool_now(LilaHarness *h, const char *tool, const char *target_ar
             record_trace(h, tool, "error", 0, -1, lila_hal_now_ms() - t0);
             return -1;
         }
-        size_t cap = (out_cap > 4096) ? 4096 : (out_cap - 1);
+        size_t cap = (out_cap > 1) ? (out_cap - 1) : 0;
+        if (cap > 65536) cap = 65536;
         char *raw = (char *)malloc(cap + 1);
         if (!raw) { fclose(f); return -1; }
         size_t n = fread(raw, 1, cap, f);
@@ -404,8 +458,9 @@ static int exec_tool_now(LilaHarness *h, const char *tool, const char *target_ar
             }
             _exit(127);
         }
-        snprintf(out_buf, out_cap, "{\"ok\":true,\"opened\":\"%s\"}", tgt);
-        record_trace(h, tool, "ok", 1, 0, lila_hal_now_ms() - t0);
+        snprintf(out_buf, out_cap, "{\"ok\":true,\"opened\":\"%s\",\"acknowledged\":true}", tgt);
+        /* A process spawn acknowledgement is not proof the app opened. */
+        record_trace(h, tool, "ok", 0, 0, lila_hal_now_ms() - t0);
         return 0;
 #else
         snprintf(out_buf, out_cap, "host_open unsupported on this target");
@@ -533,6 +588,12 @@ static int exec_tool_now(LilaHarness *h, const char *tool, const char *target_ar
             record_trace(h, tool, "error", 0, -1, lila_hal_now_ms() - t0);
             return -1;
         }
+        if (old_len > 0 && strstr(hit + old_len, old_s) != NULL) {
+            free(old_s); free(buf);
+            snprintf(out_buf, out_cap, "file_edit_error: ambiguous snippet matches more than once; include more surrounding context");
+            record_trace(h, tool, "error", 0, -1, lila_hal_now_ms() - t0);
+            return -1;
+        }
         size_t pre = (size_t)(hit - buf);
         size_t new_len = strlen(new_s);
         size_t tail_len = strlen(hit + old_len);
@@ -542,10 +603,30 @@ static int exec_tool_now(LilaHarness *h, const char *tool, const char *target_ar
         fwrite(new_s, 1, new_len, wf);
         fwrite(hit + old_len, 1, tail_len, wf);
         fclose(wf);
+        int verified = 0;
+        FILE *vf = fopen(path, "rb");
+        if (vf) {
+            fseek(vf, 0, SEEK_END);
+            long vsz = ftell(vf);
+            fseek(vf, 0, SEEK_SET);
+            if (vsz > 0 && vsz < 1048577) {
+                char *back = (char *)malloc((size_t)vsz + 1);
+                if (back) {
+                    size_t rn = fread(back, 1, (size_t)vsz, vf);
+                    back[rn] = '\0';
+                    if (new_len > 0) verified = (strstr(back, new_s) != NULL);
+                    else verified = (strstr(back, old_s) == NULL);
+                    free(back);
+                }
+            }
+            fclose(vf);
+        }
         free(old_s); free(buf);
-        snprintf(out_buf, out_cap, "{\"ok\":true,\"edited\":\"%s\"}", path);
-        record_trace(h, tool, "ok", 1, 0, lila_hal_now_ms() - t0);
-        return 0;
+        snprintf(out_buf, out_cap, "{\"ok\":%s,\"edited\":\"%s\"%s}",
+                 verified ? "true" : "false", path,
+                 verified ? "" : ",\"warning\":\"read-back verification failed\"");
+        record_trace(h, tool, verified ? "ok" : "error", verified, verified ? 0 : -1, lila_hal_now_ms() - t0);
+        return verified ? 0 : -1;
     }
 
     if (strcmp(tool, "file_write") == 0) {
@@ -559,11 +640,26 @@ static int exec_tool_now(LilaHarness *h, const char *tool, const char *target_ar
             return -1;
         }
         const char *data = content_arg ? content_arg : "";
-        size_t wn = fwrite(data, 1, strlen(data), f);
+        size_t dlen = strlen(data);
+        size_t wn = fwrite(data, 1, dlen, f);
         fclose(f);
-        snprintf(out_buf, out_cap, "wrote %zu bytes to %s", wn, path);
-        record_trace(h, tool, "ok", 1, 0, lila_hal_now_ms() - t0);
-        return 0;
+        int verified = 0;
+        if (wn == dlen) {
+            FILE *vf = fopen(path, "rb");
+            if (vf) {
+                char *back = (char *)malloc(dlen + 1);
+                if (back) {
+                    size_t rn = fread(back, 1, dlen + 1, vf);
+                    verified = (rn == dlen && memcmp(back, data, dlen) == 0);
+                    free(back);
+                }
+                fclose(vf);
+            }
+        }
+        snprintf(out_buf, out_cap, "wrote %zu bytes to %s%s", wn, path,
+                 verified ? " (verified by read-back)" : " (UNVERIFIED: read-back mismatch)");
+        record_trace(h, tool, verified ? "ok" : "error", verified, verified ? 0 : -1, lila_hal_now_ms() - t0);
+        return verified ? 0 : -1;
     }
 
     if (strcmp(tool, "bash") == 0 || strcmp(tool, "run_command") == 0) {
@@ -588,7 +684,7 @@ static int exec_tool_now(LilaHarness *h, const char *tool, const char *target_ar
         LilaExecResult res;
         int rc = lila_sandbox_exec(&req, out_buf, out_cap, &res);
         record_trace(h, tool, (rc == 0 && res.exit_code == 0 && !res.timed_out) ? "ok" : "error",
-                     (rc == 0 && res.exit_code == 0) ? 1 : 0, res.exit_code, res.duration_ms);
+                     0, res.exit_code, res.duration_ms);
         return (rc == 0 && res.exit_code == 0) ? 0 : -1;
     }
 
@@ -624,11 +720,29 @@ int lila_harness_invoke(
         return -3;
     }
 
-    if (dec.mode == LILA_POLICY_AUTO) {
+    if (dec.mode == LILA_POLICY_AUTO ||
+        (dec.mode == LILA_POLICY_APPROVAL && h->auto_approve)) {
         return exec_tool_now(h, tool, target_arg, content_arg, out_buf, out_cap);
     }
 
-    /* High/Critical or Unknown tool -> fail-closed into one-use Owner Approval queue! */
+    char qid[40] = {0};
+    int qrc = lila_harness_request_approval(h, tool, target_arg, content_arg, qid);
+    if (qrc != 0) return qrc;
+    if (out_invocation_id) snprintf(out_invocation_id, 40, "%s", qid);
+    snprintf(out_buf, out_cap, "approval_required:%s", qid);
+    return 1;
+}
+
+int lila_harness_request_approval(
+    LilaHarness *h,
+    const char *tool,
+    const char *target_arg,
+    const char *content_arg,
+    char out_invocation_id[40]
+) {
+    if (out_invocation_id) out_invocation_id[0] = '\0';
+    if (!h || !tool || !tool[0]) return -1;
+    LilaPolicyDecision dec = lila_policy_for(tool);
     uint64_t now = lila_hal_now_ms();
     expire_stale_approvals(h, now);
     int slot = -1;
@@ -636,25 +750,22 @@ int lila_harness_invoke(
         if (h->approvals[i].state != LILA_APP_PENDING) { slot = i; break; }
     }
     if (slot < 0) return -4;
-
     uint8_t rnd[8] = {0};
     (void)lila_hal_random_bytes(rnd, sizeof(rnd));
     LilaPendingApproval *a = &h->approvals[slot];
     memset(a, 0, sizeof(*a));
     a->state      = LILA_APP_PENDING;
     a->created_ms = now;
-    a->expires_ms = now + 60000u; /* 60 s approval TTL */
+    a->expires_ms = now + 60000u;
     snprintf(a->invocation_id, sizeof(a->invocation_id), "inv_%02x%02x%02x%02x%02x%02x",
              rnd[0], rnd[1], rnd[2], rnd[3], rnd[4], rnd[5]);
     snprintf(a->tool,        sizeof(a->tool),        "%s", tool);
     snprintf(a->target_arg,  sizeof(a->target_arg),  "%s", target_arg ? target_arg : "");
     snprintf(a->content_arg, sizeof(a->content_arg), "%s", content_arg ? content_arg : "");
     snprintf(a->risk,        sizeof(a->risk),        "%s", lila_risk_str(dec.risk));
-
     if (out_invocation_id) snprintf(out_invocation_id, 40, "%s", a->invocation_id);
-    snprintf(out_buf, out_cap, "approval_required:%s", a->invocation_id);
     record_trace(h, tool, "approval_pending", 0, 0, 0);
-    return 1;
+    return 0;
 }
 
 int lila_harness_decide_approval(
@@ -701,7 +812,28 @@ int lila_harness_decide_approval(
     if (strcmp(decision, "approve") == 0) {
         a->state = LILA_APP_APPROVED; /* strictly one-use consumed before exec! */
         if (out_status_str && out_status_cap) snprintf(out_status_str, out_status_cap, "approved");
-        return exec_tool_now(h, a->tool, a->target_arg, a->content_arg, out_exec_buf, out_exec_cap);
+        int inline_tool = (strcmp(a->tool, "host_open") == 0 || strcmp(a->tool, "host_control") == 0 ||
+                           strcmp(a->tool, "device_act") == 0 || strcmp(a->tool, "schedule_task") == 0 ||
+                           strcmp(a->tool, "skill_author") == 0 || strcmp(a->tool, "skill_run") == 0);
+        if (inline_tool) {
+            snprintf(h->last_exec_id, sizeof(h->last_exec_id), "%s", invocation_id);
+            snprintf(out_exec_buf, out_exec_cap, "{\"ok\":true,\"approved_inline\":true}");
+            snprintf(h->last_exec_output, sizeof(h->last_exec_output), "%s", out_exec_buf);
+            h->last_exec_rc = 0;
+            return 0;
+        }
+        int erc = exec_tool_now(h, a->tool, a->target_arg, a->content_arg, out_exec_buf, out_exec_cap);
+        snprintf(h->last_exec_id, sizeof(h->last_exec_id), "%s", invocation_id);
+        if (erc == -2) {
+            /* Inline-dispatched tool: the daemon executes it after seeing approval. */
+            snprintf(out_exec_buf, out_exec_cap, "{\"ok\":true,\"approved_inline\":true}");
+            snprintf(h->last_exec_output, sizeof(h->last_exec_output), "%s", out_exec_buf);
+            h->last_exec_rc = 0;
+            return 0;
+        }
+        snprintf(h->last_exec_output, sizeof(h->last_exec_output), "%s", out_exec_buf ? out_exec_buf : "");
+        h->last_exec_rc = erc;
+        return erc;
     }
     return -1;
 }
@@ -735,8 +867,8 @@ int lila_harness_traces_json(const LilaHarness *h, char *out_buf, size_t out_cap
         const LilaTraceEntry *t = &h->traces[i];
         o += (size_t)snprintf(
             out_buf + o, out_cap - o,
-            "%s{\"seq\":%llu,\"tool\":\"%s\",\"status\":\"%s\",\"verified\":%s,\"exit_code\":%d,\"duration_ms\":%llu}",
-            (i > 0) ? "," : "", (unsigned long long)t->seq, t->tool, t->status,
+            "%s{\"seq\":%llu,\"run_id\":\"%s\",\"tool\":\"%s\",\"status\":\"%s\",\"verified\":%s,\"exit_code\":%d,\"duration_ms\":%llu}",
+            (i > 0) ? "," : "", (unsigned long long)t->seq, t->run_id, t->tool, t->status,
             t->verified ? "true" : "false", t->exit_code, (unsigned long long)t->duration_ms
         );
     }

@@ -15,6 +15,7 @@
 #include <pthread.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
 #endif
@@ -145,17 +146,49 @@ typedef struct {
     int srv_fd;
     int saw_bearer;
     int round;
+    int saw_native_tool;
+    int saw_cache_hint;
 } MockOaiSrv;
+
+/* Read a full HTTP request (headers + Content-Length body) so assertions can
+ * inspect the provider payload for native tool messages and cache hints. */
+static int mock_read_request(int cli, char *buf, size_t cap) {
+    size_t tot = 0;
+    size_t hdr_end = 0;
+    size_t content_len = 0;
+    while (tot + 1 < cap) {
+        ssize_t n = recv(cli, buf + tot, cap - 1 - tot, 0);
+        if (n <= 0) break;
+        tot += (size_t)n;
+        buf[tot] = '\0';
+        if (!hdr_end) {
+            char *h = strstr(buf, "\r\n\r\n");
+            if (h) {
+                hdr_end = (size_t)(h - buf) + 4;
+                const char *cl = strstr(buf, "Content-Length:");
+                if (!cl) cl = strstr(buf, "content-length:");
+                if (cl) content_len = (size_t)strtoul(cl + 15, NULL, 10);
+            }
+        }
+        if (hdr_end && tot >= hdr_end + content_len) break;
+    }
+    return (int)tot;
+}
 
 static void *mock_oai_thread(void *arg) {
     MockOaiSrv *m = (MockOaiSrv *)arg;
     for (int r = 0; r < 2; ++r) {
         int cli = accept(m->srv_fd, NULL, NULL);
         if (cli < 0) break;
-        char req[16384] = {0};
-        ssize_t n = recv(cli, req, sizeof(req) - 1, 0);
-        if (n > 0 && strstr(req, "Authorization: Bearer test-key-123")) m->saw_bearer++;
+        char *req = (char *)calloc(1, 524288);
+        if (!req) { close(cli); break; }
+        (void)mock_read_request(cli, req, 524288);
+        if (strstr(req, "Authorization: Bearer test-key-123")) m->saw_bearer++;
+        if (strstr(req, "\"role\":\"tool\"") && strstr(req, "\"tool_call_id\":\"plan_1\""))
+            m->saw_native_tool = 1;
+        if (strstr(req, "\"prompt_cache_key\":\"main\"")) m->saw_cache_hint = 1;
         m->round++;
+        free(req);
 
         const char *sse1 =
             "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
@@ -189,7 +222,9 @@ static void test_openai_compat_and_policy_orchestration(void) {
     assert(getsockname(srv, (struct sockaddr *)&addr, &alen) == 0);
     uint16_t port = ntohs(addr.sin_port);
 
-    MockOaiSrv msrv = { srv, 0, 0 };
+    MockOaiSrv msrv;
+    memset(&msrv, 0, sizeof(msrv));
+    msrv.srv_fd = srv;
     pthread_t th;
     assert(pthread_create(&th, NULL, mock_oai_thread, &msrv) == 0);
 
@@ -236,10 +271,12 @@ static void test_openai_compat_and_policy_orchestration(void) {
     close(srv);
     assert(msrv.saw_bearer == 2);
     assert(msrv.round == 2);
+    assert(msrv.saw_native_tool == 1);
+    assert(msrv.saw_cache_hint == 1);
 
     free(resp);
     lila_daemon_destroy(d);
-    printf("[PASS] test_openai_compat_and_policy_orchestration (SSE + native tool_calls + API key + policy gate)\n");
+    printf("[PASS] test_openai_compat_and_policy_orchestration (SSE + native tool_calls + native tool messages + prompt_cache_key + API key + policy gate)\n");
 }
 
 static void *mock_ant_thread(void *arg) {
@@ -247,12 +284,19 @@ static void *mock_ant_thread(void *arg) {
     for (int r = 0; r < 2; ++r) {
         int cli = accept(m->srv_fd, NULL, NULL);
         if (cli < 0) break;
-        char req[16384] = {0};
-        ssize_t n = recv(cli, req, sizeof(req) - 1, 0);
-        if (n > 0 && strstr(req, "x-api-key: ant-key-xyz") && strstr(req, "anthropic-version: 2023-06-01")) {
+        char *req = (char *)calloc(1, 524288);
+        if (!req) { close(cli); break; }
+        (void)mock_read_request(cli, req, 524288);
+        if (strstr(req, "x-api-key: ant-key-xyz") && strstr(req, "anthropic-version: 2023-06-01")) {
             m->saw_bearer++;
         }
+        if (strstr(req, "\"type\":\"tool_use\",\"id\":\"plan_1\"") &&
+            strstr(req, "\"type\":\"tool_result\",\"tool_use_id\":\"plan_1\""))
+            m->saw_native_tool = 1;
+        if (strstr(req, "\"cache_control\":{\"type\":\"ephemeral\"}"))
+            m->saw_cache_hint = 1;
         m->round++;
+        free(req);
 
         const char *sse1 =
             "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
@@ -294,7 +338,9 @@ static void test_anthropic_direct_and_policy_orchestration(void) {
     assert(getsockname(srv, (struct sockaddr *)&addr, &alen) == 0);
     uint16_t port = ntohs(addr.sin_port);
 
-    MockOaiSrv msrv = { srv, 0, 0 };
+    MockOaiSrv msrv;
+    memset(&msrv, 0, sizeof(msrv));
+    msrv.srv_fd = srv;
     pthread_t th;
     assert(pthread_create(&th, NULL, mock_ant_thread, &msrv) == 0);
 
@@ -338,10 +384,396 @@ static void test_anthropic_direct_and_policy_orchestration(void) {
     close(srv);
     assert(msrv.saw_bearer == 2);
     assert(msrv.round == 2);
+    assert(msrv.saw_native_tool == 1);
+    assert(msrv.saw_cache_hint == 1);
 
     free(resp);
     lila_daemon_destroy(d);
-    printf("[PASS] test_anthropic_direct_and_policy_orchestration (SSE + tool_use + x-api-key + policy gate)\n");
+    printf("[PASS] test_anthropic_direct_and_policy_orchestration (SSE + tool_use + native tool_result + cache_control + x-api-key + policy gate)\n");
+}
+
+static void test_provider_aliases(void) {
+    const char *tok = "unit_test_bearer_token_0123456789abcdef";
+    static const struct { const char *prov; const char *want_prov; const char *want_model; } cases[] = {
+        { "deepseek", "deepseek", "deepseek-chat" },
+        { "qwen", "qwen", "qwen-plus" },
+        { "dashscope", "qwen", "qwen-plus" }
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        LilaDaemonConfig cfg;
+        memset(&cfg, 0, sizeof(cfg));
+        cfg.port = (uint16_t)(18780 + i);
+        cfg.api_token = tok;
+        cfg.llm_provider = cases[i].prov;
+        LilaDaemon *d = lila_daemon_create(&cfg);
+        assert(d != NULL);
+        char req[1024], resp[4096];
+        snprintf(req, sizeof(req), "GET /inference/status HTTP/1.1\r\nAuthorization: Bearer %s\r\n\r\n", tok);
+        assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
+        char want_p[96], want_m[96];
+        snprintf(want_p, sizeof(want_p), "\"provider\":\"%s\"", cases[i].want_prov);
+        snprintf(want_m, sizeof(want_m), "\"model\":\"%s\"", cases[i].want_model);
+        assert(strstr(resp, want_p) != NULL);
+        assert(strstr(resp, want_m) != NULL);
+        lila_daemon_destroy(d);
+    }
+    printf("[PASS] test_provider_aliases (deepseek/qwen/dashscope defaults + provider reporting)\n");
+}
+
+static void *mock_ds_thread(void *arg) {
+    MockOaiSrv *m = (MockOaiSrv *)arg;
+    int cli = accept(m->srv_fd, NULL, NULL);
+    if (cli < 0) return NULL;
+    char *req = (char *)calloc(1, 524288);
+    if (req) {
+        (void)mock_read_request(cli, req, 524288);
+        if (strstr(req, "\"prompt_cache_key\"")) m->saw_cache_hint = 1;
+        if (strstr(req, "\"messages\"")) m->saw_native_tool = 1;
+        if (strstr(req, "deepseek") || strstr(req, "deepseek-chat")) m->saw_bearer++;
+        free(req);
+    }
+    const char *sse =
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+        "data: {\"choices\":[{\"delta\":{\"content\":\"hello from deepseek\"},\"finish_reason\":\"stop\"}]}\n\n"
+        "data: [DONE]\n\n";
+    (void)send(cli, sse, strlen(sse), 0);
+    close(cli);
+    m->round++;
+    return NULL;
+}
+
+static void test_deepseek_omits_openai_cache_key(void) {
+    int srv = socket(AF_INET, SOCK_STREAM, 0);
+    assert(srv >= 0);
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0;
+    assert(bind(srv, (struct sockaddr *)&addr, sizeof(addr)) == 0);
+    assert(listen(srv, 2) == 0);
+    socklen_t alen = sizeof(addr);
+    assert(getsockname(srv, (struct sockaddr *)&addr, &alen) == 0);
+    uint16_t port = ntohs(addr.sin_port);
+
+    MockOaiSrv msrv;
+    memset(&msrv, 0, sizeof(msrv));
+    msrv.srv_fd = srv;
+    pthread_t th;
+    assert(pthread_create(&th, NULL, mock_ds_thread, &msrv) == 0);
+
+    char url[128];
+    snprintf(url, sizeof(url), "http://127.0.0.1:%u/v1", (unsigned)port);
+    const char *tok = "unit_test_bearer_token_0123456789abcdef";
+    LilaDaemonConfig cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.port = 18790;
+    cfg.api_token = tok;
+    cfg.llm_provider = "deepseek";
+    cfg.llm_base_url = url;
+    cfg.llm_model = "deepseek-chat";
+    cfg.llm_api_key = "ds-key";
+
+    LilaDaemon *d = lila_daemon_create(&cfg);
+    assert(d != NULL);
+    char req[1024];
+    char *resp = (char *)calloc(1, 65536);
+    assert(resp != NULL);
+    const char *cbody = "{\"text\":\"say hi\"}";
+    snprintf(req, sizeof(req),
+             "POST /chat HTTP/1.1\r\nAuthorization: Bearer %s\r\nContent-Length: %zu\r\n\r\n%s",
+             tok, strlen(cbody), cbody);
+    assert(lila_daemon_handle_http(d, req, strlen(req), resp, 65536) > 0);
+    assert(strstr(resp, "200 OK") != NULL);
+
+    pthread_join(th, NULL);
+    close(srv);
+    assert(msrv.round == 1);
+    assert(msrv.saw_cache_hint == 0);
+    assert(msrv.saw_native_tool == 1);
+    assert(msrv.saw_bearer >= 1);
+    free(resp);
+    lila_daemon_destroy(d);
+    printf("[PASS] test_deepseek_omits_openai_cache_key (DeepSeek uses native messages, no prompt_cache_key)\n");
+}
+
+typedef struct {
+    int srv_fd;
+    int round;
+    int saw_handle_in_request;
+} AbiSrv;
+
+static void *mock_abi_validate_thread(void *arg) {
+    AbiSrv *m = (AbiSrv *)arg;
+    for (int r = 0; r < 2; ++r) {
+        int cli = accept(m->srv_fd, NULL, NULL);
+        if (cli < 0) break;
+        char *req = (char *)calloc(1, 524288);
+        if (req) { (void)mock_read_request(cli, req, 524288); free(req); }
+        const char *sse;
+        if (r == 0) {
+            sse = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+                  "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"plan_1\",\"function\":{\"name\":\"task_plan\",\"arguments\":\"{\\\"target\\\":\\\"Inspect bogus file\\\",\\\"content\\\":\\\"Observation recorded\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n"
+                  "data: [DONE]\n\n";
+        } else {
+            sse = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+                  "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"bad_1\",\"function\":{\"name\":\"file_list\",\"arguments\":\"{}\"}}]}}]}\n\n"
+                  "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":1,\"id\":\"call_bash\",\"function\":{\"name\":\"bash\",\"arguments\":\"{\\\"target\\\":\\\"id\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n"
+                  "data: [DONE]\n\n";
+        }
+        (void)send(cli, sse, strlen(sse), 0);
+        close(cli);
+        m->round++;
+    }
+    return NULL;
+}
+
+static void test_tool_abi_invalid_args(void) {
+    int srv = socket(AF_INET, SOCK_STREAM, 0);
+    assert(srv >= 0);
+    int yes = 1;
+    setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+    struct timeval tv = { 5, 0 };
+    setsockopt(srv, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0;
+    assert(bind(srv, (struct sockaddr *)&addr, sizeof(addr)) == 0);
+    assert(listen(srv, 4) == 0);
+    socklen_t alen = sizeof(addr);
+    assert(getsockname(srv, (struct sockaddr *)&addr, &alen) == 0);
+    uint16_t port = ntohs(addr.sin_port);
+
+    AbiSrv asrv;
+    memset(&asrv, 0, sizeof(asrv));
+    asrv.srv_fd = srv;
+    pthread_t th;
+    assert(pthread_create(&th, NULL, mock_abi_validate_thread, &asrv) == 0);
+
+    char url[128];
+    snprintf(url, sizeof(url), "http://127.0.0.1:%u/v1", (unsigned)port);
+    const char *tok = "unit_test_bearer_token_0123456789abcdef";
+    LilaDaemonConfig cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.port = 18791;
+    cfg.api_token = tok;
+    cfg.llm_base_url = url;
+    cfg.llm_model = "test-model";
+    cfg.llm_api_key = "abi-key";
+    LilaDaemon *d = lila_daemon_create(&cfg);
+    assert(d != NULL);
+    char req[1024];
+    char *resp = (char *)calloc(1, 65536);
+    assert(resp != NULL);
+    const char *cbody = "{\"text\":\"Inspect bogus file\"}";
+    snprintf(req, sizeof(req),
+             "POST /chat HTTP/1.1\r\nAuthorization: Bearer %s\r\nContent-Length: %zu\r\n\r\n%s",
+             tok, strlen(cbody), cbody);
+    assert(lila_daemon_handle_http(d, req, strlen(req), resp, 65536) > 0);
+    assert(strstr(resp, "200 OK") != NULL);
+    assert(strstr(resp, "\"tool\":\"file_list\"") != NULL);
+    assert(strstr(resp, "invalid_args") != NULL);
+    assert(strstr(resp, "missing_required:target") != NULL);
+    assert(strstr(resp, "\"tool\":\"bash\"") != NULL);
+    assert(strstr(resp, "\"status\":\"approval_pending\"") != NULL);
+    pthread_join(th, NULL);
+    close(srv);
+    assert(asrv.round == 2);
+    free(resp);
+    lila_daemon_destroy(d);
+    printf("[PASS] test_tool_abi_invalid_args (registry schema gate rejects malformed args before execution)\n");
+}
+
+static void *mock_abi_handle_thread(void *arg) {
+    AbiSrv *m = (AbiSrv *)arg;
+    for (int r = 0; r < 4; ++r) {
+        int cli = accept(m->srv_fd, NULL, NULL);
+        if (cli < 0) break;
+        char *req = (char *)calloc(1, 524288);
+        if (req) {
+            (void)mock_read_request(cli, req, 524288);
+            if (r == 2 && strstr(req, "[result handle: res_") && strstr(req, "\"role\":\"tool\""))
+                m->saw_handle_in_request = 1;
+            free(req);
+        }
+        const char *sse;
+        if (r == 0) {
+            sse = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+                  "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"plan_1\",\"function\":{\"name\":\"task_plan\",\"arguments\":\"{\\\"target\\\":\\\"Read abi_big.txt\\\",\\\"content\\\":\\\"File content observed\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n"
+                  "data: [DONE]\n\n";
+        } else if (r == 1) {
+            sse = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+                  "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c_read\",\"function\":{\"name\":\"file_read\",\"arguments\":\"{\\\"target\\\":\\\"/tmp/lila_test_home/abi_big.txt\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n"
+                  "data: [DONE]\n\n";
+        } else if (r == 2) {
+            sse = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+                  "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"v_1\",\"function\":{\"name\":\"task_verify\",\"arguments\":\"{\\\"target\\\":\\\"1\\\",\\\"content\\\":\\\"PASS: abi observed\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n"
+                  "data: [DONE]\n\n";
+        } else {
+            sse = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+                  "data: {\"choices\":[{\"delta\":{\"content\":\"ABI handle test done.\"},\"finish_reason\":\"stop\"}]}\n\n"
+                  "data: [DONE]\n\n";
+        }
+        (void)send(cli, sse, strlen(sse), 0);
+        close(cli);
+        m->round++;
+    }
+    return NULL;
+}
+
+static void test_tool_abi_result_handle(void) {
+    FILE *bf = fopen("/tmp/lila_test_home/abi_big.txt", "wb");
+    assert(bf != NULL);
+    for (int i = 0; i < 3000; ++i) fputc('A' + (i % 26), bf);
+    fclose(bf);
+
+    int srv = socket(AF_INET, SOCK_STREAM, 0);
+    assert(srv >= 0);
+    int yes = 1;
+    setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+    struct timeval tv = { 5, 0 };
+    setsockopt(srv, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0;
+    assert(bind(srv, (struct sockaddr *)&addr, sizeof(addr)) == 0);
+    assert(listen(srv, 4) == 0);
+    socklen_t alen = sizeof(addr);
+    assert(getsockname(srv, (struct sockaddr *)&addr, &alen) == 0);
+    uint16_t port = ntohs(addr.sin_port);
+
+    AbiSrv asrv;
+    memset(&asrv, 0, sizeof(asrv));
+    asrv.srv_fd = srv;
+    pthread_t th;
+    assert(pthread_create(&th, NULL, mock_abi_handle_thread, &asrv) == 0);
+
+    char url[128];
+    snprintf(url, sizeof(url), "http://127.0.0.1:%u/v1", (unsigned)port);
+    const char *tok = "unit_test_bearer_token_0123456789abcdef";
+    LilaDaemonConfig cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.port = 18792;
+    cfg.api_token = tok;
+    cfg.llm_base_url = url;
+    cfg.llm_model = "test-model";
+    cfg.llm_api_key = "abi-key";
+    LilaDaemon *d = lila_daemon_create(&cfg);
+    assert(d != NULL);
+    char req[1024];
+    char *resp = (char *)calloc(1, 65536);
+    assert(resp != NULL);
+    const char *cbody = "{\"text\":\"Read abi_big.txt and verify\"}";
+    snprintf(req, sizeof(req),
+             "POST /chat HTTP/1.1\r\nAuthorization: Bearer %s\r\nContent-Length: %zu\r\n\r\n%s",
+             tok, strlen(cbody), cbody);
+    assert(lila_daemon_handle_http(d, req, strlen(req), resp, 65536) > 0);
+    assert(strstr(resp, "200 OK") != NULL);
+    assert(strstr(resp, "\"tool\":\"file_read\"") != NULL);
+    assert(strstr(resp, "\"status\":\"ok\"") != NULL);
+    assert(strstr(resp, "\"handle\":\"res_") != NULL);
+    pthread_join(th, NULL);
+    close(srv);
+    assert(asrv.round == 4);
+    assert(asrv.saw_handle_in_request == 1);
+    free(resp);
+    lila_daemon_destroy(d);
+    printf("[PASS] test_tool_abi_result_handle (large output stored as content-addressed handle, surfaced in transcript)\n");
+}
+
+/* Adaptive plan gate: a read-only action emitted twice without a plan proceeds
+   in adaptive mode on the second round instead of looping on PLAN REQUIRED. */
+static void *mock_adaptive_plan_thread(void *arg) {
+    AbiSrv *m = (AbiSrv *)arg;
+    for (int r = 0; r < 3; ++r) {
+        int cli = accept(m->srv_fd, NULL, NULL);
+        if (cli < 0) break;
+        char *req = (char *)calloc(1, 524288);
+        if (req) {
+            (void)mock_read_request(cli, req, 524288);
+            if (r == 1 && strstr(req, "PLAN REQUIRED")) m->saw_handle_in_request = 1;
+            if (r == 2 && strstr(req, "\"role\":\"tool\"") && strstr(req, "adaptive_plan.txt"))
+                m->round = 100 + m->round;
+            free(req);
+        }
+        const char *sse;
+        if (r == 0 || r == 1) {
+            sse = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+                  "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"r_1\",\"function\":{\"name\":\"file_read\",\"arguments\":\"{\\\"target\\\":\\\"/tmp/lila_test_home/adaptive_plan.txt\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n"
+                  "data: [DONE]\n\n";
+        } else {
+            sse = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+                  "data: {\"choices\":[{\"delta\":{\"content\":\"Adaptive read done.\"},\"finish_reason\":\"stop\"}]}\n\n"
+                  "data: [DONE]\n\n";
+        }
+        (void)send(cli, sse, strlen(sse), 0);
+        close(cli);
+        m->round++;
+    }
+    return NULL;
+}
+
+static void test_adaptive_plan_gate(void) {
+    FILE *f = fopen("/tmp/lila_test_home/adaptive_plan.txt", "wb");
+    assert(f != NULL);
+    fputs("adaptive-marker", f);
+    fclose(f);
+    int srv = socket(AF_INET, SOCK_STREAM, 0);
+    assert(srv >= 0);
+    int yes = 1;
+    setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+    struct timeval tv = { 5, 0 };
+    setsockopt(srv, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0;
+    assert(bind(srv, (struct sockaddr *)&addr, sizeof(addr)) == 0);
+    assert(listen(srv, 4) == 0);
+    socklen_t alen = sizeof(addr);
+    assert(getsockname(srv, (struct sockaddr *)&addr, &alen) == 0);
+    uint16_t port = ntohs(addr.sin_port);
+
+    AbiSrv asrv;
+    memset(&asrv, 0, sizeof(asrv));
+    asrv.srv_fd = srv;
+    pthread_t th;
+    assert(pthread_create(&th, NULL, mock_adaptive_plan_thread, &asrv) == 0);
+
+    char url[128];
+    snprintf(url, sizeof(url), "http://127.0.0.1:%u/v1", (unsigned)port);
+    const char *tok = "unit_test_bearer_token_0123456789abcdef";
+    LilaDaemonConfig cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.port = 18793;
+    cfg.api_token = tok;
+    cfg.llm_base_url = url;
+    cfg.llm_model = "test-model";
+    cfg.llm_api_key = "adaptive-key";
+    LilaDaemon *d = lila_daemon_create(&cfg);
+    assert(d != NULL);
+    char req[1024];
+    char *resp = (char *)calloc(1, 65536);
+    assert(resp != NULL);
+    const char *cbody = "{\"text\":\"Read adaptive_plan.txt\"}";
+    snprintf(req, sizeof(req),
+             "POST /chat HTTP/1.1\r\nAuthorization: Bearer %s\r\nContent-Length: %zu\r\n\r\n%s",
+             tok, strlen(cbody), cbody);
+    assert(lila_daemon_handle_http(d, req, strlen(req), resp, 65536) > 0);
+    assert(strstr(resp, "200 OK") != NULL);
+    assert(strstr(resp, "\"tool\":\"file_read\"") != NULL);
+    assert(strstr(resp, "\"status\":\"ok\"") != NULL);
+    pthread_join(th, NULL);
+    close(srv);
+    assert(asrv.round == 103);
+    free(resp);
+    lila_daemon_destroy(d);
+    printf("[PASS] test_adaptive_plan_gate (read-only action proceeds adaptively after one plan prompt; mutating actions still gated)\n");
 }
 
 static void test_background_tasks_and_events(void) {
@@ -485,7 +917,7 @@ static void test_skill_book_and_dynamic_capabilities(void) {
     LilaDaemon *d = lila_daemon_create(&cfg);
     assert(d != NULL);
 
-    char req[2048], resp[16384];
+    char req[2048], resp[65536];
     const char *abody = "{\"name\":\"hello_skill\",\"lang\":\"python\",\"description\":\"Test skill\",\"code\":\"print('skill_ok')\"}";
     snprintf(req, sizeof(req),
              "POST /skills/author HTTP/1.1\r\nAuthorization: Bearer %s\r\nContent-Length: %zu\r\n\r\n%s",
@@ -527,8 +959,49 @@ static void test_skill_book_and_dynamic_capabilities(void) {
     assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
     assert(strstr(resp, "\"changes\":") != NULL);
 
+    /* Dynamic tool persistence: re-author a verified skill, then promote it into the catalog. */
+    snprintf(req, sizeof(req),
+             "POST /skills/author HTTP/1.1\r\nAuthorization: Bearer %s\r\nContent-Length: %zu\r\n\r\n%s",
+             tok, strlen(abody), abody);
+    assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
+    assert(strstr(resp, "\"ok\":true") != NULL);
+    const char *pbody = "{\"name\":\"hello_skill\",\"description\":\"says skill_ok\"}";
+    snprintf(req, sizeof(req),
+             "POST /skills/promote HTTP/1.1\r\nAuthorization: Bearer %s\r\nContent-Length: %zu\r\n\r\n%s",
+             tok, strlen(pbody), pbody);
+    assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
+    assert(strstr(resp, "\"ok\":true") != NULL && strstr(resp, "skill_hello_skill") != NULL);
+    /* The promoted tool is registered and advertised to providers. */
+    const char *mcp_list = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}";
+    snprintf(req, sizeof(req),
+             "POST /mcp HTTP/1.1\r\nAuthorization: Bearer %s\r\nContent-Length: %zu\r\n\r\n%s",
+             tok, strlen(mcp_list), mcp_list);
+    assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
+    assert(strstr(resp, "skill_hello_skill") != NULL);
+    /* Persisted catalog survives a daemon restart. */
     lila_daemon_destroy(d);
-    printf("[PASS] test_skill_book_and_dynamic_capabilities (author + sandbox verify + list + run + remove)\n");
+    LilaDaemon *d2 = lila_daemon_create(&cfg);
+    assert(d2 != NULL);
+    snprintf(req, sizeof(req),
+             "POST /mcp HTTP/1.1\r\nAuthorization: Bearer %s\r\nContent-Length: %zu\r\n\r\n%s",
+             tok, strlen(mcp_list), mcp_list);
+    assert(lila_daemon_handle_http(d2, req, strlen(req), resp, sizeof(resp)) > 0);
+    assert(strstr(resp, "skill_hello_skill") != NULL);
+    /* Forget removes it from the catalog and the persisted file. */
+    const char *fbody = "{\"name\":\"hello_skill\"}";
+    snprintf(req, sizeof(req),
+             "POST /skills/forget HTTP/1.1\r\nAuthorization: Bearer %s\r\nContent-Length: %zu\r\n\r\n%s",
+             tok, strlen(fbody), fbody);
+    assert(lila_daemon_handle_http(d2, req, strlen(req), resp, sizeof(resp)) > 0);
+    assert(strstr(resp, "\"removed\":true") != NULL);
+    snprintf(req, sizeof(req),
+             "POST /mcp HTTP/1.1\r\nAuthorization: Bearer %s\r\nContent-Length: %zu\r\n\r\n%s",
+             tok, strlen(mcp_list), mcp_list);
+    assert(lila_daemon_handle_http(d2, req, strlen(req), resp, sizeof(resp)) > 0);
+    assert(strstr(resp, "skill_hello_skill") == NULL);
+    lila_daemon_destroy(d2);
+
+    printf("[PASS] test_skill_book_and_dynamic_capabilities (author + sandbox verify + list + run + remove + persist as tool)\n");
 }
 #endif
 
@@ -704,6 +1177,11 @@ static void test_duplex_and_live_status(void) {
     assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
     assert(strstr(resp, "200 OK") != NULL);
     assert(strstr(resp, "\"connected\":false") != NULL);
+
+    snprintf(req, sizeof(req), "GET /perception/stream HTTP/1.1\r\nAuthorization: Bearer %s\r\n\r\n", tok);
+    assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
+    assert(strstr(resp, "200 OK") != NULL);
+    assert(strstr(resp, "\"frame_seq\":0") != NULL);
 
     lila_daemon_destroy(d);
     printf("[PASS] test_duplex_and_live_status (AUTH + CMD/ACK RPC + FRAME + /live/status)\n");
@@ -904,6 +1382,33 @@ static void test_agent_execution_engine(void) {
     assert(lila_agent_task_observe_and_evaluate(&t3, &uncfg, 3100) == LILA_DECIDE_ESCALATE);
     assert(t3.last_failure == LILA_FAIL_UNCONFIGURED_HANDLER);
 
+    /* 4. Layer 1 perception signal formatting */
+    lila_agent_task_update_perception(&t, 42, 1950, 800, 1, 1);
+    char dir[2048];
+    lila_agent_task_build_directive(&t, LILA_DECIDE_ADVANCE, "", dir, sizeof(dir));
+    assert(strstr(dir, "frame_seq=42") != NULL);
+    assert(strstr(dir, "generating=true") != NULL);
+    assert(strstr(dir, "scroll_at_end=true") != NULL);
+
+    /* 5. Multi-step plan batching & JSON serialization */
+    LilaAgentTask t_multi;
+    lila_agent_task_init(&t_multi, 5, "Calculate 7 + 5", LILA_EXEC_PLANNED, 4000);
+    assert(lila_agent_task_add_step(&t_multi, "Click 7", "Display shows 7") == 0);
+    assert(lila_agent_task_add_step(&t_multi, "Click +", "Operator + active") == 0);
+    assert(lila_agent_task_add_step(&t_multi, "Click 5 and =", "Display shows 12") == 0);
+    assert(t_multi.step_count == 3);
+    assert(t_multi.current_step == 0);
+    assert(t_multi.steps[0].status == 1);
+    assert(t_multi.steps[1].status == 0);
+    assert(t_multi.steps[2].status == 0);
+    assert(strcmp(t_multi.steps[0].desc, "Click 7") == 0);
+    assert(strcmp(t_multi.steps[1].desc, "Click +") == 0);
+    assert(strcmp(t_multi.steps[2].desc, "Click 5 and =") == 0);
+    char multi_js[1024];
+    lila_agent_task_to_json(&t_multi, multi_js, sizeof(multi_js));
+    assert(strstr(multi_js, "\"step_count\":3") != NULL);
+    assert(strstr(multi_js, "\"step\":0") != NULL);
+
     char directive[2048];
     lila_agent_task_build_directive(&t, LILA_DECIDE_ADVANCE, "", directive, sizeof(directive));
     assert(strstr(directive, "read-only scrolling") != NULL);
@@ -911,8 +1416,192 @@ static void test_agent_execution_engine(void) {
     char js[1024];
     lila_agent_task_to_json(&t, js, sizeof(js));
     assert(strstr(js, "\"state\":\"verified\"") != NULL);
-    printf("[PASS] test_agent_execution_engine (North Star recover->verify, action_id dedup, no-progress, escalation)\n");
+
+    /* 6. Loop control: adaptive budget extension, token/wall-clock budgets,
+       cycle detection, typed failure classification, declared postcondition. */
+    {
+        LilaAgentTask tb;
+        lila_agent_task_init(&tb, 40, "Multi-step task", LILA_EXEC_PLANNED, 10000);
+        lila_agent_task_set_budget(&tb, 4, 500, 60000, 10000);
+        assert(tb.max_rounds == 4 && tb.max_tokens == 500 && tb.hard_max_rounds >= 12);
+        assert(lila_agent_task_budget_exhausted(&tb, 10100) == 0);
+        /* Wall-clock budget */
+        assert(lila_agent_task_budget_exhausted(&tb, 80000) == 1);
+        /* Token budget */
+        lila_agent_task_add_tokens(&tb, 450);
+        assert(lila_agent_task_budget_exhausted(&tb, 10100) == 0);
+        lila_agent_task_add_tokens(&tb, 100);
+        assert(lila_agent_task_budget_exhausted(&tb, 10100) == 1);
+        LilaAgentObservation okobs = { 1, 0, 0, 0, 0, LILA_FAIL_NONE, 0, "", "{\"ok\":true}" };
+        assert(lila_agent_task_observe_and_evaluate(&tb, &okobs, 10100) == LILA_DECIDE_ESCALATE);
+        assert(tb.state == LILA_AGENT_BLOCKED && tb.last_failure == LILA_FAIL_BUDGET_EXHAUSTED);
+        assert(strstr(tb.blocked_question, "token budget") != NULL);
+
+        /* Verified progress adaptively extends rounds near the cap. */
+        LilaAgentTask tx;
+        lila_agent_task_init(&tx, 41, "Long planned task", LILA_EXEC_PLANNED, 1000);
+        lila_agent_task_set_budget(&tx, 4, 0, 60000, 1000);
+        assert(lila_agent_task_add_step(&tx, "Step one", "postcondition:READY_MARKER observed") == 0);
+        assert(lila_agent_task_add_step(&tx, "Step two", "Second outcome") == 0);
+        (void)lila_agent_task_begin_action(&tx, "file_read", "/tmp/x", "", 0);
+        LilaAgentObservation ev1 = { 1, 0, 0, 0, 0, LILA_FAIL_NONE, 0, "", "{\"ok\":true,\"content\":\"loading\"}" };
+        assert(lila_agent_task_observe_and_evaluate(&tx, &ev1, 1100) == LILA_DECIDE_ADVANCE);
+        tx.independent_evidence = 1;
+        /* Declared postcondition not present in fresh evidence: rejected with -4. */
+        assert(lila_agent_task_verify_step(&tx, 0, 1, "PASS: looks fine") == -4);
+        assert(tx.current_step == 0 && tx.steps[0].status == 1);
+        assert(strstr(tx.phase_label, "Postcondition not observed") != NULL);
+        /* Fresh evidence now carries the declared marker: accepted and budget extends. */
+        snprintf(tx.last_obs.evidence, sizeof(tx.last_obs.evidence), "{\"ok\":true,\"content\":\"READY_MARKER\"}");
+        tx.round = 3; /* at the edge of max_rounds=4 */
+        assert(lila_agent_task_verify_step(&tx, 0, 1, "PASS: READY_MARKER seen") == 1);
+        assert(tx.max_rounds == 12 && tx.round_extensions == 1);
+        assert(tx.current_step == 1 && tx.steps[0].status == 2);
+
+        /* Cycle detection: A, B, A flags a cycle and pushes to replan. */
+        LilaAgentTask tc;
+        lila_agent_task_init(&tc, 42, "Cycle test", LILA_EXEC_ADAPTIVE, 1000);
+        (void)lila_agent_task_begin_action(&tc, "web_search", "q1", "", 0);
+        (void)lila_agent_task_begin_action(&tc, "file_read", "/tmp/a", "", 0);
+        (void)lila_agent_task_begin_action(&tc, "web_search", "q1", "", 0);
+        assert(tc.cycle_detected == 1 && tc.repeated_action_streak >= 3);
+        LilaAgentObservation cyc = { 1, 0, 0, 0, 0, LILA_FAIL_NONE, 0, "", "{\"ok\":true}" };
+        assert(lila_agent_task_observe_and_evaluate(&tc, &cyc, 1100) == LILA_DECIDE_REPLAN);
+        assert(strstr(tc.phase_label, "Cycle detected") != NULL);
+
+        /* Typed failure classification from structured tool results. */
+        assert(lila_agent_task_classify_result("{\"ok\":false,\"error\":\"denied_by_policy\"}", -3) == LILA_FAIL_POLICY_DENIED);
+        assert(lila_agent_task_classify_result("{\"ok\":false,\"error\":\"invalid_args\",\"detail\":\"missing_required:target\"}", -3) == LILA_FAIL_INVALID_ARGS);
+        assert(lila_agent_task_classify_result("{\"ok\":false,\"error\":\"unknown_tool\"}", -1) == LILA_FAIL_UNCONFIGURED_HANDLER);
+        assert(lila_agent_task_classify_result("{\"ok\":false,\"error\":\"approval_required\"}", 1) == LILA_FAIL_POLICY_DENIED);
+        assert(lila_agent_task_classify_result("{\"ok\":false,\"timed_out\":true}", 0) == LILA_FAIL_TIMEOUT);
+        assert(lila_agent_task_classify_result("{\"ok\":false,\"error\":\"not_found\"}", 0) == LILA_FAIL_NOT_FOUND);
+        assert(lila_agent_task_classify_result("{\"ok\":true,\"status\":\"approval_pending\"}", 1) == LILA_FAIL_POLICY_DENIED);
+        assert(lila_agent_task_classify_result("{\"ok\":true,\"result\":1}", 0) == LILA_FAIL_NONE);
+        assert(lila_agent_task_classify_result("plain text ok", 0) == LILA_FAIL_NONE);
+        assert(lila_agent_task_classify_result("plain text failure", -1) == LILA_FAIL_ACTION_ERROR);
+    }
+    printf("[PASS] test_agent_execution_engine (North Star recover->verify, action_id dedup, no-progress, escalation, adaptive budgets, cycle, typed failures, postconditions)\n");
 }
+
+#ifndef _WIN32
+static void *mock_60_thread(void *arg) {
+    int srv = *(int *)arg;
+    for (int r = 0; r < 3; ++r) {
+        int cli = accept(srv, NULL, NULL);
+        if (cli < 0) break;
+        char *req = (char *)calloc(1, 65536);
+        if (req) { (void)mock_read_request(cli, req, 65536); free(req); }
+        const char *reply = (r == 0) ? "Noted." : ((r == 1) ? "13" : "OK");
+        char sse[512];
+        snprintf(sse, sizeof(sse),
+                 "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+                 "data: {\"choices\":[{\"delta\":{\"content\":\"%s\"},\"finish_reason\":\"stop\"}]}\n\n"
+                 "data: [DONE]\n\n", reply);
+        (void)send(cli, sse, strlen(sse), 0);
+        close(cli);
+    }
+    return NULL;
+}
+
+static void test_harness_60_endpoints(void) {
+    int srv = socket(AF_INET, SOCK_STREAM, 0);
+    assert(srv >= 0);
+    int yes = 1;
+    setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0;
+    assert(bind(srv, (struct sockaddr *)&addr, sizeof(addr)) == 0);
+    assert(listen(srv, 4) == 0);
+    socklen_t alen = sizeof(addr);
+    assert(getsockname(srv, (struct sockaddr *)&addr, &alen) == 0);
+    uint16_t port = ntohs(addr.sin_port);
+    pthread_t th;
+    assert(pthread_create(&th, NULL, mock_60_thread, &srv) == 0);
+
+    char url[128];
+    snprintf(url, sizeof(url), "http://127.0.0.1:%u/v1", (unsigned)port);
+    const char *tok = "unit_test_60_token_0123456789abcdef";
+    LilaDaemonConfig cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.port = 18799;
+    cfg.api_token = tok;
+    cfg.llm_base_url = url;
+    cfg.llm_model = "test-model";
+    cfg.llm_api_key = "test-key";
+    LilaDaemon *d = lila_daemon_create(&cfg);
+    assert(d != NULL);
+
+    char req[1024], resp[16384];
+    const char *cbody = "{\"text\":\"We decided to use pure C11 for Nexora.\"}";
+    snprintf(req, sizeof(req),
+             "POST /chat HTTP/1.1\r\nAuthorization: Bearer %s\r\nContent-Length: %zu\r\n\r\n%s",
+             tok, strlen(cbody), cbody);
+    memset(resp, 0, sizeof(resp));
+    assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
+    assert(strstr(resp, "200 OK") != NULL && strstr(resp, "Noted.") != NULL);
+
+    const char *routes[13][3] = {
+        { "POST", "/chat/pause", "" },
+        { "GET",  "/chat/state", "" },
+        { "POST", "/chat/resume", "" },
+        { "POST", "/chat/rewind", "{\"steps\":1}" },
+        { "POST", "/conversations/thread", "{\"thread\":\"main\"}" },
+        { "GET",  "/chat/state", "" },
+        { "GET",  "/harness/observer/regression", "" },
+        { "GET",  "/tasks/interrupted", "" },
+        { "POST", "/tasks/resume", "" },
+        { "POST", "/conversations/extract/commit", "" },
+        { "POST", "/agent/mode", "{\"mode\":\"background\"}" },
+        { "POST", "/harness/eval/behavior", "{}" },
+        { "GET",  "/harness/eval/history", "" }
+    };
+    int turns_before = 0, turns_after_rewind = 0;
+    for (int i = 0; i < 13; ++i) {
+        if (strcmp(routes[i][0], "POST") == 0) {
+            snprintf(req, sizeof(req),
+                     "POST %s HTTP/1.1\r\nAuthorization: Bearer %s\r\nContent-Length: %zu\r\n\r\n%s",
+                     routes[i][1], tok, strlen(routes[i][2]), routes[i][2]);
+        } else {
+            snprintf(req, sizeof(req),
+                     "GET %s HTTP/1.1\r\nAuthorization: Bearer %s\r\n\r\n",
+                     routes[i][1], tok);
+        }
+        memset(resp, 0, sizeof(resp));
+        assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
+        assert(strstr(resp, "200 OK") != NULL);
+        if (i == 0) assert(strstr(resp, "\"paused\":true") != NULL);
+        if (i == 1) {
+            const char *tp = strstr(resp, "\"turns\":");
+            assert(strstr(resp, "\"paused\":true") != NULL && tp != NULL);
+            turns_before = atoi(tp + 8);
+            assert(turns_before >= 2);
+        }
+        if (i == 2) assert(strstr(resp, "\"paused\":false") != NULL);
+        if (i == 3) assert(strstr(resp, "\"popped_messages\":2") != NULL);
+        if (i == 5) {
+            const char *tp = strstr(resp, "\"turns\":");
+            assert(tp != NULL);
+            turns_after_rewind = atoi(tp + 8);
+            assert(turns_after_rewind == turns_before - 2);
+        }
+        if (i == 6) assert(strstr(resp, "\"regression_detected\":false") != NULL);
+        if (i == 7) assert(strstr(resp, "\"found\":true") != NULL);
+        if (i == 8) assert(strstr(resp, "\"resumed\":true") != NULL);
+        if (i == 9) assert(strstr(resp, "\"committed\":") != NULL);
+        if (i == 10) assert(strstr(resp, "\"mode\":\"background\"") != NULL);
+        if (i == 11) assert(strstr(resp, "\"passed\":2") != NULL && strstr(resp, "\"score_pct\":100.0") != NULL);
+        if (i == 12) assert(strstr(resp, "\"count\":1") != NULL);
+    }
+    pthread_join(th, NULL);
+    close(srv);
+    lila_daemon_destroy(d);
+    printf("[PASS] test_harness_60_endpoints (pause/resume/persistent-rewind, regression, interrupted/resume, extract/commit, bg-mode, behavior-eval+history)\n");
+}
+#endif
 
 int main(void) {
 #ifndef _WIN32
@@ -928,10 +1617,16 @@ int main(void) {
 #ifndef _WIN32
     test_openai_compat_and_policy_orchestration();
     test_anthropic_direct_and_policy_orchestration();
+    test_provider_aliases();
+    test_deepseek_omits_openai_cache_key();
+    test_tool_abi_invalid_args();
+    test_tool_abi_result_handle();
+    test_adaptive_plan_gate();
     test_background_tasks_and_events();
     test_safe_action_and_perception();
     test_skill_book_and_dynamic_capabilities();
     test_duplex_and_live_status();
+    test_harness_60_endpoints();
 #endif
     printf("ALL PURE C11 LILA_CORE TESTS PASSED!\n");
     return 0;

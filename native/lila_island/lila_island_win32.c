@@ -2579,6 +2579,22 @@ static DWORD WINAPI cancel_worker(LPVOID arg) {
     return 0;
 }
 
+static DWORD WINAPI new_chat_worker(LPVOID arg) {
+    (void)arg;
+    char resp[512] = {0};
+    (void)lila_http_json("POST", "/conversations/new", "{}", resp, sizeof(resp));
+    return 0;
+}
+
+static DWORD WINAPI steer_worker(LPVOID arg) {
+    char *payload = (char *)arg;
+    if (!payload) return 0;
+    char resp[1024] = {0};
+    (void)lila_http_json("POST", "/chat/steer", payload, resp, sizeof(resp));
+    free(payload);
+    return 0;
+}
+
 static DWORD WINAPI kill_switch_worker(LPVOID arg) {
     (void)arg;
     INPUT rel[3];
@@ -5910,6 +5926,13 @@ static void open_enroll_modal(void) {
 static HWND g_pr_id = NULL, g_pr_type = NULL, g_pr_lhost = NULL, g_pr_lport = NULL, g_pr_rhost = NULL, g_pr_rport = NULL;
 static HWND g_pr_name = NULL, g_pr_med = NULL, g_pr_freq = NULL, g_pr_det = NULL;
 
+static void pair_json_sanitize(char *s) {
+    for (; s && *s; ++s) {
+        if (*s == '"' || *s == '\\') *s = '\'';
+        else if (*s == '\n' || *s == '\r' || *s == '\t') *s = ' ';
+    }
+}
+
 static LRESULT CALLBACK pair_device_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case WM_CREATE:
@@ -5997,6 +6020,14 @@ static LRESULT CALLBACK pair_device_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM 
                 GetWindowTextA(g_pr_freq, lfreq, sizeof(lfreq));
                 GetWindowTextA(g_pr_det, ddet, sizeof(ddet));
                 if (!nid[0]) return 0;
+                pair_json_sanitize(nid);
+                pair_json_sanitize(dt);
+                pair_json_sanitize(lh);
+                pair_json_sanitize(rh);
+                pair_json_sanitize(dname);
+                pair_json_sanitize(lmed);
+                pair_json_sanitize(lfreq);
+                pair_json_sanitize(ddet);
                 char spec[1400];
                 snprintf(spec, sizeof(spec),
                     "A\t{\"node_id\":\"%s\",\"device_type\":\"%s\",\"device_name\":\"%s\","
@@ -6985,6 +7016,24 @@ static void submit_chat_text(const char *s) {
 
 static void trigger_send_or_stop(void) {
     if (g.chat_busy) {
+        /* Typed text while busy queues a mid-flight correction; empty input stops. */
+        wchar_t wtext[1024] = {0};
+        GetWindowTextW(g.hwnd_edit, wtext, 1024);
+        char utf8[2048] = {0};
+        WideCharToMultiByte(CP_UTF8, 0, wtext, -1, utf8, sizeof(utf8), NULL, NULL);
+        char *s = utf8;
+        while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') s++;
+        if (*s) {
+            char esc[2048];
+            json_escape_str(s, esc, sizeof(esc));
+            char *payload = (char *)calloc(1, 4096);
+            if (payload) {
+                snprintf(payload, 4096, "{\"text\":\"%s\"}", esc);
+                SetWindowTextW(g.hwnd_edit, L"");
+                CreateThread(NULL, 0, steer_worker, payload, 0, NULL);
+            }
+            return;
+        }
         stop_lila_speaking();
         CreateThread(NULL, 0, cancel_worker, NULL, 0, NULL);
         return;
@@ -7547,6 +7596,7 @@ static void handle_menu_cmd(int id) {
         case IDM_NEW_CHAT:
             g.msg_count = 0; g.scroll_y = 0; g.max_scroll_y = 0;
             InvalidateRect(g.hwnd_main, NULL, FALSE);
+            CreateThread(NULL, 0, new_chat_worker, NULL, 0, NULL);
             break;
         case IDM_THEME_AUTO:  g.theme_mode = 0; save_theme_prefs(); apply_theme_and_sync(); break;
         case IDM_THEME_DARK:  g.theme_mode = 1; save_theme_prefs(); apply_theme_and_sync(); break;
@@ -7916,18 +7966,21 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     g.drag_start_rc.left + dx, g.drag_start_rc.top + dy,
                     g.drag_start_rc.right + dx, g.drag_start_rc.bottom + dy
                 }, &wa);
+                if (g.tucked) {
+                    /* The side peek tab slides vertically along its docked
+                       screen edge only; free dragging is for the main widget. */
+                    int tw = nr.right - nr.left;
+                    nr.left = g.docked_right ? (wa.right - tw) : wa.left;
+                    nr.right = nr.left + tw;
+                }
                 SetWindowPos(hwnd, HWND_TOPMOST, nr.left, nr.top, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
-                g.docked_right = ((nr.left + (nr.right - nr.left) / 2) >= (wa.left + (wa.right - wa.left) / 2)) ? 1 : 0;
+                if (!g.tucked) g.docked_right = ((nr.left + (nr.right - nr.left) / 2) >= (wa.left + (wa.right - wa.left) / 2)) ? 1 : 0;
                 InvalidateRect(hwnd, NULL, FALSE);
                 return 0;
             }
             IslandHitId h = hit_test_point(x, y);
-            if (h == HIT_EDGE_TAB && g.tucked && !g.animating_bounds) {
-                g.tuck_mode = 1;
-                set_tucked(0);
-                g.hover_outside_ms = 0;
-                SetTimer(hwnd, TIMER_RETUCK, 100, NULL);
-            }
+            /* Hover never untucks the side peek tab: click (or drag) is required,
+               so the tucked tab can be dragged anywhere without popping open. */
             if (h != g.hover_hit) {
                 g.hover_hit = h;
                 InvalidateRect(hwnd, NULL, FALSE);
@@ -7957,7 +8010,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             int x = GET_X_LPARAM(lp), y = GET_Y_LPARAM(lp);
             IslandHitId hit = hit_test_point(x, y);
             g.press_hit = hit;
-            if (hit == HIT_HEADER_DRAG && !g.tucked) {
+            if ((hit == HIT_HEADER_DRAG && !g.tucked) || (hit == HIT_EDGE_TAB && g.tucked)) {
                 g.dragging = 1;
                 g.drag_moved = 0;
                 GetCursorPos(&g.drag_start_pt);
@@ -7987,14 +8040,27 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 ReleaseCapture();
                 g.dragging = 0;
                 if (!g.drag_moved) {
-                    set_expanded(!g.expanded, 1);
+                    if (g.tucked) { g.tuck_mode = 0; set_tucked(0); }
+                    else set_expanded(!g.expanded, 1);
                 } else {
                     RECT cur, wa; GetWindowRect(hwnd, &cur); get_work_area_for_rect(&cur, &wa);
                     int w = cur.right - cur.left, h = cur.bottom - cur.top, snap = S(24);
-                    if (abs(cur.left - wa.left) <= snap) { cur.left = wa.left; cur.right = cur.left + w; }
-                    else if (abs(wa.right - cur.right) <= snap) { cur.right = wa.right; cur.left = cur.right - w; }
+                    if (!g.tucked) {
+                        if (abs(cur.left - wa.left) <= snap) { cur.left = wa.left; cur.right = cur.left + w; }
+                        else if (abs(wa.right - cur.right) <= snap) { cur.right = wa.right; cur.left = cur.right - w; }
+                    }
                     SetWindowPos(hwnd, HWND_TOPMOST, cur.left, cur.top, w, h, SWP_NOACTIVATE);
-                    g.restore_bounds = cur;
+                    if (g.tucked) {
+                        int rw = g.restore_bounds.right - g.restore_bounds.left;
+                        int rh = g.restore_bounds.bottom - g.restore_bounds.top;
+                        if (rw < S(300) || rh < S(300)) { rw = S(420); rh = S(580); }
+                        RECT nr = { cur.left - (rw - w) / 2, cur.top, 0, 0 };
+                        nr.right = nr.left + rw;
+                        nr.bottom = nr.top + rh;
+                        g.restore_bounds = clamp_to_work_area(nr, &wa);
+                    } else {
+                        g.restore_bounds = cur;
+                    }
                     sync_backdrop(1);
                 }
                 InvalidateRect(hwnd, NULL, FALSE);
@@ -8229,7 +8295,10 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 int idx = (g.streaming_idx >= 0 && g.streaming_idx < g.msg_count) ? g.streaming_idx : (g.msg_count - 1);
                 if (idx >= 0) {
                     if (wp == 1) {
-                        snprintf(g.msgs[idx].thought, sizeof(g.msgs[0].thought), "%s", th);
+                        /* Phase updates enrich the status line only; never wipe
+                           the accumulated thinking / tool activity text. */
+                        if (!g.msgs[idx].thought[0])
+                            snprintf(g.msgs[idx].thought, sizeof(g.msgs[0].thought), "%s\n", th);
                         snprintf(g.dyn_sub, sizeof(g.dyn_sub), "%.120s", th);
                     } else {
                         size_t cur = strlen(g.msgs[idx].thought);
@@ -8513,7 +8582,8 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                             } else if (strcmp(title, "new_chat") == 0 || strcmp(title, "clear_chat") == 0) {
                                 g.msg_count = 0; g.scroll_y = 0; g.max_scroll_y = 0;
                                 InvalidateRect(g.hwnd_main, NULL, FALSE);
-                                snprintf(ui_ev, sizeof(ui_ev), "Started new chat (empty state active)");
+                                CreateThread(NULL, 0, new_chat_worker, NULL, 0, NULL);
+                                snprintf(ui_ev, sizeof(ui_ev), "Started new chat thread (fresh context; old history preserved)");
                             } else if (strcmp(title, "send_to_companion") == 0) {
                                 if (detail[0]) {
                                     lila_companion_push_cmd("message", detail);

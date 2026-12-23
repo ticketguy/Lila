@@ -31,6 +31,7 @@ typedef struct {
     char target[256];
     char content[16384];
     char call_id[64];
+    char arguments[4096]; /* raw JSON arguments object emitted by the provider (Tool ABI) */
 } LilaInferToolCall;
 
 typedef struct {
@@ -65,6 +66,8 @@ typedef struct {
     int      has_asiv;
 } LilaInferInfo;
 
+typedef struct LilaTranscript LilaTranscript;
+
 typedef struct {
     uint32_t    max_new_tokens;      /* 0 = provider/context default */
     float       temperature;
@@ -72,6 +75,13 @@ typedef struct {
     const char *image_base64;        /* optional base64 PNG for vision-capable models */
     int         parallel_worker;     /* 1 = use lock-free parallel ASI session */
     uint64_t    request_id;           /* stable across retries of this inference turn */
+    /* Optional typed transcript: when set and the provider supports native tool
+     * messages (OpenAI tool_calls/tool, Anthropic tool_use/tool_result), the
+     * transcript is rendered as native provider messages instead of plain text.
+     * When NULL (or on the local ASI text protocol) the plain-text path is used. */
+    const LilaTranscript *transcript;
+    int         prompt_cache;        /* 1 = emit provider prompt-cache hints (default on) */
+    const char *cache_key;           /* optional stable prefix key (OpenAI prompt_cache_key) */
     void      (*on_stream_action)(const char *tool, const char *target, const char *content, void *ctx);
     void       *stream_action_ctx;
     void      (*on_thought)(const char *utf8_piece, size_t len, void *ctx);

@@ -262,12 +262,12 @@ int main(int argc, char **argv) {
         return 0;
     }
 
+    /* Model-agnostic: LILA_ASI_LIB / LILA_ASI_PATH / LILA_MODEL_DIR or the
+       bridge's standard search paths; no model name is hardcoded here. */
     const char *lib_path   = getenv("LILA_ASI_LIB");
     const char *model_path = getenv("LILA_ASI_PATH");
-    if (!lib_path || !lib_path[0])
-        lib_path = "/home/ticket/workspaces/lila/source/engine/asi/liblila_asi.so";
-    if (!model_path || !model_path[0])
-        model_path = "/home/ticket/workspaces/lila/models/lila_qwen35_08b_v26_r4.asi";
+    if (!lib_path || !lib_path[0]) lib_path = NULL;
+    if (!model_path || !model_path[0]) model_path = NULL;
 
     LilaAsiBridgeConfig acfg = { lib_path, model_path, 2048u, 2u };
     char err[256] = {0};

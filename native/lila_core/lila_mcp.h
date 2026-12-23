@@ -35,6 +35,19 @@ int lila_mcp_handle_json(
     size_t out_cap
 );
 
+/* Same handler, but tools/list is rendered from `reg` (e.g. the daemon's live
+ * registry including dynamically saved skill tools). NULL falls back to the
+ * static catalog. */
+struct LilaToolRegistry;
+int lila_mcp_handle_json_reg(
+    const char *req_json,
+    LilaMcpToolExecFn exec_fn,
+    void *ctx,
+    const struct LilaToolRegistry *reg,
+    char *out_json,
+    size_t out_cap
+);
+
 #ifdef __cplusplus
 }
 #endif

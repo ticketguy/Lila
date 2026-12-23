@@ -846,6 +846,43 @@ static void handle_client(SOCKET c, const char *peer_ip) {
             const char *err = "{\"error\":\"unauthorized_pair_token\"}";
             send_http(cc, 401, "Unauthorized", "application/json", err, strlen(err));
         } else if (strcmp(method, "POST") == 0 && strcmp(path, "/api/heartbeat") == 0) {
+            char hb_node[64] = "phone-web";
+            extract_json_str(body, "node_id", hb_node, sizeof(hb_node), "phone-web");
+            char local_ip[64] = {0};
+            struct sockaddr_in sl;
+            int sl_len = (int)sizeof(sl);
+            if (getsockname(cc->s, (struct sockaddr *)&sl, &sl_len) == 0) {
+                inet_ntop(AF_INET, &sl.sin_addr, local_ip, sizeof(local_ip));
+            }
+            char hb_med[24] = "wifi", hb_freq[24] = "auto";
+            EnterCriticalSection(&g_srv.lock);
+            lookup_ip_medium(local_ip[0] ? local_ip : g_srv.lan_ip, hb_med, hb_freq);
+            const char *hb_host = local_ip[0] ? local_ip : (g_srv.lan_ip[0] ? g_srv.lan_ip : peer_ip);
+            unsigned short hb_port = g_srv.port ? g_srv.port : 8768;
+            LeaveCriticalSection(&g_srv.lock);
+
+            int touched = 0;
+            if (g_srv.daemon_fn) {
+                char touch_body[128], tresp[1024] = {0};
+                snprintf(touch_body, sizeof(touch_body), "{\"node_id\":\"%s\"}", hb_node);
+                if (g_srv.daemon_fn("POST", "/hub/devices/touch", touch_body, tresp, sizeof(tresp)) == 0 &&
+                    strstr(tresp, "\"touched\":true")) {
+                    touched = 1;
+                } else {
+                    /* Device missing (fresh daemon or lost registry): recreate it
+                       from the live companion endpoint so it always loads. */
+                    char reg_body[1024], rresp[1024] = {0};
+                    snprintf(reg_body, sizeof(reg_body),
+                             "{\"node_id\":\"%s\",\"device_type\":\"phone\",\"device_name\":\"Paired Phone\","
+                             "\"link_medium\":\"%s\",\"link_freq\":\"%s\","
+                             "\"local_host\":\"%s\",\"local_port\":%u,"
+                             "\"transport_mode\":\"local_offline\","
+                             "\"capabilities\":\"chat,voice,camera,eye,telemetry,vibrate,notify\"}",
+                             hb_node, hb_med, hb_freq, hb_host, (unsigned)hb_port);
+                    (void)g_srv.daemon_fn("POST", "/hub/devices/register", reg_body, rresp, sizeof(rresp));
+                }
+            }
+            (void)touched;
             const char *ok = "{\"ok\":true}";
             send_http(cc, 200, "OK", "application/json", ok, strlen(ok));
         } else if (strcmp(method, "GET") == 0 && strcmp(path, "/api/poll") == 0) {
@@ -987,6 +1024,66 @@ static void handle_client(SOCKET c, const char *peer_ip) {
                 send_http(cc, 200, "OK", "application/json", empty_at, strlen(empty_at));
             }
             free(resp);
+        } else if (strcmp(method, "GET") == 0 && strcmp(path, "/api/agent/live") == 0) {
+            char *resp = (char *)calloc(1, 16384);
+            if (resp && g_srv.daemon_fn &&
+                g_srv.daemon_fn("GET", "/agent/live", "", resp, 16384) == 0 && resp[0]) {
+                send_http(cc, 200, "OK", "application/json", resp, strlen(resp));
+            } else {
+                const char *empty_live = "{\"active\":false,\"thought\":\"\"}";
+                send_http(cc, 200, "OK", "application/json", empty_live, strlen(empty_live));
+            }
+            free(resp);
+        } else if (strcmp(method, "POST") == 0 && strcmp(path, "/api/new_chat") == 0) {
+            char *resp = (char *)calloc(1, 1024);
+            if (resp && g_srv.daemon_fn &&
+                g_srv.daemon_fn("POST", "/conversations/new", "{}", resp, 1024) == 0 && resp[0]) {
+                send_http(cc, 200, "OK", "application/json", resp, strlen(resp));
+            } else {
+                const char *err = "{\"new_chat\":false,\"error\":\"daemon_unavailable\"}";
+                send_http(cc, 502, "Bad Gateway", "application/json", err, strlen(err));
+            }
+            free(resp);
+        } else if (strcmp(method, "POST") == 0 && strcmp(path, "/api/steer") == 0) {
+            char *resp = (char *)calloc(1, 2048);
+            if (resp && g_srv.daemon_fn &&
+                g_srv.daemon_fn("POST", "/chat/steer", body, resp, 2048) == 0 && resp[0]) {
+                send_http(cc, 200, "OK", "application/json", resp, strlen(resp));
+            } else {
+                const char *err = "{\"queued\":false,\"error\":\"steer_failed\"}";
+                send_http(cc, 409, "Conflict", "application/json", err, strlen(err));
+            }
+            free(resp);
+        } else if (strcmp(method, "POST") == 0 && strcmp(path, "/api/pause") == 0) {
+            char *resp = (char *)calloc(1, 1024);
+            if (resp && g_srv.daemon_fn && g_srv.daemon_fn("POST", "/chat/pause", body, resp, 1024) == 0 && resp[0])
+                send_http(cc, 200, "OK", "application/json", resp, strlen(resp));
+            else send_http(cc, 502, "Bad Gateway", "application/json", "{\"error\":\"daemon_unavailable\"}", 30);
+            free(resp);
+        } else if (strcmp(method, "POST") == 0 && strcmp(path, "/api/resume") == 0) {
+            char *resp = (char *)calloc(1, 1024);
+            if (resp && g_srv.daemon_fn && g_srv.daemon_fn("POST", "/chat/resume", body, resp, 1024) == 0 && resp[0])
+                send_http(cc, 200, "OK", "application/json", resp, strlen(resp));
+            else send_http(cc, 502, "Bad Gateway", "application/json", "{\"error\":\"daemon_unavailable\"}", 30);
+            free(resp);
+        } else if (strcmp(method, "POST") == 0 && strcmp(path, "/api/rewind") == 0) {
+            char *resp = (char *)calloc(1, 1024);
+            if (resp && g_srv.daemon_fn && g_srv.daemon_fn("POST", "/chat/rewind", body, resp, 1024) == 0 && resp[0])
+                send_http(cc, 200, "OK", "application/json", resp, strlen(resp));
+            else send_http(cc, 502, "Bad Gateway", "application/json", "{\"error\":\"daemon_unavailable\"}", 30);
+            free(resp);
+        } else if (strcmp(method, "GET") == 0 && strcmp(path, "/api/mode") == 0) {
+            char *resp = (char *)calloc(1, 1024);
+            if (resp && g_srv.daemon_fn && g_srv.daemon_fn("GET", "/agent/mode", "", resp, 1024) == 0 && resp[0])
+                send_http(cc, 200, "OK", "application/json", resp, strlen(resp));
+            else send_http(cc, 502, "Bad Gateway", "application/json", "{\"error\":\"daemon_unavailable\"}", 30);
+            free(resp);
+        } else if (strcmp(method, "POST") == 0 && strcmp(path, "/api/mode") == 0) {
+            char *resp = (char *)calloc(1, 1024);
+            if (resp && g_srv.daemon_fn && g_srv.daemon_fn("POST", "/agent/mode", body, resp, 1024) == 0 && resp[0])
+                send_http(cc, 200, "OK", "application/json", resp, strlen(resp));
+            else send_http(cc, 502, "Bad Gateway", "application/json", "{\"error\":\"daemon_unavailable\"}", 30);
+            free(resp);
         } else if (strcmp(method, "GET") == 0 && strcmp(path, "/api/subagents") == 0) {
             char *resp = (char *)calloc(1, 32768);
             if (resp && g_srv.daemon_fn &&
@@ -1016,9 +1113,17 @@ static void handle_client(SOCKET c, const char *peer_ip) {
             }
             char smed[24] = "wifi", sfreq[24] = "auto";
             lookup_ip_medium(local_ip[0] ? local_ip : g_srv.lan_ip, smed, sfreq);
-            const char *use_med = (strcmp(smed, "hotspot") == 0 || strcmp(smed, "bluetooth") == 0 || strcmp(smed, "usb_tether") == 0)
+            /* The PC side detects the real link medium of the accepted socket;
+               client-reported codes are only a fallback. */
+            const char *use_med = (smed[0] && strcmp(smed, "local") != 0)
                                 ? smed : (cmed[0] ? cmed : smed);
-            const char *use_freq = (cfreq[0] && strcmp(cfreq, "auto") != 0) ? cfreq : sfreq;
+            const char *use_freq = (sfreq[0] && strcmp(sfreq, "auto") != 0)
+                                 ? sfreq : (cfreq[0] ? cfreq : sfreq);
+            /* A paired phone is a client of this companion server. Register the
+               reachable endpoint of the PC side (the address the phone just
+               reached), never the phone's own IP with the PC port. */
+            const char *reg_host = local_ip[0] ? local_ip
+                                 : (g_srv.lan_ip[0] ? g_srv.lan_ip : peer_ip);
 
             char reg_body[1024];
             snprintf(reg_body, sizeof(reg_body),
@@ -1028,13 +1133,19 @@ static void handle_client(SOCKET c, const char *peer_ip) {
                      "\"local_host\":\"%s\",\"local_port\":%u,"
                      "\"transport_mode\":\"local_offline\",\"capabilities\":\"%s\"}",
                      node_id, dtype, dname, ddetails, use_med, use_freq,
-                     peer_ip, (unsigned)g_srv.port, caps);
+                     reg_host, (unsigned)g_srv.port, caps);
             char *resp = (char *)calloc(1, 8192);
+            int reg_ok = 0;
             if (resp && g_srv.daemon_fn) {
                 (void)g_srv.daemon_fn("POST", "/hub/devices/register", reg_body, resp, 8192);
+                reg_ok = (strstr(resp, "\"registered\":true") != NULL);
             }
             free(resp);
 
+            if (!reg_ok) {
+                const char *err = "{\"registered\":false,\"error\":\"daemon_register_failed\"}";
+                send_http(cc, 502, "Bad Gateway", "application/json", err, strlen(err));
+            } else {
             EnterCriticalSection(&g_srv.lock);
             detect_lan_ips();
             char host_l[128] = {0}, ips_json[640] = {0};
@@ -1055,6 +1166,7 @@ static void handle_client(SOCKET c, const char *peer_ip) {
                      "\"link_freq\":\"%s\",\"hostname\":\"%s\",\"port\":%u,\"scheme\":\"%s\",\"ips\":%s}",
                      node_id, use_med, use_freq, host_l, (unsigned)port, tls_on ? "https" : "http", ips_json);
             send_http(cc, 200, "OK", "application/json", out, strlen(out));
+            }
         } else if (strcmp(method, "POST") == 0 && strcmp(path, "/api/cancel") == 0) {
             char *resp = (char *)calloc(1, 1024);
             if (resp && g_srv.daemon_fn) {

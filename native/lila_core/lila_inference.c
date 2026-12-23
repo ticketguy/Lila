@@ -7,6 +7,8 @@
  */
 
 #include "lila_inference.h"
+#include "lila_transcript.h"
+#include "../lila_harness/lila_catalog.h"
 #include "lila_tls.h"
 #include "../lila_hal.h"
 
@@ -27,6 +29,7 @@
 /* 1. Shared JSON & <tool_call> Helpers                                      */
 /* ------------------------------------------------------------------------- */
 
+#ifndef _WIN32
 static size_t inf_json_escape(const char *src, char *dst, size_t cap) {
     if (!dst || cap == 0) return 0;
     if (!src) { dst[0] = '\0'; return 0; }
@@ -48,6 +51,7 @@ static size_t inf_json_escape(const char *src, char *dst, size_t cap) {
     dst[o] = '\0';
     return o;
 }
+#endif /* !_WIN32 */
 
 static int inf_hex_val(char c) {
     if (c >= '0' && c <= '9') return c - '0';
@@ -115,6 +119,7 @@ static int inf_json_get_string(const char *json, const char *key, char *out, siz
     return (*p == '"') ? 1 : (i > 0);
 }
 
+#ifndef _WIN32
 static int inf_json_get_int(const char *json, const char *key, int def_val) {
     if (!json || !key) return def_val;
     char pat[128];
@@ -130,6 +135,7 @@ static int inf_json_get_int(const char *json, const char *key, int def_val) {
     if ((*p >= '0' && *p <= '9') || *p == '-') return atoi(p);
     return def_val;
 }
+#endif /* !_WIN32 */
 
 /* Extracts up to LILA_INFER_MAX_TOOL_CALLS <tool_call>...</tool_call> blocks */
 static void extract_xml_tool_calls(char *text, LilaInferResult *res, uint64_t request_id) {
@@ -148,6 +154,7 @@ static void extract_xml_tool_calls(char *text, LilaInferResult *res, uint64_t re
 
         LilaInferToolCall *tc = &res->tool_calls[res->tool_call_count];
         memset(tc, 0, sizeof(*tc));
+        snprintf(tc->arguments, sizeof(tc->arguments), "%s", body);
         if (!inf_json_get_string(body, "tool", tc->tool, sizeof(tc->tool))) {
             (void)inf_json_get_string(body, "name", tc->tool, sizeof(tc->tool));
         }
@@ -418,7 +425,29 @@ typedef struct {
     int      timeout_sec;
     int      is_local;
     char     transient_ctx[2048];
+    char     family[16];   /* "openai_compat", "openai", "deepseek", "qwen" */
 } OpenAiCompatImpl;
+
+/* Classify an OpenAI-compatible endpoint so provider-specific behaviour
+ * (cache hints, reported provider name) stays accurate. DeepSeek and Qwen
+ * (DashScope compatible-mode) speak the same chat/tool protocol but use
+ * automatic prefix caching rather than OpenAI's prompt_cache_key. */
+static const char *oai_family_from_url(const char *url, const char *model) {
+    if (url) {
+        if (strstr(url, "deepseek")) return "deepseek";
+        if (strstr(url, "dashscope") || strstr(url, "aliyuncs.com") || strstr(url, "qwen")) return "qwen";
+        if (strstr(url, "googleapis.com")) return "gemini";
+        if (strstr(url, "api.openai.com") || strstr(url, "openai.azure.com")) return "openai";
+    }
+    if (model) {
+        if (strncmp(model, "deepseek", 8) == 0) return "deepseek";
+        if (strstr(model, "qwen") || strstr(model, "qwq")) return "qwen";
+        if (strstr(model, "gemini")) return "gemini";
+        if (strncmp(model, "gpt-", 4) == 0 || strncmp(model, "o1", 2) == 0 ||
+            strncmp(model, "o3", 2) == 0 || strncmp(model, "o4", 2) == 0) return "openai";
+    }
+    return "openai_compat";
+}
 
 static int parse_endpoint_url(const char *url, const char *endpoint_sfx, int *out_tls, char *out_host, size_t hcap, uint16_t *out_port, char *out_path, size_t pcap) {
     if (!url || !url[0] || !endpoint_sfx) return -1;
@@ -473,7 +502,8 @@ static void oai_vt_get_info(const LilaInference *inf, LilaInferInfo *out) {
     if (!out) return;
     memset(out, 0, sizeof(*out));
     const OpenAiCompatImpl *im = (const OpenAiCompatImpl *)inf->impl;
-    snprintf(out->provider, sizeof(out->provider), "openai_compat");
+    snprintf(out->provider, sizeof(out->provider), "%s",
+             (im && im->family[0]) ? im->family : "openai_compat");
     snprintf(out->engine_version, sizeof(out->engine_version), "1.0");
     if (!im) return;
     snprintf(out->model_name, sizeof(out->model_name), "%s", im->model);
@@ -680,6 +710,8 @@ typedef struct {
     size_t                text_len;
     uint64_t              t_first_tok;
     int                   is_chunked;
+    char                  err_body[256];
+    size_t                err_body_len;
 } SseParseState;
 
 static void parse_oai_sse_data(SseParseState *st, const char *data) {
@@ -755,15 +787,25 @@ static void on_oai_line(const char *line, void *ctx) {
         const char *dp = line + 5;
         while (*dp == ' ') dp++;
         parse_oai_sse_data(st, dp);
-    } else if (line[0] == '{' && st->text_len == 0) {
-        char *full = (char *)malloc(24576);
-        if (full && inf_json_get_string(line, "content", full, 24576) && full[0]) {
-            snprintf(st->res->text, st->res->text_cap, "%s", full);
-            st->text_len = strlen(st->res->text);
-            if (st->on_token) st->on_token(st->res->text, st->text_len, st->user_ctx);
-            stream_action_feed(&st->action_acc, st->res->text, st->text_len);
+    } else {
+        if (line[0] && st->err_body_len + 2 < sizeof(st->err_body)) {
+            for (const char *p = line; *p && st->err_body_len + 2 < sizeof(st->err_body); ++p) {
+                unsigned char ch = (unsigned char)*p;
+                st->err_body[st->err_body_len++] = (ch >= 0x20u && ch < 0x7fu) ? (char)ch : ' ';
+            }
+            st->err_body[st->err_body_len++] = ' ';
+            st->err_body[st->err_body_len] = '\0';
         }
-        free(full);
+        if (line[0] == '{' && st->text_len == 0) {
+            char *full = (char *)malloc(24576);
+            if (full && inf_json_get_string(line, "content", full, 24576) && full[0]) {
+                snprintf(st->res->text, st->res->text_cap, "%s", full);
+                st->text_len = strlen(st->res->text);
+                if (st->on_token) st->on_token(st->res->text, st->text_len, st->user_ctx);
+                stream_action_feed(&st->action_acc, st->res->text, st->text_len);
+            }
+            free(full);
+        }
     }
 }
 
@@ -787,6 +829,16 @@ static int build_oai_request_body(
     }
     if (params && params->max_new_tokens > 0) {
         o += (size_t)snprintf(out_buf + o, out_cap - o, ",\"max_tokens\":%u", params->max_new_tokens);
+    }
+    if (params && params->prompt_cache && params->cache_key && params->cache_key[0] &&
+        strcmp(im->family, "deepseek") != 0 && strcmp(im->family, "qwen") != 0 &&
+        strcmp(im->family, "gemini") != 0 && !strstr(im->host, "googleapis.com") &&
+        !strstr(im->model, "gemini")) {
+        /* OpenAI prompt-cache routing key. DeepSeek, Qwen, and Gemini do not
+           accept this field on chat/completions. */
+        char ekey[160];
+        inf_json_escape(params->cache_key, ekey, sizeof(ekey));
+        o += (size_t)snprintf(out_buf + o, out_cap - o, ",\"prompt_cache_key\":\"%s\"", ekey);
     }
     o += (size_t)snprintf(out_buf + o, out_cap - o, ",\"messages\":[");
 
@@ -820,8 +872,26 @@ static int build_oai_request_body(
     }
     o += (size_t)snprintf(out_buf + o, out_cap - o, "\"}");
 
-    /* Conversation history */
-    if (ctx) {
+    /* Conversation history.
+       Native path: when the caller supplies the typed transcript (real
+       assistant tool_calls + role:"tool" results), render it as native
+       OpenAI messages. Otherwise fall back to plain user/assistant turns. */
+    if (params && params->transcript && params->transcript->count > 0) {
+        char *trj = (char *)malloc(262144);
+        if (trj) {
+            int tl = lila_transcript_render_openai(params->transcript, trj, 262144);
+            if (tl > 2 && trj[0] == '[') {
+                /* trj is "[ ... ]"; splice its inner content after our system message. */
+                const char *inner = trj + 1;
+                size_t ilen = strlen(inner);
+                if (ilen > 0 && inner[ilen - 1] == ']') ilen--;
+                if (ilen > 0) {
+                    o += (size_t)snprintf(out_buf + o, out_cap - o, ",%.*s", (int)ilen, inner);
+                }
+            }
+            free(trj);
+        }
+    } else if (ctx) {
         for (int i = 0; i < ctx->count && o + 4096 < out_cap; ++i) {
             inf_json_escape(ctx->turns[i].text, esc, 16384);
             o += (size_t)snprintf(out_buf + o, out_cap - o,
@@ -842,46 +912,16 @@ static int build_oai_request_body(
         o += (size_t)snprintf(out_buf + o, out_cap - o, ",{\"role\":\"user\",\"content\":\"%s\"}]", esc);
     }
 
-    /* OpenAI tools schema */
+    /* OpenAI tools schema: rendered from the single tool catalog */
     if (!params || params->enable_tools) {
-        o += (size_t)snprintf(out_buf + o, out_cap - o,
-            ",\"tools\":["
-            "{\"type\":\"function\",\"function\":{\"name\":\"task_plan\",\"description\":\"Declare one sequential task step before any action; target=step description, content=concrete observable expected outcome.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}}}, "
-            "{\"type\":\"function\",\"function\":{\"name\":\"task_verify\",\"description\":\"Verify the active planned step against the latest evidence; target=one-based step number, content=PASS: specific observed evidence or FAIL: reason. Call alone, not with another action.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}}}, "
-            "{\"type\":\"function\",\"function\":{\"name\":\"host_control\",\"description\":\"Control host OS windows, media, volume, or brightness (target=minimize_window|maximize_window|close_window|swap_window|list_windows|focus_window|volume_set|volume_up|volume_down|volume_mute|media_next|media_prev|media_play_pause|brightness_set|brightness_up|brightness_down, content=window title or 0-100).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"host_open\",\"description\":\"Open a host OS app (e.g. 'explorer', 'notepad', 'calc'), URL, or file path on the user's machine.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"ui_tree\",\"description\":\"Inspect the live UI accessibility/window tree of the foreground or target window (target=foreground|uia|<window_title>), returning JSON elements {role,name,x,y,w,h} for precise clicking and verification.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"screen_observe\",\"description\":\"Capture the live host screen (target=full or window:<title>) so you can visually see what is on screen and verify actions.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"device_act\",\"description\":\"Perform a safe gated OS or paired-device action (target=local:click|local:double_click|local:right_click|local:move|local:drag|local:type|local:key|local:scroll|local:invoke|local:uia_scroll|local:clipboard_set|local:clipboard_get|local:batch|<device_id>:<action>, content=x,y,text, x1,y1,x2,y2 for drag, or pipe-separated sequence for local:batch e.g. 'focus:Brave | wait:100 | key:Ctrl+t | wait:80 | type:youtube.com | key:Enter'). Prefer local:batch for multi-step UI sequences instead of 1 micro-action per turn. Respects dry-run preview, Double-Esc kill switch, and human input priority.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"host_files\",\"description\":\"Search user folders (Downloads, Desktop, Documents, Pictures, Videos, Music) recursively or any custom path/drive (e.g. C:\\\\Workstation) for files/images (target=path or filename query, content=optional 'attach').\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"web_search\",\"description\":\"Search the live web and return top results.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"web_fetch\",\"description\":\"Fetch and extract text from an http:// or https:// URL.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"ui_control\",\"description\":\"Control the Lila Island UI and Phone Companion (target=summon|dismiss|tuck|untuck|close_drawer|toast|focus_tab|mute|unmute|start_highlight|highlight_region|annotate|set_theme|set_palette|new_chat|send_to_companion|send_file_to_companion; content=message, tab system|hub|devices|capabilities|harness|tasks, region, 'x,y,w,h|label' for annotate 'Show me' teaching overlay, theme auto|dark|light, palette sandstone|turquoise|dahlia|burgundy|magnolia|mossy, message text, or PC file path to send to Phone Companion).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"devices_inspect\",\"description\":\"Inspect live host hardware, thermals, fans, battery, components, and all connected LilaHub devices.\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"host_processes\",\"description\":\"List top running processes on the host OS.\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"hub_cmd\",\"description\":\"Send a command to a paired device via LilaHub.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"device_sense\",\"description\":\"Use local PC or connected device camera as external eyes, speakers as mouth, or mic as ears (target=eyes:local|eyes:phone|eyes:phone_live|eyes:phone_stop|mouth:local|mouth:phone|ears:local|ears:phone|list, content=text to speak for mouth:*).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"artifact_create\",\"description\":\"Save a finished deliverable artifact for the user to open on Windows.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"sentinel_triage\",\"description\":\"Inspect live host CPU, RAM, disk, and health telemetry.\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"capabilities_list\",\"description\":\"List all active and available C11 capabilities and tools.\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"file_read\",\"description\":\"Read a local file.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"file_list\",\"description\":\"List files in a directory.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"file_search\",\"description\":\"Search workspace files for text (content) or list files (target dir).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}}}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"file_edit\",\"description\":\"Edit a workspace file using old\\n<<<REPLACE>>>\\nnew in content (requires owner approval).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"schedule_task\",\"description\":\"Schedule a background autonomous task (target=reminder|health_watch|file_watch|device_watch, content=target_or_message).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"skill_author\",\"description\":\"Skill Book: author and sandbox-verify a new reusable Python/sh skill (target=name or name:sh, content=script supporting --self-test).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"skill_run\",\"description\":\"Run a sandbox-verified skill (target=name for sandbox, or target=name@host to promote & run natively on the host OS device, content=optional arg).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"harness_diagnose\",\"description\":\"Inspect recent before/after change journal, verified skills, and live action status to diagnose root causes of any failure.\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"skill_list\",\"description\":\"List the Skill Book protocol rules and all verified dynamic skills.\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"subagent_spawn\",\"description\":\"Spawn a background C11 harness subagent (target=role name, content=task prompt). Returns subagent id immediately.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"subagent_status\",\"description\":\"Check status and result of a spawned subagent (target=subagent id like sa_1).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"subagent_list\",\"description\":\"List all spawned C11 harness subagents and their statuses.\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"subagent_wait\",\"description\":\"Wait for one or all active background subagents to finish or block and return their verified results/questions (target=subagent_id or 'all', content=optional timeout_ms).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"ask_user\",\"description\":\"Pause and ask the user a clear clarifying question when blocked, an OS/app handler is not configured, or multiple approaches exist (target=question, content=optional comma-separated options).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"sensa_media\",\"description\":\"Inspect audio/video/image media file or URL using Sensa media kernels.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"sandbox_write\",\"description\":\"Write a file inside Lila's isolated sandbox directory (only for coding, building apps/games, skill authoring, or quarantining untrusted downloads).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"sandbox_run\",\"description\":\"Run a command inside Lila's isolated sandbox directory (only for testing code, verifying builds, or security-scanning untrusted downloads — never for opening PC apps/files).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}}"
-            "]");
+        char *tools_json = (char *)malloc(131072);
+        if (tools_json) {
+            int tl = lila_catalog_render_openai_all(tools_json, 131072);
+            if (tl > 0) {
+                o += (size_t)snprintf(out_buf + o, out_cap - o, ",\"tools\":%s", tools_json);
+            }
+            free(tools_json);
+        }
     }
 
     o += (size_t)snprintf(out_buf + o, out_cap - o, "}");
@@ -983,7 +1023,11 @@ static int oai_vt_chat(
         snprintf(out_res->finish_reason, sizeof(out_res->finish_reason), "cancelled");
     }
     if (http_status >= 400 || http_status == 0) {
-        snprintf(out_res->error, sizeof(out_res->error), "http_status_%d", http_status);
+        if (st->err_body[0]) {
+            snprintf(out_res->error, sizeof(out_res->error), "http_status_%d: %.100s", http_status, st->err_body);
+        } else {
+            snprintf(out_res->error, sizeof(out_res->error), "http_status_%d", http_status);
+        }
         free(st);
         return -1;
     }
@@ -992,6 +1036,8 @@ static int oai_vt_chat(
     for (int i = 0; i < LILA_INFER_MAX_TOOL_CALLS; ++i) {
         if (!st->tacc[i].name[0]) continue;
         LilaInferToolCall *tc = &out_res->tool_calls[out_res->tool_call_count];
+        memset(tc, 0, sizeof(*tc));
+        snprintf(tc->arguments, sizeof(tc->arguments), "%.4095s", st->tacc[i].args);
         snprintf(tc->tool, sizeof(tc->tool), "%s", st->tacc[i].name);
         if (st->tacc[i].id[0]) {
             snprintf(tc->call_id, sizeof(tc->call_id), "%s", st->tacc[i].id);
@@ -1062,6 +1108,7 @@ LilaInference *lila_infer_open_openai_compat(const LilaOpenAiCompatConfig *cfg, 
     if (cfg->api_key && cfg->api_key[0]) snprintf(im->api_key, sizeof(im->api_key), "%s", cfg->api_key);
     im->timeout_sec = (cfg->timeout_sec > 0) ? cfg->timeout_sec : 120;
     im->is_local = (strcmp(im->host, "127.0.0.1") == 0 || strcmp(im->host, "localhost") == 0 || strcmp(im->host, "::1") == 0);
+    snprintf(im->family, sizeof(im->family), "%s", oai_family_from_url(cfg->base_url, cfg->model));
 
     inf->vt = &k_oai_vt;
     inf->impl = im;
@@ -1232,15 +1279,63 @@ static int build_ant_request_body(
         im->model, max_tok, params ? params->temperature : 0.55f);
 
     inf_json_escape(lila_personality_system_prompt(), esc, 16384);
-    o += (size_t)snprintf(out_buf + o, out_cap - o, ",\"system\":\"%s", esc);
-    if (im->transient_ctx[0]) {
-        inf_json_escape(im->transient_ctx, esc, 16384);
-        o += (size_t)snprintf(out_buf + o, out_cap - o, "\\n\\n%s", esc);
+    /* Anthropic prompt caching: send system as a text block array with an
+       ephemeral cache marker on the stable prefix. */
+    char sys_extra[4096];
+    sys_extra[0] = '\0';
+    if (params && params->transcript) {
+        for (int ti = 0; ti < params->transcript->count; ++ti) {
+            const LilaTranscriptMsg *tm = lila_transcript_get(params->transcript, ti);
+            if (tm && tm->kind == LILA_MSG_SYSTEM && tm->text && tm->text[0]) {
+                size_t cur = strlen(sys_extra);
+                snprintf(sys_extra + cur, sizeof(sys_extra) - cur, "%s%.1800s",
+                         cur ? "\n\n" : "", tm->text);
+            }
+        }
     }
-    o += (size_t)snprintf(out_buf + o, out_cap - o, "\",\"messages\":[");
+    if (params && params->prompt_cache) {
+        o += (size_t)snprintf(out_buf + o, out_cap - o,
+            ",\"system\":[{\"type\":\"text\",\"text\":\"%s", esc);
+        if (im->transient_ctx[0]) {
+            inf_json_escape(im->transient_ctx, esc, 16384);
+            o += (size_t)snprintf(out_buf + o, out_cap - o, "\\n\\n%s", esc);
+        }
+        if (sys_extra[0]) {
+            inf_json_escape(sys_extra, esc, 16384);
+            o += (size_t)snprintf(out_buf + o, out_cap - o, "\\n\\n%s", esc);
+        }
+        o += (size_t)snprintf(out_buf + o, out_cap - o,
+            "\",\"cache_control\":{\"type\":\"ephemeral\"}}],\"messages\":[");
+    } else {
+        o += (size_t)snprintf(out_buf + o, out_cap - o, ",\"system\":\"%s", esc);
+        if (im->transient_ctx[0]) {
+            inf_json_escape(im->transient_ctx, esc, 16384);
+            o += (size_t)snprintf(out_buf + o, out_cap - o, "\\n\\n%s", esc);
+        }
+        if (sys_extra[0]) {
+            inf_json_escape(sys_extra, esc, 16384);
+            o += (size_t)snprintf(out_buf + o, out_cap - o, "\\n\\n%s", esc);
+        }
+        o += (size_t)snprintf(out_buf + o, out_cap - o, "\",\"messages\":[");
+    }
 
     int first = 1;
-    if (ctx) {
+    if (params && params->transcript && params->transcript->count > 0) {
+        char *trj = (char *)malloc(262144);
+        if (trj) {
+            int tl = lila_transcript_render_anthropic(params->transcript, trj, 262144);
+            if (tl > 2 && trj[0] == '[') {
+                const char *inner = trj + 1;
+                size_t ilen = strlen(inner);
+                if (ilen > 0 && inner[ilen - 1] == ']') ilen--;
+                if (ilen > 0) {
+                    o += (size_t)snprintf(out_buf + o, out_cap - o, "%.*s", (int)ilen, inner);
+                    first = 0;
+                }
+            }
+            free(trj);
+        }
+    } else if (ctx) {
         for (int i = 0; i < ctx->count && o + 4096 < out_cap; ++i) {
             inf_json_escape(ctx->turns[i].text, esc, 16384);
             o += (size_t)snprintf(out_buf + o, out_cap - o,
@@ -1263,44 +1358,14 @@ static int build_ant_request_body(
     }
 
     if (!params || params->enable_tools) {
-        o += (size_t)snprintf(out_buf + o, out_cap - o,
-            ",\"tools\":["
-            "{\"name\":\"task_plan\",\"description\":\"Declare one sequential task step before any action; target=step description, content=concrete observable expected outcome.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}}, "
-            "{\"name\":\"task_verify\",\"description\":\"Verify the active planned step against fresh evidence; target=one-based step number, content=PASS: specific observed evidence or FAIL: reason. Call alone, not with another action.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}}, "
-            "{\"name\":\"sandbox_write\",\"description\":\"Write a file inside Lila's isolated sandbox directory.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}},"
-            "{\"name\":\"sandbox_run\",\"description\":\"Run a command inside Lila's isolated sandbox directory.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
-            "{\"name\":\"artifact_create\",\"description\":\"Save a finished deliverable artifact for the user to open on Windows.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}},"
-            "{\"name\":\"sentinel_triage\",\"description\":\"Inspect live host CPU, RAM, disk, and health telemetry.\",\"input_schema\":{\"type\":\"object\",\"properties\":{}}},"
-            "{\"name\":\"file_read\",\"description\":\"Read a local file.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
-            "{\"name\":\"file_list\",\"description\":\"List files in a directory.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
-            "{\"name\":\"hub_cmd\",\"description\":\"Send a command to a paired device via LilaHub.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
-            "{\"name\":\"host_open\",\"description\":\"Open a host OS app (e.g. 'explorer', 'notepad', 'calc'), URL, or file path on the user's machine.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
-            "{\"name\":\"host_processes\",\"description\":\"List top running processes on the host OS.\",\"input_schema\":{\"type\":\"object\",\"properties\":{}}},"
-            "{\"name\":\"web_search\",\"description\":\"Search the live web and return top results.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
-            "{\"name\":\"web_fetch\",\"description\":\"Fetch and extract text from an http:// or https:// URL.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
-            "{\"name\":\"capabilities_list\",\"description\":\"List all active and available C11 capabilities and tools.\",\"input_schema\":{\"type\":\"object\",\"properties\":{}}},"
-            "{\"name\":\"devices_inspect\",\"description\":\"Inspect live host hardware, thermals, fans, battery, components, and all connected LilaHub devices.\",\"input_schema\":{\"type\":\"object\",\"properties\":{}}},"
-            "{\"name\":\"file_search\",\"description\":\"Search workspace files for text (content) or list files (target dir).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}}}},"
-            "{\"name\":\"file_edit\",\"description\":\"Edit a workspace file using old\\n<<<REPLACE>>>\\nnew in content (requires owner approval).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}},"
-            "{\"name\":\"schedule_task\",\"description\":\"Schedule a background autonomous task (target=reminder|health_watch|file_watch|device_watch, content=target_or_message).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}},"
-            "{\"name\":\"ui_control\",\"description\":\"Control the Lila Island UI and Phone Companion (target=summon|dismiss|tuck|untuck|close_drawer|toast|focus_tab|mute|unmute|start_highlight|highlight_region|annotate|set_theme|set_palette|new_chat|send_to_companion|send_file_to_companion; content=message, tab system|hub|devices|capabilities|harness|tasks, region, 'x,y,w,h|label' for annotate 'Show me' teaching overlay, theme auto|dark|light, palette sandstone|turquoise|dahlia|burgundy|magnolia|mossy, message text, or PC file path to send to Phone Companion).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
-            "{\"name\":\"device_act\",\"description\":\"Perform a safe gated OS or paired-device action (target=local:click|local:double_click|local:right_click|local:move|local:drag|local:type|local:key|local:scroll|local:invoke|local:uia_scroll|local:clipboard_set|local:clipboard_get|local:batch|<device_id>:<action>, content=x,y,text, x1,y1,x2,y2 for drag, or pipe-separated sequence for local:batch e.g. 'focus:Brave | wait:100 | key:Ctrl+t | wait:80 | type:youtube.com | key:Enter'). Prefer local:batch for multi-step UI sequences instead of 1 micro-action per turn. Respects dry-run preview, Double-Esc kill switch, and human input priority.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
-            "{\"name\":\"skill_author\",\"description\":\"Skill Book: author and sandbox-verify a new reusable Python/sh skill (target=name or name:sh, content=script supporting --self-test).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}},"
-            "{\"name\":\"skill_run\",\"description\":\"Run a sandbox-verified skill (target=name for sandbox, or target=name@host to promote & run natively on the host OS device, content=optional arg).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
-            "{\"name\":\"harness_diagnose\",\"description\":\"Inspect recent before/after change journal, verified skills, and live action status to diagnose root causes of any failure.\",\"input_schema\":{\"type\":\"object\",\"properties\":{}}},"
-            "{\"name\":\"skill_list\",\"description\":\"List the Skill Book protocol rules and all verified dynamic skills.\",\"input_schema\":{\"type\":\"object\",\"properties\":{}}},"
-            "{\"name\":\"host_files\",\"description\":\"Search user folders (Downloads, Desktop, Documents, Pictures, Videos, Music) recursively or any custom path/drive (e.g. C:\\\\Workstation) for files/images (target=path or filename query, content=optional 'attach').\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
-            "{\"name\":\"host_control\",\"description\":\"Control host OS windows, media, volume, or brightness (target=minimize_window|maximize_window|close_window|swap_window|list_windows|focus_window|volume_set|volume_up|volume_down|volume_mute|media_next|media_prev|media_play_pause|brightness_set|brightness_up|brightness_down, content=window title or 0-100).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
-            "{\"name\":\"screen_observe\",\"description\":\"Capture the live host screen (target=full or window:<title>) so you can visually see what is on screen and verify actions.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
-            "{\"name\":\"ui_tree\",\"description\":\"Inspect the live UI accessibility/window tree of the foreground or target window (target=foreground|uia|<window_title>), returning JSON elements {role,name,x,y,w,h} for precise clicking and verification.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
-            "{\"name\":\"subagent_spawn\",\"description\":\"Spawn a background C11 harness subagent (target=role name, content=task prompt). Returns subagent id immediately.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}},"
-            "{\"name\":\"subagent_status\",\"description\":\"Check status and result of a spawned subagent (target=subagent id like sa_1).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
-            "{\"name\":\"subagent_list\",\"description\":\"List all spawned C11 harness subagents and their statuses.\",\"input_schema\":{\"type\":\"object\",\"properties\":{}}},"
-            "{\"name\":\"subagent_wait\",\"description\":\"Wait for one or all active background subagents to finish or block and return their verified results/questions (target=subagent_id or 'all', content=optional timeout_ms).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
-            "{\"name\":\"ask_user\",\"description\":\"Pause and ask the user a clear clarifying question when blocked, an OS/app handler is not configured, or multiple approaches exist (target=question, content=optional comma-separated options).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
-            "{\"name\":\"sensa_media\",\"description\":\"Inspect audio/video/image media file or URL using Sensa media kernels.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
-            "{\"name\":\"device_sense\",\"description\":\"Use local PC or connected device camera as external eyes, speakers as mouth, or mic as ears (target=eyes:local|eyes:phone|eyes:phone_live|eyes:phone_stop|mouth:local|mouth:phone|ears:local|ears:phone|list, content=text to speak for mouth:*).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}"
-            "]");
+        char *tools_json = (char *)malloc(131072);
+        if (tools_json) {
+            int tl = lila_catalog_render_anthropic_all(tools_json, 131072);
+            if (tl > 0) {
+                o += (size_t)snprintf(out_buf + o, out_cap - o, ",\"tools\":%s", tools_json);
+            }
+            free(tools_json);
+        }
     }
 
     o += (size_t)snprintf(out_buf + o, out_cap - o, "}");
@@ -1412,6 +1477,8 @@ static int ant_vt_chat(
     for (int i = 0; i < LILA_INFER_MAX_TOOL_CALLS; ++i) {
         if (!st->tacc[i].name[0]) continue;
         LilaInferToolCall *tc = &out_res->tool_calls[out_res->tool_call_count];
+        memset(tc, 0, sizeof(*tc));
+        snprintf(tc->arguments, sizeof(tc->arguments), "%.4095s", st->tacc[i].args);
         snprintf(tc->tool, sizeof(tc->tool), "%s", st->tacc[i].name);
         if (st->tacc[i].id[0]) {
             snprintf(tc->call_id, sizeof(tc->call_id), "%s", st->tacc[i].id);

@@ -67,6 +67,10 @@ const char *lila_failure_kind_name(LilaFailureKind f) {
         case LILA_FAIL_UNCONFIGURED_HANDLER: return "unconfigured_handler";
         case LILA_FAIL_NO_PROGRESS:          return "no_progress";
         case LILA_FAIL_BUDGET_EXHAUSTED:     return "budget_exhausted";
+        case LILA_FAIL_POLICY_DENIED:        return "policy_denied";
+        case LILA_FAIL_TIMEOUT:              return "timeout";
+        case LILA_FAIL_INVALID_ARGS:         return "invalid_args";
+        case LILA_FAIL_NOT_FOUND:            return "not_found";
         default:                             return "unknown";
     }
 }
@@ -87,11 +91,13 @@ void lila_agent_task_init(
     t->last_failure = LILA_FAIL_NONE;
     t->next_action_id = 1u;
     t->max_rounds = 24u;
+    t->hard_max_rounds = 48u;
+    t->max_tokens = 0u;
     t->max_recoveries = 8u;
     t->started_ms = now_ms;
     t->deadline_ms = now_ms + 180000u;
     safe_copy(t->phase_label, sizeof(t->phase_label),
-              (mode == LILA_EXEC_PLANNED) ? "Planning task" : "Analyzing objective");
+              (mode == LILA_EXEC_PLANNED) ? "Thinking" : "Analyzing objective");
 }
 
 int lila_agent_task_add_step(
@@ -144,6 +150,40 @@ uint64_t lila_agent_task_begin_action(
     } else {
         t->repeated_action_streak = 0;
     }
+    /* Cycle detection: hash (tool,target,content) into a small ring. A digest
+       that recurs after an intervening different action is a cycle, not just
+       an adjacent repeat. */
+    {
+        uint64_t dh = 14695981039346656037ULL;
+        const char *parts[3] = { tool, target ? target : "", content ? content : "" };
+        for (int pi = 0; pi < 3; ++pi) {
+            for (const unsigned char *q = (const unsigned char *)parts[pi]; *q; ++q) {
+                dh ^= (uint64_t)(*q);
+                dh *= 1099511628211ULL;
+            }
+            dh ^= 0x1fULL;
+            dh *= 1099511628211ULL;
+        }
+        int seen = 0;
+        for (unsigned i = 0; i < t->digest_count; ++i) {
+            if (t->action_digests[i] == dh) { seen = 1; break; }
+        }
+        if (seen) {
+            /* A recurrence is a cycle only after a different action intervened;
+               adjacent identical repeats are handled by repeated_action_streak. */
+            int adjacent_repeat = (strcmp(t->last_action.tool, tool) == 0 &&
+                strncmp(t->last_action.target, target ? target : "", sizeof(t->last_action.target) - 1) == 0 &&
+                strncmp(t->last_action.content, content ? content : "", sizeof(t->last_action.content) - 1) == 0);
+            if (!adjacent_repeat) {
+                t->cycle_detected = 1;
+                t->repeated_action_streak += 3u;
+            }
+        } else {
+            t->action_digests[t->digest_pos] = dh;
+            t->digest_pos = (t->digest_pos + 1u) % 8u;
+            if (t->digest_count < 8u) t->digest_count++;
+        }
+    }
 
     memset(&t->last_action, 0, sizeof(t->last_action));
     t->last_action.action_id = aid;
@@ -165,6 +205,7 @@ uint64_t lila_agent_task_begin_action(
     t->post_act_frame_seen = 0;
     t->verified_after_last_act = 0;
     t->completion_verified = 0;
+    t->independent_evidence = 0;
     t->state = LILA_AGENT_ACTING;
 
     if (strcmp(tool, "host_control") == 0) {
@@ -206,6 +247,38 @@ int lila_agent_task_verify_step(
         safe_copy(t->phase_label, sizeof(t->phase_label), "Fresh post-action evidence required");
         return -2;
     }
+    if (passed && t->require_independent_evidence && !t->independent_evidence && !step->requires_ui_frame) {
+        t->state = LILA_AGENT_VERIFYING;
+        t->completion_verified = 0;
+        safe_copy(t->phase_label, sizeof(t->phase_label),
+                  "Independent evidence required before marking step verified");
+        return -3;
+    }
+    /* Declared postcondition: a step's expected_outcome may carry a literal
+       "postcondition:<substring>" token; the fresh observation evidence must
+       contain that substring for the model's PASS claim to be accepted. */
+    if (passed) {
+        const char *pc = strstr(step->expected_outcome, "postcondition:");
+        if (pc) {
+            pc += 14;
+            char want[96] = {0};
+            size_t wl = 0;
+            while (pc[wl] && pc[wl] != ' ' && pc[wl] != '\n' && pc[wl] != '\r' && pc[wl] != '\t' &&
+                   pc[wl] != ';' && pc[wl] != ',' && wl + 1 < sizeof(want)) {
+                want[wl] = pc[wl];
+                wl++;
+            }
+            want[wl] = '\0';
+            const char *hay = t->last_obs.evidence[0] ? t->last_obs.evidence : evidence;
+            if (want[0] && (!hay || strstr(hay, want) == NULL)) {
+                t->state = LILA_AGENT_VERIFYING;
+                t->completion_verified = 0;
+                snprintf(t->phase_label, sizeof(t->phase_label),
+                         "Postcondition not observed in fresh evidence: %.60s", want);
+                return -4;
+            }
+        }
+    }
     if (!passed) {
         step->retries++;
         t->last_failure = LILA_FAIL_UNEXPECTED_STATE;
@@ -216,9 +289,17 @@ int lila_agent_task_verify_step(
     }
     safe_copy(step->verification_evidence, sizeof(step->verification_evidence), evidence);
     step->status = 2;
+    t->independent_evidence = 0;
     t->last_failure = LILA_FAIL_NONE;
     t->no_progress_streak = 0;
+    t->cycle_detected = 0;
+    t->repeated_action_streak = 0;
     t->current_step++;
+    if (t->max_rounds > 0 && t->round + 4u >= t->max_rounds &&
+        t->max_rounds + 8u <= t->hard_max_rounds) {
+        t->max_rounds += 8u;
+        t->round_extensions++;
+    }
     if (t->current_step < t->step_count) {
         t->steps[t->current_step].status = 1;
         t->state = LILA_AGENT_PLANNING;
@@ -231,6 +312,30 @@ int lila_agent_task_verify_step(
     return 1;
 }
 
+/* Extract a JSON string field's value from a flat JSON object. */
+static int json_field(const char *json, const char *key, char *out, size_t cap) {
+    if (!json || !key || !out || cap == 0) return 0;
+    out[0] = '\0';
+    char pat[64];
+    snprintf(pat, sizeof(pat), "\"%s\"", key);
+    const char *p = strstr(json, pat);
+    if (!p) return 0;
+    p += strlen(pat);
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+    if (*p != ':') return 0;
+    p++;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+    if (*p != '"') return 0;
+    p++;
+    size_t o = 0;
+    while (*p && *p != '"' && o + 1 < cap) {
+        if (*p == '\\' && p[1]) p++;
+        out[o++] = *p++;
+    }
+    out[o] = '\0';
+    return 1;
+}
+
 LilaFailureKind lila_agent_task_classify_failure(int ok, const char *evidence) {
     const char *ev = evidence ? evidence : "";
     if (strstr(ev, "focus_is_lila_chat") != NULL) {
@@ -239,7 +344,8 @@ LilaFailureKind lila_agent_task_classify_failure(int ok, const char *evidence) {
     if (strstr(ev, "ShellExecuteW_failed") != NULL ||
         strstr(ev, "not_configured") != NULL ||
         strstr(ev, "no_handler") != NULL ||
-        strstr(ev, "use_host_open_for_os_apps") != NULL) {
+        strstr(ev, "use_host_open_for_os_apps") != NULL ||
+        strstr(ev, "unsupported_tool") != NULL) {
         return LILA_FAIL_UNCONFIGURED_HANDLER;
     }
     if (strstr(ev, "blocked_human_or_kill_switch") != NULL ||
@@ -250,10 +356,113 @@ LilaFailureKind lila_agent_task_classify_failure(int ok, const char *evidence) {
     if (strstr(ev, "screen_changed=false") != NULL) {
         return LILA_FAIL_NO_SCREEN_CHANGE;
     }
+    if (strstr(ev, "approval_pending") != NULL || strstr(ev, "approval_required") != NULL) {
+        return LILA_FAIL_POLICY_DENIED;
+    }
+    /* Structured error codes from the tool ABI / registry. */
+    if (strstr(ev, "denied_by_policy") != NULL || strstr(ev, "denied_by_profile") != NULL ||
+        strstr(ev, "role_not_permitted") != NULL || strstr(ev, "policy_denied") != NULL ||
+        strstr(ev, "approval_rejected") != NULL || strstr(ev, "approval_timeout") != NULL) {
+        return LILA_FAIL_POLICY_DENIED;
+    }
+    if (strstr(ev, "invalid_args") != NULL || strstr(ev, "missing_required") != NULL ||
+        strstr(ev, "type_mismatch") != NULL) {
+        return LILA_FAIL_INVALID_ARGS;
+    }
+    if (strstr(ev, "timed_out") != NULL || strstr(ev, "\"timed_out\":true") != NULL ||
+        strstr(ev, "\"timeout\":true") != NULL) {
+        return LILA_FAIL_TIMEOUT;
+    }
+    if (strstr(ev, "not_found") != NULL || strstr(ev, "cannot open") != NULL ||
+        strstr(ev, "no such file") != NULL || strstr(ev, "file_read_error") != NULL) {
+        return LILA_FAIL_NOT_FOUND;
+    }
     if (!ok) {
         return LILA_FAIL_ACTION_ERROR;
     }
     return LILA_FAIL_NONE;
+}
+
+LilaFailureKind lila_agent_task_classify_result(const char *result_json, int rc) {
+    const char *r = result_json ? result_json : "";
+    char err[96] = {0}, status[48] = {0};
+    int ok = -1;
+    if (json_field(r, "error", err, sizeof(err)) && err[0]) {
+        /* Map the structured error code without relying on prose. */
+        if (strncmp(err, "denied", 6) == 0 || strcmp(err, "policy_denied") == 0 ||
+            strcmp(err, "role_not_permitted") == 0 || strcmp(err, "approval_required") == 0 ||
+            strcmp(err, "approval_rejected") == 0 || strcmp(err, "approval_timeout") == 0) {
+            return LILA_FAIL_POLICY_DENIED;
+        }
+        if (strcmp(err, "invalid_args") == 0) return LILA_FAIL_INVALID_ARGS;
+        if (strcmp(err, "unknown_tool") == 0 || strcmp(err, "no_handler") == 0 ||
+            strcmp(err, "unimplemented") == 0) return LILA_FAIL_UNCONFIGURED_HANDLER;
+        if (strstr(err, "timeout") != NULL || strstr(err, "timed_out") != NULL) return LILA_FAIL_TIMEOUT;
+        if (strstr(err, "not_found") != NULL || strstr(err, "no_such") != NULL) return LILA_FAIL_NOT_FOUND;
+        if (strstr(err, "transient") != NULL || strstr(err, "daemon_unavailable") != NULL ||
+            strstr(err, "busy") != NULL) return LILA_FAIL_TRANSIENT_ENV;
+        if (strcmp(err, "out_of_memory") == 0) return LILA_FAIL_TRANSIENT_ENV;
+        return LILA_FAIL_ACTION_ERROR;
+    }
+    if (json_field(r, "status", status, sizeof(status)) && status[0]) {
+        if (strcmp(status, "approval_pending") == 0) return LILA_FAIL_POLICY_DENIED;
+        if (strcmp(status, "denied") == 0) return LILA_FAIL_POLICY_DENIED;
+        if (strcmp(status, "failed") == 0) return LILA_FAIL_ACTION_ERROR;
+        if (strcmp(status, "timed_out") == 0) return LILA_FAIL_TIMEOUT;
+    }
+    if (strstr(r, "\"timed_out\":true") != NULL) return LILA_FAIL_TIMEOUT;
+    if (strstr(r, "\"ok\":false") != NULL) {
+        /* Fall back to the legacy substring taxonomy for ok:false payloads. */
+        LilaFailureKind fk = lila_agent_task_classify_failure(0, r);
+        return fk == LILA_FAIL_NONE ? LILA_FAIL_ACTION_ERROR : fk;
+    }
+    if (strstr(r, "\"ok\":true") != NULL) {
+        (void)ok;
+        return LILA_FAIL_NONE;
+    }
+    if (rc != 0) return LILA_FAIL_ACTION_ERROR;
+    return LILA_FAIL_NONE;
+}
+
+void lila_agent_task_set_budget(LilaAgentTask *t, unsigned max_rounds,
+                                uint64_t max_tokens, uint64_t max_wall_ms,
+                                uint64_t now_ms) {
+    if (!t) return;
+    if (max_rounds > 0) {
+        t->max_rounds = max_rounds;
+        if (t->hard_max_rounds < max_rounds + 8u) t->hard_max_rounds = max_rounds + 8u;
+    }
+    t->max_tokens = max_tokens;
+    if (max_wall_ms > 0) t->deadline_ms = now_ms + max_wall_ms;
+}
+
+void lila_agent_task_add_tokens(LilaAgentTask *t, uint64_t tokens) {
+    if (t) t->tokens_used += tokens;
+}
+
+int lila_agent_task_budget_exhausted(LilaAgentTask *t, uint64_t now_ms) {
+    if (!t) return 1;
+    if (t->deadline_ms > 0 && now_ms > t->deadline_ms) return 1;
+    if (t->max_rounds > 0 && t->round + 1u >= t->max_rounds) return 1;
+    if (t->max_tokens > 0 && t->tokens_used >= t->max_tokens) return 1;
+    return 0;
+}
+
+void lila_agent_task_note_progress(LilaAgentTask *t, uint64_t now_ms) {
+    if (!t) return;
+    /* A verified step is real progress: clear cycle state and adaptively
+       extend the round budget when it is close to spent, up to the hard cap. */
+    t->cycle_detected = 0;
+    t->repeated_action_streak = 0;
+    t->no_progress_streak = 0;
+    if (t->max_rounds > 0 && t->round + 4u >= t->max_rounds &&
+        t->max_rounds + 8u <= t->hard_max_rounds) {
+        t->max_rounds += 8u;
+        t->round_extensions++;
+    }
+    if (t->deadline_ms > 0 && now_ms + 30000u > t->deadline_ms) {
+        t->deadline_ms = now_ms + 120000u;
+    }
 }
 
 LilaLoopDecision lila_agent_task_observe_and_evaluate(
@@ -283,13 +492,18 @@ LilaLoopDecision lila_agent_task_observe_and_evaluate(
         : lila_agent_task_classify_failure(obs->ok, obs->evidence);
     t->last_failure = fk;
 
-    if ((t->deadline_ms > 0 && now_ms > t->deadline_ms) ||
-        (t->max_rounds > 0 && t->round + 1u >= t->max_rounds)) {
+    if (lila_agent_task_budget_exhausted(t, now_ms)) {
         t->last_failure = LILA_FAIL_BUDGET_EXHAUSTED;
         t->state = LILA_AGENT_BLOCKED;
         safe_copy(t->phase_label, sizeof(t->phase_label), "Execution budget reached");
-        safe_copy(t->blocked_question, sizeof(t->blocked_question),
-                  "I reached the step or time limit before confirming the task succeeded. Should I keep trying or take a different approach?");
+        if (t->max_tokens > 0 && t->tokens_used >= t->max_tokens) {
+            snprintf(t->blocked_question, sizeof(t->blocked_question),
+                     "I reached the token budget (%llu used of %llu) before confirming the task succeeded. Should I keep trying or take a different approach?",
+                     (unsigned long long)t->tokens_used, (unsigned long long)t->max_tokens);
+        } else {
+            safe_copy(t->blocked_question, sizeof(t->blocked_question),
+                      "I reached the step or time limit before confirming the task succeeded. Should I keep trying or take a different approach?");
+        }
         return LILA_DECIDE_ESCALATE;
     }
 
@@ -324,7 +538,9 @@ LilaLoopDecision lila_agent_task_observe_and_evaluate(
         if (t->no_progress_streak >= 3u || t->repeated_action_streak >= 3u) {
             t->last_failure = LILA_FAIL_NO_PROGRESS;
             t->state = LILA_AGENT_REPLANNING;
-            safe_copy(t->phase_label, sizeof(t->phase_label), "No progress — trying alternative approach");
+            safe_copy(t->phase_label, sizeof(t->phase_label),
+                      t->cycle_detected ? "Cycle detected — trying alternative approach"
+                                        : "No progress — trying alternative approach");
             return LILA_DECIDE_REPLAN;
         }
 
@@ -352,7 +568,9 @@ LilaLoopDecision lila_agent_task_observe_and_evaluate(
             return LILA_DECIDE_ESCALATE;
         }
         t->state = LILA_AGENT_REPLANNING;
-        safe_copy(t->phase_label, sizeof(t->phase_label), "Replanning after repeated action");
+        safe_copy(t->phase_label, sizeof(t->phase_label),
+                  t->cycle_detected ? "Cycle detected — trying alternative approach"
+                                    : "Replanning after repeated action");
         return LILA_DECIDE_REPLAN;
     }
 
@@ -463,6 +681,22 @@ int lila_agent_task_can_claim_done(
     return 1;
 }
 
+void lila_agent_task_update_perception(
+    LilaAgentTask *t,
+    uint64_t frame_seq,
+    uint64_t frame_ms,
+    uint64_t stable_ms,
+    int is_animating,
+    int scroll_at_end
+) {
+    if (!t) return;
+    if (frame_seq > t->last_frame_seq) t->last_frame_seq = frame_seq;
+    if (frame_ms > t->last_frame_ms) t->last_frame_ms = frame_ms;
+    t->screen_stable_ms = stable_ms;
+    t->screen_animating = is_animating ? 1 : 0;
+    t->scroll_at_end = scroll_at_end ? 1 : 0;
+}
+
 void lila_agent_task_build_directive(
     const LilaAgentTask *t,
     LilaLoopDecision dec,
@@ -504,8 +738,18 @@ void lila_agent_task_build_directive(
         }
     }
 
+    char perc_info[160] = {0};
+    if (t->last_frame_seq > 0) {
+        snprintf(perc_info, sizeof(perc_info),
+                 "\n[PERCEPTION | frame_seq=%llu | stable_ms=%llu | generating=%s | scroll_at_end=%s]",
+                 (unsigned long long)t->last_frame_seq,
+                 (unsigned long long)t->screen_stable_ms,
+                 t->screen_animating ? "true" : "false",
+                 t->scroll_at_end ? "true" : "false");
+    }
+
     snprintf(out, cap,
-             "%s[AGENT ENGINE | state=%s | phase=%s | round=%u/%u | recoveries=%u/%u%s | fg=%.64s]\n"
+             "%s[AGENT ENGINE | state=%s | phase=%s | round=%u/%u | recoveries=%u/%u%s | fg=%.64s]%s\n"
              "Objective: %.240s\n%s\n"
              "CONTINUATION POLICY: When the user explicitly requests a complete read or retrieval, "
              "treat bounded read-only scrolling and waiting for generation as authorized intermediate steps. "
@@ -519,6 +763,7 @@ void lila_agent_task_build_directive(
              t->recovery_attempts, t->max_recoveries,
              step_info,
              t->last_obs.fg_window[0] ? t->last_obs.fg_window : "unknown",
+             perc_info,
              t->objective,
              instr);
 }
@@ -536,8 +781,11 @@ void lila_agent_task_to_json(const LilaAgentTask *t, char *out, size_t cap) {
     snprintf(out, cap,
              "{\"active\":%s,\"task_id\":%llu,\"objective\":\"%s\",\"mode\":\"%s\","
              "\"state\":\"%s\",\"phase_label\":\"%s\",\"step\":%zu,\"step_count\":%zu,"
-             "\"round\":%u,\"max_rounds\":%u,\"retries\":%u,\"recovery_attempts\":%u,"
-             "\"completion_verified\":%s,\"last_failure\":\"%s\",\"blocked_question\":\"%s\"}",
+             "\"round\":%u,\"max_rounds\":%u,\"hard_max_rounds\":%u,\"round_extensions\":%u,"
+             "\"tokens_used\":%llu,\"max_tokens\":%llu,\"cycle_detected\":%s,"
+             "\"retries\":%u,\"recovery_attempts\":%u,"
+             "\"completion_verified\":%s,\"last_failure\":\"%s\",\"blocked_question\":\"%s\","
+             "\"frame_seq\":%llu,\"screen_stable_ms\":%llu,\"screen_animating\":%s,\"scroll_at_end\":%s}",
              (t->task_id > 0) ? "true" : "false",
              (unsigned long long)t->task_id,
              eobj,
@@ -548,9 +796,18 @@ void lila_agent_task_to_json(const LilaAgentTask *t, char *out, size_t cap) {
              t->step_count,
              t->round,
              t->max_rounds,
+             t->hard_max_rounds,
+             t->round_extensions,
+             (unsigned long long)t->tokens_used,
+             (unsigned long long)t->max_tokens,
+             t->cycle_detected ? "true" : "false",
              t->retries,
              t->recovery_attempts,
              t->completion_verified ? "true" : "false",
              lila_failure_kind_name(t->last_failure),
-             eq);
+             eq,
+             (unsigned long long)t->last_frame_seq,
+             (unsigned long long)t->screen_stable_ms,
+             t->screen_animating ? "true" : "false",
+             t->scroll_at_end ? "true" : "false");
 }
