@@ -1053,6 +1053,10 @@ static int oai_vt_chat(
         free(st);
         return -1;
     }
+    if (!st) {
+        snprintf(out_res->error, sizeof(out_res->error), "cancelled");
+        return -1;
+    }
 
     /* Normalize accumulated native tool_calls */
     for (int i = 0; i < LILA_INFER_MAX_TOOL_CALLS; ++i) {

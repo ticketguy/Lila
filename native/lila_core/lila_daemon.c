@@ -3043,10 +3043,29 @@ static int daemon_tool_chain(DaemonToolExec *x) {
                          "\"hint\":\"Do not use sandbox_run to open PC apps or files; call host_open instead.\"}");
                 hrc = -1;
             } else {
+                int tok_ok = 0;
+                if (!d->tainted) {
+                    char principal[LILA_TOKEN_PRINCIPAL_CAP];
+                    if (tl_subagent_depth > 0 && tl_subagent_role[0])
+                        snprintf(principal, sizeof(principal), "subagent:%.20s", tl_subagent_role);
+                    else
+                        snprintf(principal, sizeof(principal), "owner");
+#ifndef _WIN32
+                    pthread_mutex_lock(&d->state_mu);
+#endif
+                    tok_ok = lila_tokens_check_and_consume_for(&d->tokens, principal,
+                                                               tc->tool, tc->target, lila_hal_now_ms(), NULL);
+#ifndef _WIN32
+                    pthread_mutex_unlock(&d->state_mu);
+#endif
+                }
 #ifndef _WIN32
                 pthread_mutex_lock(&d->state_mu);
 #endif
+                int prev_auto = d->harness.auto_approve;
+                if (tok_ok) d->harness.auto_approve = 1;
                 hrc = lila_harness_invoke(&d->harness, tc->tool, tc->target, tc->content, exec_out, 16384, inv_id);
+                d->harness.auto_approve = prev_auto;
 #ifndef _WIN32
                 pthread_mutex_unlock(&d->state_mu);
 #endif
