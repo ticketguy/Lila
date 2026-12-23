@@ -46,6 +46,7 @@ typedef struct {
     double             tok_per_sec;
     int                prefix_reused;
     int                cancelled;
+    int                malformed_tool_call;
     char               finish_reason[24];
     char               error[128];
     char               thought_summary[1024];

@@ -142,10 +142,16 @@ static int inf_json_get_int(const char *json, const char *key, int def_val) {
 static void extract_xml_tool_calls(char *text, LilaInferResult *res, uint64_t request_id) {
     if (!text || !res) return;
     const char *cursor = text;
+    int saw_tag = 0;
     while (res->tool_call_count < LILA_INFER_MAX_TOOL_CALLS) {
         const char *open = strstr(cursor, "<tool_call>");
-        const char *close = open ? strstr(open, "</tool_call>") : NULL;
-        if (!open || !close) break;
+        if (!open) break;
+        saw_tag = 1;
+        const char *close = strstr(open, "</tool_call>");
+        if (!close) {
+            res->malformed_tool_call = 1;
+            break;
+        }
 
         size_t blen = (size_t)(close - (open + 11));
         char body[4096];
@@ -172,12 +178,14 @@ static void extract_xml_tool_calls(char *text, LilaInferResult *res, uint64_t re
         }
         if (tc->tool[0]) {
             res->tool_call_count++;
+        } else {
+            res->malformed_tool_call = 1;
         }
         cursor = close + 12;
     }
 
-    if (res->tool_call_count > 0) {
-        /* Strip raw <tool_call>...</tool_call> markup from display text */
+    if (res->tool_call_count > 0 || saw_tag) {
+        /* Always strip raw <tool_call>... markup (even malformed/unclosed) from display text */
         char *first = strstr(text, "<tool_call>");
         if (first) {
             *first = '\0';
@@ -186,6 +194,10 @@ static void extract_xml_tool_calls(char *text, LilaInferResult *res, uint64_t re
                 text[--len] = '\0';
             }
         }
+    }
+    if (res->malformed_tool_call && !res->thought_summary[0]) {
+        snprintf(res->thought_summary, sizeof(res->thought_summary),
+                 "Malformed <tool_call> intercepted (missing tool field or unclosed tag).");
     }
 }
 

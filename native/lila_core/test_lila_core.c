@@ -1485,14 +1485,19 @@ static void test_agent_execution_engine(void) {
 }
 
 #ifndef _WIN32
+static volatile int g_mock_60_stop = 0;
 static void *mock_60_thread(void *arg) {
     int srv = *(int *)arg;
-    for (int r = 0; r < 3; ++r) {
+    for (int r = 0; !g_mock_60_stop; ++r) {
         int cli = accept(srv, NULL, NULL);
         if (cli < 0) break;
         char *req = (char *)calloc(1, 65536);
         if (req) { (void)mock_read_request(cli, req, 65536); free(req); }
-        const char *reply = (r == 0) ? "Noted." : ((r == 1) ? "13" : "OK");
+        const char *reply = "Recovered cleanly.";
+        if (r == 0) reply = "Noted.";
+        else if (r == 1) reply = "13";
+        else if (r == 2) reply = "OK";
+        else if (r == 3) reply = "<tool_call>{\\\"target\\\":\\\"Step description\\\",\\\"content\\\":\\\"thinking\\\"}";
         char sse[512];
         snprintf(sse, sizeof(sse),
                  "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
@@ -1519,6 +1524,7 @@ static void test_harness_60_endpoints(void) {
     socklen_t alen = sizeof(addr);
     assert(getsockname(srv, (struct sockaddr *)&addr, &alen) == 0);
     uint16_t port = ntohs(addr.sin_port);
+    g_mock_60_stop = 0;
     pthread_t th;
     assert(pthread_create(&th, NULL, mock_60_thread, &srv) == 0);
 
@@ -1604,8 +1610,23 @@ static void test_harness_60_endpoints(void) {
         if (i == 15) assert(strstr(resp, "\"ok\":true") != NULL);
         if (i == 16) assert(strstr(resp, "\"traces\":[") != NULL);
     }
-    pthread_join(th, NULL);
+    /* Verify malformed <tool_call> is stripped, triggers recovery retry, and never leaks */
+    {
+        const char *mbody = "{\"text\":\"Open Spotify and play music\"}";
+        snprintf(req, sizeof(req),
+                 "POST /chat HTTP/1.1\r\nAuthorization: Bearer %s\r\nContent-Length: %zu\r\n\r\n%s",
+                 tok, strlen(mbody), mbody);
+        memset(resp, 0, sizeof(resp));
+        assert(lila_daemon_handle_http(d, req, strlen(req), resp, sizeof(resp)) > 0);
+        assert(strstr(resp, "200 OK") != NULL &&
+               strstr(resp, "Intercepted malformed") != NULL &&
+               strstr(resp, "could not verify") != NULL &&
+               strstr(resp, "\"response\":\"<tool_call>") == NULL);
+    }
+    g_mock_60_stop = 1;
+    shutdown(srv, SHUT_RDWR);
     close(srv);
+    pthread_join(th, NULL);
     lila_daemon_destroy(d);
     printf("[PASS] test_harness_60_endpoints (pause/resume/persistent-rewind, regression, interrupted/resume, extract/commit, bg-mode, behavior-eval+history)\n");
 }

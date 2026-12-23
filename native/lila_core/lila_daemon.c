@@ -3427,8 +3427,8 @@ static int run_chat_with_tools_ex(
     if (daemon_text_looks_like_task(user_text)) {
         snprintf(cur_prompt, 24576,
                  "%s\n\n[EXECUTION CONTRACT] For tasks requiring tools, first emit a complete structured plan using "
-                 "one <tool_call>{\"tool\":\"task_plan\",\"target\":\"Step description\","
-                 "\"content\":\"Observable expected outcome\"}</tool_call> per step (up to 12). "
+                 "one <tool_call>{\"tool\":\"task_plan\",\"target\":\"<short action>\","
+                 "\"content\":\"<observable result>\"}</tool_call> per step (up to 12). "
                  "target is the action/step description; content is a concrete outcome observable in app state, "
                  "UI Automation, a screenshot, API response, receipt or file state. Do not mix plan calls and actions "
                  "in one response. After each step, inspect fresh evidence and call task_verify with target=<one-based step> "
@@ -3546,6 +3546,7 @@ static int run_chat_with_tools_ex(
         }
     }
 
+    int malformed_retries = 0;
     for (int round = 0; ; ++round) {
         if (task.max_rounds > 0 && (unsigned)round >= task.max_rounds) {
             /* Budget reached: surface a clean escalation rather than falling off the loop. */
@@ -3771,6 +3772,25 @@ static int run_chat_with_tools_ex(
             if ((round_reply && round_reply[0]) || tcn > 0) {
                 lila_transcript_append_assistant(&tr, round_reply, tcs, tcn);
             }
+        }
+
+        if (res->tool_call_count == 0 && res->malformed_tool_call) {
+            task.last_failure = LILA_FAIL_INVALID_ARGS;
+            task.recovery_attempts++;
+            append_and_emit_thought(&tctx, "Intercepted malformed <tool_call> (missing \"tool\" field or unclosed tag); retrying.\n", 0);
+            if (malformed_retries < 1 && (task.max_rounds == 0 || (unsigned)(round + 1) < task.max_rounds)) {
+                malformed_retries++;
+                snprintf(cur_prompt, 24576,
+                         "[MALFORMED TOOL CALL] Your previous <tool_call> was missing the required \"tool\" field or closing </tool_call>. "
+                         "Emit valid JSON with \"tool\", \"target\", and \"content\", or reply concisely in plain text.");
+                continue;
+            }
+            task.state = LILA_AGENT_FAILED;
+            if (!out_reply[0]) {
+                snprintf(out_reply, out_cap,
+                         "I tried to call a tool but formatted the call incorrectly. Please try again or switch to a larger model.");
+            }
+            break;
         }
 
         /* Planning is a separate phase: no actions dispatch in the same
