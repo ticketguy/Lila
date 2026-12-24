@@ -6917,6 +6917,9 @@ static void paint_conversation_bubbles(HDC hdc, GpGraphics *gr) {
         int extra_art   = g.msgs[i].artifact_name[0] ? S(30) : 0;
         int extra_app   = g.msgs[i].approval_id[0] ? S(34) : 0;
         if ((extra_art || extra_app || extra_tools || extra_thought) && tw < S(190)) tw = S(190);
+        if (g.msgs[i].thought_open && (g.msgs[i].thought[0] || g.msgs[i].action_count > 0) && tw < maxTextW) {
+            tw = maxTextW;
+        }
         b_widths[i]  = tw + padX * 2;
         b_heights[i] = th + padY * 2 + extra_thought + extra_tools + extra_art + extra_app;
         total_h += b_heights[i] + S(10);
