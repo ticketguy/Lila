@@ -182,7 +182,7 @@ typedef struct {
     RECT deny_rect;
     char artifact_name[128];
     char artifact_winpath[512];
-    char thought[2048];
+    char thought[16384];
     int  thought_open;
     ChatActionItem actions[8];
     int  action_count;
@@ -6862,7 +6862,8 @@ static void paint_conversation_bubbles(HDC hdc, GpGraphics *gr) {
     int total_h = padOuter;
     char *fbuf = (char *)calloc(CHAT_TEXT_CAP, 1);
     wchar_t *wbuf = (wchar_t *)calloc(CHAT_TEXT_CAP, sizeof(wchar_t));
-    if (!fbuf || !wbuf) { free(fbuf); free(wbuf); return; }
+    wchar_t *wt_buf = (wchar_t *)calloc(16384, sizeof(wchar_t));
+    if (!fbuf || !wbuf || !wt_buf) { free(fbuf); free(wbuf); free(wt_buf); return; }
 
     for (int i = 0; i < g.msg_count; ++i) {
         g.msgs[i].bubble_rect = (RECT){ 0, 0, 0, 0 };
@@ -6888,11 +6889,10 @@ static void paint_conversation_bubbles(HDC hdc, GpGraphics *gr) {
             if (g.msgs[i].thought_open) {
                 extra_thought = S(22);
                 if (g.msgs[i].thought[0]) {
-                    wchar_t wt[1024];
-                    MultiByteToWideChar(CP_UTF8, 0, g.msgs[i].thought, -1, wt, 1024);
+                    MultiByteToWideChar(CP_UTF8, 0, g.msgs[i].thought, -1, wt_buf, 16384);
                     RECT trm = { 0, 0, maxTextW - S(18), 0 };
                     SelectObject(hdc, g.f_footer);
-                    DrawTextW(hdc, wt, -1, &trm, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+                    DrawTextW(hdc, wt_buf, -1, &trm, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
                     SelectObject(hdc, g.f_bubble);
                     extra_thought += trm.bottom + S(26);
                 }
@@ -6923,7 +6923,9 @@ static void paint_conversation_bubbles(HDC hdc, GpGraphics *gr) {
     }
     total_h += padOuter + S(14);
 
+    int at_bottom = (g.scroll_y >= g.max_scroll_y - S(28));
     g.max_scroll_y = (total_h > ch) ? (total_h - ch) : 0;
+    if (at_bottom) g.scroll_y = g.max_scroll_y;
     if (g.scroll_y > g.max_scroll_y) g.scroll_y = g.max_scroll_y;
     if (g.scroll_y < 0) g.scroll_y = 0;
 
@@ -6970,11 +6972,10 @@ static void paint_conversation_bubbles(HDC hdc, GpGraphics *gr) {
                     th_h = S(22);
                     int cot_h = 0;
                     if (g.msgs[i].thought[0]) {
-                        wchar_t wt[1024];
-                        MultiByteToWideChar(CP_UTF8, 0, g.msgs[i].thought, -1, wt, 1024);
+                        MultiByteToWideChar(CP_UTF8, 0, g.msgs[i].thought, -1, wt_buf, 16384);
                         RECT trm = { 0, 0, bw - padX * 2 - S(18), 0 };
                         SelectObject(hdc, g.f_footer);
-                        DrawTextW(hdc, wt, -1, &trm, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+                        DrawTextW(hdc, wt_buf, -1, &trm, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
                         SelectObject(hdc, g.f_bubble);
                         cot_h = trm.bottom + S(26);
                         th_h += cot_h;
@@ -7021,10 +7022,9 @@ static void paint_conversation_bubbles(HDC hdc, GpGraphics *gr) {
                         _snwprintf(cw_hdr, 48, L"Thought for %ds", secs);
                         DrawTextW(hdc, cw_hdr, -1, &chdr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                         RECT body_r = { cot_box.left + S(8), cot_box.top + S(20), cot_box.right - S(8), cot_box.bottom - S(4) };
-                        wchar_t wt[1024];
-                        MultiByteToWideChar(CP_UTF8, 0, g.msgs[i].thought, -1, wt, 1024);
+                        MultiByteToWideChar(CP_UTF8, 0, g.msgs[i].thought, -1, wt_buf, 16384);
                         SetTextColor(hdc, g.col_text);
-                        DrawTextW(hdc, wt, -1, &body_r, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
+                        DrawTextW(hdc, wt_buf, -1, &body_r, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
                         cy += cot_h;
                     }
                     for (int k = 0; k < g.msgs[i].action_count; ++k) {
@@ -7139,6 +7139,7 @@ static void paint_conversation_bubbles(HDC hdc, GpGraphics *gr) {
     }
     free(fbuf);
     free(wbuf);
+    free(wt_buf);
 
     RestoreDC(hdc, saved_dc);
     g.gp.ResetClip(gr);
