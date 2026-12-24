@@ -148,6 +148,33 @@ int  lila_infer_chat(
 void lila_infer_close(LilaInference *inf);
 int  lila_infer_fast_decide(LilaInference *inf, const char *question, char *out_verdict, size_t cap);
 
+/* Streaming and post-process <think>...</think> splitter helpers. */
+typedef struct {
+    LilaAsiTokenCallback on_reply;
+    void                *reply_ctx;
+    LilaAsiTokenCallback on_thought;
+    void                *thought_ctx;
+    char                *thought_summary;
+    size_t               thought_summary_cap;
+    int                  in_think;
+    int                  trim_leading_ws;
+    char                 pending[16];
+    size_t               pending_len;
+} LilaThinkSplitter;
+
+void lila_infer_think_splitter_init(
+    LilaThinkSplitter *sp,
+    LilaAsiTokenCallback on_reply,
+    void *reply_ctx,
+    LilaAsiTokenCallback on_thought,
+    void *thought_ctx,
+    char *thought_summary,
+    size_t thought_summary_cap
+);
+void lila_infer_think_splitter_feed(LilaThinkSplitter *sp, const char *piece, size_t len);
+void lila_infer_think_splitter_flush(LilaThinkSplitter *sp);
+void lila_infer_split_think_text(char *text, char *thought_out, size_t thought_cap);
+
 #ifdef __cplusplus
 }
 #endif

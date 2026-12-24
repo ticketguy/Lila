@@ -1632,6 +1632,124 @@ static void test_harness_60_endpoints(void) {
 }
 #endif
 
+typedef struct {
+    char   buf[1024];
+    size_t len;
+} ThinkTestAcc;
+
+static void think_test_acc_cb(const char *piece, size_t len, void *ctx) {
+    ThinkTestAcc *a = (ThinkTestAcc *)ctx;
+    if (!a || !piece || len == 0) return;
+    if (a->len + len >= sizeof(a->buf)) len = sizeof(a->buf) - 1 - a->len;
+    if (len > 0) {
+        memcpy(a->buf + a->len, piece, len);
+        a->len += len;
+        a->buf[a->len] = '\0';
+    }
+}
+
+static void test_asi_think_splitter(void) {
+    /* (a) Normal <think>reasoning</think>answer: streaming across split tag chunks */
+    {
+        ThinkTestAcc reply_acc, thought_acc;
+        memset(&reply_acc, 0, sizeof(reply_acc));
+        memset(&thought_acc, 0, sizeof(thought_acc));
+        char summary[1024];
+        summary[0] = '\0';
+
+        LilaThinkSplitter sp;
+        lila_infer_think_splitter_init(
+            &sp,
+            think_test_acc_cb, &reply_acc,
+            think_test_acc_cb, &thought_acc,
+            summary, sizeof(summary)
+        );
+        const char *chunks[] = { "<th", "ink>", "reason", "ing", "</t", "hink>", "\n\n", "answer" };
+        for (size_t i = 0; i < sizeof(chunks) / sizeof(chunks[0]); ++i) {
+            lila_infer_think_splitter_feed(&sp, chunks[i], strlen(chunks[i]));
+        }
+        lila_infer_think_splitter_flush(&sp);
+
+        assert(strcmp(thought_acc.buf, "reasoning") == 0);
+        assert(strcmp(summary, "reasoning") == 0);
+        assert(strcmp(reply_acc.buf, "answer") == 0);
+
+        /* Post-process helper on the same pattern */
+        char text[128] = "<think>reasoning</think>\n\nanswer";
+        char post_thought[128] = {0};
+        lila_infer_split_think_text(text, post_thought, sizeof(post_thought));
+        assert(strcmp(text, "answer") == 0);
+        assert(strcmp(post_thought, "reasoning") == 0);
+    }
+
+    /* (b) Unclosed <think>reasoning... (doesn't leak into reply) */
+    {
+        ThinkTestAcc reply_acc, thought_acc;
+        memset(&reply_acc, 0, sizeof(reply_acc));
+        memset(&thought_acc, 0, sizeof(thought_acc));
+        char summary[1024];
+        summary[0] = '\0';
+
+        LilaThinkSplitter sp;
+        lila_infer_think_splitter_init(
+            &sp,
+            think_test_acc_cb, &reply_acc,
+            think_test_acc_cb, &thought_acc,
+            summary, sizeof(summary)
+        );
+        const char *chunks[] = { "<", "think>", "reasoning", "...", "</thi" };
+        for (size_t i = 0; i < sizeof(chunks) / sizeof(chunks[0]); ++i) {
+            lila_infer_think_splitter_feed(&sp, chunks[i], strlen(chunks[i]));
+        }
+        lila_infer_think_splitter_flush(&sp);
+
+        assert(reply_acc.len == 0 && reply_acc.buf[0] == '\0');
+        assert(strcmp(thought_acc.buf, "reasoning...</thi") == 0);
+        assert(strcmp(summary, "reasoning...</thi") == 0);
+
+        /* Post-process helper on unclosed <think>... */
+        char text[128] = "<think>reasoning...";
+        char post_thought[128] = {0};
+        lila_infer_split_think_text(text, post_thought, sizeof(post_thought));
+        assert(text[0] == '\0');
+        assert(strcmp(post_thought, "reasoning...") == 0);
+    }
+
+    /* (c) No <think> tags at all (reply untouched, thought_summary stays empty) */
+    {
+        ThinkTestAcc reply_acc, thought_acc;
+        memset(&reply_acc, 0, sizeof(reply_acc));
+        memset(&thought_acc, 0, sizeof(thought_acc));
+        char summary[1024];
+        summary[0] = '\0';
+
+        LilaThinkSplitter sp;
+        lila_infer_think_splitter_init(
+            &sp,
+            think_test_acc_cb, &reply_acc,
+            think_test_acc_cb, &thought_acc,
+            summary, sizeof(summary)
+        );
+        const char *chunks[] = { "Hello ", "<th", "is> ", "is fine." };
+        for (size_t i = 0; i < sizeof(chunks) / sizeof(chunks[0]); ++i) {
+            lila_infer_think_splitter_feed(&sp, chunks[i], strlen(chunks[i]));
+        }
+        lila_infer_think_splitter_flush(&sp);
+
+        assert(strcmp(reply_acc.buf, "Hello <this> is fine.") == 0);
+        assert(thought_acc.len == 0 && thought_acc.buf[0] == '\0');
+        assert(summary[0] == '\0');
+
+        char text[128] = "  Plain reply untouched.";
+        char post_thought[128] = {0};
+        lila_infer_split_think_text(text, post_thought, sizeof(post_thought));
+        assert(strcmp(text, "  Plain reply untouched.") == 0);
+        assert(post_thought[0] == '\0');
+    }
+
+    printf("[PASS] test_asi_think_splitter (streaming split tags, unclosed <think>, no-tag passthrough)\n");
+}
+
 int main(void) {
 #ifndef _WIN32
     mkdir("/tmp/lila_test_home", 0700);
@@ -1657,6 +1775,7 @@ int main(void) {
     test_duplex_and_live_status();
     test_harness_60_endpoints();
 #endif
+    test_asi_think_splitter();
     printf("ALL PURE C11 LILA_CORE TESTS PASSED!\n");
     return 0;
 }

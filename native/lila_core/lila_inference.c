@@ -300,6 +300,169 @@ static void asi_vt_set_transient(LilaInference *inf, const char *ctx_text) {
     if (im && im->bridge) lila_asi_bridge_set_transient_context(im->bridge, ctx_text);
 }
 
+static void think_emit_thought(LilaThinkSplitter *sp, const char *piece, size_t len) {
+    if (!sp || !piece || len == 0) return;
+    if (sp->thought_summary && sp->thought_summary_cap > 0) {
+        size_t cur = strlen(sp->thought_summary);
+        if (cur + 1 < sp->thought_summary_cap) {
+            size_t avail = sp->thought_summary_cap - 1 - cur;
+            size_t cp = len < avail ? len : avail;
+            memcpy(sp->thought_summary + cur, piece, cp);
+            sp->thought_summary[cur + cp] = '\0';
+        }
+    }
+    if (sp->on_thought) sp->on_thought(piece, len, sp->thought_ctx);
+}
+
+static void think_emit_reply(LilaThinkSplitter *sp, const char *piece, size_t len) {
+    if (!sp || !piece || len == 0) return;
+    size_t off = 0;
+    if (sp->trim_leading_ws) {
+        while (off < len && (piece[off] == ' ' || piece[off] == '\t' ||
+                             piece[off] == '\n' || piece[off] == '\r')) {
+            off++;
+        }
+        if (off == len) return;
+        sp->trim_leading_ws = 0;
+    }
+    if (sp->on_reply) sp->on_reply(piece + off, len - off, sp->reply_ctx);
+}
+
+void lila_infer_think_splitter_init(
+    LilaThinkSplitter *sp,
+    LilaAsiTokenCallback on_reply,
+    void *reply_ctx,
+    LilaAsiTokenCallback on_thought,
+    void *thought_ctx,
+    char *thought_summary,
+    size_t thought_summary_cap
+) {
+    if (!sp) return;
+    memset(sp, 0, sizeof(*sp));
+    sp->on_reply = on_reply;
+    sp->reply_ctx = reply_ctx;
+    sp->on_thought = on_thought;
+    sp->thought_ctx = thought_ctx;
+    sp->thought_summary = thought_summary;
+    sp->thought_summary_cap = thought_summary_cap;
+}
+
+void lila_infer_think_splitter_feed(LilaThinkSplitter *sp, const char *piece, size_t len) {
+    if (!sp || !piece || len == 0) return;
+    static const char k_open_tag[] = "<think>";
+    static const char k_close_tag[] = "</think>";
+    const size_t k_open_len = 7u;
+    const size_t k_close_len = 8u;
+
+    size_t i = 0;
+    while (i < len) {
+        if (sp->pending_len == 0) {
+            size_t start = i;
+            while (i < len && piece[i] != '<') i++;
+            if (i > start) {
+                if (sp->in_think) think_emit_thought(sp, piece + start, i - start);
+                else think_emit_reply(sp, piece + start, i - start);
+            }
+            if (i < len && piece[i] == '<') {
+                sp->pending[0] = '<';
+                sp->pending_len = 1u;
+                i++;
+            }
+            continue;
+        }
+
+        const char *tag = sp->in_think ? k_close_tag : k_open_tag;
+        size_t tag_len = sp->in_think ? k_close_len : k_open_len;
+        char c = piece[i];
+        if (c == tag[sp->pending_len]) {
+            sp->pending[sp->pending_len++] = c;
+            i++;
+            if (sp->pending_len == tag_len) {
+                sp->pending_len = 0u;
+                if (sp->in_think) {
+                    sp->in_think = 0;
+                    sp->trim_leading_ws = 1;
+                } else {
+                    sp->in_think = 1;
+                    sp->trim_leading_ws = 0;
+                }
+            }
+        } else {
+            if (sp->in_think) think_emit_thought(sp, sp->pending, sp->pending_len);
+            else think_emit_reply(sp, sp->pending, sp->pending_len);
+            sp->pending_len = 0u;
+            /* Re-process current byte c in the outer loop */
+        }
+    }
+}
+
+void lila_infer_think_splitter_flush(LilaThinkSplitter *sp) {
+    if (!sp || sp->pending_len == 0) return;
+    if (sp->in_think) think_emit_thought(sp, sp->pending, sp->pending_len);
+    else think_emit_reply(sp, sp->pending, sp->pending_len);
+    sp->pending_len = 0u;
+}
+
+static void think_append_buf(char *dst, size_t cap, size_t *cur_len, const char *src, size_t n) {
+    if (!dst || cap == 0 || !cur_len || !src || n == 0) return;
+    if (*cur_len + 1 >= cap) return;
+    size_t avail = cap - 1 - *cur_len;
+    size_t cp = n < avail ? n : avail;
+    memcpy(dst + *cur_len, src, cp);
+    *cur_len += cp;
+    dst[*cur_len] = '\0';
+}
+
+void lila_infer_split_think_text(char *text, char *thought_out, size_t thought_cap) {
+    if (!text) return;
+    int capture_thought = (thought_out && thought_cap > 0 && thought_out[0] == '\0') ? 1 : 0;
+    size_t tcur = 0;
+
+    char *r = text;
+    char *w = text;
+    int saw_think = 0;
+    while (*r) {
+        char *open = strstr(r, "<think>");
+        if (!open) {
+            size_t rem = strlen(r);
+            if (w != r && rem > 0) memmove(w, r, rem);
+            w += rem;
+            break;
+        }
+        size_t pre = (size_t)(open - r);
+        if (w != r && pre > 0) memmove(w, r, pre);
+        w += pre;
+        saw_think = 1;
+
+        char *body = open + 7;
+        char *close = strstr(body, "</think>");
+        if (close) {
+            if (capture_thought) {
+                think_append_buf(thought_out, thought_cap, &tcur, body, (size_t)(close - body));
+            }
+            r = close + 8;
+            if (w == text) {
+                while (*r == ' ' || *r == '\t' || *r == '\n' || *r == '\r') r++;
+            }
+        } else {
+            if (capture_thought) {
+                think_append_buf(thought_out, thought_cap, &tcur, body, strlen(body));
+            }
+            break;
+        }
+    }
+    *w = '\0';
+
+    if (saw_think) {
+        char *p = text;
+        while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
+        if (p != text) {
+            size_t rem = strlen(p);
+            memmove(text, p, rem + 1u);
+        }
+    }
+}
+
 typedef struct {
     LilaAsiTokenCallback orig_on_token;
     void                *orig_user_ctx;
@@ -310,6 +473,10 @@ static void asi_stream_wrap_cb(const char *utf8_piece, size_t len, void *user_ct
     AsiStreamWrap *w = (AsiStreamWrap *)user_ctx;
     if (w->orig_on_token) w->orig_on_token(utf8_piece, len, w->orig_user_ctx);
     stream_action_feed(&w->action_acc, utf8_piece, len);
+}
+
+static void asi_think_stream_cb(const char *utf8_piece, size_t len, void *user_ctx) {
+    lila_infer_think_splitter_feed((LilaThinkSplitter *)user_ctx, utf8_piece, len);
 }
 
 static int asi_vt_chat(
@@ -324,6 +491,7 @@ static int asi_vt_chat(
 ) {
     AsiBackendImpl *im = (AsiBackendImpl *)inf->impl;
     if (!im || !im->bridge || !out_res || !out_res->text || out_res->text_cap < 32) return -1;
+    out_res->thought_summary[0] = '\0';
 
     uint32_t max_tok = params ? params->max_new_tokens : 0u;
     float temp = params ? params->temperature : 0.55f;
@@ -345,30 +513,41 @@ static int asi_vt_chat(
     }
 
     AsiStreamWrap wrap;
-    LilaAsiTokenCallback eff_cb = on_token;
-    void *eff_ctx = user_ctx;
+    LilaAsiTokenCallback reply_cb = on_token;
+    void *reply_ctx = user_ctx;
     if (params && params->on_stream_action) {
         memset(&wrap, 0, sizeof(wrap));
         wrap.orig_on_token = on_token;
         wrap.orig_user_ctx = user_ctx;
         wrap.action_acc.cb = params->on_stream_action;
         wrap.action_acc.ctx = params->stream_action_ctx;
-        eff_cb = asi_stream_wrap_cb;
-        eff_ctx = &wrap;
+        reply_cb = asi_stream_wrap_cb;
+        reply_ctx = &wrap;
     }
+
+    LilaThinkSplitter splitter;
+    lila_infer_think_splitter_init(
+        &splitter,
+        reply_cb, reply_ctx,
+        params ? params->on_thought : NULL,
+        params ? params->thought_ctx : NULL,
+        out_res->thought_summary,
+        sizeof(out_res->thought_summary)
+    );
 
     int rc = (params && params->parallel_worker == 1)
         ? lila_asi_bridge_chat_parallel(
             im->bridge, ctx, eff_prompt, max_tok, temp,
-            cancel_flag, eff_cb, eff_ctx,
+            cancel_flag, asi_think_stream_cb, &splitter,
             out_res->text, out_res->text_cap, &st
         )
         : lila_asi_bridge_chat_ex(
             im->bridge, ctx, eff_prompt, max_tok, temp,
-            cancel_flag, eff_cb, eff_ctx,
+            cancel_flag, asi_think_stream_cb, &splitter,
             out_res->text, out_res->text_cap, &st
         );
     free(vis_prompt);
+    lila_infer_think_splitter_flush(&splitter);
     if (params && params->on_stream_action) {
         stream_action_flush(&wrap.action_acc);
     }
@@ -380,6 +559,11 @@ static int asi_vt_chat(
     out_res->prefix_reused = st.prefix_reused;
     out_res->cancelled     = st.cancelled;
     if (rc == 0) {
+        lila_infer_split_think_text(
+            out_res->text,
+            out_res->thought_summary[0] ? NULL : out_res->thought_summary,
+            out_res->thought_summary[0] ? 0u : sizeof(out_res->thought_summary)
+        );
         extract_xml_tool_calls(out_res->text, out_res, params ? params->request_id : 0u);
         snprintf(out_res->finish_reason, sizeof(out_res->finish_reason), "%s",
                  out_res->tool_call_count > 0 ? "tool_calls" : (st.cancelled ? "cancelled" : "stop"));

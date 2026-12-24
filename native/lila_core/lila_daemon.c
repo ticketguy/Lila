@@ -1960,18 +1960,13 @@ typedef struct {
     LilaAsiTokenCallback cb;
     void              *cb_ctx;
     int                record;
-    ThoughtAccCtx     *thought;
-    int                mirror_to_thought;
 } LiveTokenWrap;
 
 static void live_token_cb(const char *piece, size_t len, void *ctx) {
     LiveTokenWrap *w = (LiveTokenWrap *)ctx;
     if (!w) return;
     if (w->record) {
-        if (w->mirror_to_thought && w->thought)
-            append_and_emit_thought(w->thought, piece, len ? len : strlen(piece));
-        else
-            daemon_live_append(w->d, piece, len ? len : strlen(piece));
+        daemon_live_append(w->d, piece, len ? len : strlen(piece));
     }
     if (w->cb) w->cb(piece, len, w->cb_ctx);
 }
@@ -3654,14 +3649,6 @@ static int run_chat_with_tools_ex(
         ltw.cb = on_token;
         ltw.cb_ctx = token_ctx;
         ltw.record = parallel_worker ? 0 : 1;
-        ltw.thought = &tctx;
-        ltw.mirror_to_thought = 0;
-        if (!parallel_worker && d->infer) {
-            LilaInferInfo iinfo;
-            memset(&iinfo, 0, sizeof(iinfo));
-            lila_infer_get_info(d->infer, &iinfo);
-            ltw.mirror_to_thought = (strcmp(iinfo.provider, "asi") == 0) ? 1 : 0;
-        }
         int rc = lila_infer_chat(
             d->infer, use_ctx, cur_prompt, &ip, use_cancel,
             live_token_cb, &ltw, res
