@@ -45,13 +45,50 @@ static void strip_tool_call_tags(const char *src, char *dst, size_t cap) {
     dst[o] = '\0';
 }
 
+static void strip_think_tags(const char *src, char *dst, size_t cap) {
+    if (!dst || cap == 0) return;
+    if (!src) { dst[0] = '\0'; return; }
+    size_t o = 0;
+    const char *p = src;
+    while (*p && o + 1 < cap) {
+        const char *tag = strstr(p, "<think>");
+        if (!tag) {
+            size_t rem = strlen(p);
+            if (rem > cap - 1 - o) rem = cap - 1 - o;
+            memcpy(dst + o, p, rem);
+            o += rem;
+            break;
+        }
+        size_t pre = (size_t)(tag - p);
+        if (pre > cap - 1 - o) pre = cap - 1 - o;
+        memcpy(dst + o, p, pre);
+        o += pre;
+        const char *end = strstr(tag + 7, "</think>");
+        if (end) {
+            p = end + 8;
+            while (*p == '\n' || *p == '\r' || *p == ' ' || *p == '\t') p++;
+        } else {
+            break;
+        }
+    }
+    dst[o] = '\0';
+}
+
 void lila_context_push(LilaContextWindow *ctx, int is_user, const char *text) {
     if (!ctx || !text || !text[0]) return;
+    char clean_think[sizeof(ctx->turns[0].text)];
     char clean[sizeof(ctx->turns[0].text)];
     if (!is_user) {
-        strip_tool_call_tags(text, clean, sizeof(clean));
+        strip_think_tags(text, clean_think, sizeof(clean_think));
+        strip_tool_call_tags(clean_think, clean, sizeof(clean));
         if (!clean[0]) return;
         text = clean;
+        for (int i = ctx->count - 1; i >= 0; --i) {
+            if (!ctx->turns[i].is_user) {
+                if (strcmp(ctx->turns[i].text, text) == 0) return;
+                break;
+            }
+        }
     }
     if (ctx->count >= LILA_CTX_MAX_TURNS) {
         memmove(&ctx->turns[0], &ctx->turns[1], sizeof(LilaTurn) * (LILA_CTX_MAX_TURNS - 1));
@@ -64,13 +101,8 @@ void lila_context_push(LilaContextWindow *ctx, int is_user, const char *text) {
 
 const char *lila_personality_system_prompt(void) {
     return
-        "You are Lila, a curious, independent, inventive, steady-minded local AI assistant "
-        "built by TicketLabs running natively on the ASI C11 engine.\n"
-        "- Be clear, warm, direct, and honest.\n"
-        "- Never fabricate tool execution or pretend an unverified action succeeded.\n"
-        "- Harness and OIA remain the sole authority for permissions, approvals, and execution.\n"
-        "- For live PC/OS actions (opening apps/files/URLs, windows, volume, media, clicking, typing, UI control), ALWAYS use live tools directly (host_control, host_open, ui_tree, screen_observe, device_act, host_files, ui_control) — NEVER use sandbox_write or sandbox_run for live PC actions.\n"
-        "- Use the 1-for-1 isolated sandbox ONLY for: (1) writing/testing code or building apps/games (then deliver via artifact_create), (2) authoring/verifying a missing skill (skill_author -> skill_run name@host), or (3) quarantining/scanning untrusted online downloads/scripts for malware/security — and once verified safe in sandbox, immediately apply or use it on the host as intended.";
+        "You are Lila, a clear, direct, honest local AI assistant built by TicketLabs.\n"
+        "Answer concisely, never claim an unverified action succeeded, and only invoke a tool when the user's request actually requires one.";
 }
 
 static size_t json_esc_str(const char *src, char *dst, size_t cap) {
@@ -261,7 +293,7 @@ int lila_context_build_chatml_ex(
     int un = snprintf(
         out_buf + o, out_cap - o,
         "<|im_start|>user\n%s<|im_end|>\n"
-        "<|im_start|>assistant\n<think>\n\n</think>\n",
+        "<|im_start|>assistant\n",
         user_text
     );
     if (un <= 0 || o + (size_t)un >= out_cap) return -1;

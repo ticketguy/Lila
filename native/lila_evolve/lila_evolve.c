@@ -2050,30 +2050,70 @@ int lila_evolve_post_task_review(LilaEvolveEngine *e, const LilaTaskReviewInput 
     int has_failure = (strcmp(last_fail, "none") != 0);
     int not_verified = (strcmp(outcome, "verified") != 0);
     int multi_round_reflect = (in->rounds >= 3 && in->model_reflection[0] != '\0');
-    int needs_proposal = (in->recoveries > 0) || has_failure || not_verified || multi_round_reflect;
+    int is_transient_net = (strstr(last_fail, "429") != NULL || strstr(last_fail, "quota") != NULL ||
+                            strstr(in->trace_summary, "http_status_429") != NULL ||
+                            strstr(in->trace_summary, "exceeded your current quota") != NULL);
+    int is_trivial_chat = (in->rounds <= 1 && in->recoveries == 0 && !has_failure);
+    int needs_proposal = !is_transient_net && !is_trivial_chat &&
+                         ((in->recoveries > 0) || has_failure || not_verified || multi_round_reflect);
 
     if (!needs_proposal) {
-        rsafe(res.skip_reason, sizeof(res.skip_reason), "clean_run");
+        rsafe(res.skip_reason, sizeof(res.skip_reason),
+              is_transient_net ? "transient_quota" : "clean_run");
         snprintf(res.summary, sizeof(res.summary),
-                 "Clean run (%s in %u/%u rounds, 0 recoveries); no harness change proposed.",
-                 outcome, in->rounds, in->max_rounds);
+                 "Review recorded (%s in %u/%u rounds, %u recoveries); no harness change proposed.",
+                 outcome, in->rounds, in->max_rounds, in->recoveries);
     } else {
         char cluster[256];
         snprintf(cluster, sizeof(cluster), "%s:%s",
                  has_failure ? last_fail : outcome, outcome);
+        /* Do not re-propose a failure cluster that the owner already rejected. */
+        int already_rejected = 0;
+        for (int pi = e->proposal_count - 1; pi >= 0; --pi) {
+            if (strcmp(e->proposals[pi].failure_cluster, cluster) == 0) {
+                char pst[32];
+                /* Check decisions.tsv via inline lookup */
+                char dir[1024], dpath[1200];
+                rsafe(pst, sizeof(pst), "pending");
+                if (path_join(dir, sizeof(dir), e->root, "PROPOSALS") == 0 &&
+                    path_join(dpath, sizeof(dpath), dir, "decisions.tsv") == 0) {
+                    FILE *df = fopen(dpath, "rb");
+                    if (df) {
+                        char ln[512];
+                        while (fgets(ln, sizeof(ln), df)) {
+                            char pid[LE_ID_CAP] = {0}, dst[32] = {0};
+                            if (sscanf(ln, "%63[^\t\r\n]\t%31[^\t\r\n]", pid, dst) == 2 &&
+                                strcmp(pid, e->proposals[pi].id) == 0 && dst[0]) {
+                                rsafe(pst, sizeof(pst), dst);
+                            }
+                        }
+                        fclose(df);
+                    }
+                }
+                if (strcmp(pst, "rejected") == 0) { already_rejected = 1; break; }
+            }
+        }
         char hyp[512];
         if (in->model_reflection[0]) {
-            rsafe(hyp, sizeof(hyp), in->model_reflection);
-        } else {
             snprintf(hyp, sizeof(hyp),
-                     "Task '%.120s' finished '%.31s' after %u/%u rounds (%u recoveries, last_failure=%.48s); "
-                     "tighten verification/recovery procedure. %.140s",
-                     in->objective, outcome, in->rounds, in->max_rounds,
-                     in->recoveries, last_fail, in->trace_summary);
+                     "Issue: '%.90s' failed (%.64s). Proposal: %.140s. Steps: 1. Test in sandbox -> 2. Verify behavior.",
+                     in->objective, cluster, in->model_reflection);
+        } else {
+            const char *fix_target =
+                (strcmp(last_fail, "invalid_args") == 0) ? "Fix tool argument schema/formatting or fallback parser." :
+                (strcmp(last_fail, "target_not_found") == 0) ? "Re-acquire UI element & verify window focus before clicking." :
+                "Tighten step postcondition check and recovery fallback.";
+            snprintf(hyp, sizeof(hyp),
+                     "Issue: '%.80s' %.24s (%u/%u rounds, error=%.48s). Proposal: %.90s Steps: 1. Reproduce in sandbox 2. Apply fix 3. Run behavioral test.",
+                     in->objective, outcome, in->rounds, in->max_rounds, last_fail, fix_target);
         }
         char pid[LE_ID_CAP] = {0};
         char derr[128] = {0};
-        if (lila_evolve_diagnose(e, cluster, res.review_id,
+        if (already_rejected) {
+            rsafe(res.skip_reason, sizeof(res.skip_reason), "previously_rejected");
+            snprintf(res.summary, sizeof(res.summary),
+                     "Review recorded (%s); skipped duplicate proposal (previously rejected).", cluster);
+        } else if (lila_evolve_diagnose(e, cluster, res.review_id,
                                  "harness.execution.procedure", hyp,
                                  pid, derr, sizeof(derr)) == 0) {
             res.triggered = 1;

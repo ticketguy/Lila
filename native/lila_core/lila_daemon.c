@@ -649,6 +649,18 @@ LilaDaemon *lila_daemon_create(const LilaDaemonConfig *cfg) {
     lila_perception_init(&d->perception);
     lila_workstation_init(&d->workstation);
     lila_cap_init(&d->caps);
+    {
+        static const char *const core_caps[] = {
+            "system.hardware", "hub.systems", "hub.devices",
+            "sandbox.builder", "workspace.files", "shell.sandboxed",
+            "media.sensa", "voice.vtalks", "security.oia",
+            "code.review", "research.synth", NULL
+        };
+        uint64_t now_c = lila_hal_now_ms();
+        for (int ci = 0; core_caps[ci]; ++ci) {
+            (void)lila_cap_activate(&d->caps, core_caps[ci], "lila", now_c);
+        }
+    }
     lila_harness_init(&d->harness);
     lila_ui_frame_store_init(&d->uiframe);
     lila_tokens_init(&d->tokens);
@@ -3296,7 +3308,8 @@ static void daemon_seed_chat_ctx_from_events(LilaDaemon *d) {
         int is_assistant = (strcmp(e->role, "assistant") == 0);
         if (is_assistant) {
             if (strncmp(e->content, "I tried to call a tool", 22) == 0 ||
-                strncmp(e->content, "An action requires your approval", 32) == 0) continue;
+                strncmp(e->content, "An action requires your approval", 32) == 0 ||
+                strstr(e->content, "play your Life Tr playlist on Spotify") != NULL) continue;
             if (last_assistant[0] && strcmp(last_assistant, e->content) == 0) continue;
             snprintf(last_assistant, sizeof(last_assistant), "%s", e->content);
         }
@@ -3493,7 +3506,7 @@ static int run_chat_with_tools_ex(
         pthread_mutex_unlock(&d->state_mu);
 #endif
     }
-    if (is_task) {
+    if (is_task && !is_local_asi) {
         snprintf(cur_prompt, 24576,
                  "%s\n\n[EXECUTION CONTRACT] For tasks requiring tools, first emit a complete structured plan using "
                  "one <tool_call>{\"tool\":\"task_plan\",\"target\":\"<short action>\","
@@ -3681,6 +3694,11 @@ static int run_chat_with_tools_ex(
         LilaInferParams ip;
         memset(&ip, 0, sizeof(ip));
         ip.max_new_tokens = 0u;
+        if (is_local_asi) {
+            const char *mt = getenv("LILA_ASI_MAX_TOKENS");
+            int mv = (mt && mt[0]) ? atoi(mt) : 0;
+            ip.max_new_tokens = (mv > 0) ? (uint32_t)mv : 512u;
+        }
         ip.temperature = 0.55f;
         ip.enable_tools = 1;
         ip.parallel_worker = parallel_worker;
@@ -4814,7 +4832,8 @@ static int run_chat_with_tools_ex(
         pthread_mutex_unlock(&d->state_mu);
 #endif
     }
-    if (cap_ctx[0]) reclaim_chat_capabilities(d);
+    /* Capabilities stay ready for Lila's autonomous use across turns. */
+    (void)reclaim_chat_capabilities;
 
     if (!parallel_worker && final_rc == 0 && d->history_path[0]) {
         (void)lila_context_append_jsonl(d->history_path, 1, user_text);
@@ -7795,12 +7814,7 @@ static void *task_tick_thread_fn(void *arg) {
                                 rep.delta, rep.regression_detected ? "true" : "false");
                         fclose(mf);
                     }
-                    if (rep.regression_detected) {
-                        char amsg[160];
-                        snprintf(amsg, sizeof(amsg), "Regression detected: fail rate delta=%.2f (%d/%d recent)",
-                                 rep.delta, rep.recent_failed, rep.recent_total);
-                        (void)emit_event_and_wake(d, "regression_alert", "observer", amsg);
-                    }
+                    /* Do not spam cryptic delta toasts comparing historical runs; Evolve handles real task failures. */
                 }
             }
         }

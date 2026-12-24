@@ -764,6 +764,14 @@ static int asi_bridge_chat_core(
     int cancelled = 0;
     uint64_t td0 = lila_hal_now_ms();
 
+    uint32_t think_budget = 192u;
+    {
+        const char *tb = getenv("LILA_ASI_THINK_BUDGET");
+        if (tb && tb[0] && atoi(tb) > 0) think_budget = (uint32_t)atoi(tb);
+    }
+    int in_think = 0, think_closed = 0;
+    uint32_t think_tokens = 0;
+
     for (uint32_t step = 0; step < limit && pos < b->max_ctx; ++step) {
         if (cancel_flag && *cancel_flag) {
             cancelled = 1;
@@ -796,12 +804,42 @@ static int asi_bridge_chat_core(
             if (on_token) {
                 on_token(piece, (size_t)dec_len, user_ctx);
             }
+            if (!think_closed && !in_think && strstr(out_response, "<think>") != NULL) {
+                in_think = 1;
+            }
+            if (in_think && strstr(out_response, "</think>") != NULL) {
+                in_think = 0;
+                think_closed = 1;
+            } else if (in_think) {
+                think_tokens++;
+            }
         }
 
         gen++;
         if (step + 1 < limit && pos < b->max_ctx) {
             if (b->p_eval_token(sess, next_tok, pos, logits) != 0) break;
             pos++;
+            if (in_think && !think_closed && think_tokens >= think_budget &&
+                pos + 8u < b->max_ctx && b->p_tok_encode) {
+                const char *close_tag = "\n</think>\n";
+                int32_t cl_ids[16];
+                int32_t n_cl = b->p_tok_encode(b->tok, close_tag, strlen(close_tag), 0u, cl_ids, 16u);
+                if (n_cl > 0) {
+                    for (int32_t ci = 0; ci < n_cl && pos < b->max_ctx; ++ci) {
+                        if (b->p_eval_token(sess, cl_ids[ci], pos, logits) != 0) break;
+                        pos++;
+                    }
+                    size_t clen = strlen(close_tag);
+                    if (out_len + clen < out_cap) {
+                        memcpy(out_response + out_len, close_tag, clen);
+                        out_len += clen;
+                        out_response[out_len] = '\0';
+                    }
+                    if (on_token) on_token(close_tag, clen, user_ctx);
+                    in_think = 0;
+                    think_closed = 1;
+                }
+            }
         }
     }
     free(gen_hist);

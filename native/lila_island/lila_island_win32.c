@@ -4878,7 +4878,7 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             else if (g.drawer_tab == 3) total_content = S(96) + si->cap_item_count * S(58) + S(20);
             else if (g.drawer_tab == 4) total_content = S(220) + (si->pending_approvals + si->trace_count + si->subagent_count) * S(32) + S(40);
             else if (g.drawer_tab == 5) total_content = S(96) + (si->task_count > 0 ? si->task_count : 1) * S(56) + S(30);
-            else if (g.drawer_tab == 6) total_content = S(110) + (si->evolve_prop_count > 0 ? si->evolve_prop_count : 1) * S(88) + (si->evolve_rev_count > 0 ? si->evolve_rev_count : 1) * S(58) + S(40);
+            else if (g.drawer_tab == 6) total_content = S(110) + (si->evolve_prop_count > 0 ? si->evolve_prop_count : 1) * S(114) + (si->evolve_rev_count > 0 ? si->evolve_rev_count : 1) * S(58) + S(40);
             g.drawer_max_scroll = (total_content > view_h) ? (total_content - view_h) : 0;
             if (g.drawer_scroll_y > g.drawer_max_scroll) g.drawer_scroll_y = g.drawer_max_scroll;
             if (g.drawer_scroll_y < 0) g.drawer_scroll_y = 0;
@@ -5066,11 +5066,11 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     y += S(78);
                     for (int i = 0; i < si->evolve_prop_count && i < 8; ++i) {
                         int is_pend = (strcmp(si->evolve_props[i].status, "pending") == 0);
-                        draw_elevated_card(gr, (float)padX, (float)y, (float)cardW, (float)S(78),
+                        draw_elevated_card(gr, (float)padX, (float)y, (float)cardW, (float)S(104),
                                            is_pend ? GP_ARGB(140, 255, 184, 107) : GP_ARGB(46, 255, 255, 255));
                         if (is_pend) {
-                            g.drawer_ev_approve_rects[i] = (RECT){ padX + cardW - S(156), y + S(44), padX + cardW - S(86), y + S(68) };
-                            g.drawer_ev_reject_rects[i]  = (RECT){ padX + cardW - S(80),  y + S(44), padX + cardW - S(12), y + S(68) };
+                            g.drawer_ev_approve_rects[i] = (RECT){ padX + cardW - S(156), y + S(70), padX + cardW - S(86), y + S(94) };
+                            g.drawer_ev_reject_rects[i]  = (RECT){ padX + cardW - S(80),  y + S(70), padX + cardW - S(12), y + S(94) };
                             lila_fill_rounded_box(&g.gp, gr, (float)g.drawer_ev_approve_rects[i].left, (float)g.drawer_ev_approve_rects[i].top,
                                                   (float)S(70), (float)S(24), 9.0f * g.dpi_scale,
                                                   GP_ARGB(255, 24, 72, 54), GP_ARGB(140, 94, 224, 160), 1.0f);
@@ -5078,7 +5078,7 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                                                   (float)S(68), (float)S(24), 9.0f * g.dpi_scale,
                                                   GP_ARGB(255, 58, 30, 34), GP_ARGB(110, 255, 110, 110), 1.0f);
                         }
-                        y += S(86);
+                        y += S(114);
                     }
                     y += S(28);
                     for (int i = 0; i < si->evolve_rev_count && i < 6; ++i) {
@@ -5358,8 +5358,8 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 SelectObject(mdc, g.f_status);
                 SetTextColor(mdc, RGB(205, 214, 232));
                 _snwprintf(wbuf, 512,
-                    L"Total: %d  •  Active: %d  •  Reclaimed: %d  •  Gaps: %d\n"
-                    L"SHA-256 Audit Ledger: %hs   (Click any skill below to toggle)",
+                    L"Total: %d  •  Ready for Lila: %d  •  Standby: %d  •  Gaps: %d\n"
+                    L"Available for Lila's autonomous tool use (click to inspect/toggle)",
                     si->cap_total, si->cap_active, si->cap_reclaimed, si->cap_gaps,
                     si->cap_audit_ok ? "Verified Intact" : "Check Required");
                 RECT s1 = { tx, y + S(30), tw, y + S(64) };
@@ -5380,7 +5380,7 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     DrawTextW(mdc, wbuf, -1, &ct, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
                     SetTextColor(mdc, act ? RGB(94, 224, 160) : RGB(167, 176, 192));
                     RECT cb = { padX + cardW - S(76), y + S(13), padX + cardW - S(12), y + S(37) };
-                    DrawTextW(mdc, act ? L"Active" : L"Idle", -1, &cb, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                    DrawTextW(mdc, act ? L"Ready" : L"Standby", -1, &cb, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                     y += S(58);
                 }
 
@@ -5531,7 +5531,7 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                         SelectObject(mdc, g.f_footer);
                         SetTextColor(mdc, RGB(215, 224, 240));
                         _snwprintf(wbuf, 256, L"%hs", si->evolve_props[i].hypothesis);
-                        RECT ph = { tx, y + S(26), is_pend ? (tw - S(166)) : tw, y + S(68) };
+                        RECT ph = { tx, y + S(26), is_pend ? (tw - S(166)) : tw, y + S(96) };
                         DrawTextW(mdc, wbuf, -1, &ph, DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS);
                         if (is_pend) {
                             SetTextColor(mdc, RGB(94, 224, 160));
@@ -5539,7 +5539,7 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                             SetTextColor(mdc, RGB(255, 145, 145));
                             DrawTextW(mdc, L"Reject", -1, &g.drawer_ev_reject_rects[i], DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                         }
-                        y += S(86);
+                        y += S(114);
                     }
                 }
                 SelectObject(mdc, g.f_bold_sm);
