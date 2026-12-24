@@ -2153,3 +2153,95 @@ int lila_evolve_reviews_json(const LilaEvolveEngine *e, char *out, size_t out_ca
     o += (size_t)snprintf(out + o, out_cap - o, "],\"count\":%d}", total);
     return (o < out_cap) ? (int)o : -1;
 }
+
+static void proposal_decision_lookup(const LilaEvolveEngine *e, const char *proposal_id,
+                                     char *out_status, size_t out_cap) {
+    rsafe(out_status, out_cap, "pending");
+    if (!e || !proposal_id || !proposal_id[0]) return;
+    char dir[1024], dpath[1200];
+    if (path_join(dir, sizeof(dir), e->root, "PROPOSALS") != 0 ||
+        path_join(dpath, sizeof(dpath), dir, "decisions.tsv") != 0) return;
+    FILE *f = fopen(dpath, "rb");
+    if (!f) return;
+    char line[512];
+    while (fgets(line, sizeof(line), f)) {
+        char id[LE_ID_CAP] = {0}, st[32] = {0};
+        if (sscanf(line, "%63[^\t\r\n]\t%31[^\t\r\n]", id, st) == 2 &&
+            strcmp(id, proposal_id) == 0 && st[0]) {
+            rsafe(out_status, out_cap, st);
+        }
+    }
+    fclose(f);
+}
+
+int lila_evolve_proposals_json(const LilaEvolveEngine *e, char *out, size_t out_cap) {
+    if (!e || !out || out_cap < 64) return -1;
+    int total = e->proposal_count;
+    int pending = 0;
+    size_t o = (size_t)snprintf(out, out_cap, "{\"proposals\":[");
+    int start = total > 16 ? (total - 16) : 0;
+    int emitted = 0;
+    for (int i = total - 1; i >= start && o + 256 < out_cap; --i) {
+        const LilaProposal *p = &e->proposals[i];
+        char st[32], eid[128], ecl[512], ecomp[256], ehyp[1024];
+        proposal_decision_lookup(e, p->id, st, sizeof(st));
+        if (strcmp(st, "pending") == 0) pending++;
+        json_esc(p->id, eid, sizeof(eid));
+        json_esc(p->failure_cluster, ecl, sizeof(ecl));
+        json_esc(p->proposed_component, ecomp, sizeof(ecomp));
+        json_esc(p->hypothesis, ehyp, sizeof(ehyp));
+        int n = snprintf(out + o, out_cap - o,
+                         "%s{\"id\":\"%s\",\"failure_cluster\":\"%s\","
+                         "\"component\":\"%s\",\"hypothesis\":\"%s\","
+                         "\"status\":\"%s\",\"created_ms\":%llu}",
+                         emitted ? "," : "", eid, ecl, ecomp, ehyp, st,
+                         (unsigned long long)p->created_ms);
+        if (n < 0 || o + (size_t)n + 64 >= out_cap) break;
+        o += (size_t)n;
+        emitted++;
+    }
+    /* Count any older pending proposals as well */
+    for (int i = 0; i < start; ++i) {
+        char st[32];
+        proposal_decision_lookup(e, e->proposals[i].id, st, sizeof(st));
+        if (strcmp(st, "pending") == 0) pending++;
+    }
+    o += (size_t)snprintf(out + o, out_cap - o, "],\"count\":%d,\"pending\":%d}", total, pending);
+    return (o < out_cap) ? (int)o : -1;
+}
+
+int lila_evolve_decide_proposal(LilaEvolveEngine *e, const char *proposal_id,
+                                const char *decision, char *err, size_t err_cap) {
+    if (err && err_cap) err[0] = '\0';
+    if (!e || !proposal_id || !is_safe_token(proposal_id) || !decision) {
+        if (err && err_cap) rsafe(err, err_cap, "invalid_proposal_decision_args");
+        return -1;
+    }
+    const LilaProposal *p = find_proposal(e, proposal_id);
+    if (!p) {
+        if (err && err_cap) rsafe(err, err_cap, "proposal_not_found");
+        return -1;
+    }
+    const char *norm = NULL;
+    if (strcmp(decision, "approve") == 0 || strcmp(decision, "approved") == 0) norm = "approved";
+    else if (strcmp(decision, "reject") == 0 || strcmp(decision, "rejected") == 0) norm = "rejected";
+    if (!norm) {
+        if (err && err_cap) rsafe(err, err_cap, "invalid_decision");
+        return -1;
+    }
+    char dir[1024], dpath[1200];
+    if (path_join(dir, sizeof(dir), e->root, "PROPOSALS") != 0 ||
+        path_join(dpath, sizeof(dpath), dir, "decisions.tsv") != 0) {
+        if (err && err_cap) rsafe(err, err_cap, "path_error");
+        return -1;
+    }
+    FILE *f = fopen(dpath, "ab");
+    if (!f) {
+        if (err && err_cap) rsafe(err, err_cap, "decisions_open_failed");
+        return -1;
+    }
+    fprintf(f, "%s\t%s\t%llu\n", proposal_id, norm, (unsigned long long)le_now_ms());
+    fclose(f);
+    lineage_event(e, p->proposed_component, norm, "", proposal_id, "", "", 0.0, "", "", "", norm);
+    return 0;
+}

@@ -321,6 +321,27 @@ typedef struct {
         char question[160];
         char preview[160];
     } subagents[12];
+    /* /harness/evolve */
+    int    evolve_total_proposals;
+    int    evolve_pending;
+    int    evolve_candidates;
+    int    evolve_reviews;
+    int    evolve_prop_count;
+    struct {
+        char id[24];
+        char cluster[64];
+        char component[48];
+        char hypothesis[192];
+        char status[16];
+    } evolve_props[8];
+    int    evolve_rev_count;
+    struct {
+        char id[24];
+        char outcome[16];
+        int  rounds;
+        int  max_rounds;
+        char summary[160];
+    } evolve_revs[6];
 } LilaSysInfo;
 
 typedef struct {
@@ -453,6 +474,8 @@ typedef struct {
 
     /* Satellite Popup Content */
     char            peek_text[512];
+    char            peek_action[32];
+    char            last_seen_proposal_id[32];
     char            caption_speaker[32];
     char            caption_text[512];
     char            dyn_title[64];
@@ -480,7 +503,7 @@ typedef struct {
 
     /* Live System Info & Harness Hub Drawer state + WSL2 Keep-Alive + Live Voice */
     LilaSysInfo     sysinfo;
-    int             drawer_tab;       /* 0=System Info, 1=Hub Systems, 2=Devices, 3=Capabilities, 4=Harness */
+    int             drawer_tab;       /* 0=System, 1=Hub, 2=Devices, 3=Caps, 4=Harness, 5=Tasks, 6=Evolve */
     int             drawer_scroll_y;
     int             drawer_max_scroll;
     RECT            drawer_cap_rects[SYSINFO_MAX_CAPS];
@@ -491,6 +514,8 @@ typedef struct {
     RECT            drawer_dev_new_rect;
     RECT            drawer_dev_ping_rects[SYSINFO_MAX_DEVICES];
     RECT            drawer_dev_rm_rects[SYSINFO_MAX_DEVICES];
+    RECT            drawer_ev_approve_rects[8];
+    RECT            drawer_ev_reject_rects[8];
     char            qr_url[160];
     char            qr_masked_url[160];
     uint8_t         qr_mat[LILA_QR_SIZE * LILA_QR_SIZE];
@@ -4061,11 +4086,68 @@ static DWORD WINAPI sysinfo_worker(LPVOID arg) {
                 kp += 6;
             }
         }
+
+        memset(buf, 0, 16384);
+        if (lila_http_json("GET", "/harness/evolve/status", NULL, buf, 16384) == 0) {
+            si->evolve_total_proposals = (int)json_get_ll_key(buf, "proposals", 0);
+            si->evolve_candidates = (int)json_get_ll_key(buf, "candidates", 0);
+        }
+
+        memset(buf, 0, 16384);
+        if (lila_http_json("GET", "/harness/evolve/proposals", NULL, buf, 16384) == 0) {
+            si->evolve_pending = (int)json_get_ll_key(buf, "pending", 0);
+            const char *pp = buf;
+            while ((pp = strstr(pp, "{\"id\":")) != NULL && si->evolve_prop_count < 8) {
+                int idx = si->evolve_prop_count;
+                (void)json_extract_str(pp, "id", si->evolve_props[idx].id, sizeof(si->evolve_props[0].id));
+                (void)json_extract_str(pp, "failure_cluster", si->evolve_props[idx].cluster, sizeof(si->evolve_props[0].cluster));
+                (void)json_extract_str(pp, "component", si->evolve_props[idx].component, sizeof(si->evolve_props[0].component));
+                (void)json_extract_str(pp, "hypothesis", si->evolve_props[idx].hypothesis, sizeof(si->evolve_props[0].hypothesis));
+                (void)json_extract_str(pp, "status", si->evolve_props[idx].status, sizeof(si->evolve_props[0].status));
+                if (si->evolve_props[idx].id[0]) si->evolve_prop_count++;
+                pp += 6;
+            }
+        }
+
+        memset(buf, 0, 16384);
+        if (lila_http_json("GET", "/harness/evolve/reviews", NULL, buf, 16384) == 0) {
+            si->evolve_reviews = (int)json_get_ll_key(buf, "count", 0);
+            const char *rp = buf;
+            while ((rp = strstr(rp, "{\"review_id\":")) != NULL && si->evolve_rev_count < 6) {
+                int idx = si->evolve_rev_count;
+                (void)json_extract_str(rp, "review_id", si->evolve_revs[idx].id, sizeof(si->evolve_revs[0].id));
+                (void)json_extract_str(rp, "outcome", si->evolve_revs[idx].outcome, sizeof(si->evolve_revs[0].outcome));
+                si->evolve_revs[idx].rounds = (int)json_get_ll_key(rp, "rounds", 0);
+                si->evolve_revs[idx].max_rounds = (int)json_get_ll_key(rp, "max_rounds", 0);
+                (void)json_extract_str(rp, "summary", si->evolve_revs[idx].summary, sizeof(si->evolve_revs[0].summary));
+                if (si->evolve_revs[idx].id[0]) si->evolve_rev_count++;
+                rp += 13;
+            }
+        }
     }
 
     free(buf);
     InterlockedExchange(&g.sysinfo_busy, 0);
     PostMessageW(g.hwnd_main, WM_LILA_SYSINFO, 0, (LPARAM)si);
+    return 0;
+}
+
+static void trigger_sysinfo_refresh(void);
+
+static DWORD WINAPI evolve_decide_worker(LPVOID arg) {
+    char *spec = (char *)arg;
+    if (!spec) return 0;
+    char *tab = strchr(spec, '\t');
+    if (tab) {
+        *tab = '\0';
+        const char *pid = spec;
+        const char *dec = tab + 1;
+        char body[192], resp[512] = {0};
+        snprintf(body, sizeof(body), "{\"id\":\"%s\",\"decision\":\"%s\"}", pid, dec);
+        (void)lila_http_json("POST", "/harness/evolve/proposals/decide", body, resp, sizeof(resp));
+    }
+    free(spec);
+    trigger_sysinfo_refresh();
     return 0;
 }
 
@@ -4482,6 +4564,7 @@ static void show_peek_popup(const char *text);
 static void show_caption_overlay(const char *speaker, const char *text);
 static void set_expanded(int expanded, int animate);
 static void set_tucked(int tucked);
+static void toggle_work_drawer(void);
 
 static LRESULT CALLBACK backdrop_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_ERASEBKGND) {
@@ -4496,11 +4579,25 @@ static LRESULT CALLBACK backdrop_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 /* Reply Peek Popup (#peek: max 280px, dark glass gradient, 6s auto-hide) */
 static LRESULT CALLBACK peek_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
-        case WM_LBUTTONUP:
+        case WM_LBUTTONUP: {
             KillTimer(hwnd, TIMER_PEEK_HIDE);
             ShowWindow(hwnd, SW_HIDE);
-            set_expanded(1, 1);
+            if (strcmp(g.peek_action, "open_evolve") == 0) {
+                g.peek_action[0] = '\0';
+                g.drawer_tab = 6;
+                g.drawer_scroll_y = 0;
+                if (g.hwnd_drawer) {
+                    if (!IsWindowVisible(g.hwnd_drawer)) toggle_work_drawer();
+                    else {
+                        trigger_sysinfo_refresh();
+                        InvalidateRect(g.hwnd_drawer, NULL, FALSE);
+                    }
+                }
+            } else {
+                set_expanded(1, 1);
+            }
             return 0;
+        }
         case WM_TIMER:
             if (wp == TIMER_PEEK_HIDE) {
                 KillTimer(hwnd, TIMER_PEEK_HIDE);
@@ -4666,16 +4763,31 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 trigger_sysinfo_refresh();
                 return 0;
             }
-            /* 6 Segmented Tab Pills (y in [58..90]) */
-            if (y >= S(56) && y <= S(92)) {
-                int padX = S(16);
-                int tabW = (w - padX * 2 - S(30)) / 6;
-                for (int t = 0; t < 6; ++t) {
-                    int tx0 = padX + t * (tabW + S(6));
-                    if (x >= tx0 && x <= tx0 + tabW) {
-                        g.drawer_tab = t;
-                        g.drawer_scroll_y = 0;
-                        InvalidateRect(hwnd, NULL, FALSE);
+            /* 7 Sidebar Nav Pills (left rail x in [14..sideW-8], y = 68 + t*40) */
+            int sideW = S(156);
+            if (x >= S(14) && x <= sideW - S(8) && y >= S(68) && y < S(68) + 7 * S(40)) {
+                int t = (y - S(68)) / S(40);
+                if (t >= 0 && t < 7) {
+                    g.drawer_tab = t;
+                    g.drawer_scroll_y = 0;
+                    InvalidateRect(hwnd, NULL, FALSE);
+                    return 0;
+                }
+            }
+            /* Interactive Evolve Tab (tab 6) */
+            if (g.drawer_tab == 6) {
+                POINT pt = { x, y };
+                for (int i = 0; i < g.sysinfo.evolve_prop_count && i < 8; ++i) {
+                    if (PtInRect(&g.drawer_ev_approve_rects[i], pt)) {
+                        char spec[96];
+                        snprintf(spec, sizeof(spec), "%s\tapproved", g.sysinfo.evolve_props[i].id);
+                        CreateThread(NULL, 0, evolve_decide_worker, _strdup(spec), 0, NULL);
+                        return 0;
+                    }
+                    if (PtInRect(&g.drawer_ev_reject_rects[i], pt)) {
+                        char spec[96];
+                        snprintf(spec, sizeof(spec), "%s\trejected", g.sysinfo.evolve_props[i].id);
+                        CreateThread(NULL, 0, evolve_decide_worker, _strdup(spec), 0, NULL);
                         return 0;
                     }
                 }
@@ -4752,11 +4864,11 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             HGDIOBJ ob = SelectObject(mdc, bmp);
 
             const LilaSysInfo *si = &g.sysinfo;
-            int padX = S(16);
-            int cardW = w - padX * 2;
-            int body_top = S(100);
+            int sideW = S(156);
+            int padX = sideW + S(16);
+            int cardW = w - padX - S(16);
+            int body_top = S(62);
             int view_h = h - body_top - S(12);
-            int tabW = (cardW - S(30)) / 6;
 
             /* Estimate content height per tab for smooth mouse-wheel scroll */
             int total_content = S(440);
@@ -4764,8 +4876,9 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             else if (g.drawer_tab == 1) total_content = S(100) + ((si->mod_count + 1) / 2) * S(66) + S(70);
             else if (g.drawer_tab == 2) total_content = S(96) + S(154) + (si->device_count > 0 ? si->device_count : 1) * S(82) + S(30);
             else if (g.drawer_tab == 3) total_content = S(96) + si->cap_item_count * S(58) + S(20);
-            else if (g.drawer_tab == 4) total_content = S(190) + (si->pending_approvals + si->trace_count) * S(34) + S(40);
+            else if (g.drawer_tab == 4) total_content = S(220) + (si->pending_approvals + si->trace_count + si->subagent_count) * S(32) + S(40);
             else if (g.drawer_tab == 5) total_content = S(96) + (si->task_count > 0 ? si->task_count : 1) * S(56) + S(30);
+            else if (g.drawer_tab == 6) total_content = S(110) + (si->evolve_prop_count > 0 ? si->evolve_prop_count : 1) * S(88) + (si->evolve_rev_count > 0 ? si->evolve_rev_count : 1) * S(58) + S(40);
             g.drawer_max_scroll = (total_content > view_h) ? (total_content - view_h) : 0;
             if (g.drawer_scroll_y > g.drawer_max_scroll) g.drawer_scroll_y = g.drawer_max_scroll;
             if (g.drawer_scroll_y < 0) g.drawer_scroll_y = 0;
@@ -4775,6 +4888,8 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             memset(&g.drawer_dev_pair_rect, 0, sizeof(g.drawer_dev_pair_rect));
             memset(g.drawer_dev_ping_rects, 0, sizeof(g.drawer_dev_ping_rects));
             memset(g.drawer_dev_rm_rects, 0, sizeof(g.drawer_dev_rm_rects));
+            memset(g.drawer_ev_approve_rects, 0, sizeof(g.drawer_ev_approve_rects));
+            memset(g.drawer_ev_reject_rects, 0, sizeof(g.drawer_ev_reject_rects));
 
             GpGraphics *gr = NULL;
             if (g.gp.CreateFromHDC(mdc, &gr) == 0 && gr) {
@@ -4790,19 +4905,21 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 LilaIconBtnStyle cb = { LILA_ICON_CLOSE, 0, 0, 0, 0, 0, 1, 0, 0, 0.0f, LILA_VIS_IDLE };
                 lila_draw_icon_button(&g.gp, gr, (float)(w - S(40)), (float)S(13), (float)S(28), (float)S(28), &cb);
 
-                /* 6 Segmented Tab Pills */
-                for (int t = 0; t < 6; ++t) {
-                    int tx0 = padX + t * (tabW + S(6));
+                /* Left Sidebar Panel + 7 Vertical Nav Pills */
+                lila_fill_rounded_box(&g.gp, gr, (float)S(10), (float)body_top, (float)(sideW - S(12)), (float)view_h,
+                                      14.0f * g.dpi_scale, g.gp_pill, g.gp_border, 0.8f);
+                for (int t = 0; t < 7; ++t) {
+                    int ty0 = S(68) + t * S(40);
                     int sel = (g.drawer_tab == t);
-                    lila_fill_rounded_box(&g.gp, gr, (float)tx0, (float)S(58), (float)tabW, (float)S(30),
+                    lila_fill_rounded_box(&g.gp, gr, (float)S(16), (float)ty0, (float)(sideW - S(24)), (float)S(34),
                                           10.0f * g.dpi_scale,
-                                          sel ? g.gp_accent : g.gp_pill,
-                                          sel ? g.gp_pal_border : g.gp_border,
-                                          sel ? 1.3f : 1.0f);
+                                          sel ? g.gp_accent : GP_ARGB(0, 0, 0, 0),
+                                          sel ? g.gp_pal_border : GP_ARGB(0, 0, 0, 0),
+                                          sel ? 1.2f : 0.0f);
                 }
 
-                /* Clip scrollable body */
-                GpPath *clip = lila_make_rounded_rect(&g.gp, (float)S(8), (float)body_top, (float)(w - S(16)), (float)view_h, 10.0f * g.dpi_scale);
+                /* Clip scrollable right-pane body */
+                GpPath *clip = lila_make_rounded_rect(&g.gp, (float)(sideW + S(4)), (float)body_top, (float)(w - sideW - S(12)), (float)view_h, 10.0f * g.dpi_scale);
                 if (clip) { g.gp.SetClipPath(gr, clip, GP_COMBINE_REPLACE); g.gp.DeletePath(clip); }
 
                 int y = body_top + S(4) - g.drawer_scroll_y;
@@ -4935,13 +5052,38 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     y += appH + S(10);
                     int trH = S(46) + (si->trace_count > 0 ? si->trace_count * S(22) : S(24));
                     draw_elevated_card(gr, (float)padX, (float)y, (float)cardW, (float)trH, GP_ARGB(46, 124, 156, 255));
-                } else {
+                } else if (g.drawer_tab == 5) {
                     /* Tab 5: Task Drawer (Reminders, Watches & Background Jobs) */
                     draw_elevated_card(gr, (float)padX, (float)y, (float)cardW, (float)S(64), GP_ARGB(60, 70, 225, 255));
                     y += S(74);
                     for (int i = 0; i < si->task_count; ++i) {
                         draw_elevated_card(gr, (float)padX, (float)y, (float)cardW, (float)S(48), GP_ARGB(50, 94, 224, 160));
                         y += S(56);
+                    }
+                } else {
+                    /* Tab 6: Evolve (Reviews, Proposals & Lineage) */
+                    draw_elevated_card(gr, (float)padX, (float)y, (float)cardW, (float)S(68), GP_ARGB(70, 176, 108, 255));
+                    y += S(78);
+                    for (int i = 0; i < si->evolve_prop_count && i < 8; ++i) {
+                        int is_pend = (strcmp(si->evolve_props[i].status, "pending") == 0);
+                        draw_elevated_card(gr, (float)padX, (float)y, (float)cardW, (float)S(78),
+                                           is_pend ? GP_ARGB(140, 255, 184, 107) : GP_ARGB(46, 255, 255, 255));
+                        if (is_pend) {
+                            g.drawer_ev_approve_rects[i] = (RECT){ padX + cardW - S(156), y + S(44), padX + cardW - S(86), y + S(68) };
+                            g.drawer_ev_reject_rects[i]  = (RECT){ padX + cardW - S(80),  y + S(44), padX + cardW - S(12), y + S(68) };
+                            lila_fill_rounded_box(&g.gp, gr, (float)g.drawer_ev_approve_rects[i].left, (float)g.drawer_ev_approve_rects[i].top,
+                                                  (float)S(70), (float)S(24), 9.0f * g.dpi_scale,
+                                                  GP_ARGB(255, 24, 72, 54), GP_ARGB(140, 94, 224, 160), 1.0f);
+                            lila_fill_rounded_box(&g.gp, gr, (float)g.drawer_ev_reject_rects[i].left, (float)g.drawer_ev_reject_rects[i].top,
+                                                  (float)S(68), (float)S(24), 9.0f * g.dpi_scale,
+                                                  GP_ARGB(255, 58, 30, 34), GP_ARGB(110, 255, 110, 110), 1.0f);
+                        }
+                        y += S(86);
+                    }
+                    y += S(28);
+                    for (int i = 0; i < si->evolve_rev_count && i < 6; ++i) {
+                        draw_elevated_card(gr, (float)padX, (float)y, (float)cardW, (float)S(50), GP_ARGB(42, 124, 156, 255));
+                        y += S(58);
                     }
                 }
 
@@ -4967,19 +5109,25 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             RECT rr = { w - S(110), S(14), w - S(48), S(40) };
             DrawTextW(mdc, L"Refresh", -1, &rr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
-            /* Tab labels */
-            static const wchar_t *k_tabs[6] = { L"System", L"Hub", L"Devices", L"Caps", L"Harness", L"Tasks" };
+            /* Sidebar Nav Labels */
+            static const wchar_t *k_tabs[7] = { L"System", L"Hub", L"Devices", L"Capabilities", L"Harness", L"Tasks", L"Evolve" };
             SelectObject(mdc, g.f_status);
-            for (int t = 0; t < 6; ++t) {
-                int tx0 = padX + t * (tabW + S(6));
+            for (int t = 0; t < 7; ++t) {
+                int ty0 = S(68) + t * S(40);
                 SetTextColor(mdc, (g.drawer_tab == t) ? g.col_me_text : g.col_mute);
-                RECT tabr = { tx0, S(58), tx0 + tabW, S(88) };
-                DrawTextW(mdc, k_tabs[t], -1, &tabr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                RECT tabr = { S(26), ty0, sideW - S(14), ty0 + S(34) };
+                if (t == 6 && si->evolve_pending > 0) {
+                    wchar_t evlbl[32];
+                    _snwprintf(evlbl, 32, L"Evolve (%d)", si->evolve_pending);
+                    DrawTextW(mdc, evlbl, -1, &tabr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                } else {
+                    DrawTextW(mdc, k_tabs[t], -1, &tabr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                }
             }
 
-            /* Clip GDI text cleanly to scrollable body */
+            /* Clip GDI text cleanly to scrollable right pane */
             int saved_dc = SaveDC(mdc);
-            IntersectClipRect(mdc, S(8), body_top, w - S(8), body_top + view_h);
+            IntersectClipRect(mdc, sideW + S(4), body_top, w - S(8), body_top + view_h);
 
             int y = body_top + S(4) - g.drawer_scroll_y;
             int tx = padX + S(14), tw = w - padX - S(14);
@@ -5320,7 +5468,7 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                         DrawTextW(mdc, wbuf, -1, &sar, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
                     }
                 }
-            } else {
+            } else if (g.drawer_tab == 5) {
                 /* Tab 5: Task Drawer */
                 SelectObject(mdc, g.f_bold_sm);
                 SetTextColor(mdc, RGB(70, 225, 255));
@@ -5353,6 +5501,67 @@ static LRESULT CALLBACK drawer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                         y += S(56);
                     }
                 }
+            } else {
+                /* Tab 6: Evolve (Reviews, Proposals & Lineage) */
+                SelectObject(mdc, g.f_bold_sm);
+                SetTextColor(mdc, RGB(196, 150, 255));
+                RECT eh = { tx, y + S(10), tw, y + S(28) };
+                DrawTextW(mdc, L"NEXORA EVOLVE — SELF-REVIEW & PROPOSALS", -1, &eh, DT_LEFT | DT_SINGLELINE);
+                SelectObject(mdc, g.f_status);
+                SetTextColor(mdc, RGB(205, 214, 232));
+                _snwprintf(wbuf, 256, L"Reviews: %d   •   Proposals: %d (%d pending)   •   Candidates: %d",
+                           si->evolve_reviews, si->evolve_total_proposals, si->evolve_pending, si->evolve_candidates);
+                RECT es = { tx, y + S(32), tw, y + S(52) };
+                DrawTextW(mdc, wbuf, -1, &es, DT_LEFT | DT_SINGLELINE);
+                y += S(78);
+
+                if (si->evolve_prop_count == 0) {
+                    SetTextColor(mdc, RGB(145, 158, 182));
+                    RECT ep0 = { tx, y + S(10), tw, y + S(34) };
+                    DrawTextW(mdc, L"No evolution proposals recorded yet.", -1, &ep0, DT_LEFT | DT_SINGLELINE);
+                } else {
+                    for (int i = 0; i < si->evolve_prop_count && i < 8; ++i) {
+                        int is_pend = (strcmp(si->evolve_props[i].status, "pending") == 0);
+                        SelectObject(mdc, g.f_bold_sm);
+                        SetTextColor(mdc, is_pend ? RGB(255, 200, 120) : RGB(180, 195, 220));
+                        _snwprintf(wbuf, 256, L"%hs  •  %hs  [%hs]",
+                                   si->evolve_props[i].id, si->evolve_props[i].cluster, si->evolve_props[i].status);
+                        RECT pn = { tx, y + S(8), tw, y + S(26) };
+                        DrawTextW(mdc, wbuf, -1, &pn, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
+                        SelectObject(mdc, g.f_footer);
+                        SetTextColor(mdc, RGB(215, 224, 240));
+                        _snwprintf(wbuf, 256, L"%hs", si->evolve_props[i].hypothesis);
+                        RECT ph = { tx, y + S(26), is_pend ? (tw - S(166)) : tw, y + S(68) };
+                        DrawTextW(mdc, wbuf, -1, &ph, DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS);
+                        if (is_pend) {
+                            SetTextColor(mdc, RGB(94, 224, 160));
+                            DrawTextW(mdc, L"Approve", -1, &g.drawer_ev_approve_rects[i], DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                            SetTextColor(mdc, RGB(255, 145, 145));
+                            DrawTextW(mdc, L"Reject", -1, &g.drawer_ev_reject_rects[i], DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                        }
+                        y += S(86);
+                    }
+                }
+                SelectObject(mdc, g.f_bold_sm);
+                SetTextColor(mdc, RGB(124, 156, 255));
+                RECT rh = { tx, y + S(4), tw, y + S(24) };
+                DrawTextW(mdc, L"RECENT POST-TASK REVIEWS", -1, &rh, DT_LEFT | DT_SINGLELINE);
+                y += S(28);
+                for (int i = 0; i < si->evolve_rev_count && i < 6; ++i) {
+                    SelectObject(mdc, g.f_bold_sm);
+                    SetTextColor(mdc, strcmp(si->evolve_revs[i].outcome, "verified") == 0 ? RGB(94, 224, 160) : RGB(255, 184, 107));
+                    _snwprintf(wbuf, 128, L"%hs  [%hs]  rounds=%d/%d",
+                               si->evolve_revs[i].id, si->evolve_revs[i].outcome,
+                               si->evolve_revs[i].rounds, si->evolve_revs[i].max_rounds);
+                    RECT rn = { tx, y + S(6), tw, y + S(24) };
+                    DrawTextW(mdc, wbuf, -1, &rn, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
+                    SelectObject(mdc, g.f_footer);
+                    SetTextColor(mdc, RGB(205, 214, 232));
+                    _snwprintf(wbuf, 200, L"%hs", si->evolve_revs[i].summary);
+                    RECT rs = { tx, y + S(24), tw, y + S(44) };
+                    DrawTextW(mdc, wbuf, -1, &rs, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
+                    y += S(58);
+                }
             }
 
             RestoreDC(mdc, saved_dc);
@@ -5378,7 +5587,7 @@ static void toggle_work_drawer(void) {
     RECT anchor, wa;
     GetWindowRect(g.hwnd_main, &anchor);
     get_work_area_for_rect(&anchor, &wa);
-    int w = S(520), h = S(600);
+    int w = S(740), h = S(620);
     if (w > (wa.right - wa.left) - S(24)) w = (wa.right - wa.left) - S(24);
     if (h > (wa.bottom - wa.top) - S(24)) h = (wa.bottom - wa.top) - S(24);
     int x = anchor.left - w - S(12);
@@ -8366,6 +8575,16 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             if (si) {
                 g.sysinfo = *si;
                 free(si);
+                if (g.sysinfo.evolve_prop_count > 0 &&
+                    strcmp(g.sysinfo.evolve_props[0].status, "pending") == 0 &&
+                    strcmp(g.last_seen_proposal_id, g.sysinfo.evolve_props[0].id) != 0) {
+                    snprintf(g.last_seen_proposal_id, sizeof(g.last_seen_proposal_id), "%s", g.sysinfo.evolve_props[0].id);
+                    snprintf(g.peek_action, sizeof(g.peek_action), "open_evolve");
+                    char pmsg[256];
+                    snprintf(pmsg, sizeof(pmsg), "Evolve Proposal %s: %.160s (Click to review)",
+                             g.sysinfo.evolve_props[0].id, g.sysinfo.evolve_props[0].hypothesis);
+                    show_peek_popup(pmsg);
+                }
                 if (g.hwnd_drawer && IsWindowVisible(g.hwnd_drawer)) {
                     InvalidateRect(g.hwnd_drawer, NULL, FALSE);
                 }
@@ -8855,6 +9074,15 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                             } else {
                                 post_event_ack(ev_seq, 0, "unknown_device_sense");
                             }
+                        } else if (strcmp(kind, "evolve_proposal") == 0) {
+                            snprintf(g.last_seen_proposal_id, sizeof(g.last_seen_proposal_id), "%s", title);
+                            snprintf(g.peek_action, sizeof(g.peek_action), "open_evolve");
+                            char pmsg[256];
+                            snprintf(pmsg, sizeof(pmsg), "New Evolve Proposal (%s): %.160s — Click to review",
+                                     title, detail);
+                            show_peek_popup(pmsg);
+                            trigger_sysinfo_refresh();
+                            post_event_ack(ev_seq, 1, "Proposal notification displayed");
                         } else if (strcmp(kind, "os_act") == 0) {
                             uint64_t now_act = lila_hal_now_ms();
                             if (InterlockedCompareExchange(&g.act_killed, 1, 1) == 1 ||

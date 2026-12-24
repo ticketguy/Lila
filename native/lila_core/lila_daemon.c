@@ -583,6 +583,47 @@ static void on_duplex_frame(const char *b64_jpeg, const char *evidence, void *ct
 
 static void daemon_seed_chat_ctx_from_events(LilaDaemon *d);
 
+static void daemon_infer_state_path(char *out, size_t cap) {
+    const char *home = getenv("HOME");
+    if (!home || !home[0]) home = "/tmp";
+    snprintf(out, cap, "%s/.config/lila/inference_state.json", home);
+}
+
+static void daemon_save_inference_state(const char *prov, const char *url, const char *model, const char *key) {
+    char p[512];
+    daemon_infer_state_path(p, sizeof(p));
+    FILE *f = fopen(p, "wb");
+    if (!f) return;
+#ifndef _WIN32
+    chmod(p, 0600);
+#endif
+    char ep[64] = {0}, eu[512] = {0}, em[256] = {0}, ek[512] = {0};
+    json_escape(prov ? prov : "", ep, sizeof(ep));
+    json_escape(url ? url : "", eu, sizeof(eu));
+    json_escape(model ? model : "", em, sizeof(em));
+    json_escape(key ? key : "", ek, sizeof(ek));
+    fprintf(f, "{\"provider\":\"%s\",\"base_url\":\"%s\",\"model\":\"%s\",\"api_key\":\"%s\"}\n",
+            ep, eu, em, ek);
+    fclose(f);
+}
+
+static int daemon_load_inference_state(char *prov, size_t pcap, char *url, size_t ucap,
+                                       char *model, size_t mcap, char *key, size_t kcap) {
+    char p[512];
+    daemon_infer_state_path(p, sizeof(p));
+    FILE *f = fopen(p, "rb");
+    if (!f) return -1;
+    char buf[2048] = {0};
+    size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+    fclose(f);
+    if (n == 0) return -1;
+    (void)json_get_string(buf, "provider", prov, pcap);
+    (void)json_get_string(buf, "base_url", url, ucap);
+    (void)json_get_string(buf, "model", model, mcap);
+    (void)json_get_string(buf, "api_key", key, kcap);
+    return prov[0] ? 0 : -1;
+}
+
 LilaDaemon *lila_daemon_create(const LilaDaemonConfig *cfg) {
     if (!cfg || !cfg->api_token || strlen(cfg->api_token) < 32) return NULL;
     LilaDaemon *d = (LilaDaemon *)calloc(1, sizeof(LilaDaemon));
@@ -730,10 +771,20 @@ LilaDaemon *lila_daemon_create(const LilaDaemonConfig *cfg) {
        default endpoints and key env vars are resolved here so they are
        first-class named providers. */
     {
+        char sp_prov[32] = {0}, sp_url[256] = {0}, sp_model[128] = {0}, sp_key[256] = {0};
         const char *prov  = cfg->llm_provider ? cfg->llm_provider : "";
         const char *burl  = cfg->llm_base_url;
         const char *model = cfg->llm_model;
         const char *key   = cfg->llm_api_key;
+        if (!prov[0] && (!burl || !burl[0]) && (!model || !model[0]) &&
+            daemon_load_inference_state(sp_prov, sizeof(sp_prov), sp_url, sizeof(sp_url),
+                                        sp_model, sizeof(sp_model), sp_key, sizeof(sp_key)) == 0 &&
+            strcmp(sp_prov, "asi") != 0) {
+            prov  = sp_prov;
+            burl  = sp_url[0] ? sp_url : burl;
+            model = sp_model[0] ? sp_model : model;
+            key   = sp_key[0] ? sp_key : key;
+        }
         int is_ds  = (strcmp(prov, "deepseek") == 0);
         int is_qw  = (strcmp(prov, "qwen") == 0 || strcmp(prov, "dashscope") == 0 || strcmp(prov, "alibaba") == 0);
         if (is_ds) {
@@ -3231,11 +3282,21 @@ static void daemon_seed_chat_ctx_from_events(LilaDaemon *d) {
     }
     char last_assistant[LILA_CONV_CONTENT_CAP];
     last_assistant[0] = '\0';
-    for (int k = np - 1; k >= 0; --k) {
+    int is_asi = 0;
+    if (d->infer) {
+        LilaInferInfo ii;
+        memset(&ii, 0, sizeof(ii));
+        lila_infer_get_info(d->infer, &ii);
+        is_asi = (strcmp(ii.provider, "asi") == 0);
+    }
+    int start_k = (is_asi && np > 6) ? 5 : (np - 1);
+    for (int k = start_k; k >= 0; --k) {
         const LilaConvEvent *e = lila_conv_event_at(d->conversations, picked[k]);
         if (!e) continue;
         int is_assistant = (strcmp(e->role, "assistant") == 0);
         if (is_assistant) {
+            if (strncmp(e->content, "I tried to call a tool", 22) == 0 ||
+                strncmp(e->content, "An action requires your approval", 32) == 0) continue;
             if (last_assistant[0] && strcmp(last_assistant, e->content) == 0) continue;
             snprintf(last_assistant, sizeof(last_assistant), "%s", e->content);
         }
@@ -3376,8 +3437,21 @@ static int run_chat_with_tools_ex(
         return -1;
     }
 
+    int is_task = daemon_text_looks_like_task(user_text);
+    int is_local_asi = 0;
+    if (d->infer) {
+        LilaInferInfo ii;
+        memset(&ii, 0, sizeof(ii));
+        lila_infer_get_info(d->infer, &ii);
+        is_local_asi = (strcmp(ii.provider, "asi") == 0);
+    }
+    int want_recall = is_task ||
+                      ci_has_kw(user_text, "remember") || ci_has_kw(user_text, "earlier") ||
+                      ci_has_kw(user_text, "yesterday") || ci_has_kw(user_text, "last time") ||
+                      ci_has_kw(user_text, "diary") || ci_has_kw(user_text, "memory");
+
     prepare_chat_capability_context(d, user_text, cap_ctx, 4096);
-    if (d->ember) {
+    if (d->ember && want_recall) {
         char mem_block[2048];
         mem_block[0] = '\0';
 #ifndef _WIN32
@@ -3392,7 +3466,7 @@ static int run_chat_with_tools_ex(
             if (cl + (size_t)ml + 4 < 4096) snprintf(cap_ctx + cl, 4096 - cl, "\n\n%s", mem_block);
         }
     }
-    if (d->conversations) {
+    if (d->conversations && want_recall) {
         char conv_ctx[2048];
         conv_ctx[0] = '\0';
 #ifndef _WIN32
@@ -3419,7 +3493,7 @@ static int run_chat_with_tools_ex(
         pthread_mutex_unlock(&d->state_mu);
 #endif
     }
-    if (daemon_text_looks_like_task(user_text)) {
+    if (is_task) {
         snprintf(cur_prompt, 24576,
                  "%s\n\n[EXECUTION CONTRACT] For tasks requiring tools, first emit a complete structured plan using "
                  "one <tool_call>{\"tool\":\"task_plan\",\"target\":\"<short action>\","
@@ -3431,6 +3505,8 @@ static int run_chat_with_tools_ex(
                  "Never mark a step complete from an input/tool acknowledgement alone; never put later actions in the "
                  "same response as task_verify.",
                  user_text);
+    } else if (is_local_asi) {
+        snprintf(cur_prompt, 24576, "%s", user_text);
     } else {
         snprintf(cur_prompt, 24576,
                  "%s\n\n[CONVERSATION REPLY] This is casual conversation, not a multi-step task. "
@@ -4728,7 +4804,11 @@ static int run_chat_with_tools_ex(
                      lila_failure_kind_name(task.last_failure));
             snprintf(rin.trace_summary, sizeof(rin.trace_summary), "%.1000s", tstate);
             LilaTaskReviewResult rout;
-            (void)lila_evolve_post_task_review(d->evolve, &rin, 60000ULL, &rout, NULL, 0);
+            memset(&rout, 0, sizeof(rout));
+            if (lila_evolve_post_task_review(d->evolve, &rin, 60000ULL, &rout, NULL, 0) == 0 &&
+                rout.triggered && rout.proposal_id[0]) {
+                (void)emit_event_and_wake(d, "evolve_proposal", rout.proposal_id, rout.summary);
+            }
         }
 #ifndef _WIN32
         pthread_mutex_unlock(&d->state_mu);
@@ -4982,6 +5062,7 @@ int lila_daemon_handle_http(
         pthread_mutex_unlock(&d->asi_mu);
 #endif
         if (old) lila_infer_close(old);
+        daemon_save_inference_state(prov, url, model, key);
         LilaInferInfo iinfo;
         lila_infer_get_info(d->infer, &iinfo);
         snprintf(json, sizeof(json), "{\"ok\":true,\"provider\":\"%s\",\"model\":\"%s\"}",
@@ -6388,6 +6469,49 @@ int lila_daemon_handle_http(
             return write_http_json(resp_buf, resp_cap, 500, "Internal Server Error",
                                    "{\"error\":\"reviews_read_failed\"}");
         }
+        return write_http_json(resp_buf, resp_cap, 200, "OK", json);
+    }
+    if (strcmp(method, "GET") == 0 && strcmp(path, "/harness/evolve/proposals") == 0) {
+        if (!d->evolve) {
+            return write_http_json(resp_buf, resp_cap, 503, "Service Unavailable",
+                                   "{\"error\":\"evolve_unavailable\"}");
+        }
+#ifndef _WIN32
+        pthread_mutex_lock(&d->state_mu);
+#endif
+        int rc = lila_evolve_proposals_json(d->evolve, json, sizeof(json));
+#ifndef _WIN32
+        pthread_mutex_unlock(&d->state_mu);
+#endif
+        if (rc <= 0) {
+            return write_http_json(resp_buf, resp_cap, 500, "Internal Server Error",
+                                   "{\"error\":\"proposals_read_failed\"}");
+        }
+        return write_http_json(resp_buf, resp_cap, 200, "OK", json);
+    }
+    if (strcmp(method, "POST") == 0 && strcmp(path, "/harness/evolve/proposals/decide") == 0) {
+        if (!d->evolve) {
+            return write_http_json(resp_buf, resp_cap, 503, "Service Unavailable",
+                                   "{\"error\":\"evolve_unavailable\"}");
+        }
+        char pid[64] = {0}, dec[32] = {0}, err[128] = {0};
+        if (!json_get_string(body, "id", pid, sizeof(pid)) || !pid[0] ||
+            !json_get_string(body, "decision", dec, sizeof(dec)) || !dec[0]) {
+            return write_http_json(resp_buf, resp_cap, 400, "Bad Request",
+                                   "{\"error\":\"missing_id_or_decision\"}");
+        }
+#ifndef _WIN32
+        pthread_mutex_lock(&d->state_mu);
+#endif
+        int rc = lila_evolve_decide_proposal(d->evolve, pid, dec, err, sizeof(err));
+#ifndef _WIN32
+        pthread_mutex_unlock(&d->state_mu);
+#endif
+        if (rc != 0) {
+            snprintf(json, sizeof(json), "{\"ok\":false,\"error\":\"%s\"}", err[0] ? err : "decide_failed");
+            return write_http_json(resp_buf, resp_cap, 400, "Bad Request", json);
+        }
+        snprintf(json, sizeof(json), "{\"ok\":true,\"id\":\"%s\",\"decision\":\"%s\"}", pid, dec);
         return write_http_json(resp_buf, resp_cap, 200, "OK", json);
     }
     if (strcmp(method, "POST") == 0 && strcmp(path, "/harness/evolve/review") == 0) {

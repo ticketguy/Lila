@@ -158,6 +158,9 @@ int lila_evolve_post_task_review(LilaEvolveEngine *e, const LilaTaskReviewInput 
                                  uint64_t cooldown_ms, LilaTaskReviewResult *out,
                                  char *err, size_t err_cap);
 int lila_evolve_reviews_json(const LilaEvolveEngine *e, char *out, size_t out_cap);
+int lila_evolve_proposals_json(const LilaEvolveEngine *e, char *out, size_t out_cap);
+int lila_evolve_decide_proposal(LilaEvolveEngine *e, const char *proposal_id,
+                                const char *decision, char *err, size_t err_cap);
 
 int lila_evolve_binding_build(const LilaCandidate *c, const LilaEvalRecord *ev, const char *scope,
                               uint64_t expires_ms, const char *owner_identity, const char *nonce,
