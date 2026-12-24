@@ -76,6 +76,9 @@ void           lila_asi_bridge_meta(const LilaAsiBridge *b, LilaAsiMeta *out);
 /* Attach transient verified capability/hardware telemetry for the next chat turn (NULL to clear) */
 void           lila_asi_bridge_set_transient_context(LilaAsiBridge *b, const char *ctx_text);
 
+/* Set maximum thinking tokens per turn before closing </think> (0 = default 4000) */
+void           lila_asi_bridge_set_think_budget(LilaAsiBridge *b, uint32_t budget);
+
 /* Describe a base64-encoded image using the loaded .asiv vision cartridge or a structured fallback */
 int            lila_asi_bridge_describe_image(LilaAsiBridge *b, const char *image_b64, char *out_desc, size_t out_cap);
 

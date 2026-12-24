@@ -49,7 +49,7 @@ typedef struct {
     int                malformed_tool_call;
     char               finish_reason[24];
     char               error[128];
-    char               thought_summary[1024];
+    char               thought_summary[8192];
 } LilaInferResult;
 
 typedef struct {
@@ -71,6 +71,7 @@ typedef struct LilaTranscript LilaTranscript;
 
 typedef struct {
     uint32_t    max_new_tokens;      /* 0 = provider/context default */
+    uint32_t    think_budget;        /* 0 = bridge default (4000); >0 caps <think> tokens */
     float       temperature;
     int         enable_tools;
     const char *image_base64;        /* optional base64 PNG for vision-capable models */

@@ -50,6 +50,13 @@ static void strip_think_tags(const char *src, char *dst, size_t cap) {
     if (!src) { dst[0] = '\0'; return; }
     size_t o = 0;
     const char *p = src;
+    if (strstr(p, "<think>") == NULL) {
+        const char *orphan_close = strstr(p, "</think>");
+        if (orphan_close) {
+            p = orphan_close + 8;
+            while (*p == '\n' || *p == '\r' || *p == ' ' || *p == '\t') p++;
+        }
+    }
     while (*p && o + 1 < cap) {
         const char *tag = strstr(p, "<think>");
         if (!tag) {
@@ -89,6 +96,10 @@ void lila_context_push(LilaContextWindow *ctx, int is_user, const char *text) {
                 break;
             }
         }
+    } else if (ctx->count > 0 && ctx->turns[ctx->count - 1].is_user) {
+        /* Overwrite an orphan unanswered user turn instead of stacking unanswered prompts */
+        snprintf(ctx->turns[ctx->count - 1].text, sizeof(ctx->turns[0].text), "%s", text);
+        return;
     }
     if (ctx->count >= LILA_CTX_MAX_TURNS) {
         memmove(&ctx->turns[0], &ctx->turns[1], sizeof(LilaTurn) * (LILA_CTX_MAX_TURNS - 1));
@@ -293,7 +304,7 @@ int lila_context_build_chatml_ex(
     int un = snprintf(
         out_buf + o, out_cap - o,
         "<|im_start|>user\n%s<|im_end|>\n"
-        "<|im_start|>assistant\n",
+        "<|im_start|>assistant\n<think>\n",
         user_text
     );
     if (un <= 0 || o + (size_t)un >= out_cap) return -1;

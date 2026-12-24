@@ -181,7 +181,7 @@ struct LilaDaemon {
     LilaTlsContext     *tls;
     double              last_tok_per_sec;
     double              last_prefill_ms;
-    char                last_thought_summary[1024];
+    char                last_thought_summary[8192];
     volatile int        live_active;
     uint64_t            live_started_ms;
     char                live_thought[2048];
@@ -841,7 +841,7 @@ LilaDaemon *lila_daemon_create(const LilaDaemonConfig *cfg) {
             memset(&acfg, 0, sizeof(acfg));
             acfg.lib_path   = cfg->asi_lib_path;
             acfg.model_path = cfg->asi_model_path;
-            acfg.max_ctx    = cfg->asi_max_ctx ? cfg->asi_max_ctx : 4096u;
+            acfg.max_ctx    = cfg->asi_max_ctx ? cfg->asi_max_ctx : 8192u;
             acfg.n_threads  = cfg->asi_n_threads ? cfg->asi_n_threads : 2u;
             d->infer = lila_infer_open_asi(&acfg, d->asi_err, sizeof(d->asi_err));
             if (!d->infer) {
@@ -3308,8 +3308,7 @@ static void daemon_seed_chat_ctx_from_events(LilaDaemon *d) {
         int is_assistant = (strcmp(e->role, "assistant") == 0);
         if (is_assistant) {
             if (strncmp(e->content, "I tried to call a tool", 22) == 0 ||
-                strncmp(e->content, "An action requires your approval", 32) == 0 ||
-                strstr(e->content, "play your Life Tr playlist on Spotify") != NULL) continue;
+                strncmp(e->content, "An action requires your approval", 32) == 0) continue;
             if (last_assistant[0] && strcmp(last_assistant, e->content) == 0) continue;
             snprintf(last_assistant, sizeof(last_assistant), "%s", e->content);
         }
@@ -3546,9 +3545,9 @@ static int run_chat_with_tools_ex(
     int done_act_cnt = 0;
     int sb_started = 0;
     char sb_id[32] = {0};
-    char thought_buf[1024] = {0};
+    char *thought_buf = (char *)calloc(1, 8192);
     char run_id[32] = {0};
-    ThoughtAccCtx tctx = { sse_io, thought_buf, sizeof(thought_buf), d };
+    ThoughtAccCtx tctx = { sse_io, thought_buf, thought_buf ? 8192 : 0, d };
     if (!parallel_worker) {
         d->last_thought_summary[0] = '\0';
 #ifndef _WIN32
@@ -3697,7 +3696,8 @@ static int run_chat_with_tools_ex(
         if (is_local_asi) {
             const char *mt = getenv("LILA_ASI_MAX_TOKENS");
             int mv = (mt && mt[0]) ? atoi(mt) : 0;
-            ip.max_new_tokens = (mv > 0) ? (uint32_t)mv : 512u;
+            ip.max_new_tokens = (mv > 0) ? (uint32_t)mv : (is_task ? 6144u : 768u);
+            ip.think_budget = is_task ? 4000u : 256u;
         }
         ip.temperature = 0.55f;
         ip.enable_tools = 1;
@@ -4769,7 +4769,11 @@ static int run_chat_with_tools_ex(
         out_tools_json[tj_len] = '\0';
     }
     if (!parallel_worker) {
-        snprintf(d->last_thought_summary, sizeof(d->last_thought_summary), "%s", thought_buf);
+        if (thought_buf) {
+            snprintf(d->last_thought_summary, sizeof(d->last_thought_summary), "%s", thought_buf);
+            free(thought_buf);
+            thought_buf = NULL;
+        }
 #ifndef _WIN32
         pthread_mutex_lock(&d->state_mu);
 #endif
@@ -5033,7 +5037,7 @@ int lila_daemon_handle_http(
             memset(&acfg, 0, sizeof(acfg));
             acfg.lib_path   = url[0] ? url : d->cfg.asi_lib_path;
             acfg.model_path = model[0] ? model : d->cfg.asi_model_path;
-            acfg.max_ctx    = d->cfg.asi_max_ctx ? d->cfg.asi_max_ctx : 4096u;
+            acfg.max_ctx    = d->cfg.asi_max_ctx ? d->cfg.asi_max_ctx : 8192u;
             acfg.n_threads  = d->cfg.asi_n_threads ? d->cfg.asi_n_threads : 2u;
             next_inf = lila_infer_open_asi(&acfg, ierr, sizeof(ierr));
         } else if (strcmp(prov, "anthropic") == 0) {
@@ -5339,18 +5343,19 @@ int lila_daemon_handle_http(
         }
         size_t tjl = strlen(tools_json);
         const char *safe_tools = (tjl >= 2 && tools_json[0] == '[' && tools_json[tjl - 1] == ']') ? tools_json : "[]";
-        char ethought[1536] = {0};
-        json_escape(d->last_thought_summary, ethought, sizeof(ethought));
+        char *ethought = (char *)calloc(1, 12288);
+        if (ethought) json_escape(d->last_thought_summary, ethought, 12288);
         json_escape(reply, esc, 49152);
         snprintf(
             resp_json, 69632,
             "{\"response\":\"%s\",\"thought_summary\":\"%s\",\"tool_results\":%s,\"tool_results_omitted\":0,"
             "\"tokens\":%u,\"tok_per_sec\":%.2f,\"prefill_ms\":%.1f,\"decode_ms\":%.1f,"
             "\"prefix_reused\":%s}",
-            esc, ethought, safe_tools,
+            esc, ethought ? ethought : "", safe_tools,
             st.gen_tokens, st.tok_per_sec, st.prefill_ms, st.decode_ms,
             st.prefix_reused ? "true" : "false"
         );
+        free(ethought);
         int r = write_http_json(resp_buf, resp_cap, 200, "OK", resp_json);
         free(reply); free(tools_json); free(esc); free(resp_json);
         return r;
@@ -7702,18 +7707,19 @@ static void handle_client_connection(LilaDaemon *d, lila_sock_t cli) {
                     }
                     size_t tjl = strlen(tools_json);
                     const char *safe_tools = (tjl >= 2 && tools_json[0] == '[' && tools_json[tjl - 1] == ']') ? tools_json : "[]";
-                    char ethought[1536] = {0};
-                    json_escape(d->last_thought_summary, ethought, sizeof(ethought));
+                    char *ethought = (char *)calloc(1, 12288);
+                    if (ethought) json_escape(d->last_thought_summary, ethought, 12288);
                     json_escape(reply, esc, 49152);
                     int dlen = snprintf(
                         done_frame, 69632,
                         "data: {\"type\":\"answer_done\",\"response\":\"%s\",\"thought_summary\":\"%s\","
                         "\"tool_results\":%s,\"tool_results_omitted\":0,"
                         "\"tokens\":%u,\"tok_per_sec\":%.2f,\"prefix_reused\":%s}\n\n",
-                        esc, ethought, safe_tools,
+                        esc, ethought ? ethought : "", safe_tools,
                         st.gen_tokens, st.tok_per_sec,
                         st.prefix_reused ? "true" : "false"
                     );
+                    free(ethought);
                     if (dlen > 0) (void)conn_write(&io, done_frame, dlen);
                 }
                 free(img_b64); free(reply); free(tools_json); free(esc); free(done_frame);
@@ -7977,7 +7983,7 @@ int main(int argc, char **argv) {
     cfg.profile_path              = profile_buf[0] ? profile_buf : NULL;
     cfg.asi_lib_path              = asi_lib;
     cfg.asi_model_path            = asi_model;
-    cfg.asi_max_ctx               = 4096u;
+    cfg.asi_max_ctx               = 8192u;
     cfg.asi_n_threads             = (n_thr_env && atoi(n_thr_env) > 0) ? (uint32_t)atoi(n_thr_env) : 2u;
     cfg.llm_provider              = llm_prov;
     cfg.llm_base_url              = llm_url;

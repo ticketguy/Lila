@@ -148,6 +148,7 @@ struct LilaAsiBridge {
     fn_vision_close_t        p_vision_close;
     fn_vision_check_compat_t p_vision_check_compat;
     fn_vision_has_graph_t    p_vision_has_graph;
+    uint32_t                 think_budget;
 };
 
 #define LOAD_SYM(dst, type, name) do { \
@@ -452,7 +453,7 @@ LilaAsiBridge *lila_asi_bridge_open(const LilaAsiBridgeConfig *cfg, char *err_bu
         return NULL;
     }
 
-    b->max_ctx = cfg->max_ctx ? cfg->max_ctx : 4096u;
+    b->max_ctx = cfg->max_ctx ? cfg->max_ctx : 8192u;
     if (b->info.max_seq_len > 0 && b->max_ctx > b->info.max_seq_len) {
         b->max_ctx = b->info.max_seq_len;
     }
@@ -585,6 +586,11 @@ void lila_asi_bridge_set_transient_context(LilaAsiBridge *b, const char *ctx_tex
     } else {
         b->transient_ctx[0] = '\0';
     }
+}
+
+void lila_asi_bridge_set_think_budget(LilaAsiBridge *b, uint32_t budget) {
+    if (!b) return;
+    b->think_budget = budget;
 }
 
 static int b64_char_val(unsigned char c) {
@@ -764,13 +770,23 @@ static int asi_bridge_chat_core(
     int cancelled = 0;
     uint64_t td0 = lila_hal_now_ms();
 
-    uint32_t think_budget = 192u;
+    uint32_t think_budget = b->think_budget ? b->think_budget : 4000u;
     {
         const char *tb = getenv("LILA_ASI_THINK_BUDGET");
         if (tb && tb[0] && atoi(tb) > 0) think_budget = (uint32_t)atoi(tb);
     }
-    int in_think = 0, think_closed = 0;
+    int in_think = 1, think_closed = 0;
     uint32_t think_tokens = 0;
+    {
+        const char *open_tag = "<think>\n";
+        size_t olen = strlen(open_tag);
+        if (olen < out_cap) {
+            memcpy(out_response, open_tag, olen);
+            out_len = olen;
+            out_response[out_len] = '\0';
+        }
+        if (on_token) on_token(open_tag, olen, user_ctx);
+    }
 
     for (uint32_t step = 0; step < limit && pos < b->max_ctx; ++step) {
         if (cancel_flag && *cancel_flag) {

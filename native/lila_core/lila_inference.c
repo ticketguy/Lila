@@ -418,6 +418,20 @@ void lila_infer_split_think_text(char *text, char *thought_out, size_t thought_c
     int capture_thought = (thought_out && thought_cap > 0 && thought_out[0] == '\0') ? 1 : 0;
     size_t tcur = 0;
 
+    if (strstr(text, "<think>") == NULL) {
+        char *orphan_close = strstr(text, "</think>");
+        if (orphan_close) {
+            if (capture_thought) {
+                think_append_buf(thought_out, thought_cap, &tcur, text, (size_t)(orphan_close - text));
+            }
+            char *after = orphan_close + 8;
+            while (*after == ' ' || *after == '\t' || *after == '\n' || *after == '\r') after++;
+            size_t rem = strlen(after);
+            memmove(text, after, rem + 1);
+            return;
+        }
+    }
+
     char *r = text;
     char *w = text;
     int saw_think = 0;
@@ -452,6 +466,15 @@ void lila_infer_split_think_text(char *text, char *thought_out, size_t thought_c
         }
     }
     *w = '\0';
+
+    /* Strip any stray </think> tags emitted after the primary </think> block */
+    for (;;) {
+        char *stray = strstr(text, "</think>");
+        if (!stray) break;
+        char *after = stray + 8;
+        while (*after == ' ' || *after == '\t' || *after == '\n' || *after == '\r') after++;
+        memmove(text, after, strlen(after) + 1u);
+    }
 
     if (saw_think) {
         char *p = text;
@@ -495,6 +518,7 @@ static int asi_vt_chat(
 
     uint32_t max_tok = params ? params->max_new_tokens : 0u;
     float temp = params ? params->temperature : 0.55f;
+    lila_asi_bridge_set_think_budget(im->bridge, (params && params->think_budget > 0u) ? params->think_budget : 4000u);
     LilaAsiGenStats st;
     memset(&st, 0, sizeof(st));
 
