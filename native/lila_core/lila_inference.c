@@ -467,13 +467,20 @@ void lila_infer_split_think_text(char *text, char *thought_out, size_t thought_c
     }
     *w = '\0';
 
-    /* Strip any stray </think> tags emitted after the primary </think> block */
+    /* Strip any stray </think> or \think tags emitted outside the primary block */
     for (;;) {
         char *stray = strstr(text, "</think>");
         if (!stray) break;
         char *after = stray + 8;
         while (*after == ' ' || *after == '\t' || *after == '\n' || *after == '\r') after++;
         memmove(text, after, strlen(after) + 1u);
+    }
+    for (;;) {
+        char *bs = strstr(text, "\\think");
+        if (!bs) break;
+        char *after = bs + 6;
+        while (*after == ' ' || *after == '\t' || *after == '\n' || *after == '\r') after++;
+        memmove(bs, after, strlen(after) + 1u);
     }
 
     if (saw_think) {

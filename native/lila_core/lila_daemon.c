@@ -3449,6 +3449,14 @@ static int run_chat_with_tools_ex(
         return -1;
     }
 
+    char req_thread[48] = {0};
+#ifndef _WIN32
+    pthread_mutex_lock(&d->state_mu);
+#endif
+    snprintf(req_thread, sizeof(req_thread), "%s", d->conv_thread[0] ? d->conv_thread : "main");
+#ifndef _WIN32
+    pthread_mutex_unlock(&d->state_mu);
+#endif
     int is_task = daemon_text_looks_like_task(user_text);
     int is_local_asi = 0;
     if (d->infer) {
@@ -3484,7 +3492,7 @@ static int run_chat_with_tools_ex(
 #ifndef _WIN32
         pthread_mutex_lock(&d->state_mu);
 #endif
-        int cl = lila_conv_related_context(d->conversations, d->conv_thread, user_text, 180, conv_ctx, sizeof(conv_ctx));
+        int cl = lila_conv_related_context(d->conversations, req_thread, user_text, 180, conv_ctx, sizeof(conv_ctx));
 #ifndef _WIN32
         pthread_mutex_unlock(&d->state_mu);
 #endif
@@ -3559,7 +3567,7 @@ static int run_chat_with_tools_ex(
         d->tainted = 0;
         d->live_started_ms = lila_hal_now_ms();
         if (d->conversations) {
-            (void)lila_conv_append(d->conversations, d->conv_thread, d->conv_session,
+            (void)lila_conv_append(d->conversations, req_thread, d->conv_session,
                                    "user", user_text, "", "", "", "", "", 0, NULL);
         }
 #ifndef _WIN32
@@ -3709,9 +3717,11 @@ static int run_chat_with_tools_ex(
         ip.thought_ctx = &tctx;
         ip.transcript = native_messages ? &tr : NULL;
         ip.prompt_cache = 1;
-        ip.cache_key = d->conv_thread;
+        ip.cache_key = req_thread;
         uint64_t attached_frame_ms = 0;
-        if (!dyn_img && ((round > 0 && prev_used_vision_act) || (round == 0 && (!image_b64 || !image_b64[0])))) {
+        int want_visual = is_task || ci_has_kw(user_text, "screen") || ci_has_kw(user_text, "window") ||
+                          ci_has_kw(user_text, "click") || ci_has_kw(user_text, "look") || ci_has_kw(user_text, "see");
+        if (!dyn_img && ((round > 0 && prev_used_vision_act) || (round == 0 && want_visual && (!image_b64 || !image_b64[0])))) {
             uint64_t now_f = lila_hal_now_ms();
 #ifndef _WIN32
             pthread_mutex_lock(&d->state_mu);
@@ -4847,7 +4857,7 @@ static int run_chat_with_tools_ex(
 #ifndef _WIN32
         pthread_mutex_lock(&d->state_mu);
 #endif
-        (void)lila_conv_append(d->conversations, d->conv_thread, d->conv_session,
+        (void)lila_conv_append(d->conversations, req_thread, d->conv_session,
                                "assistant", out_reply, "", "", "", "", "", 0, NULL);
         if (d->ember) (void)daemon_commit_extracted_memories_locked(d);
 #ifndef _WIN32
