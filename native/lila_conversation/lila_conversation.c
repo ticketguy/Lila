@@ -591,3 +591,75 @@ int lila_conv_search_json(const LilaConvStore *s, const char *query, const char 
     o += (size_t)snprintf(out + o, out_cap - o, "]}");
     return (int)o;
 }
+
+int lila_conv_list_chunks(const LilaConvStore *s, const char *thread,
+                          LilaConvChunk *out, int max_out) {
+    if (!s || !out || max_out <= 0) return 0;
+    const char *th = (thread && thread[0]) ? thread : "main";
+    int n = 0;
+    for (int i = 0; i < s->count; ++i) {
+        const LilaConvEvent *e = &s->events[i];
+        if (strcmp(e->thread, th) != 0 || !e->topic[0]) continue;
+        int idx = -1;
+        for (int k = 0; k < n; ++k) {
+            if (strcmp(out[k].id, e->topic) == 0) { idx = k; break; }
+        }
+        if (idx < 0) {
+            if (n >= max_out) {
+                memmove(&out[0], &out[1], sizeof(LilaConvChunk) * (size_t)(max_out - 1));
+                idx = max_out - 1;
+            } else {
+                idx = n++;
+            }
+            memset(&out[idx], 0, sizeof(out[idx]));
+            csafe(out[idx].id, sizeof(out[idx].id), e->topic);
+            csafe(out[idx].kind, sizeof(out[idx].kind), "chat");
+            csafe(out[idx].status, sizeof(out[idx].status), "active");
+        }
+        if (e->ts_ms > out[idx].last_ts_ms) out[idx].last_ts_ms = e->ts_ms;
+        if (strcmp(e->role, "summary") == 0) {
+            if (e->target[0]) csafe(out[idx].title, sizeof(out[idx].title), e->target);
+            if (e->project[0]) csafe(out[idx].kind, sizeof(out[idx].kind), e->project);
+            if (e->status[0]) csafe(out[idx].status, sizeof(out[idx].status), e->status);
+            if (e->content[0]) csafe(out[idx].summary, sizeof(out[idx].summary), e->content);
+        } else if (strcmp(e->role, "user") == 0 || strcmp(e->role, "assistant") == 0) {
+            out[idx].turn_count++;
+            if (!out[idx].title[0] && strcmp(e->role, "user") == 0) {
+                csafe(out[idx].title, sizeof(out[idx].title), e->content);
+            }
+        }
+    }
+    return n;
+}
+
+int lila_conv_chunks_json(const LilaConvStore *s, const char *thread,
+                          char *out, size_t out_cap) {
+    if (!s || !out || out_cap < 64) return -1;
+    LilaConvChunk chunks[16];
+    int n = lila_conv_list_chunks(s, thread, chunks, 16);
+    size_t o = (size_t)snprintf(out, out_cap, "{\"thread\":\"%s\",\"chunks\":[",
+                                (thread && thread[0]) ? thread : "main");
+    for (int i = 0; i < n && o + 256 < out_cap; ++i) {
+        char et[256], es[384];
+        jesc(chunks[i].title, et, sizeof(et));
+        jesc(chunks[i].summary, es, sizeof(es));
+        o += (size_t)snprintf(out + o, out_cap - o,
+            "%s{\"id\":\"%s\",\"title\":\"%s\",\"kind\":\"%s\",\"status\":\"%s\","
+            "\"turns\":%d,\"last_ts_ms\":%llu,\"summary\":\"%s\"}",
+            i ? "," : "", chunks[i].id, et, chunks[i].kind, chunks[i].status,
+            chunks[i].turn_count, (unsigned long long)chunks[i].last_ts_ms, es);
+    }
+    o += (size_t)snprintf(out + o, out_cap - o, "],\"count\":%d}", n);
+    return (int)o;
+}
+
+int lila_conv_upsert_chunk_summary(LilaConvStore *s, const char *thread, const char *session,
+                                   const char *chunk_id, const char *title,
+                                   const char *kind, const char *status, const char *summary) {
+    if (!s || !chunk_id || !chunk_id[0]) return -1;
+    return lila_conv_append(s, thread, session, "summary",
+                            summary ? summary : "",
+                            (kind && kind[0]) ? kind : "chat",
+                            chunk_id, "", (title && title[0]) ? title : chunk_id,
+                            (status && status[0]) ? status : "active", 0, NULL);
+}

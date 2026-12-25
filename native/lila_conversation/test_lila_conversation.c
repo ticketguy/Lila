@@ -99,6 +99,18 @@ int main(void) {
           strstr(buf, "\"source_event\":\"evt_"), "memory extraction candidates found with provenance");
     CHECK(strstr(buf, "metadata") == NULL && strstr(buf, "weather") == NULL, "no unrelated candidates");
 
+    /* context chunk APIs */
+    CHECK(lila_conv_append(s, "chunk-t", "sess", "user", "Check Spotify", "task", "ctx_0001", "", "", "active", 100, NULL) == 0, "append chunk 1 user");
+    CHECK(lila_conv_upsert_chunk_summary(s, "chunk-t", "sess", "ctx_0001", "Spotify Playback", "task", "failed", "Play failed") == 0, "upsert chunk 1 summary");
+    CHECK(lila_conv_append(s, "chunk-t", "sess", "user", "What is 9*9", "chat", "ctx_0002", "", "", "active", 101, NULL) == 0, "append chunk 2 user");
+    CHECK(lila_conv_upsert_chunk_summary(s, "chunk-t", "sess", "ctx_0002", "Quick Math", "chat", "done", "9*9=81") == 0, "upsert chunk 2 summary");
+    LilaConvChunk ck[8];
+    int nck = lila_conv_list_chunks(s, "chunk-t", ck, 8);
+    CHECK(nck == 2 && strcmp(ck[0].id, "ctx_0001") == 0 && strcmp(ck[0].kind, "task") == 0 &&
+          strcmp(ck[1].id, "ctx_0002") == 0 && strcmp(ck[1].title, "Quick Math") == 0, "list chunks returns both tagged chunks");
+    n = lila_conv_chunks_json(s, "chunk-t", buf, sizeof(buf));
+    CHECK(n > 0 && strstr(buf, "Spotify Playback") && strstr(buf, "Quick Math"), "chunks json serializes");
+
     int before = lila_conv_count(s);
     lila_conv_close(s);
     s = lila_conv_open(root, err, sizeof(err));

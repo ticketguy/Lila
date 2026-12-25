@@ -177,6 +177,8 @@ struct LilaDaemon {
     uint32_t            next_subagent_num;
     int                 active_subagents;
     LilaContextWindow   chat_ctx;
+    char                active_chunk_id[48];
+    uint32_t            next_chunk_seq;
     LilaInference      *infer;
     LilaTlsContext     *tls;
     double              last_tok_per_sec;
@@ -3278,6 +3280,7 @@ static void daemon_seed_chat_ctx_from_events(LilaDaemon *d) {
         const LilaConvEvent *e = lila_conv_event_at(d->conversations, i);
         if (!e) continue;
         if (strcmp(e->thread, d->conv_thread) != 0) continue;
+        if (d->active_chunk_id[0] && strcmp(e->topic, d->active_chunk_id) != 0) continue;
         if (strcmp(e->role, "system") == 0 && strcmp(e->tool, "chat_rewind") == 0) {
             int rw = 1;
             if (sscanf(e->content, "Rewound %d", &rw) == 1 && rw > 0) skip_turns += rw;
@@ -3314,6 +3317,152 @@ static void daemon_seed_chat_ctx_from_events(LilaDaemon *d) {
         }
         lila_context_push(&d->chat_ctx, is_assistant ? 0 : 1, e->content);
     }
+}
+
+static void daemon_route_context_chunk(
+    LilaDaemon *d,
+    const char *req_thread,
+    const char *user_text,
+    int is_task,
+    char out_chunk_id[48],
+    char out_title[128],
+    char out_kind[16]
+) {
+    out_chunk_id[0] = '\0';
+    snprintf(out_title, 128, "%.60s", user_text ? user_text : "chat");
+    snprintf(out_kind, 16, "%s", is_task ? "task" : "chat");
+    if (!d || !d->conversations) {
+        snprintf(out_chunk_id, 48, "ctx_0001");
+        return;
+    }
+
+    LilaConvChunk chunks[12];
+    int n_chunks = 0;
+#ifndef _WIN32
+    pthread_mutex_lock(&d->state_mu);
+#endif
+    n_chunks = lila_conv_list_chunks(d->conversations, req_thread, chunks, 12);
+    char cur_id[48];
+    snprintf(cur_id, sizeof(cur_id), "%s", d->active_chunk_id);
+    if (d->next_chunk_seq < (uint32_t)n_chunks) d->next_chunk_seq = (uint32_t)n_chunks;
+#ifndef _WIN32
+    pthread_mutex_unlock(&d->state_mu);
+#endif
+
+    if (n_chunks == 0 || !d->infer || getenv("LILA_DISABLE_CONTEXT_ROUTER") != NULL) {
+#ifndef _WIN32
+        pthread_mutex_lock(&d->state_mu);
+#endif
+        if (!cur_id[0]) {
+            d->next_chunk_seq++;
+            snprintf(cur_id, sizeof(cur_id), "ctx_%04u", d->next_chunk_seq);
+            snprintf(d->active_chunk_id, sizeof(d->active_chunk_id), "%s", cur_id);
+        }
+        snprintf(out_chunk_id, 48, "%s", cur_id);
+#ifndef _WIN32
+        pthread_mutex_unlock(&d->state_mu);
+#endif
+        return;
+    }
+
+    if (!cur_id[0]) snprintf(cur_id, sizeof(cur_id), "%s", chunks[n_chunks - 1].id);
+
+    /* Ask the brain to decide: continue active chunk, switch to a paused chunk, or start a new chunk. */
+    char *rprompt = (char *)calloc(1, 4096);
+    char *rbuf = (char *)calloc(1, 1024);
+    if (!rprompt || !rbuf) {
+        free(rprompt); free(rbuf);
+        snprintf(out_chunk_id, 48, "%s", cur_id);
+        return;
+    }
+    size_t po = (size_t)snprintf(rprompt, 4096,
+        "You are a conversation context router. Given the saved context chunks and the new user message, "
+        "reply with ONLY one JSON object: {\"action\":\"continue\"|\"switch\"|\"new\",\"chunk_id\":\"<id>\","
+        "\"title\":\"<2-5 word topic>\",\"kind\":\"chat\"|\"task\"}.\n"
+        "- Use \"continue\" if the message follows up on the active chunk.\n"
+        "- Use \"switch\" with chunk_id if it returns to a paused chunk.\n"
+        "- Use \"new\" if it changes to a new topic or greeting.\n\n"
+        "Active chunk: %s\nSaved chunks:\n", cur_id);
+    int start_c = n_chunks > 8 ? (n_chunks - 8) : 0;
+    for (int i = start_c; i < n_chunks && po + 240 < 3600; ++i) {
+        po += (size_t)snprintf(rprompt + po, 4096 - po,
+            "- %s [%s/%s] title=\"%.48s\" summary=\"%.80s\"\n",
+            chunks[i].id, chunks[i].kind, chunks[i].status, chunks[i].title, chunks[i].summary);
+    }
+    snprintf(rprompt + po, 4096 - po, "\nNew user message: \"%.300s\"", user_text ? user_text : "");
+
+    LilaContextWindow tmp_ctx;
+    lila_context_init(&tmp_ctx);
+    LilaInferParams rp;
+    memset(&rp, 0, sizeof(rp));
+    rp.max_new_tokens = 128u;
+    rp.think_budget = 64u;
+    rp.temperature = 0.1f;
+    rp.enable_tools = 0;
+
+    LilaInferResult rres;
+    memset(&rres, 0, sizeof(rres));
+    rres.text = rbuf;
+    rres.text_cap = 1024;
+    volatile int no_cancel = 0;
+
+#ifndef _WIN32
+    pthread_mutex_lock(&d->asi_mu);
+#endif
+    lila_infer_set_transient_context(d->infer, NULL);
+    int irc = lila_infer_chat(d->infer, &tmp_ctx, rprompt, &rp, &no_cancel, NULL, NULL, &rres);
+#ifndef _WIN32
+    pthread_mutex_unlock(&d->asi_mu);
+#endif
+
+    char act[16] = "continue", cid[48] = {0}, btitle[128] = {0}, bkind[16] = {0};
+    if (irc == 0 && rbuf[0]) {
+        const char *jb = strchr(rbuf, '{');
+        if (jb) {
+            (void)json_get_string(jb, "action", act, sizeof(act));
+            (void)json_get_string(jb, "chunk_id", cid, sizeof(cid));
+            (void)json_get_string(jb, "title", btitle, sizeof(btitle));
+            (void)json_get_string(jb, "kind", bkind, sizeof(bkind));
+        }
+    }
+    free(rprompt);
+    free(rbuf);
+
+    if (btitle[0]) snprintf(out_title, 128, "%s", btitle);
+    if (strcmp(bkind, "task") == 0 || strcmp(bkind, "chat") == 0) snprintf(out_kind, 16, "%s", bkind);
+
+#ifndef _WIN32
+    pthread_mutex_lock(&d->state_mu);
+#endif
+    if (strcmp(act, "switch") == 0 && cid[0]) {
+        int valid = 0;
+        for (int i = 0; i < n_chunks; ++i) {
+            if (strcmp(chunks[i].id, cid) == 0) {
+                valid = 1;
+                if (!btitle[0] && chunks[i].title[0]) snprintf(out_title, 128, "%s", chunks[i].title);
+                break;
+            }
+        }
+        if (valid) {
+            snprintf(d->active_chunk_id, sizeof(d->active_chunk_id), "%s", cid);
+            snprintf(out_chunk_id, 48, "%s", cid);
+            daemon_seed_chat_ctx_from_events(d);
+        } else {
+            snprintf(d->active_chunk_id, sizeof(d->active_chunk_id), "%s", cur_id);
+            snprintf(out_chunk_id, 48, "%s", cur_id);
+        }
+    } else if (strcmp(act, "new") == 0) {
+        d->next_chunk_seq++;
+        snprintf(d->active_chunk_id, sizeof(d->active_chunk_id), "ctx_%04u", d->next_chunk_seq);
+        snprintf(out_chunk_id, 48, "%s", d->active_chunk_id);
+        lila_context_init(&d->chat_ctx);
+    } else {
+        snprintf(d->active_chunk_id, sizeof(d->active_chunk_id), "%s", cur_id);
+        snprintf(out_chunk_id, 48, "%s", cur_id);
+    }
+#ifndef _WIN32
+    pthread_mutex_unlock(&d->state_mu);
+#endif
 }
 
 static int daemon_text_looks_like_task(const char *t) {
@@ -3465,6 +3614,13 @@ static int run_chat_with_tools_ex(
         lila_infer_get_info(d->infer, &ii);
         is_local_asi = (strcmp(ii.provider, "asi") == 0);
     }
+    char req_chunk_id[48] = {0}, req_chunk_title[128] = {0}, req_chunk_kind[16] = "chat";
+    if (!parallel_worker && use_ctx == &d->chat_ctx && d->conversations) {
+        daemon_route_context_chunk(d, req_thread, user_text, is_task,
+                                   req_chunk_id, req_chunk_title, req_chunk_kind);
+    }
+    if (!req_chunk_id[0]) snprintf(req_chunk_id, sizeof(req_chunk_id), "ctx_0001");
+
     int want_recall = is_task ||
                       ci_has_kw(user_text, "remember") || ci_has_kw(user_text, "earlier") ||
                       ci_has_kw(user_text, "yesterday") || ci_has_kw(user_text, "last time") ||
@@ -3568,7 +3724,7 @@ static int run_chat_with_tools_ex(
         d->live_started_ms = lila_hal_now_ms();
         if (d->conversations) {
             (void)lila_conv_append(d->conversations, req_thread, d->conv_session,
-                                   "user", user_text, "", "", "", "", "", 0, NULL);
+                                   "user", user_text, req_chunk_kind, req_chunk_id, "", req_chunk_title, "active", 0, NULL);
         }
 #ifndef _WIN32
         pthread_mutex_unlock(&d->state_mu);
@@ -4858,7 +5014,15 @@ static int run_chat_with_tools_ex(
         pthread_mutex_lock(&d->state_mu);
 #endif
         (void)lila_conv_append(d->conversations, req_thread, d->conv_session,
-                               "assistant", out_reply, "", "", "", "", "", 0, NULL);
+                               "assistant", out_reply, req_chunk_kind, req_chunk_id, "", req_chunk_title,
+                               (task.state == LILA_AGENT_VERIFIED || !is_task) ? "done" : "failed", 0, NULL);
+        {
+            char csum[192];
+            snprintf(csum, sizeof(csum), "U: %.70s | A: %.90s", user_text, out_reply);
+            (void)lila_conv_upsert_chunk_summary(d->conversations, req_thread, d->conv_session,
+                                                 req_chunk_id, req_chunk_title, req_chunk_kind,
+                                                 (task.state == LILA_AGENT_VERIFIED || !is_task) ? "done" : "failed", csum);
+        }
         if (d->ember) (void)daemon_commit_extracted_memories_locked(d);
 #ifndef _WIN32
         pthread_mutex_unlock(&d->state_mu);
@@ -6845,6 +7009,17 @@ int lila_daemon_handle_http(
         }
         return write_http_json(resp_buf, resp_cap, 200, "OK", json);
     }
+    if (strcmp(method, "GET") == 0 && strcmp(path, "/conversations/chunks") == 0) {
+        if (!d->conversations) return write_http_json(resp_buf, resp_cap, 503, "Service Unavailable", "{\"error\":\"conversations_unavailable\"}");
+#ifndef _WIN32
+        pthread_mutex_lock(&d->state_mu);
+#endif
+        (void)lila_conv_chunks_json(d->conversations, d->conv_thread, json, sizeof(json));
+#ifndef _WIN32
+        pthread_mutex_unlock(&d->state_mu);
+#endif
+        return write_http_json(resp_buf, resp_cap, 200, "OK", json);
+    }
     if (strcmp(method, "GET") == 0 && strcmp(path, "/conversations/threads") == 0) {
         if (!d->conversations) return write_http_json(resp_buf, resp_cap, 503, "Service Unavailable", "{\"error\":\"conversations_unavailable\"}");
 #ifndef _WIN32
@@ -6865,6 +7040,7 @@ int lila_daemon_handle_http(
         pthread_mutex_lock(&d->state_mu);
 #endif
         snprintf(d->conv_thread, sizeof(d->conv_thread), "%s", th);
+        d->active_chunk_id[0] = '\0';
         snprintf(d->conv_session, sizeof(d->conv_session), "session-%llu", (unsigned long long)lila_hal_now_ms());
         daemon_seed_chat_ctx_from_events(d);
 #ifndef _WIN32

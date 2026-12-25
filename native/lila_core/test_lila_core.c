@@ -1754,6 +1754,7 @@ int main(void) {
 #ifndef _WIN32
     mkdir("/tmp/lila_test_home", 0700);
     setenv("HOME", "/tmp/lila_test_home", 1);
+    setenv("LILA_DISABLE_CONTEXT_ROUTER", "1", 1);
 #endif
     test_sha256_rfc6234_vector();
     test_harness_policy_and_redaction();

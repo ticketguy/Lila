@@ -93,6 +93,24 @@ int lila_conv_extract_candidates(const LilaConvStore *s, const char *thread, int
 int lila_conv_search_json(const LilaConvStore *s, const char *query, const char *exclude_thread,
                           int max_results, char *out, size_t out_cap);
 
+typedef struct {
+    char     id[LILA_CONV_META_CAP];
+    char     title[LILA_CONV_TARGET_CAP];
+    char     kind[16];     /* "chat" | "task" */
+    char     status[LILA_CONV_STATUS_CAP];
+    char     summary[192];
+    uint64_t last_ts_ms;
+    int      turn_count;
+} LilaConvChunk;
+
+int lila_conv_list_chunks(const LilaConvStore *s, const char *thread,
+                          LilaConvChunk *out, int max_out);
+int lila_conv_chunks_json(const LilaConvStore *s, const char *thread,
+                          char *out, size_t out_cap);
+int lila_conv_upsert_chunk_summary(LilaConvStore *s, const char *thread, const char *session,
+                                   const char *chunk_id, const char *title,
+                                   const char *kind, const char *status, const char *summary);
+
 #ifdef __cplusplus
 }
 #endif
