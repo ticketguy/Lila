@@ -135,7 +135,7 @@ int lila_hub_load_shared(LilaHub *hub, const char *shared_lib_path) {
 #endif
 }
 
-#if !defined(LILA_HUB_BAREMETAL) && !defined(_WIN32)
+#if !defined(LILA_HUB_BAREMETAL)
 static int tiny_json_str(const char *json, const char *key, char *out, size_t cap) {
     char pat[96];
     snprintf(pat, sizeof(pat), "\"%s\"", key);
@@ -152,51 +152,116 @@ static int tiny_json_str(const char *json, const char *key, char *out, size_t ca
 }
 #endif
 
+/* Register one drop-in plugin directory entry (manifest-only or native lib). */
+static int hub_scan_one_plugin(LilaHub *hub, const char *plugins_dir, const char *name) {
+    char mpath[640];
+#ifdef _WIN32
+    snprintf(mpath, sizeof(mpath), "%s/%s/lila_plugin.json", plugins_dir, name);
+#else
+    snprintf(mpath, sizeof(mpath), "%s/%s/lila_plugin.json", plugins_dir, name);
+#endif
+    FILE *f = fopen(mpath, "rb");
+    if (!f) return 0;
+    char buf[4096] = {0};
+    size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+    fclose(f);
+    if (n == 0) return 0;
+
+    char pid[64] = {0}, ver[32] = {0}, nat[256] = {0};
+    if (!tiny_json_str(buf, "provider_id", pid, sizeof(pid))) {
+        snprintf(pid, sizeof(pid), "%.63s", name);
+    }
+    if (!tiny_json_str(buf, "version", ver, sizeof(ver))) {
+        snprintf(ver, sizeof(ver), "1.0.0");
+    }
+    if (tiny_json_str(buf, "native_lib", nat, sizeof(nat)) && nat[0]) {
+        char libpath[1024];
+        snprintf(libpath, sizeof(libpath), "%s/%s/%s", plugins_dir, name, nat);
+        if (lila_hub_load_shared(hub, libpath) == 0) return 1;
+    }
+    /* Register manifest-only drop-in plugin entry */
+    LilaPluginDescriptorV1 d;
+    memset(&d, 0, sizeof(d));
+    d.abi_version = LILA_HUB_ABI_VERSION;
+    d.kind        = LILA_MOD_PLUGIN;
+    d.module_id   = pid;
+    d.version     = ver;
+    return (lila_hub_register_static(hub, &d, mpath) == 0) ? 1 : 0;
+}
+
 int lila_hub_scan_plugins_dir(LilaHub *hub, const char *plugins_dir) {
-#if defined(LILA_HUB_BAREMETAL) || defined(_WIN32)
+#if defined(LILA_HUB_BAREMETAL)
     (void)hub; (void)plugins_dir;
     return 0;
 #else
     if (!hub || !plugins_dir || !plugins_dir[0]) return 0;
+    int found = 0;
+#ifdef _WIN32
+    char pattern[640];
+    snprintf(pattern, sizeof(pattern), "%s/*", plugins_dir);
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA(pattern, &fd);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    do {
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            if (strcmp(fd.cFileName, ".") == 0 || strcmp(fd.cFileName, "..") == 0) continue;
+            found += hub_scan_one_plugin(hub, plugins_dir, fd.cFileName);
+        }
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+#else
     DIR *dir = opendir(plugins_dir);
     if (!dir) return 0;
-    int found = 0;
     struct dirent *ent;
     while ((ent = readdir(dir)) != NULL) {
         if (ent->d_name[0] == '.') continue;
-        char mpath[512];
-        snprintf(mpath, sizeof(mpath), "%s/%s/lila_plugin.json", plugins_dir, ent->d_name);
-        FILE *f = fopen(mpath, "rb");
-        if (!f) continue;
-        char buf[4096] = {0};
-        size_t n = fread(buf, 1, sizeof(buf) - 1, f);
-        fclose(f);
-        if (n == 0) continue;
-
-        char pid[64] = {0}, ver[32] = {0}, nat[256] = {0};
-        if (!tiny_json_str(buf, "provider_id", pid, sizeof(pid))) {
-            snprintf(pid, sizeof(pid), "%.63s", ent->d_name);
-        }
-        if (!tiny_json_str(buf, "version", ver, sizeof(ver))) {
-            snprintf(ver, sizeof(ver), "1.0.0");
-        }
-        if (tiny_json_str(buf, "native_lib", nat, sizeof(nat)) && nat[0]) {
-            char libpath[1024];
-            snprintf(libpath, sizeof(libpath), "%s/%s/%s", plugins_dir, ent->d_name, nat);
-            if (lila_hub_load_shared(hub, libpath) == 0) { found++; continue; }
-        }
-        /* Register manifest-only drop-in plugin entry */
-        LilaPluginDescriptorV1 d;
-        memset(&d, 0, sizeof(d));
-        d.abi_version = LILA_HUB_ABI_VERSION;
-        d.kind        = LILA_MOD_PLUGIN;
-        d.module_id   = pid;
-        d.version     = ver;
-        if (lila_hub_register_static(hub, &d, mpath) == 0) found++;
+        found += hub_scan_one_plugin(hub, plugins_dir, ent->d_name);
     }
     closedir(dir);
+#endif
     return found;
 #endif
+}
+
+int lila_hub_scan_plugins_paths(LilaHub *hub, const char *path_list) {
+    if (!hub || !path_list || !path_list[0]) return 0;
+    int total = 0;
+    const char *p = path_list;
+    while (*p) {
+        const char *sep = p;
+        while (*sep && *sep != ':' && *sep != ';' && *sep != ',') sep++;
+        size_t len = (size_t)(sep - p);
+        if (len > 0 && len < 512) {
+            char dir[512];
+            memcpy(dir, p, len);
+            dir[len] = '\0';
+            total += lila_hub_scan_plugins_dir(hub, dir);
+        }
+        p = (*sep) ? sep + 1 : sep;
+    }
+    return total;
+}
+
+int lila_hub_discover_plugins(LilaHub *hub, const char *extra_dir) {
+    if (!hub) return 0;
+    int total = 0;
+    const char *env = getenv("LILA_PLUGINS_DIR");
+    if (env && env[0]) total += lila_hub_scan_plugins_paths(hub, env);
+    const char *home = getenv("HOME");
+    if (!home || !home[0]) home = getenv("USERPROFILE");
+    if (home && home[0]) {
+        char d[512];
+        snprintf(d, sizeof(d), "%.460s/.local/share/lila/plugins", home);
+        total += lila_hub_scan_plugins_dir(hub, d);
+        snprintf(d, sizeof(d), "%.460s/.lila/plugins", home);
+        total += lila_hub_scan_plugins_dir(hub, d);
+    }
+    total += lila_hub_scan_plugins_dir(hub, "plugins");
+    total += lila_hub_scan_plugins_dir(hub, "./plugins");
+    /* Legacy workspace location: only scanned when it exists. */
+    total += lila_hub_scan_plugins_dir(hub, "/home/ticket/workspaces/lila/plugins");
+    if (extra_dir && extra_dir[0]) total += lila_hub_scan_plugins_paths(hub, extra_dir);
+    return total;
 }
 
 int lila_hub_invoke(LilaHub *hub, const char *module_id, const char *action,
@@ -348,6 +413,57 @@ static void sanitize_tsv_field(const char *src, char *dst, size_t cap) {
     dst[j] = '\0';
 }
 
+const char *lila_hub_normalize_medium(const char *raw, char *out, size_t cap) {
+    if (!out || cap == 0) return out;
+    out[0] = '\0';
+    if (!raw || !raw[0]) return out;
+    char low[48];
+    size_t j = 0;
+    for (size_t i = 0; raw[i] && j + 1 < sizeof(low); ++i) {
+        unsigned char c = (unsigned char)raw[i];
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') continue;
+        low[j++] = (char)((c >= 'A' && c <= 'Z') ? (c - 'A' + 'a') : c);
+    }
+    low[j] = '\0';
+    const char *canon = NULL;
+    if (strstr(low, "hotspot") || strstr(low, "direct") || strcmp(low, "ap") == 0 ||
+        strcmp(low, "softap") == 0 || strcmp(low, "wifi-ap") == 0 || strcmp(low, "wifi_ap") == 0) {
+        canon = "hotspot";
+    } else if (strstr(low, "bluetooth") || strcmp(low, "bt") == 0 || strcmp(low, "ble") == 0) {
+        canon = "bluetooth";
+    } else if (strstr(low, "usb") || strstr(low, "rndis")) {
+        canon = "usb_tether";
+    } else if (strstr(low, "cellular") || strcmp(low, "lte") == 0 || strcmp(low, "4g") == 0 ||
+               strcmp(low, "5g") == 0 || strcmp(low, "mobile") == 0) {
+        canon = "cellular";
+    } else if (strstr(low, "wifi") || strstr(low, "wi-fi") || strstr(low, "wlan") ||
+               strstr(low, "wireless") || strstr(low, "802.11")) {
+        canon = "wifi";
+    } else if (strstr(low, "ethernet") || strcmp(low, "eth") == 0 || strcmp(low, "lan") == 0) {
+        canon = "ethernet";
+    } else if (strstr(low, "lora")) {
+        canon = "lora";
+    } else if (strcmp(low, "rf") == 0) {
+        canon = "rf";
+    }
+    snprintf(out, cap, "%s", canon ? canon : low);
+    return out;
+}
+
+int lila_hub_touch_device(LilaHub *hub, const char *node_id, const char *route) {
+    if (!hub || !node_id || !node_id[0]) return -1;
+    for (int i = 0; i < hub->edge_count; ++i) {
+        LilaEdgeNode *e = &hub->edges[i];
+        if (e->active && strcmp(e->node_id, node_id) == 0) {
+            snprintf(e->active_route, sizeof(e->active_route), "%s",
+                     (route && route[0]) ? route : "local_offline");
+            if (e->last_rtt_ms < 0) e->last_rtt_ms = 0;
+            return 0;
+        }
+    }
+    return -1;
+}
+
 int lila_hub_set_device_meta(LilaHub *hub, const char *node_id,
                              const char *device_name, const char *device_details,
                              const char *link_medium, const char *link_freq) {
@@ -357,7 +473,11 @@ int lila_hub_set_device_meta(LilaHub *hub, const char *node_id,
             LilaEdgeNode *e = &hub->edges[i];
             if (device_name && device_name[0])       sanitize_tsv_field(device_name, e->device_name, sizeof(e->device_name));
             if (device_details && device_details[0]) sanitize_tsv_field(device_details, e->device_details, sizeof(e->device_details));
-            if (link_medium && link_medium[0])       sanitize_tsv_field(link_medium, e->link_medium, sizeof(e->link_medium));
+            if (link_medium && link_medium[0]) {
+                char nm[32];
+                lila_hub_normalize_medium(link_medium, nm, sizeof(nm));
+                sanitize_tsv_field(nm, e->link_medium, sizeof(e->link_medium));
+            }
             if (link_freq && link_freq[0])           sanitize_tsv_field(link_freq, e->link_freq, sizeof(e->link_freq));
             (void)lila_hub_save_devices(hub);
             return 0;
@@ -485,7 +605,7 @@ int lila_hub_load_devices(LilaHub *hub) {
     if (!hub || !hub->devices_file[0]) return 0;
     FILE *f = fopen(hub->devices_file, "rb");
     if (!f) return 0;
-    char line[1024];
+    char line[4096];
     int loaded = 0;
     while (fgets(line, sizeof(line), f) && hub->edge_count < LILA_HUB_MAX_EDGE_NODES) {
         line[strcspn(line, "\r\n")] = '\0';
@@ -499,16 +619,21 @@ int lila_hub_load_devices(LilaHub *hub) {
             p++;
         }
         if (nc >= 4 && cols[0][0]) {
+            int dup = 0;
+            for (int i = 0; i < hub->edge_count; ++i) {
+                if (hub->edges[i].active && strcmp(hub->edges[i].node_id, cols[0]) == 0) { dup = 1; break; }
+            }
+            if (dup) continue;
             LilaEdgeNode *e = &hub->edges[hub->edge_count++];
             memset(e, 0, sizeof(*e));
             e->active = 1;
-            snprintf(e->node_id,        sizeof(e->node_id),        "%s", cols[0]);
-            snprintf(e->device_type,    sizeof(e->device_type),    "%s", cols[1][0] ? cols[1] : "smart_device");
-            snprintf(e->host,           sizeof(e->host),           "%s", cols[2]);
+            snprintf(e->node_id,        sizeof(e->node_id),        "%.63s", cols[0]);
+            snprintf(e->device_type,    sizeof(e->device_type),    "%.23s", cols[1][0] ? cols[1] : "smart_device");
+            snprintf(e->host,           sizeof(e->host),           "%.127s", cols[2]);
             e->port       = (uint16_t)atoi(cols[3]);
-            snprintf(e->relay_host,     sizeof(e->relay_host),     "%s", (nc > 4) ? cols[4] : "");
+            snprintf(e->relay_host,     sizeof(e->relay_host),     "%.127s", (nc > 4) ? cols[4] : "");
             e->relay_port = (nc > 5) ? (uint16_t)atoi(cols[5]) : 0;
-            snprintf(e->transport_mode, sizeof(e->transport_mode), "%s", (nc > 6 && cols[6][0]) ? cols[6] : "auto");
+            snprintf(e->transport_mode, sizeof(e->transport_mode), "%.15s", (nc > 6 && cols[6][0]) ? cols[6] : "auto");
             snprintf(e->active_route,   sizeof(e->active_route),   "offline");
             e->last_rtt_ms = -1;
             if (nc > 7) snprintf(e->auth_token, sizeof(e->auth_token), "%s", cols[7]);
@@ -520,7 +645,7 @@ int lila_hub_load_devices(LilaHub *hub) {
             }
             if (nc > 10 && cols[10][0]) snprintf(e->device_name,    sizeof(e->device_name),    "%s", cols[10]);
             if (nc > 11 && cols[11][0]) snprintf(e->device_details, sizeof(e->device_details), "%s", cols[11]);
-            if (nc > 12 && cols[12][0]) snprintf(e->link_medium,    sizeof(e->link_medium),    "%s", cols[12]);
+            if (nc > 12 && cols[12][0]) lila_hub_normalize_medium(cols[12], e->link_medium, sizeof(e->link_medium));
             if (nc > 13 && cols[13][0]) snprintf(e->link_freq,      sizeof(e->link_freq),      "%s", cols[13]);
             loaded++;
         }
@@ -649,6 +774,19 @@ int lila_hub_edge_send_cmd(LilaHub *hub, const char *node_id, const char *action
 #endif
 }
 
+static void hub_json_esc(const char *src, char *dst, size_t cap) {
+    if (!dst || cap == 0) return;
+    size_t o = 0;
+    for (const unsigned char *p = (const unsigned char *)(src ? src : ""); *p && o + 7 < cap; ++p) {
+        if (*p == '"' || *p == '\\') { dst[o++] = '\\'; dst[o++] = (char)*p; }
+        else if (*p == '\n') { dst[o++] = '\\'; dst[o++] = 'n'; }
+        else if (*p == '\r') { dst[o++] = '\\'; dst[o++] = 'r'; }
+        else if (*p == '\t') { dst[o++] = '\\'; dst[o++] = 't'; }
+        else if (*p >= 0x20u) dst[o++] = (char)*p;
+    }
+    dst[o] = '\0';
+}
+
 int lila_hub_devices_json(const LilaHub *hub, char *out_buf, size_t out_cap) {
     if (!hub || !out_buf || out_cap < 64) return -1;
     int total = 0, local_n = 0, relay_n = 0;
@@ -663,18 +801,32 @@ int lila_hub_devices_json(const LilaHub *hub, char *out_buf, size_t out_cap) {
         "{\"summary\":{\"total\":%d,\"close_local\":%d,\"far_relay\":%d},\"devices\":[",
         total, local_n, relay_n);
     int first = 1;
-    for (int i = 0; i < hub->edge_count && o + 640 < out_cap; ++i) {
+    for (int i = 0; i < hub->edge_count && o + 1100 < out_cap; ++i) {
         const LilaEdgeNode *e = &hub->edges[i];
         if (!e->active) continue;
+        char z_node[160], z_type[80], z_host[300], z_rhost[300], z_mode[64], z_route[80], z_caps[300];
+        char z_name[192], z_details[320], z_med[96], z_freq[96], z_relay[560];
+        hub_json_esc(e->node_id, z_node, sizeof(z_node));
+        hub_json_esc(e->device_type, z_type, sizeof(z_type));
+        hub_json_esc(e->host, z_host, sizeof(z_host));
+        hub_json_esc(e->relay_host, z_rhost, sizeof(z_rhost));
+        hub_json_esc(e->transport_mode, z_mode, sizeof(z_mode));
+        hub_json_esc(e->active_route, z_route, sizeof(z_route));
+        hub_json_esc(e->capabilities, z_caps, sizeof(z_caps));
+        hub_json_esc(e->device_name, z_name, sizeof(z_name));
+        hub_json_esc(e->device_details, z_details, sizeof(z_details));
+        hub_json_esc(e->link_medium, z_med, sizeof(z_med));
+        hub_json_esc(e->link_freq, z_freq, sizeof(z_freq));
+        hub_json_esc(e->relay_url, z_relay, sizeof(z_relay));
         o += (size_t)snprintf(out_buf + o, out_cap - o,
             "%s{\"node_id\":\"%s\",\"device_type\":\"%s\",\"local_host\":\"%s\",\"local_port\":%u,"
-            "\"relay_host\":\"%s\",\"relay_port\":%u,\"transport_mode\":\"%s\","
+            "\"relay_host\":\"%s\",\"relay_port\":%u,\"relay_url\":\"%s\",\"transport_mode\":\"%s\","
             "\"active_route\":\"%s\",\"rtt_ms\":%d,\"capabilities\":\"%s\","
             "\"device_name\":\"%s\",\"device_details\":\"%s\",\"link_medium\":\"%s\",\"link_freq\":\"%s\"}",
-            first ? "" : ",", e->node_id, e->device_type, e->host, (unsigned)e->port,
-            e->relay_host, (unsigned)e->relay_port, e->transport_mode,
-            e->active_route, e->last_rtt_ms, e->capabilities,
-            e->device_name, e->device_details, e->link_medium, e->link_freq);
+            first ? "" : ",", z_node, z_type, z_host, (unsigned)e->port,
+            z_rhost, (unsigned)e->relay_port, z_relay, z_mode,
+            z_route, e->last_rtt_ms, z_caps,
+            z_name, z_details, z_med, z_freq);
         first = 0;
     }
     snprintf(out_buf + o, out_cap - o, "]}");
@@ -693,14 +845,20 @@ int lila_hub_status_json(const LilaHub *hub, char *out_buf, size_t out_cap) {
     }
     o += (size_t)snprintf(out_buf + o, out_cap - o, "],\"edge_nodes\":[");
     int first = 1;
-    for (int i = 0; i < hub->edge_count && o + 240 < out_cap; ++i) {
+    for (int i = 0; i < hub->edge_count && o + 400 < out_cap; ++i) {
         const LilaEdgeNode *e = &hub->edges[i];
         if (!e->active) continue;
+        char z_node[160], z_type[80], z_host[300], z_route[80], z_caps[300];
+        hub_json_esc(e->node_id, z_node, sizeof(z_node));
+        hub_json_esc(e->device_type, z_type, sizeof(z_type));
+        hub_json_esc(e->host, z_host, sizeof(z_host));
+        hub_json_esc(e->active_route, z_route, sizeof(z_route));
+        hub_json_esc(e->capabilities, z_caps, sizeof(z_caps));
         o += (size_t)snprintf(out_buf + o, out_cap - o,
             "%s{\"node_id\":\"%s\",\"device_type\":\"%s\",\"host\":\"%s\",\"port\":%u,"
             "\"active_route\":\"%s\",\"capabilities\":\"%s\"}",
-            first ? "" : ",", e->node_id, e->device_type, e->host, (unsigned)e->port,
-            e->active_route, e->capabilities);
+            first ? "" : ",", z_node, z_type, z_host, (unsigned)e->port,
+            z_route, z_caps);
         first = 0;
     }
     o += (size_t)snprintf(out_buf + o, out_cap - o, "]}");

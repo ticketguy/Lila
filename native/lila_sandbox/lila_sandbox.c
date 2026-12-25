@@ -15,10 +15,16 @@
 #  include <fcntl.h>
 #  include <poll.h>
 #  include <signal.h>
+#  ifdef __linux__
+#    include <sys/prctl.h>
+#  endif
 #  include <sys/resource.h>
 #  include <sys/stat.h>
 #  include <sys/wait.h>
 #  include <unistd.h>
+#elif defined(_WIN32) && !defined(LILA_SANDBOX_BAREMETAL)
+#  define WIN32_LEAN_AND_MEAN
+#  include <windows.h>
 #endif
 
 static int file_exists_exec(const char *p) {
@@ -208,9 +214,144 @@ int lila_sandbox_exec(const LilaExecRequest *req, char *out_buf, size_t out_cap,
     if (out_buf && out_cap) out_buf[0] = '\0';
     if (!req || !req->argv || !req->argv[0]) return -1;
 
-#if defined(_WIN32) || defined(LILA_SANDBOX_BAREMETAL)
+#if defined(LILA_SANDBOX_BAREMETAL)
     (void)out_buf; (void)out_cap;
     return -1;
+#elif defined(_WIN32)
+    if (req->require_bwrap) return -2;
+    uint32_t timeout_ms = req->timeout_ms ? req->timeout_ms : 10000u;
+    if (timeout_ms > 120000u) timeout_ms = 120000u;
+    size_t max_bytes = req->max_bytes ? req->max_bytes : 65536u;
+    if (out_cap > 0 && max_bytes >= out_cap) max_bytes = out_cap - 1u;
+
+    char cmd[4096];
+    size_t co = 0;
+    for (int i = 0; req->argv[i] && co + 16 < sizeof(cmd); ++i) {
+        if (i > 0) cmd[co++] = ' ';
+        const char *a = req->argv[i];
+        int need_q = (!a[0] || strchr(a, ' ') || strchr(a, '\t') || strchr(a, '"'));
+        if (need_q) cmd[co++] = '"';
+        for (const char *p = a; *p && co + 4 < sizeof(cmd); ++p) {
+            if (*p == '"') cmd[co++] = '\\';
+            cmd[co++] = *p;
+        }
+        if (need_q) cmd[co++] = '"';
+    }
+    cmd[co] = '\0';
+    if (!cmd[0]) return -1;
+
+    SECURITY_ATTRIBUTES sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+    HANDLE rpipe = NULL, wpipe = NULL;
+    if (!CreatePipe(&rpipe, &wpipe, &sa, 0)) return -3;
+    SetHandleInformation(rpipe, HANDLE_FLAG_INHERIT, 0);
+
+    HANDLE job = CreateJobObjectA(NULL, NULL);
+    if (job) {
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION jeli;
+        memset(&jeli, 0, sizeof(jeli));
+        jeli.BasicLimitInformation.LimitFlags =
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
+        jeli.BasicLimitInformation.ActiveProcessLimit = 16;
+        SetInformationJobObject(job, JobObjectExtendedLimitInformation, &jeli, sizeof(jeli));
+    }
+
+    STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    memset(&si, 0, sizeof(si));
+    memset(&pi, 0, sizeof(pi));
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdOutput = wpipe;
+    si.hStdError  = wpipe;
+    si.hStdInput  = INVALID_HANDLE_VALUE;
+
+    uint64_t t0 = lila_hal_now_ms();
+    BOOL ok = CreateProcessA(
+        NULL, cmd, NULL, NULL, TRUE,
+        CREATE_NO_WINDOW | CREATE_SUSPENDED,
+        NULL, (req->cwd && req->cwd[0]) ? req->cwd : NULL,
+        &si, &pi);
+    CloseHandle(wpipe);
+    if (!ok) {
+        CloseHandle(rpipe);
+        if (job) CloseHandle(job);
+        return -4;
+    }
+    if (job) AssignProcessToJobObject(job, pi.hProcess);
+    ResumeThread(pi.hThread);
+
+    char *raw = (char *)malloc(max_bytes + 1u);
+    size_t got = 0;
+    int truncated = 0, timed_out = 0;
+    for (;;) {
+        DWORD avail = 0;
+        if (PeekNamedPipe(rpipe, NULL, 0, NULL, &avail, NULL) && avail > 0) {
+            char tmp[1024];
+            DWORD rbytes = 0;
+            if (ReadFile(rpipe, tmp, sizeof(tmp), &rbytes, NULL) && rbytes > 0) {
+                if (raw && got < max_bytes) {
+                    size_t take = (size_t)rbytes;
+                    if (got + take > max_bytes) { take = max_bytes - got; truncated = 1; }
+                    memcpy(raw + got, tmp, take);
+                    got += take;
+                } else {
+                    truncated = 1;
+                }
+            }
+            continue;
+        }
+        DWORD wrc = WaitForSingleObject(pi.hProcess, 15);
+        if (wrc == WAIT_OBJECT_0) {
+            while (PeekNamedPipe(rpipe, NULL, 0, NULL, &avail, NULL) && avail > 0) {
+                char tmp[1024];
+                DWORD rbytes = 0;
+                if (!ReadFile(rpipe, tmp, sizeof(tmp), &rbytes, NULL) || rbytes == 0) break;
+                if (raw && got < max_bytes) {
+                    size_t take = (size_t)rbytes;
+                    if (got + take > max_bytes) { take = max_bytes - got; truncated = 1; }
+                    memcpy(raw + got, tmp, take);
+                    got += take;
+                } else {
+                    truncated = 1;
+                }
+            }
+            break;
+        }
+        if ((lila_hal_now_ms() - t0) >= timeout_ms) {
+            timed_out = 1;
+            if (job) TerminateJobObject(job, 124);
+            else TerminateProcess(pi.hProcess, 124);
+            break;
+        }
+    }
+    DWORD exit_dw = 0;
+    GetExitCodeProcess(pi.hProcess, &exit_dw);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    CloseHandle(rpipe);
+    if (job) CloseHandle(job);
+
+    if (raw) {
+        raw[got] = '\0';
+        if (out_buf && out_cap > 0) {
+            int det = 0;
+            if (lila_sandbox_redact_secrets(raw, out_buf, out_cap, &det) < 0) {
+                snprintf(out_buf, out_cap, "%.*s", (int)(out_cap - 1), raw);
+            }
+        }
+        free(raw);
+    }
+    if (res) {
+        res->exit_code   = timed_out ? -1 : (int)exit_dw;
+        res->timed_out   = timed_out;
+        res->truncated   = truncated;
+        res->used_bwrap  = 0;
+        res->duration_ms = lila_hal_now_ms() - t0;
+    }
+    return timed_out ? -5 : 0;
 #else
     LilaHostIsolation iso;
     lila_sandbox_assess_host(&iso);
@@ -266,27 +407,59 @@ int lila_sandbox_exec(const LilaExecRequest *req, char *out_buf, size_t out_cap,
         };
 
         if (use_bwrap) {
+#ifdef __linux__
+            (void)prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
+#endif
             const char *bargv[64];
             int bi = 0;
             bargv[bi++] = iso.bwrap_path;
             bargv[bi++] = "--unshare-pid";
+            bargv[bi++] = "--unshare-net";
+            bargv[bi++] = "--cap-drop"; bargv[bi++] = "ALL";
+            bargv[bi++] = "--new-session";
             bargv[bi++] = "--die-with-parent";
             bargv[bi++] = "--ro-bind"; bargv[bi++] = "/usr"; bargv[bi++] = "/usr";
             bargv[bi++] = "--ro-bind"; bargv[bi++] = "/bin"; bargv[bi++] = "/bin";
             bargv[bi++] = "--ro-bind"; bargv[bi++] = "/lib"; bargv[bi++] = "/lib";
-            if (access("/lib64", F_OK) == 0) {
+            if (access("/lib64", F_OK) == 0 && bi < 55) {
                 bargv[bi++] = "--ro-bind"; bargv[bi++] = "/lib64"; bargv[bi++] = "/lib64";
             }
             bargv[bi++] = "--proc"; bargv[bi++] = "/proc";
             bargv[bi++] = "--dev";  bargv[bi++] = "/dev";
+            /* Bind the active workspace read-write so files written by the
+               harness are visible inside the namespace and cwd exists. */
+            if (req->cwd && req->cwd[0] && bi < 55) {
+                bargv[bi++] = "--bind"; bargv[bi++] = req->cwd; bargv[bi++] = req->cwd;
+                bargv[bi++] = "--chdir"; bargv[bi++] = req->cwd;
+            }
+            /* Bind host-backed skill files before masking /tmp, because the
+               source may itself live under the host /tmp directory. */
+            if (req->ro_bind_source && req->ro_bind_source[0] &&
+                req->ro_bind_target && req->ro_bind_target[0] == '/' &&
+                access(req->ro_bind_source, R_OK) == 0 && bi < 55) {
+                bargv[bi++] = "--ro-bind";
+                bargv[bi++] = req->ro_bind_source;
+                bargv[bi++] = req->ro_bind_target;
+            }
             bargv[bi++] = "--tmpfs"; bargv[bi++] = "/tmp";
+            if ((!req->cwd || !req->cwd[0]) && bi < 57) {
+                bargv[bi++] = "--chdir"; bargv[bi++] = "/";
+            }
             bargv[bi++] = "--";
-            for (int i = 0; req->argv[i] && bi < 63; ++i) bargv[bi++] = req->argv[i];
+            for (int i = 0; req->argv[i] && bi < 63; ++i) {
+                const char *arg = req->argv[i];
+                if (req->ro_bind_source && req->ro_bind_target &&
+                    strcmp(arg, req->ro_bind_source) == 0) arg = req->ro_bind_target;
+                bargv[bi++] = arg;
+            }
             bargv[bi] = NULL;
             execve(iso.bwrap_path, (char *const *)bargv, safe_env);
             _exit(127);
         }
 
+#ifdef __linux__
+        (void)prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
+#endif
         /* Resolve binary in safe PATH if relative */
         char resolved[256];
         const char *prog = req->argv[0];

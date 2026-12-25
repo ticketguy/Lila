@@ -38,8 +38,8 @@ typedef struct LilaPendingApproval {
     LilaApprovalState state;
     char              invocation_id[40];
     char              tool[64];
-    char              target_arg[256];     /* path or command */
-    char              content_arg[1024];   /* optional file_write content */
+    char              target_arg[512];     /* path or command */
+    char              content_arg[16384];  /* optional file_write content (full payload, no silent truncation) */
     char              risk[16];
     uint64_t          created_ms;
     uint64_t          expires_ms;
@@ -53,6 +53,7 @@ typedef struct LilaTraceEntry {
     int      verified;
     int      exit_code;
     uint64_t duration_ms;
+    char     run_id[32];
 } LilaTraceEntry;
 
 typedef struct LilaActionClock6 {
@@ -77,9 +78,16 @@ typedef struct LilaHarness {
     uint64_t            clock_seq;
     char                active_sandbox_dir[384];
     uint64_t            sandbox_seq;
+    /* Last approval execution result (so the loop can resume the same turn). */
+    char                last_exec_id[40];
+    char                last_exec_output[4096];
+    int                 last_exec_rc;
+    char                current_run_id[32];
+    int                 auto_approve; /* policy profile: delegated (explicit owner opt-in) */
 } LilaHarness;
 
 void lila_harness_init(LilaHarness *h);
+void lila_harness_set_run_id(LilaHarness *h, const char *run_id);
 void lila_harness_sandbox_begin(LilaHarness *h, char *out_id, size_t id_cap);
 void lila_harness_sandbox_end(LilaHarness *h);
 
@@ -102,6 +110,16 @@ int lila_harness_invoke(
     char out_invocation_id[40]
 );
 
+/* Queue an approval without executing (for inline-dispatched tools whose
+ * handler lives in the daemon). Returns 0 or <0 if queue full. */
+int lila_harness_request_approval(
+    LilaHarness *h,
+    const char *tool,
+    const char *target_arg,
+    const char *content_arg,
+    char out_invocation_id[40]
+);
+
 /* Owner approves or rejects a pending invocation with OIA passphrase verification (strictly one-use) */
 int lila_harness_decide_approval(
     LilaHarness *h,
@@ -114,6 +132,10 @@ int lila_harness_decide_approval(
     char *out_status_str,
     size_t out_status_cap
 );
+
+/* Record a verification trace for a native registry handler (public wrapper). */
+void lila_harness_trace_native(LilaHarness *h, const char *tool, const char *status,
+                               int verified, int exit_code, uint64_t duration_ms);
 
 int lila_harness_approvals_json(LilaHarness *h, char *out_buf, size_t out_cap);
 int lila_harness_traces_json(const LilaHarness *h, char *out_buf, size_t out_cap);

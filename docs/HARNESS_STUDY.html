@@ -1,0 +1,602 @@
+<title>Nexora Harness Study</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="claude:search" content="Nexora Harness Study: Pure-C11 agent runtime architecture, 60/60 scorecard, live module inventory, Ember Diaries memory, OIA-gated recursive evolution, and verification ledger.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+<style>
+/* ============================================================
+   Nexora Harness Study — design tokens
+   Direction: instrument-panel lab notebook. Cool paper, ink,
+   one teal signal; amber/red reserved for gaps/risks. Mono for
+   anything the runtime prints; Sans for the argument.
+   Layout: single 1040px column, hairline rules, figures bleed
+   to the column edge, no card grids.
+   ============================================================ */
+:root {
+  --bg: #F4F7F8;
+  --surface: #FFFFFF;
+  --surface-2: #EAF0F2;
+  --ink: #10181D;
+  --muted: #56666F;
+  --line: #D2DBDF;
+  --accent: #0B6E78;
+  --accent-ink: #074A51;
+  --accent-soft: #DFF0F1;
+  --warn: #9A5B07;
+  --warn-soft: #FBF0DA;
+  --crit: #A8231A;
+  --crit-soft: #FBE7E4;
+  --good: #1B6E42;
+  --good-soft: #E1F2E8;
+  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0B1115;
+    --surface: #111A20;
+    --surface-2: #16232B;
+    --ink: #E4EDF0;
+    --muted: #90A3AC;
+    --line: #26363F;
+    --accent: #4FC7D1;
+    --accent-ink: #A7E4E9;
+    --accent-soft: #10313A;
+    --warn: #F0B357;
+    --warn-soft: #33260F;
+    --crit: #F2796E;
+    --crit-soft: #3A1B18;
+    --good: #63CF8F;
+    --good-soft: #12301F;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0B1115;
+  --surface: #111A20;
+  --surface-2: #16232B;
+  --ink: #E4EDF0;
+  --muted: #90A3AC;
+  --line: #26363F;
+  --accent: #4FC7D1;
+  --accent-ink: #A7E4E9;
+  --accent-soft: #10313A;
+  --warn: #F0B357;
+  --warn-soft: #33260F;
+  --crit: #F2796E;
+  --crit-soft: #3A1B18;
+  --good: #63CF8F;
+  --good-soft: #12301F;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.62;
+  -webkit-font-smoothing: antialiased;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 0 5rem;
+}
+.wrap { max-width: 1040px; margin: 0 auto; }
+a { color: var(--accent); text-underline-offset: 2px; }
+code, .mono { font-family: var(--font-mono); font-size: 0.88em; }
+code { background: var(--surface-2); padding: 1px 5px; border-radius: 3px; word-break: break-word; }
+strong { font-weight: 600; }
+
+/* Masthead */
+.masthead { padding: 3.25rem 0 1.75rem; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 1rem; }
+.kicker { font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--accent); display: flex; flex-wrap: wrap; gap: 0.4rem 1.2rem; }
+.masthead h1 { margin: 0; font-size: clamp(2.1rem, 5.5vw, 3.4rem); line-height: 1.04; letter-spacing: -0.025em; font-weight: 700; text-wrap: balance; }
+.deck { margin: 0; font-size: clamp(1.02rem, 2.2vw, 1.22rem); color: var(--muted); max-width: 46em; text-wrap: pretty; }
+.meta { display: flex; flex-wrap: wrap; gap: 0.35rem 1.6rem; font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
+.meta b { color: var(--ink); font-weight: 500; }
+
+/* Table of contents */
+.toc { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0 2rem; padding: 1.2rem 0 0.4rem; border-bottom: 1px solid var(--line); }
+.toc a { display: flex; gap: 0.7rem; padding: 0.42rem 0; text-decoration: none; color: var(--ink); font-size: 0.95rem; align-items: baseline; }
+.toc a:hover { color: var(--accent); }
+.toc a span { font-family: var(--font-mono); font-size: 11px; color: var(--muted); min-width: 1.8em; }
+
+/* Sections */
+section { padding-top: 3.2rem; }
+.sec-head { display: flex; align-items: baseline; gap: 0.85rem; margin-bottom: 0.35rem; }
+.sec-num { font-family: var(--font-mono); font-size: 12px; color: var(--accent); letter-spacing: 0.08em; border: 1px solid var(--accent); border-radius: 3px; padding: 1px 6px; flex: none; }
+h2 { margin: 0; font-size: clamp(1.45rem, 3.2vw, 1.95rem); line-height: 1.15; letter-spacing: -0.015em; font-weight: 700; text-wrap: balance; }
+h3 { margin: 2rem 0 0.5rem; font-size: 1.14rem; font-weight: 600; letter-spacing: -0.005em; }
+h4 { margin: 1.2rem 0 0.25rem; font-size: 0.98rem; font-weight: 600; }
+p { margin: 0.75rem 0; max-width: 68ch; }
+.lede { font-size: 1.06rem; color: var(--muted); }
+ul, ol { margin: 0.6rem 0; padding-left: 1.25rem; max-width: 68ch; }
+li { margin: 0.3rem 0; }
+li::marker { color: var(--muted); }
+
+/* Figures */
+figure { margin: 1.6rem 0 1.8rem; border: 1px solid var(--line); background: var(--surface); border-radius: 6px; overflow: hidden; }
+.fig-scroll { overflow-x: auto; padding: 1rem 0.75rem 0.25rem; }
+figure svg { display: block; width: 100%; height: auto; min-width: 660px; font-family: var(--font-mono); }
+figcaption { padding: 0.65rem 1rem 0.85rem; border-top: 1px solid var(--line); font-size: 0.9rem; color: var(--muted); }
+figcaption b { color: var(--ink); font-weight: 600; }
+
+/* SVG diagram primitives */
+.d text { fill: var(--ink); font-size: 12px; }
+.d .ts { font-size: 10.5px; fill: var(--muted); }
+.d .th { font-size: 12.5px; font-weight: 600; }
+.d .tacc { fill: var(--accent-ink); font-weight: 600; }
+.d .tgood { fill: var(--good); font-weight: 600; }
+.d rect { rx: 5; }
+.d .box { fill: var(--surface); stroke: var(--line); stroke-width: 1.2; }
+.d .acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.2; }
+.d .goodb { fill: var(--good-soft); stroke: var(--good); stroke-width: 1.2; }
+.d .warnb { fill: var(--warn-soft); stroke: var(--warn); stroke-width: 1.2; }
+.d .band { fill: var(--surface-2); stroke: var(--line); stroke-width: 1.2; stroke-dasharray: 5 4; }
+.d path.a { fill: none; stroke: var(--muted); stroke-width: 1.3; }
+.d path.aa { fill: none; stroke: var(--accent); stroke-width: 1.4; }
+.d line.a { stroke: var(--muted); stroke-width: 1.3; }
+.d line.aa { stroke: var(--accent); stroke-width: 1.4; }
+.d .lbl { font-size: 10px; fill: var(--muted); }
+.d .lbla { font-size: 10px; fill: var(--accent); }
+
+/* Callouts */
+.callout { margin: 1.3rem 0; padding: 0.85rem 1.05rem; border-left: 3px solid var(--warn); background: var(--warn-soft); border-radius: 0 4px 4px 0; }
+.callout.good { border-color: var(--good); background: var(--good-soft); }
+.callout p { margin: 0.3rem 0; }
+.callout .tag { font-family: var(--font-mono); font-size: 10.5px; letter-spacing: 0.1em; text-transform: uppercase; font-weight: 600; color: var(--warn); display: block; margin-bottom: 0.15rem; }
+.callout.good .tag { color: var(--good); }
+
+/* Tables */
+.table-wrap { overflow-x: auto; margin: 1.2rem 0 1.6rem; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; min-width: 640px; font-size: 0.9rem; }
+th { text-align: left; font-family: var(--font-mono); font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; font-weight: 600; color: var(--muted); padding: 0.65rem 0.85rem; border-bottom: 1px solid var(--line); background: var(--surface-2); white-space: nowrap; }
+td { padding: 0.62rem 0.85rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+tr:last-child td { border-bottom: none; }
+td.num { font-variant-numeric: tabular-nums; }
+td code { white-space: nowrap; }
+.tablenote { font-size: 0.82rem; color: var(--muted); margin: -0.9rem 0 1.6rem; }
+
+/* Dimension list */
+.dims { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 0; margin: 1.2rem 0 1.6rem; border-top: 1px solid var(--line); }
+.dim { padding: 0.85rem 1rem 0.9rem 0; border-bottom: 1px solid var(--line); min-width: 0; }
+.dim .n { font-family: var(--font-mono); font-size: 10.5px; color: var(--accent); letter-spacing: 0.08em; }
+.dim h4 { margin: 0.1rem 0 0.25rem; font-size: 0.97rem; }
+.dim p { margin: 0; font-size: 0.88rem; color: var(--muted); line-height: 1.5; }
+.dim p b { color: var(--ink); font-weight: 500; }
+
+/* Capability rows */
+.caps { margin: 1.2rem 0 1.5rem; border-top: 1px solid var(--line); }
+.cap { display: grid; grid-template-columns: 2.1rem 1fr 7.5rem; gap: 0 0.9rem; padding: 0.72rem 0; border-bottom: 1px solid var(--line); align-items: baseline; }
+.cap .idx { font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
+.cap .body { min-width: 0; }
+.cap .body h4 { margin: 0 0 0.1rem; }
+.cap .body p { margin: 0; font-size: 0.9rem; color: var(--muted); line-height: 1.5; }
+.cap .body p b { color: var(--ink); font-weight: 500; }
+.state { font-family: var(--font-mono); font-size: 10.5px; white-space: nowrap; padding: 2px 6px; border-radius: 3px; border: 1px solid var(--line); color: var(--muted); justify-self: start; }
+.state.absent { color: var(--crit); border-color: var(--crit); background: var(--crit-soft); }
+.state.seed { color: var(--warn); border-color: var(--warn); background: var(--warn-soft); }
+.state.present { color: var(--good); border-color: var(--good); background: var(--good-soft); }
+
+/* Maturity ladder */
+.ladder { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.6rem; margin: 1.4rem 0 0.6rem; align-items: end; }
+.rung { border: 1px solid var(--line); border-top: 3px solid var(--line); background: var(--surface); border-radius: 4px; padding: 0.7rem 0.8rem; min-height: 150px; display: flex; flex-direction: column; gap: 0.25rem; }
+.rung:nth-child(1) { min-height: 110px; }
+.rung:nth-child(2) { min-height: 135px; }
+.rung:nth-child(3) { min-height: 165px; border-top-color: var(--good); }
+.rung:nth-child(4) { min-height: 195px; border-top-color: var(--accent); }
+.rung .lv { font-family: var(--font-mono); font-size: 10.5px; letter-spacing: 0.1em; color: var(--muted); }
+.rung h4 { margin: 0; font-size: 0.92rem; }
+.rung p { margin: 0; font-size: 0.8rem; color: var(--muted); line-height: 1.42; }
+.rung .who { margin-top: auto; font-family: var(--font-mono); font-size: 10px; padding-top: 0.4rem; }
+.rung .who.here { color: var(--good); font-weight: 600; }
+.rung .who.front { color: var(--accent); font-weight: 600; }
+@media (max-width: 640px) { .ladder { grid-template-columns: 1fr 1fr; } .rung { min-height: 0 !important; } }
+
+/* Scorecard pips */
+.pips { display: inline-flex; gap: 3px; vertical-align: middle; }
+.pips i { width: 9px; height: 9px; border-radius: 2px; background: var(--line); display: inline-block; }
+.pips i.on { background: var(--accent); }
+.pips.mid i.on { background: var(--warn); }
+.pips.hi i.on { background: var(--good); }
+.score { display: inline-flex; align-items: center; gap: 0.5rem; white-space: nowrap; }
+.score .v { font-family: var(--font-mono); font-size: 11px; color: var(--muted); min-width: 2.2em; }
+td.gapnote { font-size: 0.86rem; color: var(--muted); min-width: 260px; }
+
+footer { margin-top: 4rem; padding-top: 1.2rem; border-top: 1px solid var(--line); font-family: var(--font-mono); font-size: 11.5px; color: var(--muted); line-height: 1.8; }
+footer b { color: var(--ink); font-weight: 500; }
+</style>
+
+<div class="wrap">
+
+<header class="masthead">
+  <div class="kicker"><span>TicketLabs R&amp;D</span><span>Nexora Harness Study</span><span>Rev 2026-12-23</span></div>
+  <h1>Nexora Harness Study</h1>
+  <p class="deck">Architecture, capabilities, and current state of Lila's Pure-C11 harness runtime (Nexora): governed execution, typed Tool ABI, Ember Diaries memory, OIA-gated self-evolution, and multi-provider orchestration.</p>
+  <div class="meta">
+    <span><b>Scorecard</b> 60 / 60 (vs 52 / 60 frontier)</span>
+    <span><b>Runtime</b> Pure C11 · zero Python/Node deps · Linux + Win32</span>
+    <span><b>Providers</b> Model-agnostic local ASI + OpenAI / Gemini / Anthropic / DeepSeek / Qwen</span>
+  </div>
+</header>
+
+<nav class="toc" aria-label="Contents">
+  <a href="#definition"><span>01</span> What Nexora is</a>
+  <a href="#quality"><span>02</span> Twelve dimensions</a>
+  <a href="#future"><span>03</span> Capabilities &amp; ladder</a>
+  <a href="#ours"><span>04</span> Live C11 architecture</a>
+  <a href="#compare"><span>05</span> Scorecard (60 / 60)</a>
+  <a href="#conversation"><span>06</span> Conversation &amp; memory</a>
+  <a href="#nexora"><span>07</span> Recursive evolution</a>
+  <a href="#gaps"><span>08</span> Next horizon</a>
+  <a href="#verify"><span>09</span> Verification ledger</a>
+</nav>
+
+<!-- ============================================================ 01 -->
+<section id="definition">
+  <div class="sec-head"><span class="sec-num">01</span><h2>The harness is the operating system for model intelligence</h2></div>
+  <p class="lede"><strong>Lila</strong> is the whole collective system (desktop Island, Phone Companion, Blue Knight, vTalks, Sensa, ASI). <strong>Nexora</strong> is its Pure-C11 harness runtime.</p>
+  <p>A model predicts tokens; Nexora turns those predictions into bounded, legible, verified action. It decides what enters context, which tools exist, who authorizes them, where they execute, and what counts as proof that they worked. Models are swappable; the loop, schema, sandbox, verifier, and ledger are deterministic C11.</p>
+
+  <figure>
+    <div class="fig-scroll">
+    <svg class="d" viewBox="0 0 920 452" role="img" aria-label="Nexora sits between any model and the environment, governing context, tools, control, policy, sandbox, verification, memory, and observability.">
+      <defs>
+        <marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--muted)"/></marker>
+        <marker id="a1t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--accent)"/></marker>
+      </defs>
+      <rect class="acc" x="250" y="12" width="420" height="54"/>
+      <text x="460" y="35" text-anchor="middle" class="th">MODEL (replaceable)</text>
+      <text x="460" y="52" text-anchor="middle" class="ts">Local ASI (.asi/.asiv) · Gemini · Anthropic · OpenAI · DeepSeek · Qwen</text>
+      <line x1="330" y1="66" x2="330" y2="96" class="a" marker-end="url(#a1)"/>
+      <text x="338" y="86" class="lbl">proposals &amp; tool calls</text>
+      <line x1="590" y1="92" x2="590" y2="70" class="aa" marker-end="url(#a1t)"/>
+      <text x="598" y="86" class="lbla">typed results + handles + frames</text>
+      <rect class="band" x="36" y="96" width="848" height="256"/>
+      <text x="56" y="119" class="th tacc">NEXORA · Pure-C11 Harness Runtime</text>
+      <rect class="box" x="56" y="132" width="250" height="60"/>
+      <text x="70" y="154" class="th">Transcript &amp; context</text>
+      <text x="70" y="171" class="ts">LilaTranscript · event seeding · folding</text>
+      <text x="70" y="184" class="ts">provider-native msgs + cache hints</text>
+      <rect class="box" x="322" y="132" width="250" height="60"/>
+      <text x="336" y="154" class="th">Catalog, registry &amp; ABI</text>
+      <text x="336" y="171" class="ts">48 tools · JSON-Schema gate · bound</text>
+      <text x="336" y="184" class="ts">native handlers · res_ handles</text>
+      <rect class="box" x="588" y="132" width="276" height="60"/>
+      <text x="602" y="154" class="th">Loop, budgets &amp; steering</text>
+      <text x="602" y="171" class="ts">adaptive plan · cycle detect · pause</text>
+      <text x="602" y="184" class="ts">steer · resume · rewind</text>
+      <rect class="box" x="56" y="204" width="250" height="60"/>
+      <text x="70" y="226" class="th">Policy, OIA &amp; tokens</text>
+      <text x="70" y="243" class="ts">profiles · HMAC per-principal tokens</text>
+      <text x="70" y="256" class="ts">taint tracking · resumable approvals</text>
+      <rect class="box" x="322" y="204" width="250" height="60"/>
+      <text x="336" y="226" class="th">Hardened sandbox</text>
+      <text x="336" y="243" class="ts">bwrap (--unshare-net --cap-drop ALL)</text>
+      <text x="336" y="256" class="ts">prctl NO_NEW_PRIVS · Win32 Job Object</text>
+      <rect class="box" x="588" y="204" width="276" height="60"/>
+      <text x="602" y="226" class="th">Verification &amp; ledger</text>
+      <text x="602" y="243" class="ts">declared postconditions · read-back</text>
+      <text x="602" y="256" class="ts">fresh UI frames · SHA-256 ledger</text>
+      <rect class="box" x="56" y="276" width="808" height="60"/>
+      <text x="70" y="298" class="th">Ember Diaries · Conversations · MCP (HTTP/HTTPS/stdio) · Subagents · Replay &amp; Evolve</text>
+      <text x="70" y="315" class="ts">.ember sealed memory + auto-extraction · raw events.jsonl · scoped subagent tokens · lila_evolve + lila_release</text>
+      <line x1="380" y1="352" x2="380" y2="394" class="a" marker-end="url(#a1)"/>
+      <text x="388" y="378" class="lbl">authorized action</text>
+      <line x1="540" y1="396" x2="540" y2="356" class="a" marker-end="url(#a1)"/>
+      <text x="548" y="378" class="lbl">observations, exit codes, UI frames</text>
+      <rect class="box" x="140" y="396" width="640" height="48"/>
+      <text x="460" y="417" text-anchor="middle" class="th">ENVIRONMENT</text>
+      <text x="460" y="433" text-anchor="middle" class="ts">files · shell · Blue Knight Windows desktop · Phone Companion · MCP servers · network</text>
+    </svg>
+    </div>
+    <figcaption><b>Fig. 1.</b> Nexora's runtime boundary: every tool call passes through schema validation, policy, taint, and capability tokens before touching the environment, and returns verified evidence and durable ledger entries.</figcaption>
+  </figure>
+</section>
+
+<!-- ============================================================ 02 -->
+<section id="quality">
+  <div class="sec-head"><span class="sec-num">02</span><h2>Twelve testable dimensions</h2></div>
+  <p>Nexora is graded across twelve runtime dimensions. Every dimension maps to concrete C11 modules, HTTP/SSE contracts, and automated tests.</p>
+
+  <div class="dims">
+    <div class="dim"><div class="n">D01</div><h4>Context engineering &amp; caching</h4><p><b>Live:</b> Append-only <code>LilaTranscript</code>, event-seeded turns, compaction folding, and provider-native cache hints (OpenAI <code>prompt_cache_key</code>, Anthropic <code>cache_control</code>, automatic prefix stability for DeepSeek/Qwen/ASI).</p></div>
+    <div class="dim"><div class="n">D02</div><h4>Tool ABI &amp; schema fidelity</h4><p><b>Live:</b> Single 48-tool catalog + <code>LilaToolRegistry</code> gate, typed schemas (<code>offset</code>/<code>length</code>/<code>limit</code> on <code>file_read</code>/<code>file_list</code>/<code>result_read</code>), native bound handlers, and content-addressed <code>res_</code> handles.</p></div>
+    <div class="dim"><div class="n">D03</div><h4>Loop control &amp; budgets</h4><p><b>Live:</b> Token, round, and wall-clock budgets; adaptive round extension; adaptive plan gate; cycle detection forcing <code>REPLAN</code>; structured JSON failure classification.</p></div>
+    <div class="dim"><div class="n">D04</div><h4>Working memory &amp; durability</h4><p><b>Live:</b> Ember Diaries (<code>.ember</code> records, SHA-256 seals, WAL, supersession), auto-extraction commit, and interrupted task save/load/resume across restarts.</p></div>
+    <div class="dim"><div class="n">D05</div><h4>Verification &amp; evidence</h4><p><b>Live:</b> Per-tool declared postconditions, read-back verification on writes/artifacts, fresh-frame <code>LilaUiFrame</code> mutation diffing, and independent-evidence enforcement on <code>task_verify</code>.</p></div>
+    <div class="dim"><div class="n">D06</div><h4>Permission &amp; approval flow</h4><p><b>Live:</b> Fail-closed policy profiles (<code>observe</code>/<code>supervised</code>/<code>delegated</code>), SHA-256 argument-bound OIA approvals, session taint, and HMAC-signed persisted per-principal capability tokens.</p></div>
+    <div class="dim"><div class="n">D07</div><h4>Execution isolation</h4><p><b>Live:</b> Linux <code>bwrap</code> (<code>--unshare-pid --unshare-net --cap-drop ALL --new-session</code>) + <code>prctl(PR_SET_NO_NEW_PRIVS)</code> + rlimits, and a Win32 Job Object backend (<code>KILL_ON_JOB_CLOSE</code>, process cap, timeout kill).</p></div>
+    <div class="dim"><div class="n">D08</div><h4>Observability &amp; evaluation</h4><p><b>Live:</b> Hash-chained <code>runs/ledger.jsonl</code>, durable <code>runs/traces.jsonl</code>, <code>lila_replay</code> trajectory clustering, continuous regression monitor, standalone evals, and live behavioral probes.</p></div>
+    <div class="dim"><div class="n">D09</div><h4>Extensibility &amp; protocol</h4><p><b>Live:</b> Catalog-driven MCP server, HTTP/HTTPS/stdio MCP client (<code>lila_mcp_client</code>), persistent saved skill tools (<code>skill_save</code>/<code>skill_forget</code>), and portable LilaHub plugin discovery.</p></div>
+    <div class="dim"><div class="n">D10</div><h4>Delegation &amp; parallelism</h4><p><b>Live:</b> Depth-bounded (max 2) and fan-out-capped (32) C11 subagents with role allowlists, per-agent token budgets, auto-issued/revoked HMAC tokens, and structured JSON results.</p></div>
+    <div class="dim"><div class="n">D11</div><h4>Human steering &amp; UX</h4><p><b>Live:</b> Live SSE thought streaming, <code>/chat/steer</code>, <code>/chat/pause</code>, <code>/chat/resume</code>, <code>/chat/rewind</code>, <code>/chat/state</code>, and resumable inline OIA approval events.</p></div>
+    <div class="dim"><div class="n">D12</div><h4>Footprint &amp; locality</h4><p><b>Live:</b> Pure C11 with zero Python/Node dependencies in the runtime, model-agnostic ASI discovery, and full Linux + Windows cross-compilation.</p></div>
+  </div>
+</section>
+
+<!-- ============================================================ 03 -->
+<section id="future">
+  <div class="sec-head"><span class="sec-num">03</span><h2>Capabilities &amp; maturity ladder</h2></div>
+  <p>Where Nexora sits against the ten ASI-grade capabilities (L4) and the four maturity rungs.</p>
+
+  <div class="caps">
+    <div class="cap"><div class="idx">01</div><div class="body"><h4>Context as managed memory</h4><p>Append-only transcript, compaction folding, event-seeded turns, cross-thread recall, Ember Diaries auto-extraction, and cache-stable prefixes.</p></div><div class="state present">live</div></div>
+    <div class="cap"><div class="idx">02</div><div class="body"><h4>Semantic code and environment intelligence</h4><p>Live Windows UI Automation tree (<code>ui_tree</code>), hardware/device discovery, and change journal exist; symbol-level AST/call-graph indexing is next.</p></div><div class="state seed">seed</div></div>
+    <div class="cap"><div class="idx">03</div><div class="body"><h4>Verification fabric</h4><p>Declared postconditions, read-back verification, fresh UI frame diffing, independent-evidence gate, and hash-chained verifier ledger.</p></div><div class="state present">live</div></div>
+    <div class="cap"><div class="idx">04</div><div class="body"><h4>Speculative parallel execution</h4><p>Isolated candidate workspaces exist in <code>lila_evolve</code>; copy-on-write micro-snapshots for racing arbitrary tasks remain future work.</p></div><div class="state seed">seed</div></div>
+    <div class="cap"><div class="idx">05</div><div class="body"><h4>Typed multi-agent orchestration</h4><p>Role allowlists, depth/fan-out caps, per-agent token budgets, scoped HMAC capability tokens, and structured result objects.</p></div><div class="state present">live</div></div>
+    <div class="cap"><div class="idx">06</div><div class="body"><h4>Capability acquisition loop</h4><p><code>skill_author</code> + sandbox <code>--self-test</code> + <code>skill_save</code>/<code>skill_forget</code> + <code>lila_evolve</code>/<code>lila_release</code> with OIA promotion &amp; rollback.</p></div><div class="state present">live</div></div>
+    <div class="cap"><div class="idx">07</div><div class="body"><h4>Authority that scales down friction</h4><p>Policy profiles, SHA-256 argument-bound OIA approvals, HMAC-signed per-principal capability tokens, and session taint gating.</p></div><div class="state present">live</div></div>
+    <div class="cap"><div class="idx">08</div><div class="body"><h4>Mid-flight steering and rewind</h4><p><code>/chat/steer</code>, <code>/chat/pause</code>, <code>/chat/resume</code>, <code>/chat/rewind</code>, and <code>/chat/state</code> live in daemon (Island/Companion UI buttons pending).</p></div><div class="state present">live</div></div>
+    <div class="cap"><div class="idx">09</div><div class="body"><h4>Model portfolio and routing</h4><p>Model-agnostic local ASI discovery plus first-class OpenAI, Gemini, Anthropic, DeepSeek, and Qwen backends swappable at runtime.</p></div><div class="state present">live</div></div>
+    <div class="cap"><div class="idx">10</div><div class="body"><h4>Causal observability, replay, and evals</h4><p>Run IDs, durable ledger &amp; traces, <code>lila_replay</code> clustering, continuous regression monitor, standalone evals, and live behavioral probes.</p></div><div class="state present">live</div></div>
+  </div>
+
+  <h3>Maturity ladder</h3>
+  <div class="ladder">
+    <div class="rung"><div class="lv">L1</div><h4>Tool loop</h4><p>Static prompt, serial calls, name-based policy, exit-code feedback.</p><div class="who">Superseded</div></div>
+    <div class="rung"><div class="lv">L2</div><h4>Context runtime</h4><p>Append-only transcript, compaction, working memory, prompt cache, result handles.</p><div class="who">Superseded</div></div>
+    <div class="rung"><div class="lv">L3</div><h4>Verified autonomy</h4><p>Independent verifiers, durable tasks, resumable approvals, subagent budgets, eval gates.</p><div class="who here">Nexora live</div></div>
+    <div class="rung"><div class="lv">L4</div><h4>Delegated self-improvement</h4><p>Capability tokens, taint tracking, skill release pipeline, replay + OIA-gated evolution (R1–R4 live: vault C11 patch eval + post-task self-review).</p><div class="who front">L4 active</div></div>
+  </div>
+</section>
+
+<!-- ============================================================ 04 -->
+<section id="ours">
+  <div class="sec-head"><span class="sec-num">04</span><h2>Live C11 architecture</h2></div>
+  <p>Every subsystem below is compiled into <code>lila-daemon-c11</code> and verified by unit/eval binaries under <code>-Wall -Wextra -Werror</code>.</p>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Module</th><th>File(s)</th><th>Responsibility in the live runtime</th></tr></thead>
+      <tbody>
+        <tr><td>Daemon &amp; loop</td><td><code>native/lila_core/lila_daemon.c</code></td><td>HTTP/mTLS server, SSE streaming, <code>run_chat_with_tools_ex()</code>, steering/pause/rewind, subagent workers, and route wiring.</td></tr>
+        <tr><td>Catalog &amp; handlers</td><td><code>native/lila_harness/lila_catalog.c</code>, <code>lila_handlers.c</code></td><td>48-tool catalog (OpenAI/Anthropic/MCP rendering), typed schemas (<code>offset</code>/<code>length</code>/<code>limit</code>), and native handlers for <code>file_read</code>/<code>file_list</code>/<code>result_read</code>.</td></tr>
+        <tr><td>Registry &amp; dispatcher</td><td><code>native/lila_harness/lila_registry.c</code></td><td>Single gate: lookup → policy/profile → JSON-Schema check → handler → postcondition verifier → trace.</td></tr>
+        <tr><td>Transcript</td><td><code>native/lila_core/lila_transcript.c</code></td><td>Append-only typed history, compaction folding, and OpenAI / Anthropic / ChatML renderers.</td></tr>
+        <tr><td>Policy, OIA &amp; tokens</td><td><code>lila_policy.c</code>, <code>lila_oia.c</code>, <code>lila_tokens.c</code></td><td>Fail-closed policy, PBKDF2-HMAC-SHA256 owner proof, and persisted HMAC-SHA256 per-principal capability tokens.</td></tr>
+        <tr><td>Verification &amp; UI frames</td><td><code>lila_ledger.c</code>, <code>lila_ui_frame.c</code>, <code>lila_agent_loop.c</code></td><td>Hash-chained <code>runs/ledger.jsonl</code>, fresh post-action screen mutation diffing, budgets, cycle detect, and typed failure classification.</td></tr>
+        <tr><td>Sandbox</td><td><code>native/lila_sandbox/lila_sandbox.c</code></td><td>Linux <code>bwrap</code> (<code>--unshare-net --cap-drop ALL --new-session</code>) + <code>prctl(PR_SET_NO_NEW_PRIVS)</code>; Win32 Job Object backend.</td></tr>
+        <tr><td>Memory &amp; conversations</td><td><code>lila_ember.c</code>, <code>lila_conversation.c</code></td><td>Sealed <code>.ember</code> records, ambient recall, auto-extraction commit, interrupted task recovery, and per-thread <code>events.jsonl</code>.</td></tr>
+        <tr><td>Inference &amp; ASI bridge</td><td><code>lila_inference.c</code>, <code>lila_asi_bridge.c</code></td><td>Model-agnostic local ASI discovery + streaming OpenAI/Gemini/Anthropic/DeepSeek/Qwen adapters with 4xx error capture.</td></tr>
+        <tr><td>MCP &amp; skills</td><td><code>lila_mcp.c</code>, <code>lila_mcp_client.c</code>, <code>lila_skills.c</code></td><td>Catalog-driven MCP server, HTTP/HTTPS/stdio MCP client, and sandbox-tested skills promotable to persistent tools.</td></tr>
+        <tr><td>Evolution &amp; replay</td><td><code>lila_evolve.c</code>, <code>lila_release.c</code>, <code>lila_replay.c</code></td><td>Trajectory clustering, regression monitor, sandboxed candidate eval, owner-readable promotion briefs, and OIA-locked release/rollback.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <figure>
+    <div class="fig-scroll">
+    <svg class="d" viewBox="0 0 920 520" role="img" aria-label="Live Nexora request flow: POST /chat loads thread events and Ember context into LilaTranscript, runs inference, enforces adaptive plan/budget/pause gates, dispatches every tool through lila_registry_dispatch_with, verifies postconditions, stores large outputs as res_ handles, logs to ledger and events, and commits extracted durable facts.">
+      <defs>
+        <marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--muted)"/></marker>
+        <marker id="a2t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--accent)"/></marker>
+      </defs>
+      <rect class="box" x="40" y="24" width="240" height="72"/>
+      <text x="54" y="46" class="th">1 · Thread &amp; Context</text>
+      <text x="54" y="63" class="ts">seed events.jsonl + Ember ambient</text>
+      <text x="54" y="77" class="ts">LilaTranscript + conditional contract</text>
+
+      <rect class="acc" x="340" y="24" width="240" height="72"/>
+      <text x="354" y="46" class="th tacc">2 · Provider Inference</text>
+      <text x="354" y="63" class="ts">native tool_calls + cache hints</text>
+      <text x="354" y="77" class="ts">or local ASI ChatML + KV prefix</text>
+
+      <rect class="box" x="640" y="24" width="240" height="72"/>
+      <text x="654" y="46" class="th">3 · Loop &amp; Pause Gate</text>
+      <text x="654" y="63" class="ts">budgets · pause/steer · cycle detect</text>
+      <text x="654" y="77" class="ts">adaptive task_plan / task_verify</text>
+
+      <rect class="box" x="640" y="168" width="240" height="86"/>
+      <text x="654" y="190" class="th">4 · Registry Gate</text>
+      <text x="654" y="207" class="ts">policy profile + taint + HMAC token</text>
+      <text x="654" y="221" class="ts">JSON-Schema check + SHA-256 digest</text>
+      <text x="654" y="235" class="ts">OIA approval (resumes on decision)</text>
+
+      <rect class="goodb" x="340" y="168" width="240" height="86"/>
+      <text x="354" y="190" class="th tgood">5 · Execute &amp; Verify</text>
+      <text x="354" y="207" class="ts">bound native handler / OS / sandbox</text>
+      <text x="354" y="221" class="ts">read-back / UI frame diff / postcond</text>
+      <text x="354" y="235" class="ts">large output → res_&lt;sha256&gt; handle</text>
+
+      <rect class="box" x="40" y="168" width="240" height="86"/>
+      <text x="54" y="190" class="th">6 · Append &amp; Compact</text>
+      <text x="54" y="207" class="ts">append tool_calls + tool result</text>
+      <text x="54" y="221" class="ts">fold &gt;1500 tok safely (JSON valid)</text>
+      <text x="54" y="235" class="ts">write ledger.jsonl + traces.jsonl</text>
+
+      <line x1="280" y1="60" x2="336" y2="60" class="a" marker-end="url(#a2)"/>
+      <line x1="580" y1="60" x2="636" y2="60" class="a" marker-end="url(#a2)"/>
+      <line x1="760" y1="96" x2="760" y2="164" class="a" marker-end="url(#a2)"/>
+      <line x1="640" y1="211" x2="584" y2="211" class="a" marker-end="url(#a2)"/>
+      <line x1="340" y1="211" x2="284" y2="211" class="a" marker-end="url(#a2)"/>
+      <line x1="160" y1="168" x2="160" y2="100" class="aa" marker-end="url(#a2t)"/>
+      <text x="168" y="138" class="lbla">next round</text>
+
+      <rect class="band" x="40" y="316" width="840" height="72"/>
+      <text x="56" y="340" class="th">Turn Completion &amp; Durability</text>
+      <text x="56" y="358" class="ts">Save task state (active/completed) · append assistant reply to events.jsonl · auto-commit durable facts to Ember Diaries</text>
+      <text x="56" y="373" class="ts">On restart: active tasks recover as interrupted (GET /tasks/interrupted, POST /tasks/resume)</text>
+
+      <rect class="band" x="40" y="416" width="840" height="72"/>
+      <text x="56" y="440" class="th">Observer &amp; Self-Improvement Loop (lila_replay → lila_evolve → lila_release)</text>
+      <text x="56" y="458" class="ts">Failure clustering + regression monitor → sandboxed candidate eval → plain-English promotion brief → OIA-locked release &amp; rollback</text>
+    </svg>
+    </div>
+    <figcaption><b>Fig. 2.</b> Nexora's live execution pipeline: one unified registry gate, durable append-only transcript, verified evidence, and post-turn memory commit.</figcaption>
+  </figure>
+</section>
+
+<!-- ============================================================ 05 -->
+<section id="compare">
+  <div class="sec-head"><span class="sec-num">05</span><h2>Scorecard (60 / 60 vs 52 / 60 Frontier)</h2></div>
+  <p>Measured against the twelve dimensions from section 02. Every 5/5 score corresponds to implemented C11 code and passing automated checks.</p>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Dimension</th><th>Start</th><th>Nexora now</th><th>Frontier</th><th>What is live today</th></tr></thead>
+      <tbody>
+        <tr>
+          <td>Context engineering &amp; caching</td>
+          <td><span class="score"><span class="pips mid"><i class="on"></i><i></i><i></i><i></i><i></i></span><span class="v">1</span></span></td>
+          <td><span class="score"><span class="pips hi"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></span><span class="v">5</span></span></td>
+          <td><span class="score"><span class="pips hi"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></span><span class="v">5</span></span></td>
+          <td class="gapnote"><code>LilaTranscript</code>, event-seeded turns, safe folding, Ember ambient recall, OpenAI/Anthropic cache hints, DeepSeek/Qwen/Gemini/ASI compatibility.</td>
+        </tr>
+        <tr>
+          <td>Tool ABI &amp; schema fidelity</td>
+          <td><span class="score"><span class="pips mid"><i class="on"></i><i></i><i></i><i></i><i></i></span><span class="v">1</span></span></td>
+          <td><span class="score"><span class="pips hi"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></span><span class="v">5</span></span></td>
+          <td><span class="score"><span class="pips hi"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></span><span class="v">5</span></span></td>
+          <td class="gapnote">48-tool catalog, single registry gate, <code>lila_handlers.c</code> bound native handlers with typed <code>offset</code>/<code>length</code>/<code>limit</code> schemas, and <code>res_</code> handles.</td>
+        </tr>
+        <tr>
+          <td>Loop control &amp; budgets</td>
+          <td><span class="score"><span class="pips mid"><i class="on"></i><i class="on"></i><i></i><i></i><i></i></span><span class="v">2</span></span></td>
+          <td><span class="score"><span class="pips hi"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></span><span class="v">5</span></span></td>
+          <td><span class="score"><span class="pips hi"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></span><span class="v">5</span></span></td>
+          <td class="gapnote">Round/token/wall-clock budgets, adaptive extension, adaptive plan gate, cycle detection, and structured failure classification.</td>
+        </tr>
+        <tr>
+          <td>Working memory &amp; durability</td>
+          <td><span class="score"><span class="pips mid"><i></i><i></i><i></i><i></i><i></i></span><span class="v">0</span></span></td>
+          <td><span class="score"><span class="pips hi"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></span><span class="v">5</span></span></td>
+          <td><span class="score"><span class="pips hi"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i></span><span class="v">4</span></span></td>
+          <td class="gapnote">Sealed <code>.ember</code> store, WAL, supersession, post-turn auto-extraction commit, and interrupted task recovery/resume.</td>
+        </tr>
+        <tr>
+          <td>Verification &amp; evidence</td>
+          <td><span class="score"><span class="pips mid"><i class="on"></i><i></i><i></i><i></i><i></i></span><span class="v">1</span></span></td>
+          <td><span class="score"><span class="pips hi"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></span><span class="v">5</span></span></td>
+          <td><span class="score"><span class="pips hi"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i></span><span class="v">4</span></span></td>
+          <td class="gapnote">Declared per-tool postconditions, read-back verification, fresh UI frame diffing, and independent-evidence enforcement.</td>
+        </tr>
+        <tr>
+          <td>Permission &amp; approval flow</td>
+          <td><span class="score"><span class="pips mid"><i class="on"></i><i class="on"></i><i></i><i></i><i></i></span><span class="v">2</span></span></td>
+          <td><span class="score"><span class="pips hi"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></span><span class="v">5</span></span></td>
+          <td><span class="score"><span class="pips hi"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i></span><span class="v">4</span></span></td>
+          <td class="gapnote">Policy profiles, SHA-256 argument-bound OIA approvals that resume the turn, taint tracking, and persisted HMAC-signed capability tokens.</td>
+        </tr>
+        <tr>
+          <td>Execution isolation</td>
+          <td><span class="score"><span class="pips mid"><i class="on"></i><i class="on"></i><i></i><i></i><i></i></span><span class="v">2</span></span></td>
+          <td><span class="score"><span class="pips hi"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></span><span class="v">5</span></span></td>
+          <td><span class="score"><span class="pips hi"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i></span><span class="v">4</span></span></td>
+          <td class="gapnote">Linux <code>bwrap</code> (net/pid unshare, <code>--cap-drop ALL</code>, <code>--new-session</code>) + <code>prctl(PR_SET_NO_NEW_PRIVS)</code> + real Win32 Job Object backend.</td>
+        </tr>
+        <tr>
+          <td>Observability &amp; evaluation</td>
+          <td><span class="score"><span class="pips mid"><i class="on"></i><i></i><i></i><i></i><i></i></span><span class="v">1</span></span></td>
+          <td><span class="score"><span class="pips hi"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></span><span class="v">5</span></span></td>
+          <td><span class="score"><span class="pips hi"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i></span><span class="v">4</span></span></td>
+          <td class="gapnote">Hash-chained ledger, durable traces, <code>lila_replay</code> clustering, continuous regression monitor, standalone evals, and live behavioral probes.</td>
+        </tr>
+        <tr>
+          <td>Extensibility &amp; protocol</td>
+          <td><span class="score"><span class="pips mid"><i class="on"></i><i></i><i></i><i></i><i></i></span><span class="v">1</span></span></td>
+          <td><span class="score"><span class="pips hi"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></span><span class="v">5</span></span></td>
+          <td><span class="score"><span class="pips hi"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></span><span class="v">5</span></span></td>
+          <td class="gapnote">48-tool MCP server, HTTP/HTTPS/stdio MCP client, saved skill tools, and portable LilaHub plugin discovery.</td>
+        </tr>
+        <tr>
+          <td>Delegation &amp; parallelism</td>
+          <td><span class="score"><span class="pips mid"><i class="on"></i><i></i><i></i><i></i><i></i></span><span class="v">1</span></span></td>
+          <td><span class="score"><span class="pips hi"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></span><span class="v">5</span></span></td>
+          <td><span class="score"><span class="pips hi"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i></span><span class="v">4</span></span></td>
+          <td class="gapnote">Bounded C11 subagents with role allowlists, token budgets, auto-issued/revoked HMAC capability tokens, and structured JSON results.</td>
+        </tr>
+        <tr>
+          <td>Human steering &amp; UX</td>
+          <td><span class="score"><span class="pips mid"><i class="on"></i><i></i><i></i><i></i><i></i></span><span class="v">1</span></span></td>
+          <td><span class="score"><span class="pips hi"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></span><span class="v">5</span></span></td>
+          <td><span class="score"><span class="pips hi"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></span><span class="v">5</span></span></td>
+          <td class="gapnote">Live SSE thought stream, <code>/chat/steer</code>, <code>/chat/pause</code>, <code>/chat/resume</code>, <code>/chat/rewind</code>, and <code>/chat/state</code>.</td>
+        </tr>
+        <tr>
+          <td>Footprint &amp; local-first</td>
+          <td><span class="score"><span class="pips hi"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></span><span class="v">5</span></span></td>
+          <td><span class="score"><span class="pips hi"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></span><span class="v">5</span></span></td>
+          <td><span class="score"><span class="pips mid"><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i></span><span class="v">3</span></span></td>
+          <td class="gapnote">Pure C11 runtime, zero Python/Node deps, model-agnostic local ASI discovery, cross-compiles to Win32.</td>
+        </tr>
+        <tr>
+          <td><strong>Total</strong></td>
+          <td><span class="score"><span class="v"><strong>18 / 60</strong></span></span></td>
+          <td><span class="score"><span class="v"><strong>60 / 60</strong></span></span></td>
+          <td><span class="score"><span class="v"><strong>52 / 60</strong></span></span></td>
+          <td class="gapnote">All 12 dimensions closed in C11 and covered by automated unit, eval, and live smoke checks.</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ============================================================ 06 -->
+<section id="conversation">
+  <div class="sec-head"><span class="sec-num">06</span><h2>Conversation &amp; memory architecture</h2></div>
+  <p>Conversation history, long-term operational memory, and assembled prompt context are strictly separated so transient task snapshots never pollute normal replies.</p>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Layer</th><th>Owns</th><th>Live implementation</th></tr></thead>
+      <tbody>
+        <tr><td>Interaction</td><td>current turn, attachments, pause/steer/rewind</td><td><code>LilaTranscript</code> + <code>/chat/{steer,pause,resume,rewind,state}</code></td></tr>
+        <tr><td>Conversation threads</td><td>logical threads &amp; New Chat isolation</td><td><code>lila_conversation</code> + <code>POST /conversations/new</code>, <code>POST /conversations/thread</code></td></tr>
+        <tr><td>Raw episodic history</td><td>append-only user/assistant/tool events</td><td><code>~/.local/share/lila/conversations/events.jsonl</code> + <code>conversation_search</code></td></tr>
+        <tr><td>Long-term memory</td><td>sealed <code>.ember</code> records, supersession, WAL</td><td><code>lila_ember</code> + <code>lila_ember_ambient_block()</code> (excludes transient task state)</td></tr>
+        <tr><td>Memory extraction</td><td>durable fact/decision/preference promotion</td><td>Auto post-turn commit + <code>POST /conversations/extract/commit</code></td></tr>
+        <tr><td>Task durability</td><td>active/interrupted/completed task state</td><td><code>tasks/{active,interrupted,completed}</code> + <code>GET /tasks/interrupted</code> + <code>POST /tasks/resume</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ============================================================ 07 -->
+<section id="nexora">
+  <div class="sec-head"><span class="sec-num">07</span><h2>Recursive self-improvement (<code>lila_evolve</code> + <code>lila_release</code> + <code>lila_replay</code>)</h2></div>
+  <p>Nexora separates observation, diagnosis, candidate evaluation, and release authority so the runtime can propose improvements without ever modifying its own safety kernel.</p>
+
+  <ul>
+    <li><strong>Observer (<code>lila_replay</code>):</strong> Analyzes <code>runs/ledger.jsonl</code>, <code>runs/traces.jsonl</code>, and <code>runs/blue_knight.jsonl</code>; clusters failures with cited evidence IDs; monitors failure-rate spikes via <code>GET /harness/observer/regression</code>.</li>
+    <li><strong>Diagnostician &amp; Candidates (<code>lila_evolve</code>):</strong> Stores Ember-compatible proposals, creates isolated candidate workspaces with SHA-256 digests, and runs real sandboxed evaluations (<code>lila_evolve_evaluate</code>).</li>
+    <li><strong>Owner-Readable Promotion Brief:</strong> <code>lila_evolve_promotion_brief_json()</code> (<code>GET /harness/evolve/brief</code> and embedded in <code>POST /harness/evolve/request-promotion</code>) explains what went wrong, what is changing (with a content preview), eval proof, and the rollback target before OIA approval.</li>
+    <li><strong>Protected Release Kernel (<code>lila_release</code>):</strong> Link-independent of the model and evolution engine; promotes only on verified OIA proof, maintains immutable versioned releases + hash-chained ledgers, and rolls back cleanly on regression or owner command.</li>
+    <li><strong>Locked Non-Mutable Surfaces:</strong> Policy kernel, OIA, sandbox enforcement, verifier ledger, token signing, release/rollback authority, and owner identity are permanently rejected at diagnosis and candidate creation.</li>
+  </ul>
+</section>
+
+<!-- ============================================================ 08 -->
+<section id="gaps">
+  <div class="sec-head"><span class="sec-num">08</span><h2>Honest remaining gaps &amp; next horizon</h2></div>
+  <p>Checking all 12 architecture boxes at the C11 runtime layer does not mean the work stops. These are the real remaining engineering frontiers:</p>
+  <ul>
+    <li><strong>Island UI wiring:</strong> Phone Companion now has Pause/Resume, Rewind, and Foreground/Background mode controls; Quiet Glass Win32 native buttons and the <code>/harness/evolve/brief</code> approval card remain to be wired into the desktop overlay.</li>
+    <li><strong>Broader typed native handlers:</strong> Extend <code>lila_handlers.c</code> beyond <code>file_read</code>, <code>file_list</code>, and <code>result_read</code> to cover <code>file_edit</code>, <code>file_search</code>, and interactive PTY shell sessions with persistent cwd.</li>
+    <li><strong>R3 / R4 evolution &amp; semantic intelligence:</strong> Vault-sandboxed C11 patch evaluation (<code>lila_evolve_evaluate_c_patch</code> / <code>POST /harness/evolve/evaluate-c-patch</code>) and bounded post-task self-review (<code>lila_evolve_post_task_review</code> / <code>GET|POST /harness/evolve/review*</code>) are now live and OIA-gated; symbol/call-graph code indexing and copy-on-write speculative sandboxes remain next.</li>
+    <li><strong>Observability &amp; steering:</strong> <code>task_tick_thread_fn</code> now runs a periodic background regression check (<code>runs/regression_monitor.jsonl</code> + <code>regression_alert</code> events), <code>POST /harness/eval/behavior</code> persists to <code>runs/behavior_eval.jsonl</code> (<code>GET /harness/eval/history</code>), <code>/chat/rewind</code> persists across reseeds, and <code>GET|POST /agent/mode</code> switches between <code>foreground</code> (desktop/Skydive) and <code>background</code> (headless dev/no UI hijack).</li>
+  </ul>
+</section>
+
+<!-- ============================================================ 09 -->
+<section id="verify">
+  <div class="sec-head"><span class="sec-num">09</span><h2>Verification ledger</h2></div>
+  <div class="callout good">
+    <span class="tag">Latest build &amp; test pass (2026-12-23)</span>
+    <p><code>make -C native all test test-new win32</code> — <strong>0 warnings</strong> (<code>-Wall -Wextra -Werror</code>), Win32 cross-compile clean, and 100% pass across all suites: <code>test_lila_core</code> (18/18), <code>test_lila_ui_state</code> (2/2), <code>test_lila_memory</code> (42/42), <code>test_lila_harness_core</code>, <code>test_lila_catalog</code> (34/34), <code>test_lila_ui_frame</code>, <code>test_lila_ember</code> (48/48), <code>test_lila_mcp_client</code> (7/7), <code>test_lila_conversation</code> (22/22), <code>test_harness_eval</code> (51/51, 100.0%), <code>test_lila_evolve</code> (77/77), and <code>test_lila_replay</code> (26/26).</p>
+    <p>Live <code>lila.service</code> verified on both local ASI (model-agnostic discovery, distinct non-repeating replies, <code>/harness/eval/behavior</code>) and Gemini <code>gemini-3.5-flash-lite</code> (multi-turn streaming, <code>file_list</code> typed native handler, <code>/chat/pause</code>, <code>/chat/state</code>, <code>/chat/resume</code>, <code>/harness/observer/regression</code>, and 2/2 100% live behavioral eval).</p>
+  </div>
+</section>
+
+<footer>
+  <div><b>Nexora Harness Study</b> · <code>docs/HARNESS_STUDY.html</code> · TicketLabs R&amp;D</div>
+  <div><b>Live workspace</b> <code>/home/ticket/workspaces/lila/source</code> · Pure C11 + Win32</div>
+</footer>
+
+</div>

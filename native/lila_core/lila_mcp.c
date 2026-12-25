@@ -3,9 +3,12 @@
  */
 
 #include "lila_mcp.h"
+#include "../lila_harness/lila_catalog.h"
+#include "../lila_harness/lila_registry.h"
 
 #include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static const char *skip_ws(const char *p) {
@@ -208,28 +211,33 @@ static int write_json_error(const char *id_tok, int code, const char *msg, char 
     return (n > 0 && (size_t)n < out_cap) ? 0 : -1;
 }
 
-static int handle_tools_list(const char *id_tok, char *out, size_t out_cap) {
-    static const char k_tools_json[] =
-        "["
-        "{\"name\":\"ui_tree\",\"description\":\"Inspect desktop or window UI accessibility tree\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\",\"description\":\"Window or element target\"},\"content\":{\"type\":\"string\",\"description\":\"Optional query filter\"}}}},"
-        "{\"name\":\"screen_observe\",\"description\":\"Observe current screen frame or window state\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\",\"description\":\"Display or window target\"},\"content\":{\"type\":\"string\",\"description\":\"Observation options\"}}}},"
-        "{\"name\":\"device_act\",\"description\":\"Execute a safe device action (click, type, key, scroll)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\",\"description\":\"Device or UI target\"},\"content\":{\"type\":\"string\",\"description\":\"Action payload\"}}}},"
-        "{\"name\":\"host_control\",\"description\":\"Control host system, window focus, or runtime settings\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\",\"description\":\"Control subsystem target\"},\"content\":{\"type\":\"string\",\"description\":\"Control command\"}}}},"
-        "{\"name\":\"subagent_spawn\",\"description\":\"Spawn a background subagent task\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\",\"description\":\"Subagent role or ID\"},\"content\":{\"type\":\"string\",\"description\":\"Task prompt\"}}}},"
-        "{\"name\":\"subagent_list\",\"description\":\"List active subagents and their statuses\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\",\"description\":\"Optional filter\"},\"content\":{\"type\":\"string\",\"description\":\"Optional options\"}}}},"
-        "{\"name\":\"harness_clocks\",\"description\":\"Query harness clocks and timing state\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\",\"description\":\"Clock target\"},\"content\":{\"type\":\"string\",\"description\":\"Optional query\"}}}}"
-        "]";
-
-    int n = snprintf(out, out_cap,
-        "{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":%s}}",
-        id_tok, k_tools_json);
+static int handle_tools_list_reg(const char *id_tok, const struct LilaToolRegistry *live_reg,
+                                 char *out, size_t out_cap) {
+    LilaToolRegistry reg;
+    const LilaToolRegistry *use = live_reg;
+    if (!use) {
+        lila_registry_init(&reg);
+        if (lila_catalog_register(&reg) < 0) return -1;
+        use = &reg;
+    }
+    char *tools = (char *)malloc(131072);
+    if (!tools) return -1;
+    int tn = lila_catalog_render_mcp(use, tools, 131072);
+    int n = -1;
+    if (tn > 0) {
+        n = snprintf(out, out_cap,
+                     "{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":%s}}",
+                     id_tok, tools);
+    }
+    free(tools);
     return (n > 0 && (size_t)n < out_cap) ? 0 : -1;
 }
 
-int lila_mcp_handle_json(
+int lila_mcp_handle_json_reg(
     const char *req_json,
     LilaMcpToolExecFn exec_fn,
     void *ctx,
+    const struct LilaToolRegistry *reg,
     char *out_json,
     size_t out_cap
 ) {
@@ -260,14 +268,14 @@ int lila_mcp_handle_json(
             "{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{"
             "\"protocolVersion\":\"2024-11-05\","
             "\"serverInfo\":{\"name\":\"lila-blue-knight\",\"version\":\"2.10.0\"},"
-            "\"capabilities\":{\"tools\":{}}"
+            "\"capabilities\":{\"tools\":{\"listChanged\":false}}"
             "}}",
             id_tok);
         return (n > 0 && (size_t)n < out_cap) ? 0 : -1;
     }
 
     if (strcmp(method, "tools/list") == 0) {
-        return handle_tools_list(id_tok, out_json, out_cap);
+        return handle_tools_list_reg(id_tok, reg, out_json, out_cap);
     }
 
     if (strcmp(method, "tools/call") == 0) {
@@ -327,4 +335,14 @@ int lila_mcp_handle_json(
     }
 
     return write_json_error(id_tok, -32601, "Method not found", out_json, out_cap);
+}
+
+int lila_mcp_handle_json(
+    const char *req_json,
+    LilaMcpToolExecFn exec_fn,
+    void *ctx,
+    char *out_json,
+    size_t out_cap
+) {
+    return lila_mcp_handle_json_reg(req_json, exec_fn, ctx, NULL, out_json, out_cap);
 }

@@ -215,11 +215,14 @@ int lila_skills_author(
 
     /* Sandbox verification run (--self-test) */
     const char *interp = (strcmp(slang, "sh") == 0) ? "/bin/sh" : "python3";
+    const char *sandbox_script = "/lila_skill_verify.py";
     const char *argv[4] = { interp, spath, "--self-test", NULL };
     LilaExecRequest req;
     memset(&req, 0, sizeof(req));
     req.argv = argv;
-    req.cwd = sb->skills_dir;
+    req.cwd = NULL;
+    req.ro_bind_source = spath;
+    req.ro_bind_target = sandbox_script;
     req.timeout_ms = 8000u;
     req.max_bytes = 8192u;
     req.require_bwrap = 0;
@@ -311,11 +314,14 @@ int lila_skills_run(
     }
 
     const char *interp = (strcmp(s->lang, "sh") == 0) ? "/bin/sh" : "python3";
+    const char *sandbox_script = "/lila_skill_run.py";
     const char *argv[4] = { interp, s->path, (arg_str && arg_str[0]) ? arg_str : NULL, NULL };
     LilaExecRequest req;
     memset(&req, 0, sizeof(req));
     req.argv = argv;
-    req.cwd = sb->skills_dir;
+    req.cwd = NULL;
+    req.ro_bind_source = s->path;
+    req.ro_bind_target = sandbox_script;
     req.timeout_ms = 12000u;
     req.max_bytes = out_cap;
     req.require_bwrap = 0;
@@ -377,8 +383,7 @@ static void esc_json(const char *src, char *dst, size_t cap) {
     dst[o] = '\0';
 }
 
-int lila_skills_list_json(const LilaSkillBook *sb, char *out, size_t cap) {
-    if (!sb || !out || cap == 0) return -1;
+int lila_skills_list_json(const LilaSkillBook *sb, char *out, size_t cap) {    if (!sb || !out || cap == 0) return -1;
     size_t o = (size_t)snprintf(
         out, cap,
         "{\"skill_book_protocol\":\"1) Check existing tools/skills first; "
@@ -405,5 +410,133 @@ int lila_skills_list_json(const LilaSkillBook *sb, char *out, size_t cap) {
         out[o++] = '}';
         out[o] = '\0';
     }
+    return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Dynamic tool catalog: promote a verified skill into a model tool   */
+/* ------------------------------------------------------------------ */
+
+static int skill_tool_name(const char *skill_name, char out[64]) {
+    char sname[48];
+    if (sanitize_skill_name(skill_name, sname) != 0) return -1;
+    /* Hyphens are not valid in provider function names; use underscores. */
+    for (char *p = sname; *p; ++p) if (*p == '-') *p = '_';
+    snprintf(out, 64, "skill_%.48s", sname);
+    return 0;
+}
+
+int lila_skills_promote_to_tool(const LilaSkillBook *sb, const char *name,
+                                const char *description, char *out_tool_name,
+                                size_t tool_name_cap, char *err, size_t err_cap) {
+    if (err && err_cap) err[0] = '\0';
+    if (out_tool_name && tool_name_cap) out_tool_name[0] = '\0';
+    if (!sb || !name || !name[0]) {
+        if (err && err_cap) snprintf(err, err_cap, "invalid_name");
+        return -1;
+    }
+    char sname[48];
+    if (sanitize_skill_name(name, sname) != 0) {
+        if (err && err_cap) snprintf(err, err_cap, "invalid_name");
+        return -1;
+    }
+    const LilaSkill *found = NULL;
+    for (int i = 0; i < sb->cap; ++i) {
+        const LilaSkill *s = &sb->skills[i];
+        if (s->active && s->verified && strcmp(s->name, sname) == 0) { found = s; break; }
+    }
+    if (!found) {
+        if (err && err_cap) snprintf(err, err_cap, "skill_not_found_or_unverified");
+        return -2;
+    }
+    char tname[64];
+    if (skill_tool_name(sname, tname) != 0) {
+        if (err && err_cap) snprintf(err, err_cap, "invalid_tool_name");
+        return -1;
+    }
+    if (!sb->tsv_path[0]) {
+        if (err && err_cap) snprintf(err, err_cap, "no_store_path");
+        return -1;
+    }
+    char tools_path[560];
+    snprintf(tools_path, sizeof(tools_path), "%s", sb->tsv_path);
+    char *slash = strrchr(tools_path, '/');
+    if (slash) snprintf(slash + 1, sizeof(tools_path) - (size_t)(slash + 1 - tools_path), "dynamic_tools.tsv");
+
+    /* Load existing entries so promotion of an existing tool updates it in place. */
+    char lines[128][640];
+    int nlines = 0;
+    FILE *rf = fopen(tools_path, "rb");
+    if (rf) {
+        char line[1024];
+        while (fgets(line, sizeof(line), rf) && nlines < 128) {
+            size_t l = strlen(line);
+            while (l > 0 && (line[l - 1] == '\n' || line[l - 1] == '\r')) line[--l] = '\0';
+            if (!l) continue;
+            char *tab = strchr(line, '\t');
+            if (!tab) continue;
+            *tab = '\0';
+            if (strcmp(line, tname) == 0) continue;
+            *tab = '\t';
+            snprintf(lines[nlines], sizeof(lines[nlines]), "%.600s", line);
+            nlines++;
+        }
+        fclose(rf);
+    }
+    char desc[160];
+    snprintf(desc, sizeof(desc), "%s", (description && description[0]) ? description : found->description);
+    for (char *p = desc; *p; ++p) if (*p == '\t' || *p == '\n' || *p == '\r') *p = ' ';
+    snprintf(lines[nlines], sizeof(lines[nlines]), "%s\t%s\t%s\t%.150s", tname, sname, found->lang, desc);
+    nlines++;
+
+    FILE *wf = fopen(tools_path, "wb");
+    if (!wf) {
+        if (err && err_cap) snprintf(err, err_cap, "failed_to_write_tool_catalog");
+        return -1;
+    }
+    for (int i = 0; i < nlines; ++i) fprintf(wf, "%s\n", lines[i]);
+    fclose(wf);
+    if (out_tool_name && tool_name_cap) snprintf(out_tool_name, tool_name_cap, "%s", tname);
+    return 0;
+}
+
+int lila_skills_demote_tool(LilaSkillBook *sb, const char *name) {
+    if (!sb || !name || !name[0] || !sb->tsv_path[0]) return -1;
+    char tname[64];
+    if (name[0] && strncmp(name, "skill_", 6) == 0) {
+        snprintf(tname, sizeof(tname), "%.63s", name);
+    } else if (skill_tool_name(name, tname) != 0) {
+        return -1;
+    }
+    char tools_path[560];
+    snprintf(tools_path, sizeof(tools_path), "%s", sb->tsv_path);
+    char *slash = strrchr(tools_path, '/');
+    if (slash) snprintf(slash + 1, sizeof(tools_path) - (size_t)(slash + 1 - tools_path), "dynamic_tools.tsv");
+
+    char lines[128][640];
+    int nlines = 0, removed = 0;
+    FILE *rf = fopen(tools_path, "rb");
+    if (!rf) return -1;
+    char line[1024];
+    while (fgets(line, sizeof(line), rf) && nlines < 128) {
+        size_t l = strlen(line);
+        while (l > 0 && (line[l - 1] == '\n' || line[l - 1] == '\r')) line[--l] = '\0';
+        if (!l) continue;
+        char *tab = strchr(line, '\t');
+        if (!tab) continue;
+        *tab = '\0';
+        if (strcmp(line, tname) == 0) { removed++; continue; }
+        *tab = '\t';
+        snprintf(lines[nlines], sizeof(lines[nlines]), "%.600s", line);
+        nlines++;
+    }
+    fclose(rf);
+    if (!removed) return -1;
+    FILE *wf = fopen(tools_path, "wb");
+    if (!wf) return -1;
+    for (int i = 0; i < nlines; ++i) fprintf(wf, "%s\n", lines[i]);
+    fclose(wf);
+    /* Also delete the saved skill script so a demoted tool cannot run. */
+    (void)lila_skills_remove(sb, name[0] && strncmp(name, "skill_", 6) == 0 ? name + 6 : name);
     return 0;
 }

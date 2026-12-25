@@ -8,6 +8,16 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
+#  include <dirent.h>
+#  include <sys/stat.h>
+#  include <unistd.h>
+#  include <strings.h>
+#else
+#  include <io.h>
+#  define access _access
+#  define F_OK 0
+#endif
 
 #ifdef _WIN32
 #  define WIN32_LEAN_AND_MEAN
@@ -138,6 +148,7 @@ struct LilaAsiBridge {
     fn_vision_close_t        p_vision_close;
     fn_vision_check_compat_t p_vision_check_compat;
     fn_vision_has_graph_t    p_vision_has_graph;
+    uint32_t                 think_budget;
 };
 
 #define LOAD_SYM(dst, type, name) do { \
@@ -178,11 +189,205 @@ static void prewarm_system_prefix(LilaAsiBridge *b) {
     free(ids);
 }
 
+
+/* ------------------------------------------------------------------------- */
+/* Model-agnostic discovery (no hardcoded model/library names)               */
+/* ------------------------------------------------------------------------- */
+
+static int asi_file_readable(const char *p) {
+    return (p && p[0] && access(p, F_OK) == 0) ? 1 : 0;
+}
+
+static int asi_join(char *out, size_t cap, const char *a, const char *b) {
+    if (!a || !a[0]) return -1;
+    int n = snprintf(out, cap, "%s%s%s", a, (a[strlen(a) - 1] == '/' || a[strlen(a) - 1] == '\\') ? "" : "/", b);
+    return (n > 0 && (size_t)n < cap) ? 0 : -1;
+}
+
+static int asi_dir_exists(const char *p) {
+    struct stat st;
+    if (!p || !p[0]) return 0;
+    return (stat(p, &st) == 0 && S_ISDIR(st.st_mode)) ? 1 : 0;
+}
+
+/* Return a regular file in `dir` whose name ends with `ext` (case-insensitive).
+ * Deterministic and model-agnostic: skips symlinks (they may point at external
+ * downloads) and picks the lexicographically smallest matching name, so the
+ * result does not depend on filesystem enumeration order. */
+static int asi_pick_first(const char *dir, const char *ext, char *out, size_t cap) {
+    if (!asi_dir_exists(dir) || !ext || !ext[0]) return -1;
+#ifdef _WIN32
+    char pat[600];
+    snprintf(pat, sizeof(pat), "%s/*", dir);
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA(pat, &fd);
+    if (h == INVALID_HANDLE_VALUE) return -1;
+    char best[300] = {0};
+    do {
+        if (fd.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+        size_t fl = strlen(fd.cFileName), el = strlen(ext);
+        if (fl > el && _stricmp(fd.cFileName + fl - el, ext) == 0) {
+            if (!best[0] || strcmp(fd.cFileName, best) < 0) snprintf(best, sizeof(best), "%s", fd.cFileName);
+        }
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+    if (!best[0]) return -1;
+    return asi_join(out, cap, dir, best);
+#else
+    DIR *d = opendir(dir);
+    if (!d) return -1;
+    char best[300] = {0};
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        size_t fl = strlen(e->d_name), el = strlen(ext);
+        if (fl > el && strcasecmp(e->d_name + fl - el, ext) == 0) {
+            char cand[600];
+            struct stat st;
+            if (asi_join(cand, sizeof(cand), dir, e->d_name) != 0) continue;
+            if (lstat(cand, &st) != 0 || S_ISLNK(st.st_mode) || !S_ISREG(st.st_mode)) continue;
+            if (!best[0] || strcmp(e->d_name, best) < 0) snprintf(best, sizeof(best), "%s", e->d_name);
+        }
+    }
+    closedir(d);
+    if (!best[0]) return -1;
+    return asi_join(out, cap, dir, best);
+#endif
+}
+
+static int asi_exe_dir(char *out, size_t cap) {
+#ifdef _WIN32
+    char buf[600];
+    DWORD n = GetModuleFileNameA(NULL, buf, sizeof(buf));
+    if (n == 0 || n >= sizeof(buf)) return -1;
+    char *slash = strrchr(buf, '\\');
+    if (!slash) slash = strrchr(buf, '/');
+    if (!slash) return -1;
+    *slash = '\0';
+    snprintf(out, cap, "%s", buf);
+    return 0;
+#else
+    char buf[600];
+    ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+    if (n <= 0) return -1;
+    buf[n] = '\0';
+    char *slash = strrchr(buf, '/');
+    if (!slash) return -1;
+    *slash = '\0';
+    snprintf(out, cap, "%s", buf);
+    return 0;
+#endif
+}
+
+static int asi_try_dirs_for_lib(const char *base, char *out, size_t cap) {
+    if (!base || !base[0]) return -1;
+    const char *names[] = { "liblila_asi.so", "liblila_asi.dylib", "lila_asi.dll", "libasi_v2.so", NULL };
+    for (int i = 0; names[i]; ++i) {
+        char cand[600];
+        if (asi_join(cand, sizeof(cand), base, names[i]) == 0 && asi_file_readable(cand)) {
+            snprintf(out, cap, "%s", cand);
+            return 0;
+        }
+    }
+    return -1;
+}
+
+int lila_asi_bridge_discover_lib(char *out, size_t cap) {
+    if (!out || cap < 16) return -1;
+    out[0] = '\0';
+    const char *env = getenv("LILA_ASI_LIB");
+    if (env && env[0] && asi_file_readable(env)) { snprintf(out, cap, "%s", env); return 0; }
+    char exe[600] = {0}, cand[600];
+    if (asi_exe_dir(exe, sizeof(exe)) == 0) {
+        if (asi_join(cand, sizeof(cand), exe, "engine/asi") == 0 && asi_try_dirs_for_lib(cand, out, cap) == 0) return 0;
+        if (asi_try_dirs_for_lib(exe, out, cap) == 0) return 0;
+    }
+    if (asi_try_dirs_for_lib("engine/asi", out, cap) == 0) return 0;
+    if (asi_try_dirs_for_lib(".", out, cap) == 0) return 0;
+    const char *home = getenv("LILA_HOME");
+    if (home && home[0]) {
+        if (asi_join(cand, sizeof(cand), home, "engine/asi") == 0 && asi_try_dirs_for_lib(cand, out, cap) == 0) return 0;
+        if (asi_join(cand, sizeof(cand), home, "lib") == 0 && asi_try_dirs_for_lib(cand, out, cap) == 0) return 0;
+    }
+    /* Relative to the executable: <root>/engine/asi when exe is <root>/native/... or <root>/dist/... */
+    if (exe[0]) {
+        char up[600];
+        snprintf(up, sizeof(up), "%s", exe);
+        for (int depth = 0; depth < 3; ++depth) {
+            char *sl = strrchr(up, '/');
+            if (!sl) break;
+            *sl = '\0';
+            if (asi_join(cand, sizeof(cand), up, "engine/asi") == 0 && asi_try_dirs_for_lib(cand, out, cap) == 0) return 0;
+        }
+    }
+    const char *uh = getenv("HOME");
+    if (!uh || !uh[0]) uh = getenv("USERPROFILE");
+    if (uh && uh[0]) {
+        if (asi_join(cand, sizeof(cand), uh, "workspaces/lila/source/engine/asi") == 0 &&
+            asi_try_dirs_for_lib(cand, out, cap) == 0) return 0;
+        if (asi_join(cand, sizeof(cand), uh, ".local/share/lila/lib") == 0 &&
+            asi_try_dirs_for_lib(cand, out, cap) == 0) return 0;
+    }
+    if (asi_try_dirs_for_lib("/usr/local/lib", out, cap) == 0) return 0;
+    if (asi_try_dirs_for_lib("/usr/lib", out, cap) == 0) return 0;
+    return -1;
+}
+
+int lila_asi_bridge_discover_model(char *out, size_t cap) {
+    if (!out || cap < 16) return -1;
+    out[0] = '\0';
+    const char *env = getenv("LILA_ASI_PATH");
+    if (env && env[0] && asi_file_readable(env)) { snprintf(out, cap, "%s", env); return 0; }
+    const char *mdir = getenv("LILA_MODEL_DIR");
+    if (mdir && mdir[0] && asi_pick_first(mdir, ".asi", out, cap) == 0) return 0;
+    char exe[600] = {0}, cand[600];
+    if (asi_exe_dir(exe, sizeof(exe)) == 0) {
+        if (asi_join(cand, sizeof(cand), exe, "models") == 0 && asi_pick_first(cand, ".asi", out, cap) == 0) return 0;
+        /* one level up: <root>/models when binary lives in <root>/native */
+        char up[600];
+        snprintf(up, sizeof(up), "%s", exe);
+        char *slash = strrchr(up, '/');
+        if (slash) {
+            *slash = '\0';
+            if (asi_join(cand, sizeof(cand), up, "models") == 0 && asi_pick_first(cand, ".asi", out, cap) == 0) return 0;
+        }
+    }
+    if (asi_pick_first("models", ".asi", out, cap) == 0) return 0;
+    if (asi_pick_first("../models", ".asi", out, cap) == 0) return 0;
+    const char *home = getenv("LILA_HOME");
+    if (home && home[0]) {
+        if (asi_join(cand, sizeof(cand), home, "models") == 0 && asi_pick_first(cand, ".asi", out, cap) == 0) return 0;
+    }
+    const char *h = getenv("HOME");
+    if (!h || !h[0]) h = getenv("USERPROFILE");
+    if (h && h[0]) {
+        if (asi_join(cand, sizeof(cand), h, "workspaces/lila/models") == 0 && asi_pick_first(cand, ".asi", out, cap) == 0) return 0;
+        if (asi_join(cand, sizeof(cand), h, ".local/share/lila/models") == 0 && asi_pick_first(cand, ".asi", out, cap) == 0) return 0;
+    }
+    return -1;
+}
+
 LilaAsiBridge *lila_asi_bridge_open(const LilaAsiBridgeConfig *cfg, char *err_buf, size_t err_cap) {
-    if (!cfg || !cfg->lib_path || !cfg->model_path) {
+    if (!cfg) {
         if (err_buf && err_cap) snprintf(err_buf, err_cap, "invalid ASI bridge config");
         return NULL;
     }
+    LilaAsiBridgeConfig lcfg = *cfg;
+    char auto_lib[600] = {0}, auto_model[600] = {0};
+    if (!lcfg.lib_path || !lcfg.lib_path[0]) {
+        if (lila_asi_bridge_discover_lib(auto_lib, sizeof(auto_lib)) != 0) {
+            if (err_buf && err_cap) snprintf(err_buf, err_cap, "no ASI library found (set LILA_ASI_LIB)");
+            return NULL;
+        }
+        lcfg.lib_path = auto_lib;
+    }
+    if (!lcfg.model_path || !lcfg.model_path[0]) {
+        if (lila_asi_bridge_discover_model(auto_model, sizeof(auto_model)) != 0) {
+            if (err_buf && err_cap) snprintf(err_buf, err_cap, "no ASI model cartridge found (set LILA_ASI_PATH or LILA_MODEL_DIR)");
+            return NULL;
+        }
+        lcfg.model_path = auto_model;
+    }
+    cfg = &lcfg;
 
     LilaAsiBridge *b = (LilaAsiBridge *)calloc(1, sizeof(LilaAsiBridge));
     if (!b) return NULL;
@@ -248,7 +453,7 @@ LilaAsiBridge *lila_asi_bridge_open(const LilaAsiBridgeConfig *cfg, char *err_bu
         return NULL;
     }
 
-    b->max_ctx = cfg->max_ctx ? cfg->max_ctx : 4096u;
+    b->max_ctx = cfg->max_ctx ? cfg->max_ctx : 8192u;
     if (b->info.max_seq_len > 0 && b->max_ctx > b->info.max_seq_len) {
         b->max_ctx = b->info.max_seq_len;
     }
@@ -381,6 +586,11 @@ void lila_asi_bridge_set_transient_context(LilaAsiBridge *b, const char *ctx_tex
     } else {
         b->transient_ctx[0] = '\0';
     }
+}
+
+void lila_asi_bridge_set_think_budget(LilaAsiBridge *b, uint32_t budget) {
+    if (!b) return;
+    b->think_budget = budget;
 }
 
 static int b64_char_val(unsigned char c) {
@@ -560,6 +770,24 @@ static int asi_bridge_chat_core(
     int cancelled = 0;
     uint64_t td0 = lila_hal_now_ms();
 
+    uint32_t think_budget = b->think_budget ? b->think_budget : 4000u;
+    {
+        const char *tb = getenv("LILA_ASI_THINK_BUDGET");
+        if (tb && tb[0] && atoi(tb) > 0) think_budget = (uint32_t)atoi(tb);
+    }
+    int in_think = 1, think_closed = 0;
+    uint32_t think_tokens = 0;
+    {
+        const char *open_tag = "<think>\n";
+        size_t olen = strlen(open_tag);
+        if (olen < out_cap) {
+            memcpy(out_response, open_tag, olen);
+            out_len = olen;
+            out_response[out_len] = '\0';
+        }
+        if (on_token) on_token(open_tag, olen, user_ctx);
+    }
+
     for (uint32_t step = 0; step < limit && pos < b->max_ctx; ++step) {
         if (cancel_flag && *cancel_flag) {
             cancelled = 1;
@@ -592,12 +820,42 @@ static int asi_bridge_chat_core(
             if (on_token) {
                 on_token(piece, (size_t)dec_len, user_ctx);
             }
+            if (!think_closed && !in_think && strstr(out_response, "<think>") != NULL) {
+                in_think = 1;
+            }
+            if (in_think && strstr(out_response, "</think>") != NULL) {
+                in_think = 0;
+                think_closed = 1;
+            } else if (in_think) {
+                think_tokens++;
+            }
         }
 
         gen++;
         if (step + 1 < limit && pos < b->max_ctx) {
             if (b->p_eval_token(sess, next_tok, pos, logits) != 0) break;
             pos++;
+            if (in_think && !think_closed && think_tokens >= think_budget &&
+                pos + 8u < b->max_ctx && b->p_tok_encode) {
+                const char *close_tag = "\n</think>\n";
+                int32_t cl_ids[16];
+                int32_t n_cl = b->p_tok_encode(b->tok, close_tag, strlen(close_tag), 0u, cl_ids, 16u);
+                if (n_cl > 0) {
+                    for (int32_t ci = 0; ci < n_cl && pos < b->max_ctx; ++ci) {
+                        if (b->p_eval_token(sess, cl_ids[ci], pos, logits) != 0) break;
+                        pos++;
+                    }
+                    size_t clen = strlen(close_tag);
+                    if (out_len + clen < out_cap) {
+                        memcpy(out_response + out_len, close_tag, clen);
+                        out_len += clen;
+                        out_response[out_len] = '\0';
+                    }
+                    if (on_token) on_token(close_tag, clen, user_ctx);
+                    in_think = 0;
+                    think_closed = 1;
+                }
+            }
         }
     }
     free(gen_hist);

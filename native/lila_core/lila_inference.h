@@ -19,7 +19,7 @@
 extern "C" {
 #endif
 
-#define LILA_INFER_MAX_TOOL_CALLS 4
+#define LILA_INFER_MAX_TOOL_CALLS 12
 
 #define LILA_INFER_CAP_STREAMING    (1u << 0)
 #define LILA_INFER_CAP_NATIVE_TOOLS (1u << 1)
@@ -31,6 +31,7 @@ typedef struct {
     char target[256];
     char content[16384];
     char call_id[64];
+    char arguments[4096]; /* raw JSON arguments object emitted by the provider (Tool ABI) */
 } LilaInferToolCall;
 
 typedef struct {
@@ -45,9 +46,10 @@ typedef struct {
     double             tok_per_sec;
     int                prefix_reused;
     int                cancelled;
+    int                malformed_tool_call;
     char               finish_reason[24];
     char               error[128];
-    char               thought_summary[1024];
+    char               thought_summary[8192];
 } LilaInferResult;
 
 typedef struct {
@@ -65,12 +67,23 @@ typedef struct {
     int      has_asiv;
 } LilaInferInfo;
 
+typedef struct LilaTranscript LilaTranscript;
+
 typedef struct {
     uint32_t    max_new_tokens;      /* 0 = provider/context default */
+    uint32_t    think_budget;        /* 0 = bridge default (4000); >0 caps <think> tokens */
     float       temperature;
     int         enable_tools;
     const char *image_base64;        /* optional base64 PNG for vision-capable models */
     int         parallel_worker;     /* 1 = use lock-free parallel ASI session */
+    uint64_t    request_id;           /* stable across retries of this inference turn */
+    /* Optional typed transcript: when set and the provider supports native tool
+     * messages (OpenAI tool_calls/tool, Anthropic tool_use/tool_result), the
+     * transcript is rendered as native provider messages instead of plain text.
+     * When NULL (or on the local ASI text protocol) the plain-text path is used. */
+    const LilaTranscript *transcript;
+    int         prompt_cache;        /* 1 = emit provider prompt-cache hints (default on) */
+    const char *cache_key;           /* optional stable prefix key (OpenAI prompt_cache_key) */
     void      (*on_stream_action)(const char *tool, const char *target, const char *content, void *ctx);
     void       *stream_action_ctx;
     void      (*on_thought)(const char *utf8_piece, size_t len, void *ctx);
@@ -135,6 +148,33 @@ int  lila_infer_chat(
 );
 void lila_infer_close(LilaInference *inf);
 int  lila_infer_fast_decide(LilaInference *inf, const char *question, char *out_verdict, size_t cap);
+
+/* Streaming and post-process <think>...</think> splitter helpers. */
+typedef struct {
+    LilaAsiTokenCallback on_reply;
+    void                *reply_ctx;
+    LilaAsiTokenCallback on_thought;
+    void                *thought_ctx;
+    char                *thought_summary;
+    size_t               thought_summary_cap;
+    int                  in_think;
+    int                  trim_leading_ws;
+    char                 pending[16];
+    size_t               pending_len;
+} LilaThinkSplitter;
+
+void lila_infer_think_splitter_init(
+    LilaThinkSplitter *sp,
+    LilaAsiTokenCallback on_reply,
+    void *reply_ctx,
+    LilaAsiTokenCallback on_thought,
+    void *thought_ctx,
+    char *thought_summary,
+    size_t thought_summary_cap
+);
+void lila_infer_think_splitter_feed(LilaThinkSplitter *sp, const char *piece, size_t len);
+void lila_infer_think_splitter_flush(LilaThinkSplitter *sp);
+void lila_infer_split_think_text(char *text, char *thought_out, size_t thought_cap);
 
 #ifdef __cplusplus
 }

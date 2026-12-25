@@ -21,11 +21,24 @@ extern "C" {
 typedef struct LilaAsiBridge LilaAsiBridge;
 
 typedef struct {
-    const char *lib_path;     /* e.g. /home/ticket/workspaces/lila/source/engine/asi/liblila_asi.so */
-    const char *model_path;   /* e.g. /home/ticket/workspaces/lila/models/lila_qwen35_08b_v26_r4.asi */
+    const char *lib_path;     /* optional; NULL/empty resolves via lila_asi_bridge_discover_lib */
+    const char *model_path;   /* optional; NULL/empty resolves via lila_asi_bridge_discover_model */
     uint32_t    max_ctx;      /* default 4096 */
     uint32_t    n_threads;    /* default 2 */
 } LilaAsiBridgeConfig;
+
+/* Model-agnostic discovery. No model or library filename is baked into the
+ * harness: the caller may pass an explicit path (CLI flag / LILA_ASI_LIB /
+ * LILA_ASI_PATH), otherwise these walk standard locations and a single
+ * configured model directory.
+ *   lib  : LILA_ASI_LIB, exe_dir/engine/asi, exe_dir, cwd/engine/asi, cwd,
+ *          LILA_HOME/engine/asi, /usr/local/lib, /usr/lib.
+ *   model: LILA_ASI_PATH, LILA_MODEL_DIR (first .asi), exe_dir/models,
+ *          exe_dir/../models, cwd/models, cwd/../models, LILA_HOME/models,
+ *          HOME/workspaces/lila/models, HOME/.local/share/lila/models.
+ * Returns 0 and writes a usable path, or -1 when none is found. */
+int lila_asi_bridge_discover_lib(char *out, size_t cap);
+int lila_asi_bridge_discover_model(char *out, size_t cap);
 
 typedef struct {
     uint32_t prompt_tokens;
@@ -62,6 +75,9 @@ void           lila_asi_bridge_meta(const LilaAsiBridge *b, LilaAsiMeta *out);
 
 /* Attach transient verified capability/hardware telemetry for the next chat turn (NULL to clear) */
 void           lila_asi_bridge_set_transient_context(LilaAsiBridge *b, const char *ctx_text);
+
+/* Set maximum thinking tokens per turn before closing </think> (0 = default 4000) */
+void           lila_asi_bridge_set_think_budget(LilaAsiBridge *b, uint32_t budget);
 
 /* Describe a base64-encoded image using the loaded .asiv vision cartridge or a structured fallback */
 int            lila_asi_bridge_describe_image(LilaAsiBridge *b, const char *image_b64, char *out_desc, size_t out_cap);

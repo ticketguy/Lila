@@ -7,6 +7,8 @@
  */
 
 #include "lila_inference.h"
+#include "lila_transcript.h"
+#include "../lila_harness/lila_catalog.h"
 #include "lila_tls.h"
 #include "../lila_hal.h"
 
@@ -19,6 +21,7 @@
 #include <netdb.h>
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <time.h>
 #include <sys/types.h>
 #include <unistd.h>
 #endif
@@ -27,6 +30,7 @@
 /* 1. Shared JSON & <tool_call> Helpers                                      */
 /* ------------------------------------------------------------------------- */
 
+#ifndef _WIN32
 static size_t inf_json_escape(const char *src, char *dst, size_t cap) {
     if (!dst || cap == 0) return 0;
     if (!src) { dst[0] = '\0'; return 0; }
@@ -48,6 +52,7 @@ static size_t inf_json_escape(const char *src, char *dst, size_t cap) {
     dst[o] = '\0';
     return o;
 }
+#endif /* !_WIN32 */
 
 static int inf_hex_val(char c) {
     if (c >= '0' && c <= '9') return c - '0';
@@ -115,6 +120,7 @@ static int inf_json_get_string(const char *json, const char *key, char *out, siz
     return (*p == '"') ? 1 : (i > 0);
 }
 
+#ifndef _WIN32
 static int inf_json_get_int(const char *json, const char *key, int def_val) {
     if (!json || !key) return def_val;
     char pat[128];
@@ -130,15 +136,22 @@ static int inf_json_get_int(const char *json, const char *key, int def_val) {
     if ((*p >= '0' && *p <= '9') || *p == '-') return atoi(p);
     return def_val;
 }
+#endif /* !_WIN32 */
 
 /* Extracts up to LILA_INFER_MAX_TOOL_CALLS <tool_call>...</tool_call> blocks */
-static void extract_xml_tool_calls(char *text, LilaInferResult *res) {
+static void extract_xml_tool_calls(char *text, LilaInferResult *res, uint64_t request_id) {
     if (!text || !res) return;
     const char *cursor = text;
+    int saw_tag = 0;
     while (res->tool_call_count < LILA_INFER_MAX_TOOL_CALLS) {
         const char *open = strstr(cursor, "<tool_call>");
-        const char *close = open ? strstr(open, "</tool_call>") : NULL;
-        if (!open || !close) break;
+        if (!open) break;
+        saw_tag = 1;
+        const char *close = strstr(open, "</tool_call>");
+        if (!close) {
+            res->malformed_tool_call = 1;
+            break;
+        }
 
         size_t blen = (size_t)(close - (open + 11));
         char body[4096];
@@ -148,6 +161,7 @@ static void extract_xml_tool_calls(char *text, LilaInferResult *res) {
 
         LilaInferToolCall *tc = &res->tool_calls[res->tool_call_count];
         memset(tc, 0, sizeof(*tc));
+        snprintf(tc->arguments, sizeof(tc->arguments), "%s", body);
         if (!inf_json_get_string(body, "tool", tc->tool, sizeof(tc->tool))) {
             (void)inf_json_get_string(body, "name", tc->tool, sizeof(tc->tool));
         }
@@ -155,14 +169,23 @@ static void extract_xml_tool_calls(char *text, LilaInferResult *res) {
             (void)inf_json_get_string(body, "path", tc->target, sizeof(tc->target));
         }
         (void)inf_json_get_string(body, "content", tc->content, sizeof(tc->content));
+        if (!inf_json_get_string(body, "call_id", tc->call_id, sizeof(tc->call_id))) {
+            (void)inf_json_get_string(body, "id", tc->call_id, sizeof(tc->call_id));
+        }
+        if (!tc->call_id[0] && request_id) {
+            snprintf(tc->call_id, sizeof(tc->call_id), "asi-%016llx-%02d",
+                     (unsigned long long)request_id, res->tool_call_count);
+        }
         if (tc->tool[0]) {
             res->tool_call_count++;
+        } else {
+            res->malformed_tool_call = 1;
         }
         cursor = close + 12;
     }
 
-    if (res->tool_call_count > 0) {
-        /* Strip raw <tool_call>...</tool_call> markup from display text */
+    if (res->tool_call_count > 0 || saw_tag) {
+        /* Always strip raw <tool_call>... markup (even malformed/unclosed) from display text */
         char *first = strstr(text, "<tool_call>");
         if (first) {
             *first = '\0';
@@ -171,6 +194,10 @@ static void extract_xml_tool_calls(char *text, LilaInferResult *res) {
                 text[--len] = '\0';
             }
         }
+    }
+    if (res->malformed_tool_call && !res->thought_summary[0]) {
+        snprintf(res->thought_summary, sizeof(res->thought_summary),
+                 "Malformed <tool_call> intercepted (missing tool field or unclosed tag).");
     }
 }
 
@@ -273,6 +300,199 @@ static void asi_vt_set_transient(LilaInference *inf, const char *ctx_text) {
     if (im && im->bridge) lila_asi_bridge_set_transient_context(im->bridge, ctx_text);
 }
 
+static void think_emit_thought(LilaThinkSplitter *sp, const char *piece, size_t len) {
+    if (!sp || !piece || len == 0) return;
+    if (sp->thought_summary && sp->thought_summary_cap > 0) {
+        size_t cur = strlen(sp->thought_summary);
+        if (cur + 1 < sp->thought_summary_cap) {
+            size_t avail = sp->thought_summary_cap - 1 - cur;
+            size_t cp = len < avail ? len : avail;
+            memcpy(sp->thought_summary + cur, piece, cp);
+            sp->thought_summary[cur + cp] = '\0';
+        }
+    }
+    if (sp->on_thought) sp->on_thought(piece, len, sp->thought_ctx);
+}
+
+static void think_emit_reply(LilaThinkSplitter *sp, const char *piece, size_t len) {
+    if (!sp || !piece || len == 0) return;
+    size_t off = 0;
+    if (sp->trim_leading_ws) {
+        while (off < len && (piece[off] == ' ' || piece[off] == '\t' ||
+                             piece[off] == '\n' || piece[off] == '\r')) {
+            off++;
+        }
+        if (off == len) return;
+        sp->trim_leading_ws = 0;
+    }
+    if (sp->on_reply) sp->on_reply(piece + off, len - off, sp->reply_ctx);
+}
+
+void lila_infer_think_splitter_init(
+    LilaThinkSplitter *sp,
+    LilaAsiTokenCallback on_reply,
+    void *reply_ctx,
+    LilaAsiTokenCallback on_thought,
+    void *thought_ctx,
+    char *thought_summary,
+    size_t thought_summary_cap
+) {
+    if (!sp) return;
+    memset(sp, 0, sizeof(*sp));
+    sp->on_reply = on_reply;
+    sp->reply_ctx = reply_ctx;
+    sp->on_thought = on_thought;
+    sp->thought_ctx = thought_ctx;
+    sp->thought_summary = thought_summary;
+    sp->thought_summary_cap = thought_summary_cap;
+}
+
+void lila_infer_think_splitter_feed(LilaThinkSplitter *sp, const char *piece, size_t len) {
+    if (!sp || !piece || len == 0) return;
+    static const char k_open_tag[] = "<think>";
+    static const char k_close_tag[] = "</think>";
+    const size_t k_open_len = 7u;
+    const size_t k_close_len = 8u;
+
+    size_t i = 0;
+    while (i < len) {
+        if (sp->pending_len == 0) {
+            size_t start = i;
+            while (i < len && piece[i] != '<') i++;
+            if (i > start) {
+                if (sp->in_think) think_emit_thought(sp, piece + start, i - start);
+                else think_emit_reply(sp, piece + start, i - start);
+            }
+            if (i < len && piece[i] == '<') {
+                sp->pending[0] = '<';
+                sp->pending_len = 1u;
+                i++;
+            }
+            continue;
+        }
+
+        const char *tag = sp->in_think ? k_close_tag : k_open_tag;
+        size_t tag_len = sp->in_think ? k_close_len : k_open_len;
+        char c = piece[i];
+        if (c == tag[sp->pending_len]) {
+            sp->pending[sp->pending_len++] = c;
+            i++;
+            if (sp->pending_len == tag_len) {
+                sp->pending_len = 0u;
+                if (sp->in_think) {
+                    sp->in_think = 0;
+                    sp->trim_leading_ws = 1;
+                } else {
+                    sp->in_think = 1;
+                    sp->trim_leading_ws = 0;
+                }
+            }
+        } else {
+            if (sp->in_think) think_emit_thought(sp, sp->pending, sp->pending_len);
+            else think_emit_reply(sp, sp->pending, sp->pending_len);
+            sp->pending_len = 0u;
+            /* Re-process current byte c in the outer loop */
+        }
+    }
+}
+
+void lila_infer_think_splitter_flush(LilaThinkSplitter *sp) {
+    if (!sp || sp->pending_len == 0) return;
+    if (sp->in_think) think_emit_thought(sp, sp->pending, sp->pending_len);
+    else think_emit_reply(sp, sp->pending, sp->pending_len);
+    sp->pending_len = 0u;
+}
+
+static void think_append_buf(char *dst, size_t cap, size_t *cur_len, const char *src, size_t n) {
+    if (!dst || cap == 0 || !cur_len || !src || n == 0) return;
+    if (*cur_len + 1 >= cap) return;
+    size_t avail = cap - 1 - *cur_len;
+    size_t cp = n < avail ? n : avail;
+    memcpy(dst + *cur_len, src, cp);
+    *cur_len += cp;
+    dst[*cur_len] = '\0';
+}
+
+void lila_infer_split_think_text(char *text, char *thought_out, size_t thought_cap) {
+    if (!text) return;
+    int capture_thought = (thought_out && thought_cap > 0 && thought_out[0] == '\0') ? 1 : 0;
+    size_t tcur = 0;
+
+    if (strstr(text, "<think>") == NULL) {
+        char *orphan_close = strstr(text, "</think>");
+        if (orphan_close) {
+            if (capture_thought) {
+                think_append_buf(thought_out, thought_cap, &tcur, text, (size_t)(orphan_close - text));
+            }
+            char *after = orphan_close + 8;
+            while (*after == ' ' || *after == '\t' || *after == '\n' || *after == '\r') after++;
+            size_t rem = strlen(after);
+            memmove(text, after, rem + 1);
+            return;
+        }
+    }
+
+    char *r = text;
+    char *w = text;
+    int saw_think = 0;
+    while (*r) {
+        char *open = strstr(r, "<think>");
+        if (!open) {
+            size_t rem = strlen(r);
+            if (w != r && rem > 0) memmove(w, r, rem);
+            w += rem;
+            break;
+        }
+        size_t pre = (size_t)(open - r);
+        if (w != r && pre > 0) memmove(w, r, pre);
+        w += pre;
+        saw_think = 1;
+
+        char *body = open + 7;
+        char *close = strstr(body, "</think>");
+        if (close) {
+            if (capture_thought) {
+                think_append_buf(thought_out, thought_cap, &tcur, body, (size_t)(close - body));
+            }
+            r = close + 8;
+            if (w == text) {
+                while (*r == ' ' || *r == '\t' || *r == '\n' || *r == '\r') r++;
+            }
+        } else {
+            if (capture_thought) {
+                think_append_buf(thought_out, thought_cap, &tcur, body, strlen(body));
+            }
+            break;
+        }
+    }
+    *w = '\0';
+
+    /* Strip any stray </think> or \think tags emitted outside the primary block */
+    for (;;) {
+        char *stray = strstr(text, "</think>");
+        if (!stray) break;
+        char *after = stray + 8;
+        while (*after == ' ' || *after == '\t' || *after == '\n' || *after == '\r') after++;
+        memmove(text, after, strlen(after) + 1u);
+    }
+    for (;;) {
+        char *bs = strstr(text, "\\think");
+        if (!bs) break;
+        char *after = bs + 6;
+        while (*after == ' ' || *after == '\t' || *after == '\n' || *after == '\r') after++;
+        memmove(bs, after, strlen(after) + 1u);
+    }
+
+    if (saw_think) {
+        char *p = text;
+        while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
+        if (p != text) {
+            size_t rem = strlen(p);
+            memmove(text, p, rem + 1u);
+        }
+    }
+}
+
 typedef struct {
     LilaAsiTokenCallback orig_on_token;
     void                *orig_user_ctx;
@@ -283,6 +503,10 @@ static void asi_stream_wrap_cb(const char *utf8_piece, size_t len, void *user_ct
     AsiStreamWrap *w = (AsiStreamWrap *)user_ctx;
     if (w->orig_on_token) w->orig_on_token(utf8_piece, len, w->orig_user_ctx);
     stream_action_feed(&w->action_acc, utf8_piece, len);
+}
+
+static void asi_think_stream_cb(const char *utf8_piece, size_t len, void *user_ctx) {
+    lila_infer_think_splitter_feed((LilaThinkSplitter *)user_ctx, utf8_piece, len);
 }
 
 static int asi_vt_chat(
@@ -297,9 +521,11 @@ static int asi_vt_chat(
 ) {
     AsiBackendImpl *im = (AsiBackendImpl *)inf->impl;
     if (!im || !im->bridge || !out_res || !out_res->text || out_res->text_cap < 32) return -1;
+    out_res->thought_summary[0] = '\0';
 
     uint32_t max_tok = params ? params->max_new_tokens : 0u;
     float temp = params ? params->temperature : 0.55f;
+    lila_asi_bridge_set_think_budget(im->bridge, (params && params->think_budget > 0u) ? params->think_budget : 4000u);
     LilaAsiGenStats st;
     memset(&st, 0, sizeof(st));
 
@@ -318,30 +544,41 @@ static int asi_vt_chat(
     }
 
     AsiStreamWrap wrap;
-    LilaAsiTokenCallback eff_cb = on_token;
-    void *eff_ctx = user_ctx;
+    LilaAsiTokenCallback reply_cb = on_token;
+    void *reply_ctx = user_ctx;
     if (params && params->on_stream_action) {
         memset(&wrap, 0, sizeof(wrap));
         wrap.orig_on_token = on_token;
         wrap.orig_user_ctx = user_ctx;
         wrap.action_acc.cb = params->on_stream_action;
         wrap.action_acc.ctx = params->stream_action_ctx;
-        eff_cb = asi_stream_wrap_cb;
-        eff_ctx = &wrap;
+        reply_cb = asi_stream_wrap_cb;
+        reply_ctx = &wrap;
     }
+
+    LilaThinkSplitter splitter;
+    lila_infer_think_splitter_init(
+        &splitter,
+        reply_cb, reply_ctx,
+        params ? params->on_thought : NULL,
+        params ? params->thought_ctx : NULL,
+        out_res->thought_summary,
+        sizeof(out_res->thought_summary)
+    );
 
     int rc = (params && params->parallel_worker == 1)
         ? lila_asi_bridge_chat_parallel(
             im->bridge, ctx, eff_prompt, max_tok, temp,
-            cancel_flag, eff_cb, eff_ctx,
+            cancel_flag, asi_think_stream_cb, &splitter,
             out_res->text, out_res->text_cap, &st
         )
         : lila_asi_bridge_chat_ex(
             im->bridge, ctx, eff_prompt, max_tok, temp,
-            cancel_flag, eff_cb, eff_ctx,
+            cancel_flag, asi_think_stream_cb, &splitter,
             out_res->text, out_res->text_cap, &st
         );
     free(vis_prompt);
+    lila_infer_think_splitter_flush(&splitter);
     if (params && params->on_stream_action) {
         stream_action_flush(&wrap.action_acc);
     }
@@ -353,7 +590,12 @@ static int asi_vt_chat(
     out_res->prefix_reused = st.prefix_reused;
     out_res->cancelled     = st.cancelled;
     if (rc == 0) {
-        extract_xml_tool_calls(out_res->text, out_res);
+        lila_infer_split_think_text(
+            out_res->text,
+            out_res->thought_summary[0] ? NULL : out_res->thought_summary,
+            out_res->thought_summary[0] ? 0u : sizeof(out_res->thought_summary)
+        );
+        extract_xml_tool_calls(out_res->text, out_res, params ? params->request_id : 0u);
         snprintf(out_res->finish_reason, sizeof(out_res->finish_reason), "%s",
                  out_res->tool_call_count > 0 ? "tool_calls" : (st.cancelled ? "cancelled" : "stop"));
     } else {
@@ -411,7 +653,29 @@ typedef struct {
     int      timeout_sec;
     int      is_local;
     char     transient_ctx[2048];
+    char     family[16];   /* "openai_compat", "openai", "deepseek", "qwen" */
 } OpenAiCompatImpl;
+
+/* Classify an OpenAI-compatible endpoint so provider-specific behaviour
+ * (cache hints, reported provider name) stays accurate. DeepSeek and Qwen
+ * (DashScope compatible-mode) speak the same chat/tool protocol but use
+ * automatic prefix caching rather than OpenAI's prompt_cache_key. */
+static const char *oai_family_from_url(const char *url, const char *model) {
+    if (url) {
+        if (strstr(url, "deepseek")) return "deepseek";
+        if (strstr(url, "dashscope") || strstr(url, "aliyuncs.com") || strstr(url, "qwen")) return "qwen";
+        if (strstr(url, "googleapis.com")) return "gemini";
+        if (strstr(url, "api.openai.com") || strstr(url, "openai.azure.com")) return "openai";
+    }
+    if (model) {
+        if (strncmp(model, "deepseek", 8) == 0) return "deepseek";
+        if (strstr(model, "qwen") || strstr(model, "qwq")) return "qwen";
+        if (strstr(model, "gemini")) return "gemini";
+        if (strncmp(model, "gpt-", 4) == 0 || strncmp(model, "o1", 2) == 0 ||
+            strncmp(model, "o3", 2) == 0 || strncmp(model, "o4", 2) == 0) return "openai";
+    }
+    return "openai_compat";
+}
 
 static int parse_endpoint_url(const char *url, const char *endpoint_sfx, int *out_tls, char *out_host, size_t hcap, uint16_t *out_port, char *out_path, size_t pcap) {
     if (!url || !url[0] || !endpoint_sfx) return -1;
@@ -466,7 +730,8 @@ static void oai_vt_get_info(const LilaInference *inf, LilaInferInfo *out) {
     if (!out) return;
     memset(out, 0, sizeof(*out));
     const OpenAiCompatImpl *im = (const OpenAiCompatImpl *)inf->impl;
-    snprintf(out->provider, sizeof(out->provider), "openai_compat");
+    snprintf(out->provider, sizeof(out->provider), "%s",
+             (im && im->family[0]) ? im->family : "openai_compat");
     snprintf(out->engine_version, sizeof(out->engine_version), "1.0");
     if (!im) return;
     snprintf(out->model_name, sizeof(out->model_name), "%s", im->model);
@@ -673,6 +938,8 @@ typedef struct {
     size_t                text_len;
     uint64_t              t_first_tok;
     int                   is_chunked;
+    char                  err_body[256];
+    size_t                err_body_len;
 } SseParseState;
 
 static void parse_oai_sse_data(SseParseState *st, const char *data) {
@@ -748,15 +1015,25 @@ static void on_oai_line(const char *line, void *ctx) {
         const char *dp = line + 5;
         while (*dp == ' ') dp++;
         parse_oai_sse_data(st, dp);
-    } else if (line[0] == '{' && st->text_len == 0) {
-        char *full = (char *)malloc(24576);
-        if (full && inf_json_get_string(line, "content", full, 24576) && full[0]) {
-            snprintf(st->res->text, st->res->text_cap, "%s", full);
-            st->text_len = strlen(st->res->text);
-            if (st->on_token) st->on_token(st->res->text, st->text_len, st->user_ctx);
-            stream_action_feed(&st->action_acc, st->res->text, st->text_len);
+    } else {
+        if (line[0] && st->err_body_len + 2 < sizeof(st->err_body)) {
+            for (const char *p = line; *p && st->err_body_len + 2 < sizeof(st->err_body); ++p) {
+                unsigned char ch = (unsigned char)*p;
+                st->err_body[st->err_body_len++] = (ch >= 0x20u && ch < 0x7fu) ? (char)ch : ' ';
+            }
+            st->err_body[st->err_body_len++] = ' ';
+            st->err_body[st->err_body_len] = '\0';
         }
-        free(full);
+        if (line[0] == '{' && st->text_len == 0) {
+            char *full = (char *)malloc(24576);
+            if (full && inf_json_get_string(line, "content", full, 24576) && full[0]) {
+                snprintf(st->res->text, st->res->text_cap, "%s", full);
+                st->text_len = strlen(st->res->text);
+                if (st->on_token) st->on_token(st->res->text, st->text_len, st->user_ctx);
+                stream_action_feed(&st->action_acc, st->res->text, st->text_len);
+            }
+            free(full);
+        }
     }
 }
 
@@ -781,6 +1058,16 @@ static int build_oai_request_body(
     if (params && params->max_new_tokens > 0) {
         o += (size_t)snprintf(out_buf + o, out_cap - o, ",\"max_tokens\":%u", params->max_new_tokens);
     }
+    if (params && params->prompt_cache && params->cache_key && params->cache_key[0] &&
+        strcmp(im->family, "deepseek") != 0 && strcmp(im->family, "qwen") != 0 &&
+        strcmp(im->family, "gemini") != 0 && !strstr(im->host, "googleapis.com") &&
+        !strstr(im->model, "gemini")) {
+        /* OpenAI prompt-cache routing key. DeepSeek, Qwen, and Gemini do not
+           accept this field on chat/completions. */
+        char ekey[160];
+        inf_json_escape(params->cache_key, ekey, sizeof(ekey));
+        o += (size_t)snprintf(out_buf + o, out_cap - o, ",\"prompt_cache_key\":\"%s\"", ekey);
+    }
     o += (size_t)snprintf(out_buf + o, out_cap - o, ",\"messages\":[");
 
     /* System prompt + optional transient telemetry */
@@ -804,7 +1091,7 @@ static int build_oai_request_body(
             "ask_user (pause and ask the user a clear question when blocked, an OS/app handler is not configured, or multiple approaches exist), "
             "sensa_media (inspect audio/video/image media via Sensa), "
             "device_sense (use local PC or paired device camera as external eyes [eyes:local, eyes:phone, eyes:phone_live, eyes:phone_stop], speakers as mouth [mouth:local, mouth:phone with text], mic as ears [ears:local, ears:phone], or list sensory devices). "
-            "Blue Knight Closed-Loop Rule: ALWAYS execute user actions directly using your tools (NEVER tell the user to press keys, click buttons, or do steps manually). "
+            "Internal agent controls: task_plan declares action steps and concrete observable expected outcomes before any action; task_verify compares the active expected outcome against fresh evidence using PASS: evidence or FAIL: reason. These controls are handled by the agent engine; never mix them with OS actions in the same tool batch. Prefer device_act local:invoke for UI elements exposing InvokePattern and local:uia_scroll for a supported ScrollPattern before coordinate input. Blue Knight Closed-Loop Rule: ALWAYS execute user actions directly using your tools (NEVER tell the user to press keys, click buttons, or do steps manually). "
             "Check-First Rule: Before opening any app, file, URL, or starting a task afresh, ALWAYS check if it is already open or available first (host_control(list_windows), host_processes, ui_tree, or host_files). If the app/window is already open, focus and reuse it (host_control(focus_window)) instead of launching a duplicate. "
             "NEVER guess with host_open when asked to interact with an open app or unfamiliar OS/device — Observe first (ui_tree + screen_observe), then Act (device_act by 'el_N' element ID or keys / host_control), then Verify before reporting completion. "
             "For music/media playback, prefer host_control(media_play_pause) or host_open(\\\"spotify\\\") / spotify: URI rather than opening open.spotify.com in a browser. Never repeat an action that already returned ok:true. "
@@ -813,8 +1100,26 @@ static int build_oai_request_body(
     }
     o += (size_t)snprintf(out_buf + o, out_cap - o, "\"}");
 
-    /* Conversation history */
-    if (ctx) {
+    /* Conversation history.
+       Native path: when the caller supplies the typed transcript (real
+       assistant tool_calls + role:"tool" results), render it as native
+       OpenAI messages. Otherwise fall back to plain user/assistant turns. */
+    if (params && params->transcript && params->transcript->count > 0) {
+        char *trj = (char *)malloc(262144);
+        if (trj) {
+            int tl = lila_transcript_render_openai(params->transcript, trj, 262144);
+            if (tl > 2 && trj[0] == '[') {
+                /* trj is "[ ... ]"; splice its inner content after our system message. */
+                const char *inner = trj + 1;
+                size_t ilen = strlen(inner);
+                if (ilen > 0 && inner[ilen - 1] == ']') ilen--;
+                if (ilen > 0) {
+                    o += (size_t)snprintf(out_buf + o, out_cap - o, ",%.*s", (int)ilen, inner);
+                }
+            }
+            free(trj);
+        }
+    } else if (ctx) {
         for (int i = 0; i < ctx->count && o + 4096 < out_cap; ++i) {
             inf_json_escape(ctx->turns[i].text, esc, 16384);
             o += (size_t)snprintf(out_buf + o, out_cap - o,
@@ -835,44 +1140,16 @@ static int build_oai_request_body(
         o += (size_t)snprintf(out_buf + o, out_cap - o, ",{\"role\":\"user\",\"content\":\"%s\"}]", esc);
     }
 
-    /* OpenAI tools schema */
+    /* OpenAI tools schema: rendered from the single tool catalog */
     if (!params || params->enable_tools) {
-        o += (size_t)snprintf(out_buf + o, out_cap - o,
-            ",\"tools\":["
-            "{\"type\":\"function\",\"function\":{\"name\":\"host_control\",\"description\":\"Control host OS windows, media, volume, or brightness (target=minimize_window|maximize_window|close_window|swap_window|list_windows|focus_window|volume_set|volume_up|volume_down|volume_mute|media_next|media_prev|media_play_pause|brightness_set|brightness_up|brightness_down, content=window title or 0-100).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"host_open\",\"description\":\"Open a host OS app (e.g. 'explorer', 'notepad', 'calc'), URL, or file path on the user's machine.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"ui_tree\",\"description\":\"Inspect the live UI accessibility/window tree of the foreground or target window (target=foreground|uia|<window_title>), returning JSON elements {role,name,x,y,w,h} for precise clicking and verification.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"screen_observe\",\"description\":\"Capture the live host screen (target=full or window:<title>) so you can visually see what is on screen and verify actions.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"device_act\",\"description\":\"Perform a safe gated OS or paired-device action (target=local:click|local:double_click|local:right_click|local:move|local:drag|local:type|local:key|local:scroll|local:clipboard_set|local:clipboard_get|local:batch|<device_id>:<action>, content=x,y,text, x1,y1,x2,y2 for drag, or pipe-separated sequence for local:batch e.g. 'focus:Brave | wait:100 | key:Ctrl+t | wait:80 | type:youtube.com | key:Enter'). Prefer local:batch for multi-step UI sequences instead of 1 micro-action per turn. Respects dry-run preview, Double-Esc kill switch, and human input priority.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"host_files\",\"description\":\"Search user folders (Downloads, Desktop, Documents, Pictures, Videos, Music) recursively or any custom path/drive (e.g. C:\\\\Workstation) for files/images (target=path or filename query, content=optional 'attach').\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"web_search\",\"description\":\"Search the live web and return top results.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"web_fetch\",\"description\":\"Fetch and extract text from an http:// or https:// URL.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"ui_control\",\"description\":\"Control the Lila Island UI and Phone Companion (target=summon|dismiss|tuck|untuck|close_drawer|toast|focus_tab|mute|unmute|start_highlight|highlight_region|annotate|set_theme|set_palette|new_chat|send_to_companion|send_file_to_companion; content=message, tab system|hub|devices|capabilities|harness|tasks, region, 'x,y,w,h|label' for annotate 'Show me' teaching overlay, theme auto|dark|light, palette sandstone|turquoise|dahlia|burgundy|magnolia|mossy, message text, or PC file path to send to Phone Companion).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"devices_inspect\",\"description\":\"Inspect live host hardware, thermals, fans, battery, components, and all connected LilaHub devices.\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"host_processes\",\"description\":\"List top running processes on the host OS.\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"hub_cmd\",\"description\":\"Send a command to a paired device via LilaHub.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"device_sense\",\"description\":\"Use local PC or connected device camera as external eyes, speakers as mouth, or mic as ears (target=eyes:local|eyes:phone|eyes:phone_live|eyes:phone_stop|mouth:local|mouth:phone|ears:local|ears:phone|list, content=text to speak for mouth:*).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"artifact_create\",\"description\":\"Save a finished deliverable artifact for the user to open on Windows.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"sentinel_triage\",\"description\":\"Inspect live host CPU, RAM, disk, and health telemetry.\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"capabilities_list\",\"description\":\"List all active and available C11 capabilities and tools.\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"file_read\",\"description\":\"Read a local file.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"file_list\",\"description\":\"List files in a directory.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"file_search\",\"description\":\"Search workspace files for text (content) or list files (target dir).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}}}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"file_edit\",\"description\":\"Edit a workspace file using old\\n<<<REPLACE>>>\\nnew in content (requires owner approval).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"schedule_task\",\"description\":\"Schedule a background autonomous task (target=reminder|health_watch|file_watch|device_watch, content=target_or_message).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"skill_author\",\"description\":\"Skill Book: author and sandbox-verify a new reusable Python/sh skill (target=name or name:sh, content=script supporting --self-test).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"skill_run\",\"description\":\"Run a sandbox-verified skill (target=name for sandbox, or target=name@host to promote & run natively on the host OS device, content=optional arg).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"harness_diagnose\",\"description\":\"Inspect recent before/after change journal, verified skills, and live action status to diagnose root causes of any failure.\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"skill_list\",\"description\":\"List the Skill Book protocol rules and all verified dynamic skills.\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"subagent_spawn\",\"description\":\"Spawn a background C11 harness subagent (target=role name, content=task prompt). Returns subagent id immediately.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"subagent_status\",\"description\":\"Check status and result of a spawned subagent (target=subagent id like sa_1).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"subagent_list\",\"description\":\"List all spawned C11 harness subagents and their statuses.\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"subagent_wait\",\"description\":\"Wait for one or all active background subagents to finish or block and return their verified results/questions (target=subagent_id or 'all', content=optional timeout_ms).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"ask_user\",\"description\":\"Pause and ask the user a clear clarifying question when blocked, an OS/app handler is not configured, or multiple approaches exist (target=question, content=optional comma-separated options).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"sensa_media\",\"description\":\"Inspect audio/video/image media file or URL using Sensa media kernels.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"sandbox_write\",\"description\":\"Write a file inside Lila's isolated sandbox directory (only for coding, building apps/games, skill authoring, or quarantining untrusted downloads).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}}},"
-            "{\"type\":\"function\",\"function\":{\"name\":\"sandbox_run\",\"description\":\"Run a command inside Lila's isolated sandbox directory (only for testing code, verifying builds, or security-scanning untrusted downloads — never for opening PC apps/files).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}}"
-            "]");
+        char *tools_json = (char *)malloc(131072);
+        if (tools_json) {
+            int tl = lila_catalog_render_openai_all(tools_json, 131072);
+            if (tl > 0) {
+                o += (size_t)snprintf(out_buf + o, out_cap - o, ",\"tools\":%s", tools_json);
+            }
+            free(tools_json);
+        }
     }
 
     o += (size_t)snprintf(out_buf + o, out_cap - o, "}");
@@ -922,60 +1199,89 @@ static int oai_vt_chat(
         "Connection: close\r\n\r\n",
         im->path, im->host, (unsigned)im->port, auth_hdr, blen);
 
-    OaiConn conn;
-    if (oai_conn_open(&conn, im, out_res->error, sizeof(out_res->error)) != 0) {
-        free(body); free(hdr);
-        return -1;
-    }
-    if (oai_conn_write(&conn, hdr, hlen) < 0 || oai_conn_write(&conn, body, blen) < 0) {
-        snprintf(out_res->error, sizeof(out_res->error), "http_write_failed");
+    SseParseState *st = NULL;
+    int http_status = 0;
+    uint64_t t_first_tok = 0;
+
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        if (attempt > 0) {
+            uint64_t wait_ms = (attempt == 1) ? 1500ULL : 3000ULL;
+            struct timespec ts = { (time_t)(wait_ms / 1000ULL), (long)((wait_ms % 1000ULL) * 1000000L) };
+            nanosleep(&ts, NULL);
+            if (cancel_flag && *cancel_flag) break;
+        }
+        OaiConn conn;
+        if (oai_conn_open(&conn, im, out_res->error, sizeof(out_res->error)) != 0) {
+            free(body); free(hdr);
+            return -1;
+        }
+        if (oai_conn_write(&conn, hdr, hlen) < 0 || oai_conn_write(&conn, body, blen) < 0) {
+            snprintf(out_res->error, sizeof(out_res->error), "http_write_failed");
+            oai_conn_close(&conn);
+            free(body); free(hdr);
+            return -1;
+        }
+
+        st = (SseParseState *)calloc(1, sizeof(SseParseState));
+        HttpStreamDecoder *dec = (HttpStreamDecoder *)calloc(1, sizeof(HttpStreamDecoder));
+        char *line = (char *)malloc(65536);
+        if (!st || !dec || !line) {
+            free(st); free(dec); free(line);
+            oai_conn_close(&conn);
+            free(body); free(hdr);
+            return -1;
+        }
+        st->res = out_res;
+        st->on_token = on_token;
+        st->user_ctx = user_ctx;
+        st->on_thought = params ? params->on_thought : NULL;
+        st->thought_ctx = params ? params->thought_ctx : NULL;
+        if (params && params->on_stream_action) {
+            st->action_acc.cb = params->on_stream_action;
+            st->action_acc.ctx = params->stream_action_ctx;
+        }
+        dec->line = line;
+        dec->line_cap = 65536;
+
+        char chunk[2048];
+        while (!(cancel_flag && *cancel_flag)) {
+            int n = oai_conn_read(&conn, chunk, sizeof(chunk));
+            if (n <= 0) break;
+            http_dec_feed(dec, chunk, n, on_oai_line, st);
+        }
+        stream_action_flush(&st->action_acc);
+        http_status = dec->http_status;
+        t_first_tok = st->t_first_tok;
+        free(line);
+        free(dec);
         oai_conn_close(&conn);
-        free(body); free(hdr);
-        return -1;
+
+        if ((http_status == 429 || http_status == 503) && attempt < 2 && !(cancel_flag && *cancel_flag)) {
+            memset(out_res, 0, sizeof(*out_res));
+            free(st);
+            st = NULL;
+            continue;
+        }
+        break;
     }
     free(body);
     free(hdr);
-
-    SseParseState *st = (SseParseState *)calloc(1, sizeof(SseParseState));
-    HttpStreamDecoder *dec = (HttpStreamDecoder *)calloc(1, sizeof(HttpStreamDecoder));
-    char *line = (char *)malloc(65536);
-    if (!st || !dec || !line) {
-        free(st); free(dec); free(line);
-        oai_conn_close(&conn);
-        return -1;
-    }
-    st->res = out_res;
-    st->on_token = on_token;
-    st->user_ctx = user_ctx;
-    st->on_thought = params ? params->on_thought : NULL;
-    st->thought_ctx = params ? params->thought_ctx : NULL;
-    if (params && params->on_stream_action) {
-        st->action_acc.cb = params->on_stream_action;
-        st->action_acc.ctx = params->stream_action_ctx;
-    }
-    dec->line = line;
-    dec->line_cap = 65536;
-
-    char chunk[2048];
-    while (!(cancel_flag && *cancel_flag)) {
-        int n = oai_conn_read(&conn, chunk, sizeof(chunk));
-        if (n <= 0) break;
-        http_dec_feed(dec, chunk, n, on_oai_line, st);
-    }
-    stream_action_flush(&st->action_acc);
-    int http_status = dec->http_status;
-    uint64_t t_first_tok = st->t_first_tok;
-    free(line);
-    free(dec);
-    oai_conn_close(&conn);
 
     if (cancel_flag && *cancel_flag) {
         out_res->cancelled = 1;
         snprintf(out_res->finish_reason, sizeof(out_res->finish_reason), "cancelled");
     }
     if (http_status >= 400 || http_status == 0) {
-        snprintf(out_res->error, sizeof(out_res->error), "http_status_%d", http_status);
+        if (st && st->err_body[0]) {
+            snprintf(out_res->error, sizeof(out_res->error), "http_status_%d: %.100s", http_status, st->err_body);
+        } else {
+            snprintf(out_res->error, sizeof(out_res->error), "http_status_%d", http_status);
+        }
         free(st);
+        return -1;
+    }
+    if (!st) {
+        snprintf(out_res->error, sizeof(out_res->error), "cancelled");
         return -1;
     }
 
@@ -983,8 +1289,15 @@ static int oai_vt_chat(
     for (int i = 0; i < LILA_INFER_MAX_TOOL_CALLS; ++i) {
         if (!st->tacc[i].name[0]) continue;
         LilaInferToolCall *tc = &out_res->tool_calls[out_res->tool_call_count];
+        memset(tc, 0, sizeof(*tc));
+        snprintf(tc->arguments, sizeof(tc->arguments), "%.4095s", st->tacc[i].args);
         snprintf(tc->tool, sizeof(tc->tool), "%s", st->tacc[i].name);
-        snprintf(tc->call_id, sizeof(tc->call_id), "%s", st->tacc[i].id);
+        if (st->tacc[i].id[0]) {
+            snprintf(tc->call_id, sizeof(tc->call_id), "%s", st->tacc[i].id);
+        } else if (params && params->request_id) {
+            snprintf(tc->call_id, sizeof(tc->call_id), "native-%016llx-%02d",
+                     (unsigned long long)params->request_id, out_res->tool_call_count);
+        }
         if (!inf_json_get_string(st->tacc[i].args, "target", tc->target, sizeof(tc->target))) {
             if (!inf_json_get_string(st->tacc[i].args, "path", tc->target, sizeof(tc->target))) {
                 (void)inf_json_get_string(st->tacc[i].args, "file", tc->target, sizeof(tc->target));
@@ -999,7 +1312,7 @@ static int oai_vt_chat(
 
     /* Fallback if model emitted <tool_call>...</tool_call> inside text */
     if (out_res->tool_call_count == 0) {
-        extract_xml_tool_calls(out_res->text, out_res);
+        extract_xml_tool_calls(out_res->text, out_res, params ? params->request_id : 0u);
     }
 
     uint64_t t_end = lila_hal_now_ms();
@@ -1048,6 +1361,7 @@ LilaInference *lila_infer_open_openai_compat(const LilaOpenAiCompatConfig *cfg, 
     if (cfg->api_key && cfg->api_key[0]) snprintf(im->api_key, sizeof(im->api_key), "%s", cfg->api_key);
     im->timeout_sec = (cfg->timeout_sec > 0) ? cfg->timeout_sec : 120;
     im->is_local = (strcmp(im->host, "127.0.0.1") == 0 || strcmp(im->host, "localhost") == 0 || strcmp(im->host, "::1") == 0);
+    snprintf(im->family, sizeof(im->family), "%s", oai_family_from_url(cfg->base_url, cfg->model));
 
     inf->vt = &k_oai_vt;
     inf->impl = im;
@@ -1218,15 +1532,63 @@ static int build_ant_request_body(
         im->model, max_tok, params ? params->temperature : 0.55f);
 
     inf_json_escape(lila_personality_system_prompt(), esc, 16384);
-    o += (size_t)snprintf(out_buf + o, out_cap - o, ",\"system\":\"%s", esc);
-    if (im->transient_ctx[0]) {
-        inf_json_escape(im->transient_ctx, esc, 16384);
-        o += (size_t)snprintf(out_buf + o, out_cap - o, "\\n\\n%s", esc);
+    /* Anthropic prompt caching: send system as a text block array with an
+       ephemeral cache marker on the stable prefix. */
+    char sys_extra[4096];
+    sys_extra[0] = '\0';
+    if (params && params->transcript) {
+        for (int ti = 0; ti < params->transcript->count; ++ti) {
+            const LilaTranscriptMsg *tm = lila_transcript_get(params->transcript, ti);
+            if (tm && tm->kind == LILA_MSG_SYSTEM && tm->text && tm->text[0]) {
+                size_t cur = strlen(sys_extra);
+                snprintf(sys_extra + cur, sizeof(sys_extra) - cur, "%s%.1800s",
+                         cur ? "\n\n" : "", tm->text);
+            }
+        }
     }
-    o += (size_t)snprintf(out_buf + o, out_cap - o, "\",\"messages\":[");
+    if (params && params->prompt_cache) {
+        o += (size_t)snprintf(out_buf + o, out_cap - o,
+            ",\"system\":[{\"type\":\"text\",\"text\":\"%s", esc);
+        if (im->transient_ctx[0]) {
+            inf_json_escape(im->transient_ctx, esc, 16384);
+            o += (size_t)snprintf(out_buf + o, out_cap - o, "\\n\\n%s", esc);
+        }
+        if (sys_extra[0]) {
+            inf_json_escape(sys_extra, esc, 16384);
+            o += (size_t)snprintf(out_buf + o, out_cap - o, "\\n\\n%s", esc);
+        }
+        o += (size_t)snprintf(out_buf + o, out_cap - o,
+            "\",\"cache_control\":{\"type\":\"ephemeral\"}}],\"messages\":[");
+    } else {
+        o += (size_t)snprintf(out_buf + o, out_cap - o, ",\"system\":\"%s", esc);
+        if (im->transient_ctx[0]) {
+            inf_json_escape(im->transient_ctx, esc, 16384);
+            o += (size_t)snprintf(out_buf + o, out_cap - o, "\\n\\n%s", esc);
+        }
+        if (sys_extra[0]) {
+            inf_json_escape(sys_extra, esc, 16384);
+            o += (size_t)snprintf(out_buf + o, out_cap - o, "\\n\\n%s", esc);
+        }
+        o += (size_t)snprintf(out_buf + o, out_cap - o, "\",\"messages\":[");
+    }
 
     int first = 1;
-    if (ctx) {
+    if (params && params->transcript && params->transcript->count > 0) {
+        char *trj = (char *)malloc(262144);
+        if (trj) {
+            int tl = lila_transcript_render_anthropic(params->transcript, trj, 262144);
+            if (tl > 2 && trj[0] == '[') {
+                const char *inner = trj + 1;
+                size_t ilen = strlen(inner);
+                if (ilen > 0 && inner[ilen - 1] == ']') ilen--;
+                if (ilen > 0) {
+                    o += (size_t)snprintf(out_buf + o, out_cap - o, "%.*s", (int)ilen, inner);
+                    first = 0;
+                }
+            }
+            free(trj);
+        }
+    } else if (ctx) {
         for (int i = 0; i < ctx->count && o + 4096 < out_cap; ++i) {
             inf_json_escape(ctx->turns[i].text, esc, 16384);
             o += (size_t)snprintf(out_buf + o, out_cap - o,
@@ -1249,42 +1611,14 @@ static int build_ant_request_body(
     }
 
     if (!params || params->enable_tools) {
-        o += (size_t)snprintf(out_buf + o, out_cap - o,
-            ",\"tools\":["
-            "{\"name\":\"sandbox_write\",\"description\":\"Write a file inside Lila's isolated sandbox directory.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}},"
-            "{\"name\":\"sandbox_run\",\"description\":\"Run a command inside Lila's isolated sandbox directory.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
-            "{\"name\":\"artifact_create\",\"description\":\"Save a finished deliverable artifact for the user to open on Windows.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}},"
-            "{\"name\":\"sentinel_triage\",\"description\":\"Inspect live host CPU, RAM, disk, and health telemetry.\",\"input_schema\":{\"type\":\"object\",\"properties\":{}}},"
-            "{\"name\":\"file_read\",\"description\":\"Read a local file.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
-            "{\"name\":\"file_list\",\"description\":\"List files in a directory.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
-            "{\"name\":\"hub_cmd\",\"description\":\"Send a command to a paired device via LilaHub.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
-            "{\"name\":\"host_open\",\"description\":\"Open a host OS app (e.g. 'explorer', 'notepad', 'calc'), URL, or file path on the user's machine.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
-            "{\"name\":\"host_processes\",\"description\":\"List top running processes on the host OS.\",\"input_schema\":{\"type\":\"object\",\"properties\":{}}},"
-            "{\"name\":\"web_search\",\"description\":\"Search the live web and return top results.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
-            "{\"name\":\"web_fetch\",\"description\":\"Fetch and extract text from an http:// or https:// URL.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
-            "{\"name\":\"capabilities_list\",\"description\":\"List all active and available C11 capabilities and tools.\",\"input_schema\":{\"type\":\"object\",\"properties\":{}}},"
-            "{\"name\":\"devices_inspect\",\"description\":\"Inspect live host hardware, thermals, fans, battery, components, and all connected LilaHub devices.\",\"input_schema\":{\"type\":\"object\",\"properties\":{}}},"
-            "{\"name\":\"file_search\",\"description\":\"Search workspace files for text (content) or list files (target dir).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}}}},"
-            "{\"name\":\"file_edit\",\"description\":\"Edit a workspace file using old\\n<<<REPLACE>>>\\nnew in content (requires owner approval).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}},"
-            "{\"name\":\"schedule_task\",\"description\":\"Schedule a background autonomous task (target=reminder|health_watch|file_watch|device_watch, content=target_or_message).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}},"
-            "{\"name\":\"ui_control\",\"description\":\"Control the Lila Island UI and Phone Companion (target=summon|dismiss|tuck|untuck|close_drawer|toast|focus_tab|mute|unmute|start_highlight|highlight_region|annotate|set_theme|set_palette|new_chat|send_to_companion|send_file_to_companion; content=message, tab system|hub|devices|capabilities|harness|tasks, region, 'x,y,w,h|label' for annotate 'Show me' teaching overlay, theme auto|dark|light, palette sandstone|turquoise|dahlia|burgundy|magnolia|mossy, message text, or PC file path to send to Phone Companion).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
-            "{\"name\":\"device_act\",\"description\":\"Perform a safe gated OS or paired-device action (target=local:click|local:double_click|local:right_click|local:move|local:drag|local:type|local:key|local:scroll|local:clipboard_set|local:clipboard_get|local:batch|<device_id>:<action>, content=x,y,text, x1,y1,x2,y2 for drag, or pipe-separated sequence for local:batch e.g. 'focus:Brave | wait:100 | key:Ctrl+t | wait:80 | type:youtube.com | key:Enter'). Prefer local:batch for multi-step UI sequences instead of 1 micro-action per turn. Respects dry-run preview, Double-Esc kill switch, and human input priority.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
-            "{\"name\":\"skill_author\",\"description\":\"Skill Book: author and sandbox-verify a new reusable Python/sh skill (target=name or name:sh, content=script supporting --self-test).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}},"
-            "{\"name\":\"skill_run\",\"description\":\"Run a sandbox-verified skill (target=name for sandbox, or target=name@host to promote & run natively on the host OS device, content=optional arg).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
-            "{\"name\":\"harness_diagnose\",\"description\":\"Inspect recent before/after change journal, verified skills, and live action status to diagnose root causes of any failure.\",\"input_schema\":{\"type\":\"object\",\"properties\":{}}},"
-            "{\"name\":\"skill_list\",\"description\":\"List the Skill Book protocol rules and all verified dynamic skills.\",\"input_schema\":{\"type\":\"object\",\"properties\":{}}},"
-            "{\"name\":\"host_files\",\"description\":\"Search user folders (Downloads, Desktop, Documents, Pictures, Videos, Music) recursively or any custom path/drive (e.g. C:\\\\Workstation) for files/images (target=path or filename query, content=optional 'attach').\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
-            "{\"name\":\"host_control\",\"description\":\"Control host OS windows, media, volume, or brightness (target=minimize_window|maximize_window|close_window|swap_window|list_windows|focus_window|volume_set|volume_up|volume_down|volume_mute|media_next|media_prev|media_play_pause|brightness_set|brightness_up|brightness_down, content=window title or 0-100).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}},"
-            "{\"name\":\"screen_observe\",\"description\":\"Capture the live host screen (target=full or window:<title>) so you can visually see what is on screen and verify actions.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
-            "{\"name\":\"ui_tree\",\"description\":\"Inspect the live UI accessibility/window tree of the foreground or target window (target=foreground|uia|<window_title>), returning JSON elements {role,name,x,y,w,h} for precise clicking and verification.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
-            "{\"name\":\"subagent_spawn\",\"description\":\"Spawn a background C11 harness subagent (target=role name, content=task prompt). Returns subagent id immediately.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\",\"content\"]}},"
-            "{\"name\":\"subagent_status\",\"description\":\"Check status and result of a spawned subagent (target=subagent id like sa_1).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
-            "{\"name\":\"subagent_list\",\"description\":\"List all spawned C11 harness subagents and their statuses.\",\"input_schema\":{\"type\":\"object\",\"properties\":{}}},"
-            "{\"name\":\"subagent_wait\",\"description\":\"Wait for one or all active background subagents to finish or block and return their verified results/questions (target=subagent_id or 'all', content=optional timeout_ms).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
-            "{\"name\":\"ask_user\",\"description\":\"Pause and ask the user a clear clarifying question when blocked, an OS/app handler is not configured, or multiple approaches exist (target=question, content=optional comma-separated options).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
-            "{\"name\":\"sensa_media\",\"description\":\"Inspect audio/video/image media file or URL using Sensa media kernels.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"}},\"required\":[\"target\"]}},"
-            "{\"name\":\"device_sense\",\"description\":\"Use local PC or connected device camera as external eyes, speakers as mouth, or mic as ears (target=eyes:local|eyes:phone|eyes:phone_live|eyes:phone_stop|mouth:local|mouth:phone|ears:local|ears:phone|list, content=text to speak for mouth:*).\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"target\"]}}"
-            "]");
+        char *tools_json = (char *)malloc(131072);
+        if (tools_json) {
+            int tl = lila_catalog_render_anthropic_all(tools_json, 131072);
+            if (tl > 0) {
+                o += (size_t)snprintf(out_buf + o, out_cap - o, ",\"tools\":%s", tools_json);
+            }
+            free(tools_json);
+        }
     }
 
     o += (size_t)snprintf(out_buf + o, out_cap - o, "}");
@@ -1396,8 +1730,15 @@ static int ant_vt_chat(
     for (int i = 0; i < LILA_INFER_MAX_TOOL_CALLS; ++i) {
         if (!st->tacc[i].name[0]) continue;
         LilaInferToolCall *tc = &out_res->tool_calls[out_res->tool_call_count];
+        memset(tc, 0, sizeof(*tc));
+        snprintf(tc->arguments, sizeof(tc->arguments), "%.4095s", st->tacc[i].args);
         snprintf(tc->tool, sizeof(tc->tool), "%s", st->tacc[i].name);
-        snprintf(tc->call_id, sizeof(tc->call_id), "%s", st->tacc[i].id);
+        if (st->tacc[i].id[0]) {
+            snprintf(tc->call_id, sizeof(tc->call_id), "%s", st->tacc[i].id);
+        } else if (params && params->request_id) {
+            snprintf(tc->call_id, sizeof(tc->call_id), "native-%016llx-%02d",
+                     (unsigned long long)params->request_id, out_res->tool_call_count);
+        }
         if (!inf_json_get_string(st->tacc[i].args, "target", tc->target, sizeof(tc->target))) {
             if (!inf_json_get_string(st->tacc[i].args, "path", tc->target, sizeof(tc->target))) {
                 (void)inf_json_get_string(st->tacc[i].args, "file", tc->target, sizeof(tc->target));
@@ -1410,7 +1751,7 @@ static int ant_vt_chat(
     }
     free(st);
     if (out_res->tool_call_count == 0) {
-        extract_xml_tool_calls(out_res->text, out_res);
+        extract_xml_tool_calls(out_res->text, out_res, params ? params->request_id : 0u);
     }
 
     uint64_t t_end = lila_hal_now_ms();

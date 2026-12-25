@@ -65,6 +65,16 @@ int lila_skills_get_host_path(const LilaSkillBook *sb, const char *name,
 
 int lila_skills_list_json(const LilaSkillBook *sb, char *out, size_t cap);
 
+/* Save a verified skill as a tool in the persistent dynamic tool catalog
+ * (~/.local/share/lila/dynamic_tools.tsv) so it is registered in the model's
+ * tool registry on this and every future daemon start. Returns 0 on success. */
+int lila_skills_promote_to_tool(const LilaSkillBook *sb, const char *name,
+                                const char *description, char *out_tool_name,
+                                size_t tool_name_cap, char *err, size_t err_cap);
+
+/* Unregister a dynamic skill tool and delete its saved script. */
+int lila_skills_demote_tool(LilaSkillBook *sb, const char *name);
+
 #ifdef __cplusplus
 }
 #endif

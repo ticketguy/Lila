@@ -39,7 +39,11 @@ typedef enum {
     LILA_FAIL_UNEXPECTED_STATE,
     LILA_FAIL_UNCONFIGURED_HANDLER,
     LILA_FAIL_NO_PROGRESS,
-    LILA_FAIL_BUDGET_EXHAUSTED
+    LILA_FAIL_BUDGET_EXHAUSTED,
+    LILA_FAIL_POLICY_DENIED,
+    LILA_FAIL_TIMEOUT,
+    LILA_FAIL_INVALID_ARGS,
+    LILA_FAIL_NOT_FOUND
 } LilaFailureKind;
 
 typedef enum {
@@ -58,6 +62,9 @@ typedef struct {
     char     expected_outcome[192];
     int      status; /* 0=pending, 1=active, 2=done, 3=failed */
     unsigned retries;
+    unsigned actions_dispatched;
+    int      requires_ui_frame;
+    char     verification_evidence[192];
 } LilaTaskStep;
 
 typedef struct {
@@ -101,11 +108,19 @@ typedef struct {
 
     unsigned             round;
     unsigned             max_rounds;
+    unsigned             hard_max_rounds;   /* adaptive extension ceiling */
+    unsigned             round_extensions;
+    uint64_t             max_tokens;        /* 0 = unlimited */
+    uint64_t             tokens_used;
     unsigned             retries;
     unsigned             recovery_attempts;
     unsigned             max_recoveries;
     unsigned             no_progress_streak;
     unsigned             repeated_action_streak;
+    int                  cycle_detected;
+    uint64_t             action_digests[8];
+    unsigned             digest_count;
+    unsigned             digest_pos;
 
     uint64_t             started_ms;
     uint64_t             deadline_ms;
@@ -117,8 +132,15 @@ typedef struct {
     int                  verified_after_last_act;
     unsigned             verify_redirects;
     int                  completion_verified;
+    int                  independent_evidence;
+    int                  require_independent_evidence;
     uint64_t             last_action_ms;
     uint64_t             last_frame_ms;
+    uint64_t             last_action_frame_seq;
+    uint64_t             last_frame_seq;
+    uint64_t             screen_stable_ms;
+    int                  screen_animating;
+    int                  scroll_at_end;
 
     char                 phase_label[128];
     char                 blocked_question[256];
@@ -138,6 +160,11 @@ int lila_agent_task_add_step(
     const char *expected_outcome
 );
 
+/* Completes only the active planned step after usable evidence is available.
+   Returns 1=pass, 0=observed failure, -1=invalid step/evidence, -2=needs fresh UI frame. */
+int lila_agent_task_verify_step(LilaAgentTask *t, size_t step_index,
+                                int passed, const char *evidence);
+
 uint64_t lila_agent_task_begin_action(
     LilaAgentTask *t,
     const char *tool,
@@ -147,6 +174,23 @@ uint64_t lila_agent_task_begin_action(
 );
 
 LilaFailureKind lila_agent_task_classify_failure(int ok, const char *evidence);
+
+/* Typed failure classification from a structured tool result (parses JSON
+ * "error"/"status"/"timed_out"/"ok":false and known error codes) with a
+ * legacy free-text fallback for non-JSON outputs. */
+LilaFailureKind lila_agent_task_classify_result(const char *result_json, int rc);
+
+/* Budgets: rounds, tokens and wall-clock. `budget_exhausted` returns 1 and
+ * records a clean escalation state when any budget is spent. */
+void lila_agent_task_set_budget(LilaAgentTask *t, unsigned max_rounds,
+                                uint64_t max_tokens, uint64_t max_wall_ms,
+                                uint64_t now_ms);
+void lila_agent_task_add_tokens(LilaAgentTask *t, uint64_t tokens);
+int  lila_agent_task_budget_exhausted(LilaAgentTask *t, uint64_t now_ms);
+
+/* Called when a planned step is verified: adaptively extends the round
+ * budget (bounded by hard_max_rounds) and clears cycle state. */
+void lila_agent_task_note_progress(LilaAgentTask *t, uint64_t now_ms);
 
 LilaLoopDecision lila_agent_task_observe_and_evaluate(
     LilaAgentTask *t,
@@ -166,6 +210,15 @@ void lila_agent_task_build_directive(
     const char *tool_results,
     char *out,
     size_t cap
+);
+
+void lila_agent_task_update_perception(
+    LilaAgentTask *t,
+    uint64_t frame_seq,
+    uint64_t frame_ms,
+    uint64_t stable_ms,
+    int is_animating,
+    int scroll_at_end
 );
 
 void lila_agent_task_to_json(const LilaAgentTask *t, char *out, size_t cap);
